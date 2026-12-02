@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Let the Gateway executable serve reviewed wallet approvals in a dedicated
+  runtime with an authoritative deployment source, Firestore replay
+  reservations and Cloud KMS receipt signing.
+
 - Add transactional Firestore replay storage for reviewed wallet lookups and
   presentation verification across Gateway replicas.
 - Add a Cloud KMS receipt signer that verifies the pinned RSA public key and

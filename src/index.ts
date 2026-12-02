@@ -25,6 +25,7 @@ import {createReviewedQualificationEvidenceReader, type ReviewedQualificationAut
   type ReviewedQualificationEvidenceProjection} from './reviewed-workforce-qualification.js'
 import {reviewedWalletApprovalPath, ReviewedWalletRequestDenied, type ReviewedWalletApprovalManager} from './reviewed-wallet-approval.js'
 export * from './reviewed-wallet-approval.js'
+export * from './configured-server.js'
 export * from './gaia-x-compliance-verification.js'
 export * from './public-organization-credentials.js'
 export * from './credential-presentation-verification.js'
@@ -718,26 +719,7 @@ async function handleGatewayRequest(
       return
     }
     if (request.method === 'POST' && url.pathname === reviewedWalletApprovalPath && input.reviewedWalletAuthority) {
-      response.setHeader('cache-control', 'no-store')
-      const assertion = readBearerCredential(request)
-      if (!assertion) { writeJson(response, 401, {error: 'Authentication is required.'}); return }
-      let body: Record<string, unknown>
-      try {
-        if (url.search || request.headers['content-type']?.split(';')[0].trim() !== 'application/json') throw new Error()
-        body = await readJsonObject(request, 4096)
-      } catch {
-        writeJson(response, 400, {error: 'Invalid reviewed wallet lookup.'})
-        return
-      }
-      try {
-        const receipt = await input.reviewedWalletAuthority.issue(body, assertion)
-        if (!receipt) { writeJson(response, 404, {error: 'Reviewed approval unavailable.'}); return }
-        response.writeHead(200, {'content-type': 'application/jwt'})
-        response.end(receipt)
-      } catch (error) {
-        const denied = error instanceof ReviewedWalletRequestDenied
-        writeJson(response, denied ? 403 : 503, {error: denied ? 'Reviewed wallet request denied.' : 'Reviewed authority unavailable.'})
-      }
+      await handleReviewedWalletApprovalRequest(request, response, input.reviewedWalletAuthority)
       return
     }
     const bearerCredential = readBearerCredential(request)
@@ -1079,6 +1061,32 @@ async function handleGatewayRequest(
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Invalid request.'
     writeJson(response, 400, { error: message })
+  }
+}
+
+export async function handleReviewedWalletApprovalRequest(
+  request: IncomingMessage, response: ServerResponse, authority: ReviewedWalletApprovalManager,
+): Promise<void> {
+  const url = new URL(request.url ?? '/', 'http://gateway.invalid')
+  response.setHeader('cache-control', 'no-store')
+  const assertion = readBearerCredential(request)
+  if (!assertion) { writeJson(response, 401, {error: 'Authentication is required.'}); return }
+  let body: Record<string, unknown>
+  try {
+    if (url.search || request.headers['content-type']?.split(';')[0].trim() !== 'application/json') throw new Error()
+    body = await readJsonObject(request, 4096)
+  } catch {
+    writeJson(response, 400, {error: 'Invalid reviewed wallet lookup.'})
+    return
+  }
+  try {
+    const receipt = await authority.issue(body, assertion)
+    if (!receipt) { writeJson(response, 404, {error: 'Reviewed approval unavailable.'}); return }
+    response.writeHead(200, {'content-type': 'application/jwt'})
+    response.end(receipt)
+  } catch (error) {
+    const denied = error instanceof ReviewedWalletRequestDenied
+    writeJson(response, denied ? 403 : 503, {error: denied ? 'Reviewed wallet request denied.' : 'Reviewed authority unavailable.'})
   }
 }
 
