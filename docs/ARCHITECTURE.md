@@ -311,6 +311,14 @@ field. Replay decisions use the stored expiry independently of cleanup.
 The local [Firestore replay integration](../test/firestore-wallet-replay.emulator.mjs)
 requires an isolated loopback emulator and exercises contention across clients.
 
+The shared OpenID4VCI issuer can use the Gateway's
+`createFirestoreWalletOfferRepository` to reserve an external grant and its
+nonce in one Firestore transaction. The repository stores opaque offer
+records under the approved environment prefix and a hash of the issuer URL.
+It supplies a `deleteAfter` timestamp for retention. Its
+[local emulator test](../test/firestore-wallet-offers.emulator.mjs) uses two
+independent clients and checks restart readback and issuer isolation.
+
 The managed receipt signer uses a dedicated Cloud KMS RSA PKCS#1 SHA-256 key
 version and a pinned public-key thumbprint. The workload identity requires
 public-key read and signing permission on that key. The adapter sends SHA-256
