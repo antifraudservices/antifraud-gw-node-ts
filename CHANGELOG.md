@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Add transactional Firestore replay storage for reviewed wallet lookups and
+  presentation verification across Gateway replicas.
+- Add a Cloud KMS receipt signer that verifies the pinned RSA public key and
+  returned signature before releasing each approval receipt.
+
 - Add an opt-in signed workforce wallet approval exchange for registered tenant
   services. Bind short-lived receipts to the verified requester, current
   employee review and enrolled wallet. Recheck evidence and enrollment before
