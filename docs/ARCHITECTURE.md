@@ -241,6 +241,28 @@ must prove that only protected ledger-safe values reach Fabric. If the existing
 schema cannot enforce that requirement, it must be versioned before use for
 education qualification evidence.
 
+An attached subject identity document requires an exact active employee in
+the attestor's organization. The evidence manager checks the authorized
+organization's employee directory after validating the attestor. It resolves
+each canonical content identifier in that organization's protected artifact
+store and matches the SHA3-384 digest, media type and byte count before writing
+the confidential payload or anchor. Verified content identifiers remain in the
+confidential record. The evidence capability permits these scoped checks.
+Controller directory access remains independently governed. Reference-only
+subject evidence and age or relationship evidence retain their existing policy.
+
+Employer evidence recording returns a ledger receipt and an employer proof
+locator. Issuing an employer-signed identity or qualification credential
+requires a separate authoritative binding between the exact employee, the
+registered holder, and the employer's current review. The anchor's
+`subjectReference` identifies the reviewed employee. Its `employeeReference`
+identifies the reviewer. The SDK's OpenID4VCI
+issuer validates a wallet key proof at redemption. Its issue callback requires
+tenant-managed signing and must recheck the holder, active employment,
+evidence revision and review authority before signing. An employer
+qualification attestation and verification by a licensing body or source issuer
+carry distinct provenance. The evidence route currently records the former.
+
 ## Source evaluation
 
 The current shared gateway implementation may provide a starting point only
