@@ -318,6 +318,20 @@ digests to KMS and verifies the returned signature and key version locally
 before releasing the RS256 receipt. The employer's separate credential key
 signs the wallet credential.
 
+The Gateway executable accepts `ANTIFRAUD_RUNTIME=reviewed-wallet-authority`
+on an enabled governed network. It serves the approval endpoint and
+`/healthz`. Set `ANTIFRAUD_REVIEWED_WALLET_ENDPOINT` to the exact HTTPS
+endpoint used in the caller's signed audience and configure
+`ANTIFRAUD_REVIEWED_WALLET_SIGNER_JSON` with the managed key's `issuer`,
+`kid`, `keyVersion` and `publicKeyThumbprint`.
+
+`ANTIFRAUD_REVIEWED_WALLET_SOURCE_MODULE` identifies an absolute JavaScript
+module supplied in the trusted deployment. It exports
+`createReviewedWalletSource(networkKind)` and returns the current Fabric
+authority, protected identity and qualification readers, and a resource
+cleanup method. This module is executable deployment code. The ordinary
+Demo runtime cannot supply those records or activate this mode.
+
 ## Source evaluation
 
 The current shared gateway implementation may provide a starting point only
