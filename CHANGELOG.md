@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Add internal wallet-issuance readback for confirmed employee qualifications.
+  Bind the authorization to active employment, the protected evidence and the
+  current verified source-issuer proof. A decision locator alone does not
+  authorize issuance.
+
 - Add an internal readback contract for current approved employee identity
   names, bound to active employment, the registered holder and the exact
   protected evidence and approval revision.
