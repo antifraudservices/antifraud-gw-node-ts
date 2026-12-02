@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Add the Firestore transaction repository used by the shared wallet issuer
+  for atomic grant and nonce consumption across gateway replicas.
+
 - Let the Gateway executable serve reviewed wallet approvals in a dedicated
   runtime with an authoritative deployment source, Firestore replay
   reservations and Cloud KMS receipt signing.
