@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Add an opt-in signed workforce wallet approval exchange for registered tenant
+  services. Bind short-lived receipts to the verified requester, current
+  employee review and enrolled wallet. Recheck evidence and enrollment before
+  returning the receipt.
+
 - Add internal wallet-issuance readback for confirmed employee qualifications.
   Bind the authorization to active employment, the protected evidence and the
   current verified source-issuer proof. A decision locator alone does not
