@@ -304,6 +304,20 @@ request. The authority rechecks the employment, enrolled key and evidence
 after signing. Deployments must supply the authoritative records, durable
 replay storage and managed receipt signer to enable the route.
 
+The Firestore replay adapter uses a transaction against the server-owned
+environment namespace. It stores a digest of the consumed identifier and its
+expiry. Firestore may remove expired reservations via the `deleteAfter` TTL
+field. Replay decisions use the stored expiry independently of cleanup.
+The local [Firestore replay integration](../test/firestore-wallet-replay.emulator.mjs)
+requires an isolated loopback emulator and exercises contention across clients.
+
+The managed receipt signer uses a dedicated Cloud KMS RSA PKCS#1 SHA-256 key
+version and a pinned public-key thumbprint. The workload identity requires
+public-key read and signing permission on that key. The adapter sends SHA-256
+digests to KMS and verifies the returned signature and key version locally
+before releasing the RS256 receipt. The employer's separate credential key
+signs the wallet credential.
+
 ## Source evaluation
 
 The current shared gateway implementation may provide a starting point only
