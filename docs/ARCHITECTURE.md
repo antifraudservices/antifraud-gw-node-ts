@@ -275,6 +275,16 @@ match. It returns only the approved name claims and their review provenance.
 The employee manages their editable display name separately. Live issuance
 requires a configured authoritative mapping and approved-review store.
 
+The confirmed-qualification reader likewise requires the registered holder's
+active employment and reads the authoritative evidence anchor through its
+governed route. The host proof authority must verify the source issuer's
+signature, current trust and revocation and return the evidence and digest
+actually covered by the proof. A recorded decision or a proof locator cannot
+serve as that verification. The offer binding pins the evidence, its source
+issuer and the approval revision for another check at redemption. The reader
+returns qualification and provenance references. The tenant signer remains a
+separate component.
+
 ## Source evaluation
 
 The current shared gateway implementation may provide a starting point only

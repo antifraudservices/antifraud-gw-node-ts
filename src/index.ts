@@ -21,6 +21,8 @@ import {
 import type {SocialPublicationDemoGateway} from './social-publication-demo.js'
 import {createReviewedIdentityEvidenceReader, type ReviewedIdentityAuthority, type ReviewedIdentityEvidenceBinding,
   type ReviewedIdentityEvidenceProjection, type ReviewedIdentityEvidenceRequest} from './reviewed-workforce-identity.js'
+import {createReviewedQualificationEvidenceReader, type ReviewedQualificationAuthority, type ReviewedQualificationEvidenceBinding,
+  type ReviewedQualificationEvidenceProjection} from './reviewed-workforce-qualification.js'
 export * from './gaia-x-compliance-verification.js'
 export * from './public-organization-credentials.js'
 export * from './credential-presentation-verification.js'
@@ -35,6 +37,9 @@ export * from './fabric-identity-evidence-ledger.js'
 export * from './social-publication-demo.js'
 export {digestReviewedIdentityEvidenceSource, type ReviewedIdentityAuthority, type ReviewedIdentityEvidenceBinding,
   type ReviewedIdentityEvidenceProjection, type ReviewedIdentityEvidenceRequest} from './reviewed-workforce-identity.js'
+
+export {digestReviewedQualificationEvidenceSource, type ReviewedQualificationAuthority, type ReviewedQualificationEvidenceBinding,
+  type ReviewedQualificationEvidenceProjection} from './reviewed-workforce-qualification.js'
 
 export type EvidenceStatus =
   | 'pending-issuer-confirmation'
@@ -418,6 +423,7 @@ export class EducationQualificationGateway {
   readonly #clock: () => string
   readonly #sourceHostReference: string
   readonly #reviewedIdentityEvidence?: ReturnType<typeof createReviewedIdentityEvidenceReader>
+  readonly #reviewedQualificationEvidence?: ReturnType<typeof createReviewedQualificationEvidenceReader>
 
   constructor(input: {
     ledger: QualificationLedger
@@ -428,6 +434,7 @@ export class EducationQualificationGateway {
     clock?: () => string
     sourceHostReference?: string
     reviewedIdentityAuthority?: ReviewedIdentityAuthority
+    reviewedQualificationAuthority?: ReviewedQualificationAuthority
   }) {
     this.#ledger = input.ledger
     this.#identityLedger = input.identityLedger ?? new InMemoryIdentityEvidenceLedger()
@@ -439,6 +446,11 @@ export class EducationQualificationGateway {
     if (input.reviewedIdentityAuthority) {
       this.#reviewedIdentityEvidence = createReviewedIdentityEvidenceReader(this.#identityLedger, this.#vault, input.reviewedIdentityAuthority)
     }
+    if (input.reviewedQualificationAuthority) {
+      this.#reviewedQualificationEvidence = createReviewedQualificationEvidenceReader(
+        this.#ledger, this.#index, this.#vault, input.reviewedQualificationAuthority,
+      )
+    }
   }
 
   /** Pins the exact protected source and approved review for a server-owned issuance authorization. */
@@ -449,6 +461,16 @@ export class EducationQualificationGateway {
   /** Rereads the authoritative review using the stored issuance binding. */
   async readReviewedIdentityEvidence(binding: ReviewedIdentityEvidenceBinding): Promise<ReviewedIdentityEvidenceProjection | undefined> {
     return this.#reviewedIdentityEvidence?.read(binding)
+  }
+
+  /** Binds a wallet authorization to the exact confirmed qualification and current source proof. */
+  async bindReviewedQualificationEvidence(input: ReviewedIdentityEvidenceRequest): Promise<ReviewedQualificationEvidenceBinding | undefined> {
+    return this.#reviewedQualificationEvidence?.bind(input)
+  }
+
+  /** Rechecks the protected issuance binding against current employment and issuer proof. */
+  async readReviewedQualificationEvidence(binding: ReviewedQualificationEvidenceBinding): Promise<ReviewedQualificationEvidenceProjection | undefined> {
+    return this.#reviewedQualificationEvidence?.read(binding)
   }
 
   async recordEmployerEvidence(input: RecordEmployerEvidenceInput): Promise<{
