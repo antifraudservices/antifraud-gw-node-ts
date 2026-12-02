@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add an internal readback contract for current approved employee identity
+  names, bound to active employment, the registered holder and the exact
+  protected evidence and approval revision.
+
 - Bind attached subject identity documents to an exact active employee in
   the authenticated attestor organization before recording evidence.
 - Match each attached subject identity document against the digest, size and

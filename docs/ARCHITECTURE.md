@@ -263,6 +263,18 @@ evidence revision and review authority before signing. An employer
 qualification attestation and verification by a licensing body or source issuer
 carry distinct provenance. The evidence route currently records the former.
 
+The gateway's internal reviewed-identity reader can bind an offer to the current
+approved revision and reread it at redemption. Its employee resolver must
+supply the authenticated holder's active employment and the exact Antifraud
+evidence subject in the same employer. Its approved-review reader must verify
+current review authority and return the evidence revision approved for that
+subject and the digest of the protected source reviewed. The gateway compares
+those bindings to the ledger anchor and confidential record. The readback
+checks that the evidence, approval revision, reviewer and approved names still
+match. It returns only the approved name claims and their review provenance.
+The employee manages their editable display name separately. Live issuance
+requires a configured authoritative mapping and approved-review store.
+
 ## Source evaluation
 
 The current shared gateway implementation may provide a starting point only

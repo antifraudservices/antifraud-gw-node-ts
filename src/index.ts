@@ -19,6 +19,8 @@ import {
   type SocialPublicationContent,
 } from 'antifraud-data-utils-ts'
 import type {SocialPublicationDemoGateway} from './social-publication-demo.js'
+import {createReviewedIdentityEvidenceReader, type ReviewedIdentityAuthority, type ReviewedIdentityEvidenceBinding,
+  type ReviewedIdentityEvidenceProjection, type ReviewedIdentityEvidenceRequest} from './reviewed-workforce-identity.js'
 export * from './gaia-x-compliance-verification.js'
 export * from './public-organization-credentials.js'
 export * from './credential-presentation-verification.js'
@@ -31,6 +33,8 @@ export * from './fabric-qualification-ledger.js'
 export * from './fabric-gateway-connection.js'
 export * from './fabric-identity-evidence-ledger.js'
 export * from './social-publication-demo.js'
+export {digestReviewedIdentityEvidenceSource, type ReviewedIdentityAuthority, type ReviewedIdentityEvidenceBinding,
+  type ReviewedIdentityEvidenceProjection, type ReviewedIdentityEvidenceRequest} from './reviewed-workforce-identity.js'
 
 export type EvidenceStatus =
   | 'pending-issuer-confirmation'
@@ -413,6 +417,7 @@ export class EducationQualificationGateway {
   readonly #vault: ConfidentialEvidenceVault
   readonly #clock: () => string
   readonly #sourceHostReference: string
+  readonly #reviewedIdentityEvidence?: ReturnType<typeof createReviewedIdentityEvidenceReader>
 
   constructor(input: {
     ledger: QualificationLedger
@@ -422,6 +427,7 @@ export class EducationQualificationGateway {
     vault?: ConfidentialEvidenceVault
     clock?: () => string
     sourceHostReference?: string
+    reviewedIdentityAuthority?: ReviewedIdentityAuthority
   }) {
     this.#ledger = input.ledger
     this.#identityLedger = input.identityLedger ?? new InMemoryIdentityEvidenceLedger()
@@ -430,6 +436,19 @@ export class EducationQualificationGateway {
     this.#vault = input.vault ?? new InMemoryConfidentialEvidenceVault()
     this.#clock = input.clock ?? (() => new Date().toISOString())
     this.#sourceHostReference = input.sourceHostReference ?? 'host:local'
+    if (input.reviewedIdentityAuthority) {
+      this.#reviewedIdentityEvidence = createReviewedIdentityEvidenceReader(this.#identityLedger, this.#vault, input.reviewedIdentityAuthority)
+    }
+  }
+
+  /** Pins the exact protected source and approved review for a server-owned issuance authorization. */
+  async bindReviewedIdentityEvidence(input: ReviewedIdentityEvidenceRequest): Promise<ReviewedIdentityEvidenceBinding | undefined> {
+    return this.#reviewedIdentityEvidence?.bind(input)
+  }
+
+  /** Rereads the authoritative review using the stored issuance binding. */
+  async readReviewedIdentityEvidence(binding: ReviewedIdentityEvidenceBinding): Promise<ReviewedIdentityEvidenceProjection | undefined> {
+    return this.#reviewedIdentityEvidence?.read(binding)
   }
 
   async recordEmployerEvidence(input: RecordEmployerEvidenceInput): Promise<{
