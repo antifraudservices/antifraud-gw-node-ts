@@ -495,6 +495,7 @@ export class EducationQualificationGateway {
   async recordIdentityEvidence(
     input: RecordIdentityEvidenceInput,
     employeeDirectory?: Pick<OrganizationControllerGateway, 'assertActiveEmployeeForEvidence'>,
+    artifacts?: Pick<ConfidentialArtifactRepository, 'get'>,
   ): Promise<{
     channel: 'identity-global'
     transactionId: string
@@ -527,14 +528,27 @@ export class EducationQualificationGateway {
         evidence: input.evidence,
       },
     })
-    const attachesSubjectDocument = statement.targets.some(target => target.kind === 'subject')
-      && statement.evidence.some(item => item.attachments?.length)
-    if (attachesSubjectDocument) {
+    const attachments = statement.targets.some(target => target.kind === 'subject')
+      ? statement.evidence.flatMap(item => item.attachments ?? [])
+      : []
+    const verifiedAttachmentContentIds: string[] = []
+    if (attachments.length) {
       if (!employeeDirectory) throw new Error('An authoritative employee directory is required for an attached identity document.')
       await employeeDirectory.assertActiveEmployeeForEvidence({
         organizationReference: statement.createdBy.organizationReference,
         employeeReference: statement.subjectReference,
       })
+      if (!artifacts) throw new Error('Protected artifact storage is required for an attached identity document.')
+      for (const attachment of attachments) {
+        const contentId = attachment.contentId
+        if (!contentId) throw new Error('A canonical content identifier is required for an attached identity document.')
+        const artifact = await artifacts.get(contentId, statement.createdBy.organizationReference).catch(() => undefined)
+        if (!artifact || artifact.mediaType !== attachment.mediaType || artifact.bytes.byteLength !== attachment.contentSize
+          || !createHash('sha3-384').update(artifact.bytes).digest().equals(Buffer.from(attachment.digest, 'base64'))) {
+          throw new Error('The identity attachment must match an exact protected artifact in the authenticated organization.')
+        }
+        verifiedAttachmentContentIds.push(contentId)
+      }
     }
     const recordedAt = this.#clock()
     const anchor: IdentityEvidenceAnchor = {
@@ -548,7 +562,10 @@ export class EducationQualificationGateway {
       employerProofReference: `proof:employer:${statement.operationId}`,
       recordedAt,
     }
-    await this.#vault.put(statement.operationId, {legacyEncryptedClaims: input.encryptedClaims})
+    await this.#vault.put(statement.operationId, {
+      legacyEncryptedClaims: input.encryptedClaims,
+      ...(verifiedAttachmentContentIds.length ? {verifiedAttachmentContentIds} : {}),
+    })
     const recorded = await this.#identityLedger.create('identity-global', anchor)
     return { channel: 'identity-global', transactionId: recorded.transactionId, anchor: recorded.anchor }
   }
@@ -875,7 +892,7 @@ async function handleGatewayRequest(
       const result = await input.gateway.recordIdentityEvidence({
         ...(body as Omit<RecordIdentityEvidenceInput, 'actor'>),
         actor,
-      }, input.controller)
+      }, input.controller, input.artifacts)
       writeJson(response, 201, result)
       return
     }

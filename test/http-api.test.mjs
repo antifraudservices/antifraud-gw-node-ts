@@ -9,10 +9,12 @@ import {
   buildDidCommInlineBinaryAttachment,
   buildSha3_384EvidenceContentIdFromDigest,
 } from 'antifraud-data-utils-ts'
+import { NodeManagedWallet } from 'antifraud-sdk-node-ts'
 import {
   ConfidentialArtifactStore,
   EducationQualificationGateway,
   InMemoryAddressedReferenceIndex,
+  InMemoryConfidentialEvidenceVault,
   InMemoryControllerAdministrationStore,
   InMemoryGatewayObjectBackend,
   InMemoryIdentityEvidenceLedger,
@@ -50,13 +52,25 @@ const actors = new Map([
   }],
 ])
 
-test('binds attached identity documents to an active employee in the attestor organization', async t => {
+test('binds exact protected identity document bytes to an active employee in the attestor organization', async t => {
   const identityActor = actors.get('identity-token')
   const controllerActor = actors.get('controller-token')
   const controller = new OrganizationControllerGateway({store: new InMemoryControllerAdministrationStore()})
   const identityLedger = new InMemoryIdentityEvidenceLedger()
+  const vault = new InMemoryConfidentialEvidenceVault()
+  const wallet = new NodeManagedWallet()
+  await wallet.provision(controllerActor.organizationReference)
+  const artifacts = new ConfidentialArtifactStore({
+    objects: new InMemoryGatewayObjectBackend(),
+    objectPrefix: 'test:identity-artifacts:',
+    wallet: {
+      protectArtifact: (owner, bytes) => wallet.protectArtifactBytes(owner, bytes),
+      unprotectArtifact: (owner, sealed) => wallet.unprotectArtifactBytes(owner, sealed),
+    },
+  })
   const gateway = new EducationQualificationGateway({
     identityLedger,
+    vault,
     ledger: new InMemoryQualificationLedger(),
     index: new InMemoryAddressedReferenceIndex(),
     directory: new StaticIssuerDirectory([]),
@@ -76,6 +90,7 @@ test('binds attached identity documents to an active employee in the attestor or
   const server = createServer(createAntifraudGatewayHttpHandler({
     gateway,
     controller,
+    artifacts,
     resolveActor: async bearer => {
       if (bearer === 'foreign-token') return { ...identityActor, organizationReference: 'org:foreign' }
       return actors.get(bearer)
@@ -84,8 +99,17 @@ test('binds attached identity documents to an active employee in the attestor or
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   t.after(() => server.close())
-  const url = `http://127.0.0.1:${server.address().port}/v1/identity/evidence`
-  const body = operationId => ({
+  const origin = `http://127.0.0.1:${server.address().port}`
+  const url = origin + '/v1/identity/evidence'
+  const bytes = Buffer.from('%PDF-1.4\nSynthetic identity attachment\n%%EOF\n')
+  const digest = createHash('sha3-384').update(bytes).digest()
+  const attachment = {
+    ...SyntheticConfidentialDocumentFixture.attachment,
+    contentSize: bytes.byteLength,
+    digest: digest.toString('base64'),
+    contentId: buildSha3_384EvidenceContentIdFromDigest(digest),
+  }
+  const body = (operationId, descriptor = attachment) => ({
     operationId, subjectReference: employee.reference,
     targets: [{kind: 'subject'}],
     evidence: [{
@@ -93,7 +117,7 @@ test('binds attached identity documents to an active employee in the attestor or
       type: 'document',
       observedAt: '2026-10-17T20:00:00.000Z',
       checks: [{checkMethod: 'document-and-holder-review', checkId: 'review:identity:attached'}],
-      attachments: [SyntheticConfidentialDocumentFixture.attachment],
+      attachments: [descriptor],
     }],
     encryptedClaims: 'jwe.identity.attached',
   })
@@ -104,18 +128,48 @@ test('binds attached identity documents to an active employee in the attestor or
     ...body('identity-evidence:attached:unknown'), subjectReference: 'employee:unknown',
   })
   assert.equal(unknown.response.status, 400)
+  const missing = await jsonRequest(url, 'POST', 'identity-token', body('identity-evidence:attached:missing'))
+  assert.equal(missing.response.status, 400)
+  const uploaded = await jsonRequest(origin + '/v1/confidential-artifacts', 'POST', 'employer-token', {
+    fileName: 'synthetic-identity.pdf',
+    document: {
+      manifest: SyntheticConfidentialDocumentFixture.manifest,
+      documents: [{ ...SyntheticConfidentialDocumentFixture.document, attachment }],
+    },
+    attachment: buildDidCommInlineBinaryAttachment({ id: attachment.id, mediaType: attachment.mediaType, bytes }),
+  })
+  assert.equal(uploaded.response.status, 201)
+  const wrongMetadata = await jsonRequest(url, 'POST', 'identity-token', body('identity-evidence:attached:size', {
+    ...attachment, contentSize: attachment.contentSize + 1,
+  }))
+  assert.equal(wrongMetadata.response.status, 400)
+  // Corrupt backend data cannot be anchored even under a syntactically valid CID/digest pair.
+  await artifacts.put({
+    artifactId: SyntheticConfidentialDocumentFixture.attachment.contentId,
+    organizationReference: controllerActor.organizationReference,
+    mediaType: attachment.mediaType,
+    fileName: 'corrupt-synthetic-identity.pdf',
+    bytes,
+  })
+  const wrongBytes = await jsonRequest(url, 'POST', 'identity-token', body('identity-evidence:attached:bytes', {
+    ...SyntheticConfidentialDocumentFixture.attachment, contentSize: bytes.byteLength,
+  }))
+  assert.equal(wrongBytes.response.status, 400)
   const accepted = await jsonRequest(url, 'POST', 'identity-token', body('identity-evidence:attached:accepted'))
   assert.equal(accepted.response.status, 201)
   assert.equal(accepted.body.anchor.subjectReference, employee.reference)
   assert.equal(accepted.body.anchor.employerOrganizationReference, controllerActor.organizationReference)
   assert.deepEqual(await identityLedger.read('identity-global', accepted.body.anchor.evidenceId), accepted.body.anchor)
+  assert.deepEqual((await vault.get(accepted.body.anchor.evidenceId)).verifiedAttachmentContentIds, [attachment.contentId])
+  assert.equal(accepted.body.anchor.verifiedAttachmentContentIds, undefined)
   await controller.setEmployeeStatus({
     actor: controllerActor, employeeReference: employee.reference, status: 'inactive',
   })
   const inactive = await jsonRequest(url, 'POST', 'identity-token', body('identity-evidence:attached:inactive'))
   assert.equal(inactive.response.status, 400)
-  for (const outcome of ['foreign', 'unknown', 'inactive']) {
+  for (const outcome of ['foreign', 'unknown', 'missing', 'size', 'bytes', 'inactive']) {
     assert.equal(await identityLedger.read('identity-global', 'identity-evidence:attached:' + outcome), undefined)
+    assert.equal(await vault.get('identity-evidence:attached:' + outcome), undefined)
   }
 })
 

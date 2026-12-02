@@ -4,6 +4,9 @@
 
 - Bind attached subject identity documents to an exact active employee in
   the authenticated attestor organization before recording evidence.
+- Match each attached subject identity document against the digest, size and
+  media type of its organization-scoped protected artifact. Keep verified
+  content identifiers in the confidential evidence record.
 
 - Support opt-in discovery of the original ICA organization credential and both participant-signed Gaia-X representations.
 
