@@ -241,6 +241,14 @@ must prove that only protected ledger-safe values reach Fabric. If the existing
 schema cannot enforce that requirement, it must be versioned before use for
 education qualification evidence.
 
+An attached subject identity document requires an exact active employee in
+the attestor's organization. The evidence manager checks the authorized
+organization's employee directory after validating the attestor and before
+writing the confidential payload or anchor. The evidence capability permits
+this exact check. Controller directory access remains independently governed.
+Reference-only subject evidence and age or relationship evidence retain
+their existing policy.
+
 ## Source evaluation
 
 The current shared gateway implementation may provide a starting point only

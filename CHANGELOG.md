@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Bind attached subject identity documents to an exact active employee in
+  the authenticated attestor organization before recording evidence.
+
 - Support opt-in discovery of the original ICA organization credential and both participant-signed Gaia-X representations.
 
 - Pin the published credential and controller SDK contracts required by the

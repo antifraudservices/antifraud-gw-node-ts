@@ -15,6 +15,7 @@ import {
   InMemoryAddressedReferenceIndex,
   InMemoryControllerAdministrationStore,
   InMemoryGatewayObjectBackend,
+  InMemoryIdentityEvidenceLedger,
   InMemoryQualificationLedger,
   OrganizationControllerGateway,
   StaticIssuerDirectory,
@@ -48,6 +49,75 @@ const actors = new Map([
     capabilities: ['controller.organization.read', 'controller.structure.write', 'controller.workforce.write', 'controller.catalog.publish'],
   }],
 ])
+
+test('binds attached identity documents to an active employee in the attestor organization', async t => {
+  const identityActor = actors.get('identity-token')
+  const controllerActor = actors.get('controller-token')
+  const controller = new OrganizationControllerGateway({store: new InMemoryControllerAdministrationStore()})
+  const identityLedger = new InMemoryIdentityEvidenceLedger()
+  const gateway = new EducationQualificationGateway({
+    identityLedger,
+    ledger: new InMemoryQualificationLedger(),
+    index: new InMemoryAddressedReferenceIndex(),
+    directory: new StaticIssuerDirectory([]),
+  })
+  const { invitation } = await controller.createInvitation({
+    actor: controllerActor,
+    email: 'identity.fixture@example.invalid',
+    role: 'Reviewer',
+    departmentReferences: [],
+    groupReferences: [],
+  })
+  const { employee } = await controller.acceptInvitation({
+    actor: controllerActor,
+    invitationReference: invitation.reference,
+    deviceReference: 'device:identity-fixture',
+  })
+  const server = createServer(createAntifraudGatewayHttpHandler({
+    gateway,
+    controller,
+    resolveActor: async bearer => {
+      if (bearer === 'foreign-token') return { ...identityActor, organizationReference: 'org:foreign' }
+      return actors.get(bearer)
+    },
+  }))
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => server.close())
+  const url = `http://127.0.0.1:${server.address().port}/v1/identity/evidence`
+  const body = operationId => ({
+    operationId, subjectReference: employee.reference,
+    targets: [{kind: 'subject'}],
+    evidence: [{
+      id: 'check:identity:attached',
+      type: 'document',
+      observedAt: '2026-10-17T20:00:00.000Z',
+      checks: [{checkMethod: 'document-and-holder-review', checkId: 'review:identity:attached'}],
+      attachments: [SyntheticConfidentialDocumentFixture.attachment],
+    }],
+    encryptedClaims: 'jwe.identity.attached',
+  })
+
+  const foreign = await jsonRequest(url, 'POST', 'foreign-token', body('identity-evidence:attached:foreign'))
+  assert.equal(foreign.response.status, 400)
+  const unknown = await jsonRequest(url, 'POST', 'identity-token', {
+    ...body('identity-evidence:attached:unknown'), subjectReference: 'employee:unknown',
+  })
+  assert.equal(unknown.response.status, 400)
+  const accepted = await jsonRequest(url, 'POST', 'identity-token', body('identity-evidence:attached:accepted'))
+  assert.equal(accepted.response.status, 201)
+  assert.equal(accepted.body.anchor.subjectReference, employee.reference)
+  assert.equal(accepted.body.anchor.employerOrganizationReference, controllerActor.organizationReference)
+  assert.deepEqual(await identityLedger.read('identity-global', accepted.body.anchor.evidenceId), accepted.body.anchor)
+  await controller.setEmployeeStatus({
+    actor: controllerActor, employeeReference: employee.reference, status: 'inactive',
+  })
+  const inactive = await jsonRequest(url, 'POST', 'identity-token', body('identity-evidence:attached:inactive'))
+  assert.equal(inactive.response.status, 400)
+  for (const outcome of ['foreign', 'unknown', 'inactive']) {
+    assert.equal(await identityLedger.read('identity-global', 'identity-evidence:attached:' + outcome), undefined)
+  }
+})
 
 test('completes the authenticated HTTP evidence and issuer-decision journey', async t => {
   const gateway = new EducationQualificationGateway({

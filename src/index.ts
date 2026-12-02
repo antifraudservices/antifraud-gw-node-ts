@@ -492,7 +492,10 @@ export class EducationQualificationGateway {
     return { channel, transactionId: recorded.transactionId, status, anchor: recorded.anchor }
   }
 
-  async recordIdentityEvidence(input: RecordIdentityEvidenceInput): Promise<{
+  async recordIdentityEvidence(
+    input: RecordIdentityEvidenceInput,
+    employeeDirectory?: Pick<OrganizationControllerGateway, 'assertActiveEmployeeForEvidence'>,
+  ): Promise<{
     channel: 'identity-global'
     transactionId: string
     anchor: IdentityEvidenceAnchor
@@ -524,6 +527,15 @@ export class EducationQualificationGateway {
         evidence: input.evidence,
       },
     })
+    const attachesSubjectDocument = statement.targets.some(target => target.kind === 'subject')
+      && statement.evidence.some(item => item.attachments?.length)
+    if (attachesSubjectDocument) {
+      if (!employeeDirectory) throw new Error('An authoritative employee directory is required for an attached identity document.')
+      await employeeDirectory.assertActiveEmployeeForEvidence({
+        organizationReference: statement.createdBy.organizationReference,
+        employeeReference: statement.subjectReference,
+      })
+    }
     const recordedAt = this.#clock()
     const anchor: IdentityEvidenceAnchor = {
       evidenceId: statement.operationId,
@@ -863,7 +875,7 @@ async function handleGatewayRequest(
       const result = await input.gateway.recordIdentityEvidence({
         ...(body as Omit<RecordIdentityEvidenceInput, 'actor'>),
         actor,
-      })
+      }, input.controller)
       writeJson(response, 201, result)
       return
     }

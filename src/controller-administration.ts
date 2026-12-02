@@ -165,6 +165,17 @@ export class OrganizationControllerGateway {
     return structuredClone(state[input.resource])
   }
 
+  /** Checks the exact evidence subject in the attestor's authorized organization. */
+  async assertActiveEmployeeForEvidence(input: { organizationReference: string; employeeReference: string }): Promise<void> {
+    const state = await this.#store.read(input.organizationReference)
+    const matches = state?.organization.reference === input.organizationReference
+      ? state.employees.filter(employee => employee.reference === input.employeeReference)
+      : []
+    if (matches.length !== 1 || matches[0]?.status !== 'active') {
+      throw new Error('An active employee in the authenticated organization is required for an attached identity document.')
+    }
+  }
+
   async createDepartment(input: { actor: WorkforceActor; name: string; organizationReference?: unknown }): Promise<{ department: ControllerDepartment }> {
     rejectOrganizationSelection(input)
     requireController(input.actor, 'controller.structure.write')
