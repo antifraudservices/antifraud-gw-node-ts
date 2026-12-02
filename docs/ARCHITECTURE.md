@@ -285,6 +285,25 @@ issuer and the approval revision for another check at redemption. The reader
 returns qualification and provenance references. The tenant signer remains a
 separate component.
 
+### Reviewed workforce wallet approval
+
+An authority-enabled HTTP composition accepts
+`POST /v1/clearing-house/workforce/wallet-approval`. The employer tenant
+signs the exact HTTPS endpoint audience and the canonical digest of
+`tenant_did`, `employee_id`, `client_id`, `holder_reference`,
+`configuration_id` and `nonce`. The gateway verifies that assertion against
+current pinned tenant keys and consumes both its identifier and nonce.
+
+The lookup is resolved through the authority's active employment and wallet
+enrollment records. The configuration, evidence identifier and wallet key are
+server-owned. Reviewed identity claims or canonical qualification values
+come from the corresponding evidence reader. A wallet qualification requires
+verified source-issuer claims tied to the exact protected source and local
+subject. The receipt binds that subject's exact registered holder and the
+request. The authority rechecks the employment, enrolled key and evidence
+after signing. Deployments must supply the authoritative records, durable
+replay storage and managed receipt signer to enable the route.
+
 ## Source evaluation
 
 The current shared gateway implementation may provide a starting point only

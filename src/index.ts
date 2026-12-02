@@ -23,6 +23,8 @@ import {createReviewedIdentityEvidenceReader, type ReviewedIdentityAuthority, ty
   type ReviewedIdentityEvidenceProjection, type ReviewedIdentityEvidenceRequest} from './reviewed-workforce-identity.js'
 import {createReviewedQualificationEvidenceReader, type ReviewedQualificationAuthority, type ReviewedQualificationEvidenceBinding,
   type ReviewedQualificationEvidenceProjection} from './reviewed-workforce-qualification.js'
+import {reviewedWalletApprovalPath, ReviewedWalletRequestDenied, type ReviewedWalletApprovalManager} from './reviewed-wallet-approval.js'
+export * from './reviewed-wallet-approval.js'
 export * from './gaia-x-compliance-verification.js'
 export * from './public-organization-credentials.js'
 export * from './credential-presentation-verification.js'
@@ -667,6 +669,7 @@ export function createAntifraudGatewayHttpHandler(input: {
   artifacts?: ConfidentialArtifactRepository
   publications?: SocialPublicationDemoGateway
   presentationVerifier?: CredentialPresentationVerifier
+  reviewedWalletAuthority?: ReviewedWalletApprovalManager
   gaiaXVerifier?: GaiaXComplianceVerifier
   publicOrganizationCredentials?: PublicOrganizationCredentials
   resolveActor: (bearerCredential: string) => Promise<WorkforceActor | undefined>
@@ -683,6 +686,7 @@ async function handleGatewayRequest(
     artifacts?: ConfidentialArtifactRepository
     publications?: SocialPublicationDemoGateway
     presentationVerifier?: CredentialPresentationVerifier
+    reviewedWalletAuthority?: ReviewedWalletApprovalManager
     gaiaXVerifier?: GaiaXComplianceVerifier
     publicOrganizationCredentials?: PublicOrganizationCredentials
     resolveActor: (bearerCredential: string) => Promise<WorkforceActor | undefined>
@@ -709,6 +713,29 @@ async function handleGatewayRequest(
       writeJson(response, 200, await input.controller.readPublicServiceCatalog(
         decodeURIComponent(publicServiceCatalogMatch[1]),
       ))
+      return
+    }
+    if (request.method === 'POST' && url.pathname === reviewedWalletApprovalPath && input.reviewedWalletAuthority) {
+      response.setHeader('cache-control', 'no-store')
+      const assertion = readBearerCredential(request)
+      if (!assertion) { writeJson(response, 401, {error: 'Authentication is required.'}); return }
+      let body: Record<string, unknown>
+      try {
+        if (url.search || request.headers['content-type']?.split(';')[0].trim() !== 'application/json') throw new Error()
+        body = await readJsonObject(request, 4096)
+      } catch {
+        writeJson(response, 400, {error: 'Invalid reviewed wallet lookup.'})
+        return
+      }
+      try {
+        const receipt = await input.reviewedWalletAuthority.issue(body, assertion)
+        if (!receipt) { writeJson(response, 404, {error: 'Reviewed approval unavailable.'}); return }
+        response.writeHead(200, {'content-type': 'application/jwt'})
+        response.end(receipt)
+      } catch (error) {
+        const denied = error instanceof ReviewedWalletRequestDenied
+        writeJson(response, denied ? 403 : 503, {error: denied ? 'Reviewed wallet request denied.' : 'Reviewed authority unavailable.'})
+      }
       return
     }
     const bearerCredential = readBearerCredential(request)
@@ -1112,13 +1139,13 @@ function readBearerCredential(request: IncomingMessage): string | undefined {
   return match?.[1]?.trim() || undefined
 }
 
-async function readJsonObject(request: IncomingMessage): Promise<Record<string, unknown>> {
+async function readJsonObject(request: IncomingMessage, maxBytes = 1024 * 1024): Promise<Record<string, unknown>> {
   const chunks: Buffer[] = []
   let length = 0
   for await (const chunk of request) {
     const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
     length += buffer.length
-    if (length > 1024 * 1024) throw new Error('JSON request body exceeds the one-megabyte limit.')
+    if (length > maxBytes) throw new Error('JSON request body exceeds the one-megabyte limit.')
     chunks.push(buffer)
   }
   if (chunks.length === 0) throw new Error('A JSON request body is required.')

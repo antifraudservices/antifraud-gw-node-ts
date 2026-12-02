@@ -1,4 +1,6 @@
 import {canonicalRequestDigest} from 'antifraud-data-utils-ts/clearing-house'
+import {defineProfessionalQualification, QualificationAuthorityKind, QualificationVerificationStatus,
+  type ProfessionalQualification} from 'antifraud-data-utils-ts/identity-assurance'
 import type {AddressedReferenceIndex, ConfidentialEvidenceVault, QualificationAnchor, QualificationLedger} from './index.js'
 import type {ReviewedIdentityAuthority, ReviewedIdentityEvidenceRequest} from './reviewed-workforce-identity.js'
 
@@ -7,9 +9,10 @@ export type ReviewedQualificationEvidenceProjection = Readonly<{
   issuerOrganizationReference: string
   issuerProofReference: string
   revision: string
+  qualification?: ProfessionalQualification
 }>
 
-type IssuerProofLookup = Omit<ReviewedQualificationEvidenceProjection, 'revision'> & Readonly<{
+type IssuerProofLookup = Omit<ReviewedQualificationEvidenceProjection, 'revision' | 'qualification'> & Readonly<{
   employerOrganizationReference: string
   subjectReference: string
   evidenceId: string
@@ -24,7 +27,7 @@ export type ReviewedQualificationEvidenceBinding = ReviewedIdentityEvidenceReque
 
 export interface ReviewedQualificationAuthority extends Pick<ReviewedIdentityAuthority, 'resolveEmployee'> {
   /** Returns claims from a verified proof after checking current issuer trust, authority and revocation. */
-  readCurrentVerifiedIssuerProof(input: IssuerProofLookup): Promise<(IssuerProofLookup & Readonly<{revision: string}>) | undefined>
+  readCurrentVerifiedIssuerProof(input: IssuerProofLookup): Promise<(IssuerProofLookup & Readonly<{revision: string; qualification?: ProfessionalQualification}>) | undefined>
 }
 
 /** Recomputable by an authority reviewing the ledger anchor and protected source. */
@@ -86,12 +89,23 @@ export function createReviewedQualificationEvidenceReader(
       return undefined
     }
 
+    let qualification: ProfessionalQualification | undefined
+    if (proof.qualification !== undefined) {
+      try { qualification = defineProfessionalQualification(proof.qualification) } catch { return undefined }
+      if (qualification.id !== qualificationReference || qualification.subjectReference !== subjectReference
+        || qualification.issuer.organizationReference !== issuerOrganizationReference
+        || !qualification.proofs.some(candidate => candidate.proofReference === issuerProofReference
+          && candidate.authorityKind === QualificationAuthorityKind.QualificationIssuer
+          && candidate.verificationStatus === QualificationVerificationStatus.Verified)) return undefined
+    }
     const binding: ReviewedQualificationEvidenceBinding = Object.freeze({
       employerOrganizationReference, holderReference, evidenceId, employmentReference, subjectReference,
-      approvalDigest: canonicalRequestDigest({proofLookup, revision: proof.revision, confirmedAt: anchor.updatedAt}),
+      approvalDigest: canonicalRequestDigest({proofLookup, revision: proof.revision, confirmedAt: anchor.updatedAt,
+        ...(qualification && {qualification})}),
     })
     const projection: ReviewedQualificationEvidenceProjection = Object.freeze({
       qualificationReference, issuerOrganizationReference, issuerProofReference, revision: proof.revision,
+      ...(qualification && {qualification}),
     })
     return {binding, projection}
   }

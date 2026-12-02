@@ -2,6 +2,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {SyntheticConfidentialDocumentFixture} from 'antifraud-data-utils-ts'
+import {QualificationAuthorityKind, QualificationLifecycleStatus, QualificationType, QualificationVerificationStatus}
+  from 'antifraud-data-utils-ts/identity-assurance'
 import * as gatewayModule from '../dist/index.js'
 
 const {
@@ -117,5 +119,27 @@ test('offer readback rejects replacement employment, proof revision and issuer r
 test('no host proof authority means no wallet qualification eligibility', async () => {
   const {gateway, confirmWithProof} = await prepare({enableAuthority: false})
   await confirmWithProof()
+  assert.equal(await gateway.bindReviewedQualificationEvidence(request), undefined)
+})
+
+test('pins canonical qualification values and binds the projected subject and source proof', async () => {
+  const {gateway, trust, confirmWithProof} = await prepare()
+  await confirmWithProof()
+  const sourceProof = trust.verifiedProof
+  const organization = {organizationReference: sourceProof.issuerOrganizationReference, legalIdentifier: 'UNIVERSITY-1', jurisdiction: 'ES'}
+  const qualification = {id: sourceProof.qualificationReference, subjectReference: sourceProof.subjectReference,
+    type: QualificationType.Certificate, identifier: {value: sourceProof.qualificationReference},
+    code: {system: 'https://example.invalid/qualifications', code: 'example-certificate'},
+    issuer: organization, lifecycleStatus: QualificationLifecycleStatus.Active,
+    proofs: [{...organization, id: proofReference, proofReference,
+      authorityKind: QualificationAuthorityKind.QualificationIssuer, verificationStatus: QualificationVerificationStatus.Verified,
+      verifiedAt: '2026-01-01T00:00:00.000Z'}],
+  }
+  trust.verifiedProof = {...sourceProof, qualification}
+  const binding = await gateway.bindReviewedQualificationEvidence(request)
+  assert.deepEqual((await gateway.readReviewedQualificationEvidence(binding)).qualification, qualification)
+  trust.verifiedProof = {...sourceProof, qualification: {...qualification, code: {...qualification.code, code: 'replacement'}}}
+  assert.equal(await gateway.readReviewedQualificationEvidence(binding), undefined)
+  trust.verifiedProof = {...sourceProof, qualification: {...qualification, subjectReference: 'person:another'}}
   assert.equal(await gateway.bindReviewedQualificationEvidence(request), undefined)
 })
