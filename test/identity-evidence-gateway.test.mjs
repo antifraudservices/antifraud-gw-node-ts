@@ -1,6 +1,7 @@
 // Flow contract: an authenticated employee with an active controller-authorized group records subject-identity or age-over evidence through the neutral gateway. The browser supplies only the evidence request and encrypted claims; the server supplies the employee, assignment, organization and group authorization. The gateway validates the canonical neutral evidence contract, writes a privacy-minimized anchor to identity-global and keeps the evidence payload confidential. Missing membership, capability, trusted authorization or caller-selected infrastructure fails closed.
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { SyntheticConfidentialDocumentFixture } from 'antifraud-data-utils-ts'
 import {
   EducationQualificationGateway,
   InMemoryAddressedReferenceIndex,
@@ -68,6 +69,33 @@ test('records canonical employee age-over evidence on identity-global with autho
   assert.deepEqual(await identityLedger.read('identity-global', result.anchor.evidenceId), result.anchor)
   assert.equal(JSON.stringify(result.anchor).includes('birthDate'), false)
   assert.equal(JSON.stringify(result.anchor).includes('jwe.identity'), false)
+})
+
+test('attached subject identity evidence fails closed without an authoritative employee directory', async () => {
+  const { gateway, identityLedger } = buildGateway()
+  const request = ageOverRequest()
+  await assert.rejects(() => gateway.recordIdentityEvidence({
+    ...request,
+    targets: [{kind: 'subject'}],
+    evidence: [{...request.evidence[0], attachments: [SyntheticConfidentialDocumentFixture.attachment]}],
+  }), /employee directory/i)
+  assert.equal(await identityLedger.read('identity-global', request.operationId), undefined)
+})
+
+test('keeps reference-only subject identity and attached age predicates available without a workforce directory', async () => {
+  const { gateway } = buildGateway()
+  const request = ageOverRequest()
+  const predicate = await gateway.recordIdentityEvidence({
+    ...request,
+    evidence: [{...request.evidence[0], attachments: [SyntheticConfidentialDocumentFixture.attachment]}],
+  })
+  assert.deepEqual(predicate.anchor.targetKinds, ['predicate'])
+  const subject = await gateway.recordIdentityEvidence({
+    ...request,
+    operationId: request.operationId + ':reference-only',
+    targets: [{kind: 'subject'}],
+  })
+  assert.deepEqual(subject.anchor.targetKinds, ['subject'])
 })
 
 test('fails closed when trusted identity-evidence authority or infrastructure ownership is missing', async () => {

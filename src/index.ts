@@ -20,9 +20,19 @@ import {
   type SocialPublicationContent,
 } from 'antifraud-data-utils-ts'
 import type {SocialPublicationDemoGateway} from './social-publication-demo.js'
+import {createReviewedIdentityEvidenceReader, type ReviewedIdentityAuthority, type ReviewedIdentityEvidenceBinding,
+  type ReviewedIdentityEvidenceProjection, type ReviewedIdentityEvidenceRequest} from './reviewed-workforce-identity.js'
+import {createReviewedQualificationEvidenceReader, type ReviewedQualificationAuthority, type ReviewedQualificationEvidenceBinding,
+  type ReviewedQualificationEvidenceProjection} from './reviewed-workforce-qualification.js'
+import {reviewedWalletApprovalPath, ReviewedWalletRequestDenied, type ReviewedWalletApprovalManager} from './reviewed-wallet-approval.js'
+export * from './reviewed-wallet-approval.js'
+export * from './configured-server.js'
 export * from './gaia-x-compliance-verification.js'
 export * from './public-organization-credentials.js'
 export * from './credential-presentation-verification.js'
+export * from './firestore-presentation-replay-store.js'
+export * from './firestore-wallet-offer-repository.js'
+export * from './kms-reviewed-wallet-receipt.js'
 export * from './controller-administration.js'
 export * from './demo-persistence.js'
 export * from './demo-runtime.js'
@@ -32,6 +42,11 @@ export * from './fabric-qualification-ledger.js'
 export * from './fabric-gateway-connection.js'
 export * from './fabric-identity-evidence-ledger.js'
 export * from './social-publication-demo.js'
+export {digestReviewedIdentityEvidenceSource, type ReviewedIdentityAuthority, type ReviewedIdentityEvidenceBinding,
+  type ReviewedIdentityEvidenceProjection, type ReviewedIdentityEvidenceRequest} from './reviewed-workforce-identity.js'
+
+export {digestReviewedQualificationEvidenceSource, type ReviewedQualificationAuthority, type ReviewedQualificationEvidenceBinding,
+  type ReviewedQualificationEvidenceProjection} from './reviewed-workforce-qualification.js'
 
 export type EvidenceStatus =
   | 'pending-issuer-confirmation'
@@ -414,6 +429,8 @@ export class EducationQualificationGateway {
   readonly #vault: ConfidentialEvidenceVault
   readonly #clock: () => string
   readonly #sourceHostReference: string
+  readonly #reviewedIdentityEvidence?: ReturnType<typeof createReviewedIdentityEvidenceReader>
+  readonly #reviewedQualificationEvidence?: ReturnType<typeof createReviewedQualificationEvidenceReader>
 
   constructor(input: {
     ledger: QualificationLedger
@@ -423,6 +440,8 @@ export class EducationQualificationGateway {
     vault?: ConfidentialEvidenceVault
     clock?: () => string
     sourceHostReference?: string
+    reviewedIdentityAuthority?: ReviewedIdentityAuthority
+    reviewedQualificationAuthority?: ReviewedQualificationAuthority
   }) {
     this.#ledger = input.ledger
     this.#identityLedger = input.identityLedger ?? new InMemoryIdentityEvidenceLedger()
@@ -431,6 +450,34 @@ export class EducationQualificationGateway {
     this.#vault = input.vault ?? new InMemoryConfidentialEvidenceVault()
     this.#clock = input.clock ?? (() => new Date().toISOString())
     this.#sourceHostReference = input.sourceHostReference ?? 'host:local'
+    if (input.reviewedIdentityAuthority) {
+      this.#reviewedIdentityEvidence = createReviewedIdentityEvidenceReader(this.#identityLedger, this.#vault, input.reviewedIdentityAuthority)
+    }
+    if (input.reviewedQualificationAuthority) {
+      this.#reviewedQualificationEvidence = createReviewedQualificationEvidenceReader(
+        this.#ledger, this.#index, this.#vault, input.reviewedQualificationAuthority,
+      )
+    }
+  }
+
+  /** Pins the exact protected source and approved review for a server-owned issuance authorization. */
+  async bindReviewedIdentityEvidence(input: ReviewedIdentityEvidenceRequest): Promise<ReviewedIdentityEvidenceBinding | undefined> {
+    return this.#reviewedIdentityEvidence?.bind(input)
+  }
+
+  /** Rereads the authoritative review using the stored issuance binding. */
+  async readReviewedIdentityEvidence(binding: ReviewedIdentityEvidenceBinding): Promise<ReviewedIdentityEvidenceProjection | undefined> {
+    return this.#reviewedIdentityEvidence?.read(binding)
+  }
+
+  /** Binds a wallet authorization to the exact confirmed qualification and current source proof. */
+  async bindReviewedQualificationEvidence(input: ReviewedIdentityEvidenceRequest): Promise<ReviewedQualificationEvidenceBinding | undefined> {
+    return this.#reviewedQualificationEvidence?.bind(input)
+  }
+
+  /** Rechecks the protected issuance binding against current employment and issuer proof. */
+  async readReviewedQualificationEvidence(binding: ReviewedQualificationEvidenceBinding): Promise<ReviewedQualificationEvidenceProjection | undefined> {
+    return this.#reviewedQualificationEvidence?.read(binding)
   }
 
   async recordEmployerEvidence(input: RecordEmployerEvidenceInput): Promise<{
@@ -493,7 +540,11 @@ export class EducationQualificationGateway {
     return { channel, transactionId: recorded.transactionId, status, anchor: recorded.anchor }
   }
 
-  async recordIdentityEvidence(input: RecordIdentityEvidenceInput): Promise<{
+  async recordIdentityEvidence(
+    input: RecordIdentityEvidenceInput,
+    employeeDirectory?: Pick<OrganizationControllerGateway, 'assertActiveEmployeeForEvidence'>,
+    artifacts?: Pick<ConfidentialArtifactRepository, 'get'>,
+  ): Promise<{
     channel: 'identity-global'
     transactionId: string
     anchor: IdentityEvidenceAnchor
@@ -525,6 +576,28 @@ export class EducationQualificationGateway {
         evidence: input.evidence,
       },
     })
+    const attachments = statement.targets.some(target => target.kind === 'subject')
+      ? statement.evidence.flatMap(item => item.attachments ?? [])
+      : []
+    const verifiedAttachmentContentIds: string[] = []
+    if (attachments.length) {
+      if (!employeeDirectory) throw new Error('An authoritative employee directory is required for an attached identity document.')
+      await employeeDirectory.assertActiveEmployeeForEvidence({
+        organizationReference: statement.createdBy.organizationReference,
+        employeeReference: statement.subjectReference,
+      })
+      if (!artifacts) throw new Error('Protected artifact storage is required for an attached identity document.')
+      for (const attachment of attachments) {
+        const contentId = attachment.contentId
+        if (!contentId) throw new Error('A canonical content identifier is required for an attached identity document.')
+        const artifact = await artifacts.get(contentId, statement.createdBy.organizationReference).catch(() => undefined)
+        if (!artifact || artifact.mediaType !== attachment.mediaType || artifact.bytes.byteLength !== attachment.contentSize
+          || !createHash('sha3-384').update(artifact.bytes).digest().equals(Buffer.from(attachment.digest, 'base64'))) {
+          throw new Error('The identity attachment must match an exact protected artifact in the authenticated organization.')
+        }
+        verifiedAttachmentContentIds.push(contentId)
+      }
+    }
     const recordedAt = this.#clock()
     const anchor: IdentityEvidenceAnchor = {
       evidenceId: statement.operationId,
@@ -537,7 +610,10 @@ export class EducationQualificationGateway {
       employerProofReference: `proof:employer:${statement.operationId}`,
       recordedAt,
     }
-    await this.#vault.put(statement.operationId, {legacyEncryptedClaims: input.encryptedClaims})
+    await this.#vault.put(statement.operationId, {
+      legacyEncryptedClaims: input.encryptedClaims,
+      ...(verifiedAttachmentContentIds.length ? {verifiedAttachmentContentIds} : {}),
+    })
     const recorded = await this.#identityLedger.create('identity-global', anchor)
     return { channel: 'identity-global', transactionId: recorded.transactionId, anchor: recorded.anchor }
   }
@@ -599,6 +675,7 @@ type AntifraudGatewayHttpDependencies = {
   pdfSignatureTrust?: PdfSignatureTrust
   publications?: SocialPublicationDemoGateway
   presentationVerifier?: CredentialPresentationVerifier
+  reviewedWalletAuthority?: ReviewedWalletApprovalManager
   gaiaXVerifier?: GaiaXComplianceVerifier
   publicOrganizationCredentials?: PublicOrganizationCredentials
   resolveActor: (bearerCredential: string) => Promise<WorkforceActor | undefined>
@@ -634,6 +711,10 @@ async function handleGatewayRequest(
       writeJson(response, 200, await input.controller.readPublicServiceCatalog(
         decodeURIComponent(publicServiceCatalogMatch[1]),
       ))
+      return
+    }
+    if (request.method === 'POST' && url.pathname === reviewedWalletApprovalPath && input.reviewedWalletAuthority) {
+      await handleReviewedWalletApprovalRequest(request, response, input.reviewedWalletAuthority)
       return
     }
     const bearerCredential = readBearerCredential(request)
@@ -858,7 +939,7 @@ async function handleGatewayRequest(
       const result = await input.gateway.recordIdentityEvidence({
         ...(body as Omit<RecordIdentityEvidenceInput, 'actor'>),
         actor,
-      })
+      }, input.controller, input.artifacts)
       writeJson(response, 201, result)
       return
     }
@@ -986,6 +1067,32 @@ async function handleGatewayRequest(
   }
 }
 
+export async function handleReviewedWalletApprovalRequest(
+  request: IncomingMessage, response: ServerResponse, authority: ReviewedWalletApprovalManager,
+): Promise<void> {
+  const url = new URL(request.url ?? '/', 'http://gateway.invalid')
+  response.setHeader('cache-control', 'no-store')
+  const assertion = readBearerCredential(request)
+  if (!assertion) { writeJson(response, 401, {error: 'Authentication is required.'}); return }
+  let body: Record<string, unknown>
+  try {
+    if (url.search || request.headers['content-type']?.split(';')[0].trim() !== 'application/json') throw new Error()
+    body = await readJsonObject(request, 4096)
+  } catch {
+    writeJson(response, 400, {error: 'Invalid reviewed wallet lookup.'})
+    return
+  }
+  try {
+    const receipt = await authority.issue(body, assertion)
+    if (!receipt) { writeJson(response, 404, {error: 'Reviewed approval unavailable.'}); return }
+    response.writeHead(200, {'content-type': 'application/jwt'})
+    response.end(receipt)
+  } catch (error) {
+    const denied = error instanceof ReviewedWalletRequestDenied
+    writeJson(response, denied ? 403 : 503, {error: denied ? 'Reviewed wallet request denied.' : 'Reviewed authority unavailable.'})
+  }
+}
+
 function parseConfidentialArtifactInput(body: Record<string, unknown>): Readonly<{
   artifactId: string
   mediaType: string
@@ -1045,13 +1152,13 @@ function readBearerCredential(request: IncomingMessage): string | undefined {
   return match?.[1]?.trim() || undefined
 }
 
-async function readJsonObject(request: IncomingMessage): Promise<Record<string, unknown>> {
+async function readJsonObject(request: IncomingMessage, maxBytes = 1024 * 1024): Promise<Record<string, unknown>> {
   const chunks: Buffer[] = []
   let length = 0
   for await (const chunk of request) {
     const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
     length += buffer.length
-    if (length > 1024 * 1024) throw new Error('JSON request body exceeds the one-megabyte limit.')
+    if (length > maxBytes) throw new Error('JSON request body exceeds the one-megabyte limit.')
     chunks.push(buffer)
   }
   if (chunks.length === 0) throw new Error('A JSON request body is required.')

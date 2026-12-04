@@ -1,14 +1,14 @@
-import { createGatewayDemoServer } from './demo-server.js'
+import { createConfiguredAntifraudServer } from './configured-server.js'
 
 const port = readPort(process.env.PORT)
-const server = createGatewayDemoServer(process.env)
+const { server, runtime, close } = await createConfiguredAntifraudServer(process.env)
 
 server.listen(port, '0.0.0.0', () => {
-  process.stdout.write(`Antifraud Demo gateway listening on ${port}; virtual ledger only.\n`)
+  process.stdout.write(`Antifraud gateway listening on ${port} (${runtime}).\n`)
 })
 
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
-  process.on(signal, () => server.close(() => process.exit(0)))
+  process.once(signal, () => void close().then(() => process.exit(0), () => process.exit(1)))
 }
 
 function readPort(value: string | undefined): number {

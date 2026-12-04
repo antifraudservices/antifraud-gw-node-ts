@@ -5,6 +5,38 @@
 - Return server-computed PDF integrity and signature evidence on confidential
   artifact uploads when a verifier trust profile is configured.
 
+- Add the Firestore transaction repository used by the shared wallet issuer
+  for atomic grant and nonce consumption across gateway replicas.
+
+- Let the Gateway executable serve reviewed wallet approvals in a dedicated
+  runtime with an authoritative deployment source, Firestore replay
+  reservations and Cloud KMS receipt signing.
+
+- Add transactional Firestore replay storage for reviewed wallet lookups and
+  presentation verification across Gateway replicas.
+- Add a Cloud KMS receipt signer that verifies the pinned RSA public key and
+  returned signature before releasing each approval receipt.
+
+- Add an opt-in signed workforce wallet approval exchange for registered tenant
+  services. Bind short-lived receipts to the verified requester, current
+  employee review and enrolled wallet. Recheck evidence and enrollment before
+  returning the receipt.
+
+- Add internal wallet-issuance readback for confirmed employee qualifications.
+  Bind the authorization to active employment, the protected evidence and the
+  current verified source-issuer proof. A decision locator alone does not
+  authorize issuance.
+
+- Add an internal readback contract for current approved employee identity
+  names, bound to active employment, the registered holder and the exact
+  protected evidence and approval revision.
+
+- Bind attached subject identity documents to an exact active employee in
+  the authenticated attestor organization before recording evidence.
+- Match each attached subject identity document against the digest, size and
+  media type of its organization-scoped protected artifact. Keep verified
+  content identifiers in the confidential evidence record.
+
 - Support opt-in discovery of the original ICA organization credential and both participant-signed Gaia-X representations.
 
 - Pin the published credential and controller SDK contracts required by the

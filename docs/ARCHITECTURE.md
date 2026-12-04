@@ -241,6 +241,105 @@ must prove that only protected ledger-safe values reach Fabric. If the existing
 schema cannot enforce that requirement, it must be versioned before use for
 education qualification evidence.
 
+An attached subject identity document requires an exact active employee in
+the attestor's organization. The evidence manager checks the authorized
+organization's employee directory after validating the attestor. It resolves
+each canonical content identifier in that organization's protected artifact
+store and matches the SHA3-384 digest, media type and byte count before writing
+the confidential payload or anchor. Verified content identifiers remain in the
+confidential record. The evidence capability permits these scoped checks.
+Controller directory access remains independently governed. Reference-only
+subject evidence and age or relationship evidence retain their existing policy.
+
+Employer evidence recording returns a ledger receipt and an employer proof
+locator. Issuing an employer-signed identity or qualification credential
+requires a separate authoritative binding between the exact employee, the
+registered holder, and the employer's current review. The anchor's
+`subjectReference` identifies the reviewed employee. Its `employeeReference`
+identifies the reviewer. The SDK's OpenID4VCI
+issuer validates a wallet key proof at redemption. Its issue callback requires
+tenant-managed signing and must recheck the holder, active employment,
+evidence revision and review authority before signing. An employer
+qualification attestation and verification by a licensing body or source issuer
+carry distinct provenance. The evidence route currently records the former.
+
+The gateway's internal reviewed-identity reader can bind an offer to the current
+approved revision and reread it at redemption. Its employee resolver must
+supply the authenticated holder's active employment and the exact Antifraud
+evidence subject in the same employer. Its approved-review reader must verify
+current review authority and return the evidence revision approved for that
+subject and the digest of the protected source reviewed. The gateway compares
+those bindings to the ledger anchor and confidential record. The readback
+checks that the evidence, approval revision, reviewer and approved names still
+match. It returns only the approved name claims and their review provenance.
+The employee manages their editable display name separately. Live issuance
+requires a configured authoritative mapping and approved-review store.
+
+The confirmed-qualification reader likewise requires the registered holder's
+active employment and reads the authoritative evidence anchor through its
+governed route. The host proof authority must verify the source issuer's
+signature, current trust and revocation and return the evidence and digest
+actually covered by the proof. A recorded decision or a proof locator cannot
+serve as that verification. The offer binding pins the evidence, its source
+issuer and the approval revision for another check at redemption. The reader
+returns qualification and provenance references. The tenant signer remains a
+separate component.
+
+### Reviewed workforce wallet approval
+
+An authority-enabled HTTP composition accepts
+`POST /v1/clearing-house/workforce/wallet-approval`. The employer tenant
+signs the exact HTTPS endpoint audience and the canonical digest of
+`tenant_did`, `employee_id`, `client_id`, `holder_reference`,
+`configuration_id` and `nonce`. The gateway verifies that assertion against
+current pinned tenant keys and consumes both its identifier and nonce.
+
+The lookup is resolved through the authority's active employment and wallet
+enrollment records. The configuration, evidence identifier and wallet key are
+server-owned. Reviewed identity claims or canonical qualification values
+come from the corresponding evidence reader. A wallet qualification requires
+verified source-issuer claims tied to the exact protected source and local
+subject. The receipt binds that subject's exact registered holder and the
+request. The authority rechecks the employment, enrolled key and evidence
+after signing. Deployments must supply the authoritative records, durable
+replay storage and managed receipt signer to enable the route.
+
+The Firestore replay adapter uses a transaction against the server-owned
+environment namespace. It stores a digest of the consumed identifier and its
+expiry. Firestore may remove expired reservations via the `deleteAfter` TTL
+field. Replay decisions use the stored expiry independently of cleanup.
+The local [Firestore replay integration](../test/firestore-wallet-replay.emulator.mjs)
+requires an isolated loopback emulator and exercises contention across clients.
+
+The shared OpenID4VCI issuer can use the Gateway's
+`createFirestoreWalletOfferRepository` to reserve an external grant and its
+nonce in one Firestore transaction. The repository stores opaque offer
+records under the approved environment prefix and a hash of the issuer URL.
+It supplies a `deleteAfter` timestamp for retention. Its
+[local emulator test](../test/firestore-wallet-offers.emulator.mjs) uses two
+independent clients and checks restart readback and issuer isolation.
+
+The managed receipt signer uses a dedicated Cloud KMS RSA PKCS#1 SHA-256 key
+version and a pinned public-key thumbprint. The workload identity requires
+public-key read and signing permission on that key. The adapter sends SHA-256
+digests to KMS and verifies the returned signature and key version locally
+before releasing the RS256 receipt. The employer's separate credential key
+signs the wallet credential.
+
+The Gateway executable accepts `ANTIFRAUD_RUNTIME=reviewed-wallet-authority`
+on an enabled governed network. It serves the approval endpoint and
+`/healthz`. Set `ANTIFRAUD_REVIEWED_WALLET_ENDPOINT` to the exact HTTPS
+endpoint used in the caller's signed audience and configure
+`ANTIFRAUD_REVIEWED_WALLET_SIGNER_JSON` with the managed key's `issuer`,
+`kid`, `keyVersion` and `publicKeyThumbprint`.
+
+`ANTIFRAUD_REVIEWED_WALLET_SOURCE_MODULE` identifies an absolute JavaScript
+module supplied in the trusted deployment. It exports
+`createReviewedWalletSource(networkKind)` and returns the current Fabric
+authority, protected identity and qualification readers, and a resource
+cleanup method. This module is executable deployment code. The ordinary
+Demo runtime cannot supply those records or activate this mode.
+
 ## Source evaluation
 
 The current shared gateway implementation may provide a starting point only
