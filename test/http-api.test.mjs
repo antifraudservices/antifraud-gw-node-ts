@@ -52,6 +52,31 @@ const actors = new Map([
   }],
 ])
 
+test('correlates an authentication rejection without logging credentials or URL parameters', async t => {
+  const errorLog = t.mock.method(console, 'error', () => {})
+  const server = createServer(createAntifraudGatewayHttpHandler({
+    resolveActor: async () => undefined,
+  }))
+  t.after(() => server.close())
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const response = await fetch(`http://127.0.0.1:${server.address().port}/v1/identity/evidence?identifier=sensitive-example`, {
+    method: 'POST',
+    headers: { authorization: 'Bearer synthetic-unregistered-token' },
+  })
+  assert.equal(response.status, 401)
+  assert.deepEqual(await response.json(), { error: 'Authentication is required.' })
+  assert.equal(errorLog.mock.callCount(), 1)
+  const line = errorLog.mock.calls[0].arguments[0]
+  const event = JSON.parse(line)
+  assert.equal(event.event, 'http_auth_rejected')
+  assert.equal(event.reason, 'bearer_unrecognized')
+  assert.equal(event.status, 401)
+  assert.ok(event.requestId)
+  assert.equal(response.headers.get('x-request-id'), event.requestId)
+  assert.doesNotMatch(line, /synthetic-unregistered-token|sensitive-example/)
+})
+
 test('binds exact protected identity document bytes to an active employee in the attestor organization', async t => {
   const identityActor = actors.get('identity-token')
   const controllerActor = actors.get('controller-token')

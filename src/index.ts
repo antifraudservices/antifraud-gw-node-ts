@@ -3,7 +3,7 @@ import type {GaiaXComplianceVerifier} from './gaia-x-compliance-verification.js'
 import type {CredentialPresentationVerifier, CredentialPresentationRequest} from './credential-presentation-verification.js'
 import type { IncomingMessage, RequestListener, ServerResponse } from 'node:http'
 import { isPublicOrganizationCredentialRoute, type PublicOrganizationCredentials } from './public-organization-credentials.js'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { verifyPdfDocumentSignatures, type PdfSignatureTrust } from 'antifraud-data-utils-ts/pdf-document-evidence'
 import type { OrganizationControllerGateway } from './controller-administration.js'
 import {
@@ -720,7 +720,8 @@ async function handleGatewayRequest(
     const bearerCredential = readBearerCredential(request)
     const actor = bearerCredential ? await input.resolveActor(bearerCredential) : undefined
     if (!actor) {
-      writeJson(response, 401, { error: 'Authentication is required.' })
+      writeAuthRejection(response, 401, 'protected_request',
+        bearerCredential ? 'bearer_unrecognized' : 'bearer_required', 'Authentication is required.')
       return
     }
 
@@ -764,7 +765,7 @@ async function handleGatewayRequest(
           writeJson(response, 200, data)
         } catch (error) {
           if (!(error instanceof ControllerAccessDenied)) throw error
-          writeJson(response, 403, { error: 'Controller access is required.' })
+          writeAuthRejection(response, 403, 'controller_resource', 'controller_access_required', 'Controller access is required.')
         }
         return
       }
@@ -1073,7 +1074,10 @@ export async function handleReviewedWalletApprovalRequest(
   const url = new URL(request.url ?? '/', 'http://gateway.invalid')
   response.setHeader('cache-control', 'no-store')
   const assertion = readBearerCredential(request)
-  if (!assertion) { writeJson(response, 401, {error: 'Authentication is required.'}); return }
+  if (!assertion) {
+    writeAuthRejection(response, 401, 'reviewed_wallet_approval', 'bearer_required', 'Authentication is required.')
+    return
+  }
   let body: Record<string, unknown>
   try {
     if (url.search || request.headers['content-type']?.split(';')[0].trim() !== 'application/json') throw new Error()
@@ -1089,7 +1093,11 @@ export async function handleReviewedWalletApprovalRequest(
     response.end(receipt)
   } catch (error) {
     const denied = error instanceof ReviewedWalletRequestDenied
-    writeJson(response, denied ? 403 : 503, {error: denied ? 'Reviewed wallet request denied.' : 'Reviewed authority unavailable.'})
+    if (denied) {
+      writeAuthRejection(response, 403, 'reviewed_wallet_approval', 'reviewed_wallet_request_denied', 'Reviewed wallet request denied.')
+      return
+    }
+    writeJson(response, 503, {error: 'Reviewed authority unavailable.'})
   }
 }
 
@@ -1178,6 +1186,21 @@ async function readOptionalJsonObject(request: IncomingMessage): Promise<Record<
 
 function rejectServerOwnedAuthority(body: Record<string, unknown>): void {
   if (body.actor !== undefined) throw new Error('The authenticated actor is resolved by the server.')
+}
+
+function writeAuthRejection(
+  response: ServerResponse, status: 401 | 403,
+  operation: 'protected_request' | 'controller_resource' | 'reviewed_wallet_approval',
+  reason: 'bearer_required' | 'bearer_unrecognized' | 'controller_access_required' | 'reviewed_wallet_request_denied',
+  message: string,
+): void {
+  const requestId = randomUUID()
+  response.setHeader('x-request-id', requestId)
+  console.error(JSON.stringify({
+    severity: 'WARN', timestamp: new Date().toISOString(), event: 'http_auth_rejected',
+    requestId, operation, status, reason,
+  }))
+  writeJson(response, status, { error: message })
 }
 
 function writeJson(response: ServerResponse, status: number, body: unknown): void {
