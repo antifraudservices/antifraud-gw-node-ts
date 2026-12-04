@@ -4,6 +4,7 @@ import type {CredentialPresentationVerifier, CredentialPresentationRequest} from
 import type { IncomingMessage, RequestListener, ServerResponse } from 'node:http'
 import { isPublicOrganizationCredentialRoute, type PublicOrganizationCredentials } from './public-organization-credentials.js'
 import { createHash } from 'node:crypto'
+import { verifyPdfDocumentSignatures, type PdfSignatureTrust } from 'antifraud-data-utils-ts/pdf-document-evidence'
 import type { OrganizationControllerGateway } from './controller-administration.js'
 import {
   IdentityAttestationCapability,
@@ -667,34 +668,27 @@ export class EducationQualificationGateway {
   }
 }
 
-export function createAntifraudGatewayHttpHandler(input: {
+type AntifraudGatewayHttpDependencies = {
   gateway: EducationQualificationGateway
   controller?: OrganizationControllerGateway
   artifacts?: ConfidentialArtifactRepository
+  pdfSignatureTrust?: PdfSignatureTrust
   publications?: SocialPublicationDemoGateway
   presentationVerifier?: CredentialPresentationVerifier
   reviewedWalletAuthority?: ReviewedWalletApprovalManager
   gaiaXVerifier?: GaiaXComplianceVerifier
   publicOrganizationCredentials?: PublicOrganizationCredentials
   resolveActor: (bearerCredential: string) => Promise<WorkforceActor | undefined>
-}): RequestListener {
+}
+
+export function createAntifraudGatewayHttpHandler(input: AntifraudGatewayHttpDependencies): RequestListener {
   return (request, response) => {
     void handleGatewayRequest(input, request, response)
   }
 }
 
 async function handleGatewayRequest(
-  input: {
-    gateway: EducationQualificationGateway
-    controller?: OrganizationControllerGateway
-    artifacts?: ConfidentialArtifactRepository
-    publications?: SocialPublicationDemoGateway
-    presentationVerifier?: CredentialPresentationVerifier
-    reviewedWalletAuthority?: ReviewedWalletApprovalManager
-    gaiaXVerifier?: GaiaXComplianceVerifier
-    publicOrganizationCredentials?: PublicOrganizationCredentials
-    resolveActor: (bearerCredential: string) => Promise<WorkforceActor | undefined>
-  },
+  input: AntifraudGatewayHttpDependencies,
   request: IncomingMessage,
   response: ServerResponse,
 ): Promise<void> {
@@ -955,7 +949,13 @@ async function handleGatewayRequest(
       requireActor(actor, 'confidential-artifact:write')
       const body = await readJsonObject(request)
       rejectServerOwnedAuthority(body)
+      if (Object.hasOwn(body, 'pdfSignatureTrust') || Object.hasOwn(body, 'pdfVerification')) {
+        throw new Error('PDF verification is computed by the server.')
+      }
       const parsed = parseConfidentialArtifactInput(body)
+      const pdfVerification = parsed.mediaType === 'application/pdf' && input.pdfSignatureTrust
+        ? await verifyPdfDocumentSignatures(parsed.bytes, input.pdfSignatureTrust)
+        : undefined
       const stored = await input.artifacts.put({
         artifactId: parsed.artifactId,
         organizationReference: actor.organizationReference,
@@ -963,7 +963,9 @@ async function handleGatewayRequest(
         fileName: parsed.fileName,
         bytes: parsed.bytes,
       })
-      writeJson(response, 201, {document: parsed.document, artifact: stored})
+      writeJson(response, 201, {
+        document: parsed.document, artifact: stored, ...(pdfVerification ? { pdfVerification } : {}),
+      })
       return
     }
 

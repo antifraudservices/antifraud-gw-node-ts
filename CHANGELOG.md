@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Return server-computed PDF integrity and signature evidence on confidential
+  artifact uploads when a verifier trust profile is configured.
+
 - Add the Firestore transaction repository used by the shared wallet issuer
   for atomic grant and nonce consumption across gateway replicas.
 

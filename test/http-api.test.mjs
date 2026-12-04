@@ -364,6 +364,7 @@ test('stores and retrieves exact PDF bytes through Schema.org and DIDComm contra
   const handler = createAntifraudGatewayHttpHandler({
     gateway,
     artifacts: store,
+    pdfSignatureTrust: { trustAnchorsPem: [] },
     resolveActor: async bearer => actors.get(bearer),
   })
   const server = createServer(handler)
@@ -374,7 +375,7 @@ test('stores and retrieves exact PDF bytes through Schema.org and DIDComm contra
   assert.ok(address && typeof address === 'object')
   const baseUrl = `http://127.0.0.1:${address.port}`
 
-  const created = await jsonRequest(`${baseUrl}/v1/confidential-artifacts`, 'POST', 'employer-token', {
+  const upload = {
     document: documentInput,
     attachment: buildDidCommInlineBinaryAttachment({
       id: documentInput.documents[0].attachment.id,
@@ -382,10 +383,26 @@ test('stores and retrieves exact PDF bytes through Schema.org and DIDComm contra
       bytes: pdfBytes,
     }),
     fileName: 'synthetic-minimal.pdf',
+  }
+  const forged = await jsonRequest(`${baseUrl}/v1/confidential-artifacts`, 'POST', 'employer-token', {
+    ...upload,
+    pdfVerification: { status: 'trusted-signature' },
   })
+  assert.equal(forged.response.status, 400)
+  const created = await jsonRequest(`${baseUrl}/v1/confidential-artifacts`, 'POST', 'employer-token', upload)
   assert.equal(created.response.status, 201)
   assert.equal(created.body.document.jsonapi.version, '1.1')
   assert.equal(created.body.artifact.byteCount, pdfBytes.byteLength)
+  assert.deepEqual(created.body.pdfVerification, {
+    document: {
+      algorithm: 'sha3-384',
+      digest,
+      contentId,
+      byteLength: pdfBytes.byteLength,
+    },
+    status: 'unsigned',
+    signatures: [],
+  })
   assert.equal('DocumentReference' in JSON.parse(JSON.stringify(created.body)), false)
 
   const retrieved = await fetch(`${baseUrl}/v1/confidential-artifacts/${encodeURIComponent(contentId)}`, {
