@@ -331,6 +331,18 @@ gateway. The employee invitation remains a temporary activation artifact, the
 professional credential remains reusable evidence and DCR remains a separate
 per-device registration.
 
+## Confidential PDF verification
+
+A server composing the gateway handler may supply `pdfSignatureTrust` with
+its trusted PEM anchors. Authorized artifact submissions
+continue to use the existing Schema.org graph and DIDComm binary contract.
+The artifact endpoint returns `pdfVerification` for PDFs after checking the
+submitted digest and before storing the sealed bytes. The report identifies
+the exact file and the revisions and certificates covered by CMS verification.
+Revocation and authority to represent an organization require their own
+verification policy. The report is returned to the authorized uploader and
+does not amend ledger state or assert organization authority.
+
 ## Completion condition
 
 The gateway remains a scaffold until automated journeys prove:

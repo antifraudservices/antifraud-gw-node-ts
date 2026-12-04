@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Return server-computed PDF integrity and signature evidence on confidential
+  artifact uploads when a verifier trust profile is configured.
+
 - Support opt-in discovery of the original ICA organization credential and both participant-signed Gaia-X representations.
 
 - Pin the published credential and controller SDK contracts required by the
