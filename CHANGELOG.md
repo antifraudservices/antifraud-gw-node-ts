@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Log HTTP authentication and authorization rejections with a request ID,
+  status and fixed cause code, keeping tokens and request data out of logs.
+
 - Return server-computed PDF integrity and signature evidence on confidential
   artifact uploads when a verifier trust profile is configured.
 
