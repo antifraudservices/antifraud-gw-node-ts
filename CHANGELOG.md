@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Keep internal exceptions out of HTTP error bodies while preserving public
+  request validation messages and existing status codes.
+
 - Build and run the Gateway image on Node.js 26.14.0 and track security
   updates on the Node.js 26.x LTS line.
 

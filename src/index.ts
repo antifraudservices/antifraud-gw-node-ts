@@ -1,3 +1,4 @@
+import { GatewayRequestError } from './gateway-request-error.js'
 import { CONTROLLER_READ_RESOURCES, ControllerAccessDenied } from './controller-administration.js'
 import type {GaiaXComplianceVerifier} from './gaia-x-compliance-verification.js'
 import type {CredentialPresentationVerifier, CredentialPresentationRequest} from './credential-presentation-verification.js'
@@ -492,7 +493,11 @@ export class EducationQualificationGateway {
     requireOpaqueReference(input.subjectReference, 'subjectReference')
     requireOpaqueReference(input.qualificationReference, 'qualificationReference')
     requireOpaqueReference(input.documentCid, 'documentCid')
-    assertSha3_384EvidenceContentId(input.documentCid)
+    try {
+      assertSha3_384EvidenceContentId(input.documentCid)
+    } catch {
+      throw new GatewayRequestError('Document content ID must be CIDv1 raw with a SHA3-384 multihash.')
+    }
     const confidentialClaims = normalizeConfidentialClaims(input)
 
     const jurisdiction = normalizeJurisdiction(input.issuer.jurisdiction)
@@ -729,7 +734,7 @@ async function handleGatewayRequest(
       if (!input.gaiaXVerifier) throw new Error('GXDCH result verification is not configured.')
       const body = await readJsonObject(request)
       if (Object.keys(body).some(key => key !== 'presentation')) {
-        throw new Error('Only the tenant presentation is accepted; GXDCH trust is server-owned.')
+        throw new GatewayRequestError('Only the tenant presentation is accepted; GXDCH trust is server-owned.')
       }
       writeJson(response, 200, await input.gaiaXVerifier.verify({actor, presentation: body.presentation as string}))
       return
@@ -739,7 +744,7 @@ async function handleGatewayRequest(
       if (!input.presentationVerifier) throw new Error('Presentation verification is not configured.')
       const body = await readJsonObject(request)
       if (Object.keys(body).some(key => !['request', 'presentation'].includes(key))) {
-        throw new Error('Only presentation and its exact request are accepted; authority is server-owned.')
+        throw new GatewayRequestError('Only presentation and its exact request are accepted; authority is server-owned.')
       }
       writeJson(response, 200, await input.presentationVerifier.verify({
         actor, request: body.request as CredentialPresentationRequest, presentation: body.presentation as string,
@@ -951,7 +956,7 @@ async function handleGatewayRequest(
       const body = await readJsonObject(request)
       rejectServerOwnedAuthority(body)
       if (Object.hasOwn(body, 'pdfSignatureTrust') || Object.hasOwn(body, 'pdfVerification')) {
-        throw new Error('PDF verification is computed by the server.')
+        throw new GatewayRequestError('PDF verification is computed by the server.')
       }
       const parsed = parseConfidentialArtifactInput(body)
       const pdfVerification = parsed.mediaType === 'application/pdf' && input.pdfSignatureTrust
@@ -1063,7 +1068,7 @@ async function handleGatewayRequest(
 
     writeJson(response, 404, { error: 'Route not found.' })
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Invalid request.'
+    const message = error instanceof GatewayRequestError ? error.message : 'Invalid request.'
     writeJson(response, 400, { error: message })
   }
 }
@@ -1111,25 +1116,25 @@ function parseConfidentialArtifactInput(body: Record<string, unknown>): Readonly
   const documentInput = body.document as SchemaOrgConfidentialDocumentGraphInput
   const attachment = body.attachment as DidCommInlineBinaryAttachment
   const fileName = typeof body.fileName === 'string' ? body.fileName.trim() : ''
-  if (!fileName || /[\r\n]/u.test(fileName)) throw new Error('A safe artifact fileName is required.')
+  if (!fileName || /[\r\n]/u.test(fileName)) throw new GatewayRequestError('A safe artifact fileName is required.')
   if (!documentInput || !Array.isArray(documentInput.documents) || documentInput.documents.length !== 1) {
-    throw new Error('One Schema.org confidential document is required per artifact upload.')
+    throw new GatewayRequestError('One Schema.org confidential document is required per artifact upload.')
   }
   if (!attachment || typeof attachment !== 'object' || !attachment.data || typeof attachment.data.base64 !== 'string') {
-    throw new Error('One inline DIDComm binary attachment is required.')
+    throw new GatewayRequestError('One inline DIDComm binary attachment is required.')
   }
   const descriptor = documentInput.documents[0].attachment
   if (attachment.id !== descriptor.id || attachment.media_type !== descriptor.mediaType) {
-    throw new Error('DIDComm attachment identity and media type must match the Schema.org MediaObject.')
+    throw new GatewayRequestError('DIDComm attachment identity and media type must match the Schema.org MediaObject.')
   }
   const bytes = decodeBase64Url(attachment.data.base64)
   if (!bytes.byteLength || attachment.byte_count !== bytes.byteLength || descriptor.contentSize !== bytes.byteLength) {
-    throw new Error('DIDComm and Schema.org attachment byte counts must match the exact bytes.')
+    throw new GatewayRequestError('DIDComm and Schema.org attachment byte counts must match the exact bytes.')
   }
   const digest = createHash('sha3-384').update(bytes).digest()
   if (Buffer.from(descriptor.digest, 'base64').length !== 48
     || !Buffer.from(descriptor.digest, 'base64').equals(digest)) {
-    throw new Error('Artifact bytes do not match the Schema.org SHA3-384 digest.')
+    throw new GatewayRequestError('Artifact bytes do not match the Schema.org SHA3-384 digest.')
   }
   const document = buildSchemaOrgConfidentialDocumentGraph(documentInput)
   return Object.freeze({
@@ -1142,10 +1147,10 @@ function parseConfidentialArtifactInput(body: Record<string, unknown>): Readonly
 }
 
 function decodeBase64Url(value: string): Uint8Array {
-  if (!/^[A-Za-z0-9_-]+={0,2}$/u.test(value)) throw new Error('DIDComm attachment base64 must be base64url encoded.')
+  if (!/^[A-Za-z0-9_-]+={0,2}$/u.test(value)) throw new GatewayRequestError('DIDComm attachment base64 must be base64url encoded.')
   const bytes = Buffer.from(value, 'base64url')
   if (!bytes.byteLength || bytes.toString('base64url') !== value.replace(/=+$/u, '')) {
-    throw new Error('DIDComm attachment base64 is invalid.')
+    throw new GatewayRequestError('DIDComm attachment base64 is invalid.')
   }
   return bytes
 }
@@ -1166,12 +1171,12 @@ async function readJsonObject(request: IncomingMessage, maxBytes = 1024 * 1024):
   for await (const chunk of request) {
     const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
     length += buffer.length
-    if (length > maxBytes) throw new Error('JSON request body exceeds the one-megabyte limit.')
+    if (length > maxBytes) throw new GatewayRequestError('JSON request body exceeds the one-megabyte limit.')
     chunks.push(buffer)
   }
-  if (chunks.length === 0) throw new Error('A JSON request body is required.')
+  if (chunks.length === 0) throw new GatewayRequestError('A JSON request body is required.')
   const parsed: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8'))
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('A JSON object is required.')
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new GatewayRequestError('A JSON object is required.')
   return parsed as Record<string, unknown>
 }
 
@@ -1180,12 +1185,12 @@ async function readOptionalJsonObject(request: IncomingMessage): Promise<Record<
   for await (const chunk of request) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
   if (!chunks.length) return {}
   const parsed: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8'))
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('A JSON object is required.')
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new GatewayRequestError('A JSON object is required.')
   return parsed as Record<string, unknown>
 }
 
 function rejectServerOwnedAuthority(body: Record<string, unknown>): void {
-  if (body.actor !== undefined) throw new Error('The authenticated actor is resolved by the server.')
+  if (body.actor !== undefined) throw new GatewayRequestError('The authenticated actor is resolved by the server.')
 }
 
 function writeAuthRejection(
@@ -1211,13 +1216,13 @@ function writeJson(response: ServerResponse, status: number, body: unknown): voi
 
 function rejectInfrastructureSelection(input: { channel?: unknown; zone?: unknown; smartContract?: unknown }): void {
   if (input.channel !== undefined || input.zone !== undefined || input.smartContract !== undefined) {
-    throw new Error('Clients must not select a zone, channel or smart contract.')
+    throw new GatewayRequestError('Clients must not select a zone, channel or smart contract.')
   }
 }
 
 function requireActor(actor: WorkforceActor, capability: string): void {
-  if (!actor.active) throw new Error('An active assignment is required.')
-  if (actor.groupReferences.length === 0) throw new Error('An active group membership is required.')
+  if (!actor.active) throw new GatewayRequestError('An active assignment is required.')
+  if (actor.groupReferences.length === 0) throw new GatewayRequestError('An active group membership is required.')
   if (!actor.capabilities.includes(capability)) throw new Error(`The ${capability} capability is required.`)
   requireOpaqueReference(actor.tenantId, 'tenantId')
   requireOpaqueReference(actor.organizationReference, 'organizationReference')

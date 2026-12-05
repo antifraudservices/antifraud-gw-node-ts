@@ -1,4 +1,4 @@
-// Flow contract: authenticated BFFs call the neutral evidence and controller APIs without supplying actor, organization, zone, channel or smart-contract authority; the server resolves authority, records evidence, maintains organization Place and Service state, publishes only a coherent public catalog, exposes only the addressed issuer inbox and persists decisions. Unknown credentials and browser-supplied authority fail closed.
+// Flow contract: authenticated BFFs call the neutral evidence and controller APIs without supplying actor, organization, zone, channel or smart-contract authority; the server resolves authority, records evidence, maintains organization Place and Service state, publishes only a coherent public catalog, exposes only the addressed issuer inbox and persists decisions. Unknown credentials and browser-supplied authority fail closed. HTTP failures expose safe validation messages and keep internal exception details private.
 import assert from 'node:assert/strict'
 import { createHash, generateKeyPairSync, sign, verify } from 'node:crypto'
 import { once } from 'node:events'
@@ -75,6 +75,23 @@ test('correlates an authentication rejection without logging credentials or URL 
   assert.ok(event.requestId)
   assert.equal(response.headers.get('x-request-id'), event.requestId)
   assert.doesNotMatch(line, /synthetic-unregistered-token|sensitive-example/)
+})
+
+test('keeps internal exception details out of HTTP errors', async t => {
+  const server = createServer(createAntifraudGatewayHttpHandler({
+    resolveActor: async () => actors.get('issuer-token'),
+    gateway: {
+      listIssuerInbox: async () => { throw new Error('Internal lookup failed at private-repository/fixture-record') },
+    },
+  }))
+  t.after(() => server.close())
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const response = await fetch(`http://127.0.0.1:${server.address().port}/v1/clearing-house/inbox`, {
+    headers: { authorization: 'Bearer issuer-token' },
+  })
+  assert.equal(response.status, 400)
+  assert.deepEqual(await response.json(), { error: 'Invalid request.' })
 })
 
 test('binds exact protected identity document bytes to an active employee in the attestor organization', async t => {
