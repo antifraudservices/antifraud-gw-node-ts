@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Build and run the Gateway image on Node.js 26.14.0 and track security
+  updates on the Node.js 26.x LTS line.
+
 - Log HTTP authentication and authorization rejections with a request ID,
   status and fixed cause code, keeping tokens and request data out of logs.
 
