@@ -69,7 +69,8 @@ These are hard release gates, not recommendations.
   comment. E2E files enumerate the journey plus authorization and persistence
   invariants.
 - Mocks may isolate units but never replace the real boundary being claimed.
-- Use Node.js 24 for installs, builds, tests, packing and releases.
+- Use the latest Node.js 26.x LTS release for installs, builds, tests, packing
+  and releases.
 - Protect the developer workstation. Run heavy gates sequentially by default.
   Never run concurrent Next.js production builds, Playwright/browser suites,
   Docker or Fabric networks, package installs, image builds or full repository
