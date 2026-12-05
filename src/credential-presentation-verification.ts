@@ -1,3 +1,4 @@
+import {GatewayRequestError} from './gateway-request-error.js'
 import {IdentityAttestationCapability, type ICryptography} from 'antifraud-data-utils-ts'
 import {decodeUnverifiedJsonOrJwtObject} from 'antifraud-data-utils-ts/credential-decoding'
 import {canonicalRequestDigest, verifyPinnedJwt} from 'antifraud-data-utils-ts/clearing-house'
@@ -171,7 +172,7 @@ export class CredentialPresentationVerifier {
       credentialReferences.push(credentialId)
     }
     const replayKey = canonicalRequestDigest({tenant: holder.actor.tenantId, holder: holderReference, jti: presentation.jti})
-    if (!await this.#replay.consume(replayKey, Number(presentation.exp), now)) throw new Error('Presentation was already consumed or replay storage is unavailable.')
+    if (!await this.#replay.consume(replayKey, Number(presentation.exp), now)) throw new GatewayRequestError('Presentation was already consumed or replay storage is unavailable.')
     return Object.freeze({verified: true, tenantReference: holder.actor.tenantId, actorReference: holder.actor.employeeReference,
       credentialReferences: Object.freeze(credentialReferences), requestHash, checkedAt: new Date(now * 1000).toISOString(), stateProvider: this.#authority.kind})
   }
@@ -180,13 +181,13 @@ export class CredentialPresentationVerifier {
 export function assertWorkforceVerifier(actor: WorkforceActor): void {
   if (!actor?.active || !actor.assignmentReference || !actor.tenantId || !actor.organizationReference || !actor.employeeReference
     || !Array.isArray(actor.capabilities) || !actor.capabilities.includes(IdentityAttestationCapability.VerifyClaim)) {
-    throw new Error('An active workforce assignment with verification capability is required.')
+    throw new GatewayRequestError('An active workforce assignment with verification capability is required.')
   }
   const authorization = actor.groupAuthorization
   if (!authorization || authorization.status !== 'active' || !authorization.authorizationReference || !authorization.controllerReference
     || !actor.groupReferences.includes(authorization.groupReference)
     || !authorization.capabilities.includes(IdentityAttestationCapability.VerifyClaim)) {
-    throw new Error('Current exact group membership and controller authorization are required.')
+    throw new GatewayRequestError('Current exact group membership and controller authorization are required.')
   }
 }
 export function assertSameActor(current: WorkforceActor, authenticated: WorkforceActor): void {
