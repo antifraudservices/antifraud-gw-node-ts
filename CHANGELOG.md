@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Update the gateway build and runtime images to Node.js 26.15.0 LTS for the December 2026 security fixes.
+
 - Keep internal exceptions out of HTTP error bodies while preserving public
   request validation messages and existing status codes.
 

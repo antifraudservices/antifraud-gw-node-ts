@@ -14,8 +14,8 @@ test('defines a reproducible non-root Cloud Run container boundary', async () =>
   ])
 
   assert.deepEqual(dockerfile.match(/^FROM .+$/gmu), [
-    'FROM node:26.14.0-alpine AS build',
-    'FROM node:26.14.0-alpine AS runtime',
+    'FROM node:26.15.0-alpine AS build',
+    'FROM node:26.15.0-alpine AS runtime',
   ])
   const nodeEngine = JSON.parse(manifest).engines.node
   assert.equal(nodeEngine, '26.x')
