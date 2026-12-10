@@ -285,6 +285,21 @@ issuer and the approval revision for another check at redemption. The reader
 returns qualification and provenance references. The tenant signer remains a
 separate component.
 
+### Issuer claims in signed requests and credentials
+
+The credential-presentation verifier reads the presentation JWT's `iss` as
+the registered holder reference. It selects the holder's pinned keys and
+binds the verified `sub` to the employee reference, the authorized tenant,
+and the exact request. Each enclosed credential carries its own issuer.
+The verifier checks that issuer against the credential trust configuration.
+
+The workforce wallet approval endpoint verifies an employer tenant assertion.
+Its `iss` and `sub` are the tenant DID in the request. The employee and
+holder references are values in the request covered by the signature. The
+approval receipt has its own configured issuer. A KMS can hold the signing
+key while the assertion or receipt continues to identify its designated
+issuer. Clinical SMART access tokens are outside this gateway's API profile.
+
 ### Reviewed workforce wallet approval
 
 An authority-enabled HTTP composition accepts

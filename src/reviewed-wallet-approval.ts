@@ -90,6 +90,7 @@ export class ReviewedWalletApprovalManager {
       || (kind !== 'identity' && kind !== 'qualification')) throw denied()
     const requestHash = canonicalRequestDigest(body)
     const now = this.#clock()
+    // The employer tenant issues this assertion. Employee and holder are in the signed request digest.
     const authorized = await verifyPinnedJwt(assertion, tenant.jwks, tenant_did, now, {
       audience: this.#endpoint, cryptography: this.options.cryptography,
     }).catch(() => undefined)
