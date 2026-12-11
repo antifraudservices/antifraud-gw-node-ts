@@ -105,6 +105,7 @@ export class CredentialPresentationVerifier {
     if (typeof input.presentation !== 'string' || input.presentation.length > 262_144) {
       throw new Error('One bounded signed presentation is required.')
     }
+    // The presentation issuer is the registered holder. The subject binds the employee.
     // This unverified field selects a registration lookup only. It cannot supply keys or authority.
     const unverified = decodeUnverifiedJsonOrJwtObject(input.presentation)
     const holderReference = typeof unverified?.iss === 'string' ? unverified.iss : ''

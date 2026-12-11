@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Document the issuer and subject bindings for wallet presentations and employer-signed approval assertions.
+
 - Keep internal exceptions out of HTTP error bodies while preserving public
   request validation messages and existing status codes.
 
