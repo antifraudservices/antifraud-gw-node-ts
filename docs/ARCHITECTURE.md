@@ -429,6 +429,30 @@ research studies, contracts and payments are outside this manager. FHIR
 translation, if required later, is an adapter concern rather than a second
 canonical write.
 
+## Internal service booking decisions
+
+The non-clinical booking manager applies decisions to an existing booking
+and its exact slot in one organization-scoped transaction. The host resolves
+current authority for the exact command from an authenticated actor. The
+manager checks the stored organization and, for a recipient, the stored
+recipient reference. It replays only a receipt for the same actor, action,
+revision and slot. A provider or recipient decision carries no clinical
+record permission.
+
+| Reviewed scheduling capability | Disposition | Owner |
+| --- | --- | --- |
+| Decision, revision and slot-hold rules | Adopted | `antifraud-data-utils-ts/booking-transitions` |
+| Atomic booking and capacity writes | Adopted | Booking repository transaction in the provider host |
+| FHIR scheduling and response projections | Profile-specific | Health exchange adapter |
+| Clinical route, Task and reminder models | Rejected as dependencies | Independent domain adapters |
+
+The internal manager and the process-local repository have tests for an
+inspection or repair service, including competing decisions, rollback, and
+tenant isolation. The public organization catalog retains its existing
+responsibilities. A deployed booking workflow still requires authenticated
+runtime composition, protected durable storage, discovery, creating and
+moving holds, and governed notifications.
+
 ## Reusable existing-employee entry
 
 The portal may reuse the neutral existing-professional screen used by other

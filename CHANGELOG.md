@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Add an internal non-clinical booking decision manager and process-local
+  transaction adapter. Verify exact recipient and organization authority,
+  apply shared revision and slot-hold rules, and replay only the same
+  committed decision.
+
 - Document the issuer and subject bindings for wallet presentations and employer-signed approval assertions.
 
 - Keep internal exceptions out of HTTP error bodies while preserving public
