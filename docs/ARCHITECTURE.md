@@ -429,7 +429,7 @@ research studies, contracts and payments are outside this manager. FHIR
 translation, if required later, is an adapter concern rather than a second
 canonical write.
 
-## Internal service booking decisions
+## Service booking decisions
 
 The non-clinical booking manager applies decisions to an existing booking
 and its exact slot in one organization-scoped transaction. The host resolves
@@ -446,12 +446,30 @@ record permission.
 | FHIR scheduling and response projections | Profile-specific | Health exchange adapter |
 | Clinical route, Task and reminder models | Rejected as dependencies | Independent domain adapters |
 
-The internal manager and the process-local repository have tests for an
-inspection or repair service, including competing decisions, rollback, and
-tenant isolation. The public organization catalog retains its existing
-responsibilities. A deployed booking workflow still requires authenticated
-runtime composition, protected durable storage, discovery, creating and
-moving holds, and governed notifications.
+Composing the HTTP handler with a booking repository and a trusted session
+resolver enables `POST /v1/service-bookings/decisions`. JSON requests carry
+`bookingReference`, `slotReference`, `expectedRevision` and `action`.
+The resolver authenticates the bearer and supplies current authority for the
+exact decision. Successful requests return the committed reference, slot,
+revision and status with `Cache-Control: no-store`. The handler returns
+`400` for invalid input, `401` for an invalid session, `403` when authority
+is missing, `409` for a conflict and `503` when authority or storage fails.
+Hosts that omit the booking composition return `404` for this route.
+
+The all-local profile can use the process-local repository. The Firestore
+adapter takes separate server-supplied encryption and index keys. It binds
+encrypted records to their organization, record type, reference and
+deployment collection. Document IDs come from a keyed digest. One
+transaction checks the booking and slot and commits any changes together.
+The trusted scheduling operation can initialize an exact booking and hold
+pair. Duplicate initialization cannot replace either record. The emulator
+journey exercises two Gateway workers, fresh clients after Gateway restart,
+tenant isolation and rejection of ciphertext copied to a different record.
+
+The public organization catalog retains its existing responsibilities.
+Deployed identity and capability composition, key custody, discovery,
+creating and moving holds from the scheduling UI, and governed notifications
+remain separate workflow requirements.
 
 ## Reusable existing-employee entry
 

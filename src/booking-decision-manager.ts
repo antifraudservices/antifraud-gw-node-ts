@@ -3,18 +3,20 @@ import {
   type BookingActor, type BookingDecision, type BookingSlotStatus, type BookingStatus,
 } from 'antifraud-data-utils-ts/booking-transitions'
 
-type BookingDecisionCommand = Readonly<{
+export type BookingDecisionCommand = Readonly<{
   bookingReference: string
   slotReference: string
   expectedRevision: number
   action: BookingDecision
 }>
 
-type BookingDecisionAuthority = Readonly<{
+export type BookingDecisionAuthority = Readonly<{
   organizationReference: string
   actorReference: string
   party: BookingActor
 }>
+
+export type ResolveBookingDecisionAuthority = (command: BookingDecisionCommand) => Promise<BookingDecisionAuthority | undefined>
 
 type BookingDecisionReceipt = Readonly<{
   bookingReference: string
@@ -67,7 +69,7 @@ export class BookingDecisionError extends Error {
 export function createBookingDecisionManager(deps: Readonly<{
   repository: BookingDecisionRepository
   /** The host verifies the authenticated actor and current capability for this exact command. */
-  authorize(command: BookingDecisionCommand): Promise<BookingDecisionAuthority | undefined>
+  authorize: ResolveBookingDecisionAuthority
   now?: () => number
 }>): (input: BookingDecisionCommand) => Promise<BookingDecisionReceipt> {
   return async input => {

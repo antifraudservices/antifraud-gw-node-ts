@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Expose service booking decisions through opt-in authenticated HTTP
+  composition, with conflict responses and no-store decision receipts.
+  Add a Firestore repository that commits booking and slot changes together
+  and protects record contents and storage identifiers.
+
 - Add an internal non-clinical booking decision manager and process-local
   transaction adapter. Verify exact recipient and organization authority,
   apply shared revision and slot-hold rules, and replay only the same
