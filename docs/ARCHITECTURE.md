@@ -429,6 +429,48 @@ research studies, contracts and payments are outside this manager. FHIR
 translation, if required later, is an adapter concern rather than a second
 canonical write.
 
+## Service booking decisions
+
+The non-clinical booking manager applies decisions to an existing booking
+and its exact slot in one organization-scoped transaction. The host resolves
+current authority for the exact command from an authenticated actor. The
+manager checks the stored organization and, for a recipient, the stored
+recipient reference. It replays only a receipt for the same actor, action,
+revision and slot. A provider or recipient decision carries no clinical
+record permission.
+
+| Reviewed scheduling capability | Disposition | Owner |
+| --- | --- | --- |
+| Decision, revision and slot-hold rules | Adopted | `antifraud-data-utils-ts/booking-transitions` |
+| Atomic booking and capacity writes | Adopted | Booking repository transaction in the provider host |
+| FHIR scheduling and response projections | Profile-specific | Health exchange adapter |
+| Clinical route, Task and reminder models | Rejected as dependencies | Independent domain adapters |
+
+Composing the HTTP handler with a booking repository and a trusted session
+resolver enables `POST /v1/service-bookings/decisions`. JSON requests carry
+`bookingReference`, `slotReference`, `expectedRevision` and `action`.
+The resolver authenticates the bearer and supplies current authority for the
+exact decision. Successful requests return the committed reference, slot,
+revision and status with `Cache-Control: no-store`. The handler returns
+`400` for invalid input, `401` for an invalid session, `403` when authority
+is missing, `409` for a conflict and `503` when authority or storage fails.
+Hosts that omit the booking composition return `404` for this route.
+
+The all-local profile can use the process-local repository. The Firestore
+adapter takes separate server-supplied encryption and index keys. It binds
+encrypted records to their organization, record type, reference and
+deployment collection. Document IDs come from a keyed digest. One
+transaction checks the booking and slot and commits any changes together.
+The trusted scheduling operation can initialize an exact booking and hold
+pair. Duplicate initialization cannot replace either record. The emulator
+journey exercises two Gateway workers, fresh clients after Gateway restart,
+tenant isolation and rejection of ciphertext copied to a different record.
+
+The public organization catalog retains its existing responsibilities.
+Deployed identity and capability composition, key custody, discovery,
+creating and moving holds from the scheduling UI, and governed notifications
+remain separate workflow requirements.
+
 ## Reusable existing-employee entry
 
 The portal may reuse the neutral existing-professional screen used by other

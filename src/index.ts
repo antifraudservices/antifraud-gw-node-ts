@@ -26,6 +26,11 @@ import {createReviewedIdentityEvidenceReader, type ReviewedIdentityAuthority, ty
 import {createReviewedQualificationEvidenceReader, type ReviewedQualificationAuthority, type ReviewedQualificationEvidenceBinding,
   type ReviewedQualificationEvidenceProjection} from './reviewed-workforce-qualification.js'
 import {reviewedWalletApprovalPath, ReviewedWalletRequestDenied, type ReviewedWalletApprovalManager} from './reviewed-wallet-approval.js'
+import {
+  BookingDecisionError, createBookingDecisionManager,
+  type BookingDecisionCommand, type BookingDecisionRepository, type ResolveBookingDecisionAuthority,
+} from './booking-decision-manager.js'
+import {getBookingDecisionPolicy, type BookingDecision} from 'antifraud-data-utils-ts/booking-transitions'
 export * from './reviewed-wallet-approval.js'
 export * from './configured-server.js'
 export * from './gaia-x-compliance-verification.js'
@@ -35,6 +40,9 @@ export * from './firestore-presentation-replay-store.js'
 export * from './firestore-wallet-offer-repository.js'
 export * from './kms-reviewed-wallet-receipt.js'
 export * from './controller-administration.js'
+export * from './booking-decision-manager.js'
+export * from './in-memory-booking-repository.js'
+export * from './firestore-booking-repository.js'
 export * from './demo-persistence.js'
 export * from './demo-runtime.js'
 export * from './demo-server.js'
@@ -673,6 +681,13 @@ export class EducationQualificationGateway {
   }
 }
 
+type BookingHttpDependencies = Readonly<{
+  repository: BookingDecisionRepository
+  /** Verify a bearer session and provide a decision-specific authority resolver for its principal. */
+  authenticate(bearer: string): Promise<ResolveBookingDecisionAuthority | undefined>
+  now?: () => number
+}>
+
 type AntifraudGatewayHttpDependencies = {
   gateway: EducationQualificationGateway
   controller?: OrganizationControllerGateway
@@ -683,6 +698,7 @@ type AntifraudGatewayHttpDependencies = {
   reviewedWalletAuthority?: ReviewedWalletApprovalManager
   gaiaXVerifier?: GaiaXComplianceVerifier
   publicOrganizationCredentials?: PublicOrganizationCredentials
+  booking?: BookingHttpDependencies
   resolveActor: (bearerCredential: string) => Promise<WorkforceActor | undefined>
 }
 
@@ -720,6 +736,10 @@ async function handleGatewayRequest(
     }
     if (request.method === 'POST' && url.pathname === reviewedWalletApprovalPath && input.reviewedWalletAuthority) {
       await handleReviewedWalletApprovalRequest(request, response, input.reviewedWalletAuthority)
+      return
+    }
+    if (request.method === 'POST' && url.pathname === '/v1/service-bookings/decisions') {
+      await handleBookingDecision(request, response, url, input.booking)
       return
     }
     const bearerCredential = readBearerCredential(request)
@@ -1073,6 +1093,66 @@ async function handleGatewayRequest(
   }
 }
 
+async function handleBookingDecision(
+  request: IncomingMessage, response: ServerResponse, url: URL, booking: BookingHttpDependencies | undefined,
+): Promise<void> {
+  response.setHeader('cache-control', 'no-store')
+  if (!booking) {
+    writeJson(response, 404, {error: 'Route not found.'})
+    return
+  }
+  const bearer = readBearerCredential(request)
+  if (!bearer) {
+    writeAuthRejection(response, 401, 'booking_decision', 'bearer_required', 'Authentication is required.')
+    return
+  }
+
+  try {
+    const authorize = await booking.authenticate(bearer)
+    if (!authorize) {
+      writeAuthRejection(response, 401, 'booking_decision', 'bearer_unrecognized', 'Authentication is required.')
+      return
+    }
+    let command: BookingDecisionCommand
+    try {
+      if (url.search || request.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json') {
+        throw new BookingDecisionError('invalid')
+      }
+      command = parseBookingDecision(await readJsonObject(request, 4096))
+    } catch {
+      writeJson(response, 400, {error: 'The booking decision is invalid.'})
+      return
+    }
+    const decide = createBookingDecisionManager({repository: booking.repository, authorize, now: booking.now})
+    writeJson(response, 200, await decide(command))
+  } catch (error) {
+    if (error instanceof BookingDecisionError) {
+      if (error.code === 'forbidden') {
+        writeAuthRejection(response, 403, 'booking_decision', 'booking_decision_denied', error.message)
+      } else {
+        writeJson(response, error.code === 'conflict' ? 409 : 400, {error: error.message})
+      }
+      return
+    }
+    writeJson(response, 503, {error: 'Booking decisions are unavailable.'})
+  }
+}
+
+function parseBookingDecision(body: Record<string, unknown>): BookingDecisionCommand {
+  const {bookingReference, slotReference, expectedRevision, action} = body
+  const opaqueReference = /^[^\s\p{Cc}]{1,256}$/u
+  if (Object.keys(body).some(key => !['bookingReference', 'slotReference', 'expectedRevision', 'action'].includes(key))
+    || typeof bookingReference !== 'string' || !opaqueReference.test(bookingReference)
+    || typeof slotReference !== 'string' || !opaqueReference.test(slotReference)
+    || typeof expectedRevision !== 'number' || !Number.isSafeInteger(expectedRevision) || expectedRevision < 1
+    || typeof action !== 'string') throw new BookingDecisionError('invalid')
+  const decision = action as BookingDecision
+  if (!getBookingDecisionPolicy('provider', decision) && !getBookingDecisionPolicy('recipient', decision)) {
+    throw new BookingDecisionError('invalid')
+  }
+  return {bookingReference, slotReference, expectedRevision, action: decision}
+}
+
 export async function handleReviewedWalletApprovalRequest(
   request: IncomingMessage, response: ServerResponse, authority: ReviewedWalletApprovalManager,
 ): Promise<void> {
@@ -1195,8 +1275,8 @@ function rejectServerOwnedAuthority(body: Record<string, unknown>): void {
 
 function writeAuthRejection(
   response: ServerResponse, status: 401 | 403,
-  operation: 'protected_request' | 'controller_resource' | 'reviewed_wallet_approval',
-  reason: 'bearer_required' | 'bearer_unrecognized' | 'controller_access_required' | 'reviewed_wallet_request_denied',
+  operation: 'protected_request' | 'controller_resource' | 'reviewed_wallet_approval' | 'booking_decision',
+  reason: 'bearer_required' | 'bearer_unrecognized' | 'controller_access_required' | 'reviewed_wallet_request_denied' | 'booking_decision_denied',
   message: string,
 ): void {
   const requestId = randomUUID()
