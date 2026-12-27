@@ -1,0 +1,163 @@
+// Flow contract: an enrolled signer reviews immutable original bytes, signs the server-derived payload outside the Gateway and submits the detached proof. Ordered signing blocks the next signer until the predecessor has been preserved. Changed originals, stale authority and incorrect proofs never advance the agreement. The exact receipt survives retry and audit data names its actor. The invitation index discloses only active addresses and shows current signing progress.
+import assert from 'node:assert/strict'
+import {createHash, randomBytes, randomUUID} from 'node:crypto'
+import test from 'node:test'
+import {once} from 'node:events'
+import {createServer} from 'node:http'
+import {buildSha3_384EvidenceContentIdFromDigest, CryptographyService} from 'antifraud-data-utils-ts'
+import * as gateway from '../dist/index.js'
+
+const crypto = new CryptographyService({
+  async getRandomBytes(count) {return randomBytes(count)},
+  async digestString(value, alg) {return createHash(alg.replaceAll('-', '').toLowerCase()).update(value).digest('hex')},
+  randomUUID,
+})
+const cid = bytes => buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update(bytes).digest())
+const original = Buffer.from('Synthetic agreement')
+const manifestBytes = Buffer.from('Synthetic canonical agreement manifest')
+const version = cid(manifestBytes)
+const party = (name) => ({tenantId: 'tenant:' + name, organizationReference: 'org:' + name,
+  employeeReference: 'employee:' + name, assignmentReference: 'assignment:' + name})
+const seller = party('supplier')
+const buyer = party('farm')
+const reviewActor = identity => ({...identity, active: true, groupReferences: ['group:contracts'], capabilities: ['agreement:sign']})
+
+async function wallet(kid) {
+  const {publicJWKey, secretKeyBytes} = await crypto.generateKeyPairMlDsa(undefined, 'ML-DSA-65')
+  const key = {...publicJWKey, kid}
+  return {key, async sign(bytes) {
+    const header = Buffer.from(JSON.stringify({alg: key.alg, kid, b64: false, crit: ['b64']})).toString('base64url')
+    const signature = await crypto.signBytes(Buffer.concat([Buffer.from(header + '.'), bytes]), secretKeyBytes, key.alg)
+    return header + '..' + Buffer.from(signature).toString('base64url')
+  }, close: () => secretKeyBytes.fill(0)}
+}
+
+test('authorizes the proper worker, verifies detached receipts and advances once', async t => {
+  const [supplierWallet, farmWallet] = await Promise.all([wallet('supplier:key'), wallet('farm:key')])
+  t.after(() => [supplierWallet, farmWallet].forEach(wallet => wallet.close()))
+  const states = []
+  const invites = new Map()
+  let originalReads = 0
+  let content = original
+  let removed = false
+  let withdrawAfterSignature = false
+  const manifest = {agreementReference: 'agreement:014', documentContentId: cid(original),
+    signing: 'ordered', requiredSigners: [seller.organizationReference, buyer.organizationReference]}
+  const manager = new gateway.AgreementProofManager({
+    resolveAgreement: async id => id === version ? {
+      manifestBytes, participants: [seller, buyer], original: {tenantId: seller.tenantId, organizationReference: seller.organizationReference},
+    } : undefined,
+    decodeManifest: provided => {assert.deepEqual(Buffer.from(provided), manifestBytes); return manifest},
+    buildCountersignaturePayload: (manifest, predecessor) => Buffer.from(JSON.stringify([cid(manifest), cid(predecessor)])),
+    readOriginal: async (owner, id) => {
+      originalReads++
+      assert.equal(owner.tenantId, seller.tenantId)
+      assert.equal(id, manifest.documentContentId)
+      return content
+    },
+    resolveSignerKey: async (_version, identity) => {
+      if (identity.employeeReference === buyer.employeeReference) return removed ? undefined : farmWallet.key
+      return supplierWallet.key
+    },
+    cryptography: {...crypto, verifyDetachedJws: async (...args) => {
+      const valid = await crypto.verifyDetachedJws(...args)
+      if (withdrawAfterSignature) removed = true
+      return valid
+    }},
+    invitations: {
+      async address(manifestVersion, recipients) {
+        for (const recipient of recipients) invites.set(recipient.assignmentReference, manifestVersion)
+      },
+      async list(recipient) {
+        const target = invites.get(recipient.assignmentReference)
+        return {versions: target ? [target] : []}
+      },
+    },
+    repository: {
+      async read() {return [...states]},
+      async append(_version, expectedCount, step) {
+        if (states.length !== expectedCount) return false
+        states.push(step)
+        return true
+      },
+    },
+  })
+  await assert.rejects(manager.prepare(reviewActor({...seller, tenantId: buyer.tenantId}), version), {code: 'unavailable'})
+  await assert.rejects(manager.prepare({...reviewActor(seller), capabilities: []}, version), {code: 'forbidden'})
+  await assert.rejects(manager.prepare(reviewActor(buyer), version), {code: 'conflict'})
+  const server = createServer(gateway.createAntifraudGatewayHttpHandler({
+    agreementProofs: manager,
+    resolveActor: async token => token === 'supplier' ? reviewActor(seller) : token === 'farm' ? reviewActor(buyer)
+      : token === 'other' ? reviewActor({...buyer, tenantId: seller.tenantId}) : undefined,
+  }))
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => server.close())
+  const endpoint = `http://127.0.0.1:${server.address().port}/v1/document-index/agreements/${version}`
+  const review = token => fetch(endpoint + '/signing-request', {headers: {authorization: 'Bearer ' + token}})
+  const submit = (token, proof, extra = {}) => fetch(endpoint + '/proofs', {
+    method: 'POST', body: JSON.stringify({proof, ...extra}),
+    headers: {authorization: 'Bearer ' + token, 'content-type': 'application/json'},
+  })
+  const inbox = (token, query = '') => fetch(endpoint.slice(0, -version.length) + 'invitations' + query,
+    {headers: {authorization: 'Bearer ' + token}})
+  await manager.publishInvitations(version)
+  assert.equal(invites.size, 2)
+  const beforeList = originalReads
+  const pending = await inbox('farm')
+  assert.equal(pending.status, 200)
+  assert.equal(pending.headers.get('cache-control'), 'no-store')
+  assert.deepEqual(await pending.json(), {entries: [{
+    agreementReference: 'agreement:014', manifestVersion: version, signing: 'ordered', status: 'waiting',
+    signedCount: 0, requiredCount: 2,
+  }]})
+  assert.equal(originalReads, beforeList)
+  assert.deepEqual(await (await inbox('other')).json(), {entries: []})
+  assert.equal((await inbox('farm', '?organization=other')).status, 400)
+  assert.equal((await review('unrecognized')).status, 401)
+  assert.equal((await review('farm')).status, 409)
+  const ready = await review('supplier')
+  assert.equal(ready.status, 200)
+  assert.equal(ready.headers.get('cache-control'), 'no-store')
+  const payload = await ready.json()
+  const source = {originalBytes: Buffer.from(payload.original, 'base64'), signingPayload: Buffer.from(payload.payload, 'base64')}
+  assert.equal(payload.keyId, supplierWallet.key.kid)
+  assert.deepEqual(Buffer.from(source.originalBytes), original)
+  assert.deepEqual(Buffer.from(source.signingPayload), manifestBytes)
+  const supplierProof = await supplierWallet.sign(source.signingPayload)
+  await assert.rejects(manager.submit(reviewActor(seller), version, await farmWallet.sign(source.signingPayload)), {code: 'invalid'})
+  assert.equal((await submit('supplier', supplierProof, {participant: seller})).status, 400)
+  const recorded = await submit('supplier', supplierProof)
+  assert.equal(recorded.status, 200)
+  const first = await recorded.json()
+  assert.equal(first.status, 'awaiting-signatures')
+  assert.equal(first.signedCount, 1)
+  assert.equal((await (await inbox('farm')).json()).entries[0].status, 'ready')
+  assert.equal((await (await inbox('supplier')).json()).entries[0].status, 'signed')
+  assert.deepEqual(await manager.submit(reviewActor(seller), version, supplierProof), first)
+  assert.equal(states.length, 1)
+  assert.deepEqual(states[0].participant, seller)
+
+  const next = await manager.prepare(reviewActor(buyer), version)
+  assert.deepEqual(JSON.parse(Buffer.from(next.signingPayload)), [version, cid(supplierProof)])
+  const buyerProof = await farmWallet.sign(next.signingPayload)
+  content = Buffer.from('Modified agreement')
+  await assert.rejects(manager.submit(reviewActor(buyer), version, buyerProof), {code: 'unavailable'})
+  content = original
+  await assert.rejects(manager.submit(reviewActor(buyer), version, await farmWallet.sign(manifestBytes)), {code: 'invalid'})
+  withdrawAfterSignature = true
+  await assert.rejects(manager.submit(reviewActor(buyer), version, buyerProof), {code: 'unavailable'})
+  assert.equal(states.length, 1)
+  removed = false
+  withdrawAfterSignature = false
+  const response = await submit('farm', buyerProof)
+  assert.equal(response.status, 200)
+  const complete = await response.json()
+  assert.equal(complete.status, 'complete')
+  assert.equal(complete.signedCount, 2)
+  assert.equal((await (await inbox('farm')).json()).entries[0].status, 'complete')
+  removed = true
+  assert.deepEqual(await (await inbox('farm')).json(), {entries: []})
+  assert.deepEqual(states[1].participant, buyer)
+  assert.equal(JSON.stringify(complete).includes(buyerProof), false)
+})

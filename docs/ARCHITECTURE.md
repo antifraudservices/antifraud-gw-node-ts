@@ -2,10 +2,10 @@
 
 ## Multidomain gateway boundary
 
-The gateway belongs to the Antifraud data space. The current MVP implements the
-education-qualification profile only. Invoice, animal-qualification and other
-evidence types remain future profiles behind the same trusted routing and
-authorization boundary.
+The gateway belongs to the Antifraud data space. The original ledger MVP implements the education qualification profile.
+The separate document runtime covers private section intake and commercial
+invoice intake, verification and disclosure as described in the [document product acceptance guide](DOCUMENT_PRODUCT_ACCEPTANCE.md).
+Commercial invoice Fabric acceptance and animal qualification remain separate scopes.
 
 A public request identifies an operation, governed domain and jurisdiction. It
 does not contain a Fabric channel or smart-contract name. The gateway
@@ -365,6 +365,62 @@ and local through Test Network evidence. Record every capability as adopted,
 already equivalent, profile-specific or rejected. Never merge an entire
 product branch or inherit its identities and deployment configuration.
 
+### Parity with SOS Gateway
+
+Prefer the same implementation for capabilities that are neutral across the two
+gateways. Compare each capability against the current SOS Gateway and reuse the
+equivalent contract and implementation from its owning library when it preserves
+the same authority, isolation and persistence rules. This applies to trusted
+organization and employee resolution, exact access grants and revocation,
+tenant routing, confidential storage, evidence integrity, audit and
+authoritative readback. Record the disposition before implementation and prove
+equivalence through the normal callers of each gateway. Keep sector policies
+and the native clinical FHIR model at their owning boundaries.
+
+For healthcare billing, the health adapter can accept a supported EHR FHIR
+`Invoice` and associated file references. It preserves available source files,
+proof and provenance and presents the allowed commercial information through
+the Antifraud document model. The invoice is distinct from an insurance claim,
+adjudication and payment. Granting access to billing data has its own policy
+boundary and does not confer access to the clinical record. This describes the
+planned integration boundary; it does not add a new public invoice route.
+
+### Delegated document access for external applications
+
+The commercial document runtime enables scoped exact-version access. An authenticated application reads
+through the gateway that serves the exact source index. Personal and
+Professional provide the corresponding owner or delegate with document intake,
+grant review, and revocation. Neither portal supplies authority over a
+different index. An individual, an Individual Organization and a Legal
+Organization each resolve to the correct governed index and controller.
+
+| Boundary | Required evidence |
+| --- | --- |
+| Recipient organization | The legal identity and a current authorized representative have been verified under the applicable identity and evidence policy. A verified email is evidence of a contact channel. The recipient may operate through an approved service and does not need to host its own index. |
+| Client installation | The gateway trusts the registered application and its exact installation or customer account. For a hosted product, bind the request to the specific accounting firm and tenant. For local software, bind the registered connector at the accounting firm. A software vendor's identity alone does not identify the firm on whose behalf it acts. |
+| Human or automated actor | For interactive access, check the authenticated employee, current membership and delegated role. For automatic access, require a separately approved service grant for the exact firm, installation, client index, purpose and actions, and record the service as the actor. |
+| Document disclosure | The index owner or authorized controller approves the exact recipient and the relevant document set, including whether future documents that match the rule are covered. Check category, action, purpose, expiry and revocation at every read. Listing, reading metadata, downloading a protected file and submitting a document require separate capabilities. This commercial profile provides no emergency override. |
+
+The source gateway returns only authorized documents or opaque references.
+The client may ask for changes since its last successful read within the
+current grant, without learning that unrelated documents exist. It can then
+prepare a supplier bill with the original file and source reference. The
+destination system remains authoritative for its accounting record and any
+posting approval. Record actual actors and the version read, keep the
+original issuer and source provenance, and prevent duplicate drafts when the
+client retries. The grant does not authorize access to the owner's email,
+upstream systems or other indices.
+
+Acceptance requires a real external client to discover a new document added
+through the normal source portal and read the matching data or file from the
+authoritative gateway. Repeat with an unrelated customer index, an unapproved
+installation and an unauthorized role. Revoke the owner grant and verify
+that the existing client can no longer discover or retrieve the document.
+Prove the automated service grant separately from an interactive employee.
+Copies already lawfully downloaded are handled under the recipient's
+retention and deletion obligations. See the [document product acceptance guide](DOCUMENT_PRODUCT_ACCEPTANCE.md)
+for implemented routes, local evidence and outstanding integration gates.
+
 ### Selective verification synchronization
 
 The verification increment follows the reviewed GW CORE 1.26.1 contract
@@ -488,6 +544,10 @@ professional credential remains reusable evidence and DCR remains a separate
 per-device registration.
 
 ## Confidential PDF verification
+
+See [document and invoice product acceptance](DOCUMENT_PRODUCT_ACCEPTANCE.md)
+for the new product journeys and their OWASP evidence requirements.
+
 
 A server composing the gateway handler may supply `pdfSignatureTrust` with
 its trusted PEM anchors. Authorized artifact submissions

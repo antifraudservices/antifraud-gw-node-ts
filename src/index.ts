@@ -1,3 +1,15 @@
+import {InvoiceIssuingError, type InvoiceIssuingManager} from './invoice-issuing-manager.js'
+import type {FulfillmentRequestManager} from './fulfillment-request-manager.js'
+import {FulfillmentSigningError, type FulfillmentSigningManager} from './fulfillment-signing-manager.js'
+import {SectionDocumentError, type SectionDocumentIndex} from './section-document-index.js'
+import {EducationBookletExportError, educationBookletMediaType, type EducationBookletExportManager} from './education-booklet-export.js'
+import {AgreementProofError, type AgreementProofManager} from './agreement-proof-manager.js'
+import {invoiceOfflineCapability, invoiceOfflineMediaType, type InvoiceProofVerification} from './invoice-proof-verification.js'
+import {InvoiceIndexError, invoiceClassification, type InvoiceDocumentIndex} from './invoice-document-index.js'
+import {LinkedDocumentError, type LinkedDocumentManager} from './linked-document-manager.js'
+import {
+  DocumentDisclosureError, type DocumentDisclosureManager, type DocumentDisclosureRecipient,
+} from './document-disclosure-manager.js'
 import { GatewayRequestError } from './gateway-request-error.js'
 import { CONTROLLER_READ_RESOURCES, ControllerAccessDenied } from './controller-administration.js'
 import type {GaiaXComplianceVerifier} from './gaia-x-compliance-verification.js'
@@ -44,6 +56,31 @@ export * from './booking-decision-manager.js'
 export * from './in-memory-booking-repository.js'
 export * from './firestore-booking-repository.js'
 export * from './demo-persistence.js'
+export * from './document-disclosure-manager.js'
+export * from './document-access-token-resolver.js'
+export * from './linked-document-manager.js'
+export * from './invoice-document-index.js'
+export * from './section-document-index.js'
+
+export * from './invoice-proof-verification.js'
+export * from './agreement-proof-manager.js'
+export * from './education-booklet-export.js'
+export * from './firestore-agreement-proof-repository.js'
+export * from './firestore-agreement-invitation-repository.js'
+export * from './firestore-invoice-proof-repository.js'
+export * from './firestore-fulfillment-acceptance-repository.js'
+export * from './fulfillment-signing-manager.js'
+export * from './invoice-issuing-manager.js'
+export * from './firestore-invoice-issuance-request-repository.js'
+export * from './fulfillment-request-manager.js'
+export * from './firestore-fulfillment-request-repository.js'
+export type {FulfillmentProofSubject, InvoiceFulfillmentAuthority} from './invoice-fulfillment-verification.js'
+
+export * from './firestore-invoice-document-index.js'
+export * from './firestore-section-document-index.js'
+
+export * from './firestore-linked-document-repository.js'
+export * from './firestore-document-disclosure-repository.js'
 export * from './demo-runtime.js'
 export * from './demo-server.js'
 export * from './durable-demo-adapters.js'
@@ -168,6 +205,7 @@ export interface ConfidentialArtifactRepository {
     mediaType: string
     fileName: string
     bytes: Uint8Array
+    retryExact?: boolean
   }>): Promise<Readonly<{artifactId: string; objectName: string; byteCount: number}>>
   get(
     artifactId: string,
@@ -688,8 +726,14 @@ type BookingHttpDependencies = Readonly<{
   now?: () => number
 }>
 
+type DocumentDisclosureHttpDependencies = Readonly<{
+  manager: DocumentDisclosureManager
+  /** Authenticate the ERP credential and bind it to the current connection and delegated employee. */
+  authenticateRecipient(bearer: string): Promise<DocumentDisclosureRecipient | undefined>
+}>
+
 type AntifraudGatewayHttpDependencies = {
-  gateway: EducationQualificationGateway
+  gateway?: EducationQualificationGateway
   controller?: OrganizationControllerGateway
   artifacts?: ConfidentialArtifactRepository
   pdfSignatureTrust?: PdfSignatureTrust
@@ -699,6 +743,16 @@ type AntifraudGatewayHttpDependencies = {
   gaiaXVerifier?: GaiaXComplianceVerifier
   publicOrganizationCredentials?: PublicOrganizationCredentials
   booking?: BookingHttpDependencies
+  disclosures?: DocumentDisclosureHttpDependencies
+  linkedDocuments?: LinkedDocumentManager
+  invoiceIndex?: InvoiceDocumentIndex
+  sectionIndex?: SectionDocumentIndex
+  invoiceIssuing?: InvoiceIssuingManager
+  invoiceProofVerification?: InvoiceProofVerification
+  agreementProofs?: AgreementProofManager
+  fulfillmentSigning?: FulfillmentSigningManager
+  fulfillmentRequests?: FulfillmentRequestManager
+  educationBooklets?: EducationBookletExportManager
   resolveActor: (bearerCredential: string) => Promise<WorkforceActor | undefined>
 }
 
@@ -740,6 +794,11 @@ async function handleGatewayRequest(
     }
     if (request.method === 'POST' && url.pathname === '/v1/service-bookings/decisions') {
       await handleBookingDecision(request, response, url, input.booking)
+      return
+    }
+    const disclosurePath = url.pathname.match(/^\/v1\/document-disclosures(?:\/([a-f0-9-]{36})(\/(?:file|verification))?)?$/u)
+    if (disclosurePath && input.disclosures) {
+      await handleDocumentDisclosure(input, input.disclosures, request, response, url, disclosurePath)
       return
     }
     const bearerCredential = readBearerCredential(request)
@@ -959,7 +1018,7 @@ async function handleGatewayRequest(
       return
     }
 
-    if (request.method === 'POST' && url.pathname === '/v1/identity/evidence') {
+    if (input.gateway && request.method === 'POST' && url.pathname === '/v1/identity/evidence') {
       const body = await readJsonObject(request)
       rejectServerOwnedAuthority(body)
       const result = await input.gateway.recordIdentityEvidence({
@@ -967,6 +1026,274 @@ async function handleGatewayRequest(
         actor,
       }, input.controller, input.artifacts)
       writeJson(response, 201, result)
+      return
+    }
+
+    if (request.method === 'POST' && url.pathname === '/v1/linked-documents' && input.linkedDocuments) {
+      response.setHeader('cache-control', 'no-store')
+      const body = await readJsonObject(request, 4096)
+      const {artifactId, providerReference, documentReference} = body
+      if (url.search || Object.keys(body).length !== 3 || typeof artifactId !== 'string'
+        || typeof providerReference !== 'string' || typeof documentReference !== 'string') {
+        throw new LinkedDocumentError('invalid')
+      }
+      writeJson(response, 201, await input.linkedDocuments.register(actor, {artifactId, providerReference, documentReference}))
+      return
+    }
+
+    const sectionPath = url.pathname.match(/^\/v1\/document-index\/sections(?:\/([a-z][a-z0-9-]{0,63})(?:\/(uploads|links|[0-9a-f]{64}\/file))?)?$/u)
+    if (input.sectionIndex && sectionPath) {
+      await handleSectionDocumentIndex(input.sectionIndex, input.resolveActor, actor, bearerCredential, request, response, url, sectionPath)
+      return
+    }
+
+    if (input.invoiceIndex && url.pathname === '/v1/document-index/invoices') {
+      response.setHeader('cache-control', 'no-store')
+      if (request.method === 'GET') {
+        if ([...url.searchParams.keys()].some(key => key !== 'cursor') || url.searchParams.getAll('cursor').length > 1) {
+          throw new InvoiceIndexError('invalid')
+        }
+        writeJson(response, 200, await input.invoiceIndex.list(actor, url.searchParams.get('cursor') ?? undefined))
+        return
+      }
+      if (request.method === 'POST') {
+        const body = await readJsonObject(request, 4096)
+        if (url.search) throw new InvoiceIndexError('invalid')
+        if (Object.keys(body).length === 1 && typeof body.artifactId === 'string') {
+          writeJson(response, 201, await input.invoiceIndex.recordLinked(actor, body.artifactId))
+          return
+        }
+        const {providerReference, documentReference} = body
+        if (input.linkedDocuments && Object.keys(body).length === 2
+          && typeof providerReference === 'string' && typeof documentReference === 'string') {
+          const original = await input.linkedDocuments.registerFromProvider(actor, {providerReference, documentReference})
+          writeJson(response, 201, await input.invoiceIndex.recordLinked(actor, original.artifactId))
+          return
+        }
+        throw new InvoiceIndexError('invalid')
+      }
+    }
+
+    const indexedDisclosure = url.pathname.match(/^\/v1\/document-index\/invoices\/([^/]+)\/disclosures(?:\/([a-f0-9-]{36}))?$/u)
+    if (input.invoiceIndex && input.disclosures && indexedDisclosure) {
+      response.setHeader('cache-control', 'no-store')
+      const artifactId = decodeURIComponent(indexedDisclosure[1])
+      const disclosureId = indexedDisclosure[2]
+      const invoice = await input.invoiceIndex.exactEntry(actor, artifactId)
+      const manager = input.disclosures.manager
+      if (request.method === 'GET' && !disclosureId) {
+        const cursor = url.searchParams.get('cursor')
+        if ([...url.searchParams].length > 1 || (url.search && (cursor === null || !/^[A-Za-z0-9_-]{1,100}$/u.test(cursor)))) {
+          throw new DocumentDisclosureError('invalid')
+        }
+        writeJson(response, 200, await manager.listForInvoice(actor, artifactId, cursor ?? undefined))
+        return
+      }
+      if (url.search) throw new DocumentDisclosureError('invalid')
+      if (request.method === 'POST' && !disclosureId) {
+        const body = await readJsonObject(request, 4096)
+        const {recipientReference, expiresAt} = body
+        if (Object.keys(body).length !== 2 || typeof recipientReference !== 'string' || typeof expiresAt !== 'number') {
+          throw new DocumentDisclosureError('invalid')
+        }
+        writeJson(response, 201, await manager.createForInvoice(actor, {artifactId, recipientReference, expiresAt}, invoice.origin))
+        return
+      }
+      if (request.method === 'DELETE' && disclosureId) {
+        await manager.revokeForInvoice(actor, artifactId, disclosureId)
+        response.writeHead(204).end()
+        return
+      }
+    }
+
+    const invoiceVerification = request.method === 'GET'
+      ? url.pathname.match(/^\/v1\/document-index\/invoices\/([^/]+)\/verification$/u)
+      : undefined
+    if (invoiceVerification && input.invoiceIndex) {
+      response.setHeader('cache-control', 'no-store')
+      if (url.search) throw new InvoiceIndexError('invalid')
+      const artifactId = decodeURIComponent(invoiceVerification[1])
+      if (!input.invoiceProofVerification) {
+        await input.invoiceIndex.exactEntry(actor, artifactId)
+        writeJson(response, 200, {status: 'unavailable', artifactId})
+        return
+      }
+      writeJson(response, 200, await input.invoiceProofVerification.check(actor, artifactId))
+      return
+    }
+
+    const invoiceOffline = request.method === 'GET'
+      ? url.pathname.match(/^\/v1\/document-index\/invoices\/([^/]+)\/offline-package$/u)
+      : undefined
+    if (invoiceOffline && input.invoiceIndex) {
+      response.setHeader('cache-control', 'no-store')
+      if (url.search) throw new InvoiceIndexError('invalid')
+      const artifactId = decodeURIComponent(invoiceOffline[1])
+      if (!actor.capabilities.includes(invoiceOfflineCapability)) throw new InvoiceIndexError('forbidden')
+      if (!input.invoiceProofVerification) {
+        await input.invoiceIndex.exactEntry(actor, artifactId)
+        throw new InvoiceIndexError('unavailable')
+      }
+      const bundle = await input.invoiceProofVerification.exportOffline(actor, artifactId)
+      const current = bearerCredential && await input.resolveActor(bearerCredential)
+      if (!current || current.tenantId !== actor.tenantId || current.organizationReference !== actor.organizationReference
+        || current.employeeReference !== actor.employeeReference || current.assignmentReference !== actor.assignmentReference
+        || !current.capabilities.includes(invoiceOfflineCapability)) throw new InvoiceIndexError('unavailable')
+      await input.invoiceIndex.exactEntry(current, artifactId)
+      const body = JSON.stringify(bundle)
+      response.writeHead(200, {'content-type': invoiceOfflineMediaType, 'content-length': Buffer.byteLength(body),
+        'content-disposition': 'attachment; filename="invoice-offline.json"', 'x-content-type-options': 'nosniff'})
+      response.end(body)
+      return
+    }
+
+    if (url.pathname === '/v1/document-index/education-booklets' && input.educationBooklets) {
+      response.setHeader('cache-control', 'no-store')
+      const refresh = () => bearerCredential ? input.resolveActor(bearerCredential) : Promise.resolve(undefined)
+      if (request.method === 'GET') {
+        const after = url.searchParams.get('after')
+        if ([...url.searchParams].length !== (after ? 1 : 0)) throw new EducationBookletExportError('invalid')
+        writeJson(response, 200, await input.educationBooklets.list(actor, after ?? undefined, refresh))
+        return
+      }
+      if (request.method === 'POST') {
+        if (url.search) throw new EducationBookletExportError('invalid')
+        const body = await readJsonObject(request, 4096)
+        if (Object.keys(body).length !== 1 || !Array.isArray(body.credentialVersions)) throw new EducationBookletExportError('invalid')
+        const booklet = await input.educationBooklets.export(actor, body.credentialVersions, refresh)
+        const bytes = JSON.stringify(booklet)
+        response.writeHead(200, {'content-type': educationBookletMediaType, 'content-length': Buffer.byteLength(bytes),
+          'content-disposition': 'attachment; filename="education-booklet.json"', 'x-content-type-options': 'nosniff'})
+        response.end(bytes)
+        return
+      }
+    }
+
+    if (request.method === 'GET' && url.pathname === '/v1/document-index/agreements/invitations' && input.agreementProofs) {
+      response.setHeader('cache-control', 'no-store')
+      const after = url.searchParams.get('after')
+      if ([...url.searchParams].length !== (after ? 1 : 0)) throw new AgreementProofError('invalid')
+      const reauthenticate = () => bearerCredential ? input.resolveActor(bearerCredential) : Promise.resolve(undefined)
+      writeJson(response, 200, await input.agreementProofs.listInvitations(actor, after ?? undefined, reauthenticate))
+      return
+    }
+
+    if (input.fulfillmentRequests && url.pathname === '/v1/document-index/fulfillment/requests') {
+      response.setHeader('cache-control', 'no-store')
+      const reauthenticate = () => bearerCredential ? input.resolveActor(bearerCredential) : Promise.resolve(undefined)
+      if (request.method === 'GET') {
+        const after = url.searchParams.get('after')
+        if ([...url.searchParams].length !== (after ? 1 : 0)) throw new FulfillmentSigningError('invalid')
+        writeJson(response, 200, await input.fulfillmentRequests.list(actor, after ?? undefined, reauthenticate))
+        return
+      }
+      if (request.method === 'POST') {
+        if (url.search) throw new FulfillmentSigningError('invalid')
+        const body = await readJsonObject(request, 512)
+        if (Object.keys(body).length !== 1 || typeof body.orderReference !== 'string') throw new FulfillmentSigningError('invalid')
+        writeJson(response, 201, await input.fulfillmentRequests.issue(actor, body.orderReference, reauthenticate))
+        return
+      }
+    }
+
+    if (url.pathname === '/v1/document-index/invoice-issuance/requests' && input.invoiceIssuing?.hasAddressedRequests) {
+      response.setHeader('cache-control', 'no-store')
+      const reauthenticate = () => bearerCredential ? input.resolveActor(bearerCredential) : Promise.resolve(undefined)
+      if (request.method === 'GET') {
+        const after = url.searchParams.get('after')
+        if (url.searchParams.size !== (after ? 1 : 0)) throw new InvoiceIssuingError('invalid')
+        writeJson(response, 200, await input.invoiceIssuing.list(actor, after ?? undefined, reauthenticate))
+        return
+      }
+      if (request.method === 'POST') {
+        if (url.search) throw new InvoiceIssuingError('invalid')
+        const body = await readJsonObject(request, 512)
+        if (Object.keys(body).length !== 1 || typeof body.invoiceReference !== 'string') throw new InvoiceIssuingError('invalid')
+        writeJson(response, 201, await input.invoiceIssuing.stage(actor, body.invoiceReference, reauthenticate))
+        return
+      }
+    }
+
+    const issuance = url.pathname.match(/^\/v1\/document-index\/invoice-issuance\/([A-Za-z0-9][A-Za-z0-9_.:-]{0,127})\/(signing-request|proofs)$/u)
+    if (issuance && input.invoiceIssuing) {
+      const [, requestId, action] = issuance
+      response.setHeader('cache-control', 'no-store')
+      if (url.search) throw new InvoiceIssuingError('invalid')
+      const reauthenticate = () => bearerCredential ? input.resolveActor(bearerCredential) : Promise.resolve(undefined)
+      if (request.method === 'GET' && action === 'signing-request') {
+        const {payload, originals, ...summary} = await input.invoiceIssuing.prepare(actor, requestId, reauthenticate)
+        writeJson(response, 200, {...summary, payload: Buffer.from(payload).toString('base64'),
+          originals: originals.map(({bytes, ...document}) => ({...document, original: Buffer.from(bytes).toString('base64')}))})
+        return
+      }
+      if (request.method === 'POST' && action === 'proofs') {
+        const body = await readJsonObject(request, 17600)
+        if (Object.keys(body).length !== 2 || typeof body.proof !== 'string' || typeof body.manifestVersion !== 'string') {
+          throw new InvoiceIssuingError('invalid')
+        }
+        writeJson(response, 200, await input.invoiceIssuing.submit(actor, requestId, body.manifestVersion, body.proof, reauthenticate))
+        return
+      }
+      writeJson(response, 404, {error: 'Route not found.'})
+      return
+    }
+
+    const fulfillmentAction = url.pathname.match(/^\/v1\/document-index\/fulfillment\/([A-Za-z0-9][A-Za-z0-9_.:-]{0,127})\/(signing-request|proofs)$/u)
+    if (fulfillmentAction && input.fulfillmentSigning) {
+      const [, requestId, action] = fulfillmentAction
+      response.setHeader('cache-control', 'no-store')
+      if (url.search) throw new FulfillmentSigningError('invalid')
+      const reauthenticate = () => bearerCredential ? input.resolveActor(bearerCredential) : Promise.resolve(undefined)
+      if (request.method === 'GET' && action === 'signing-request') {
+        const {originalBytes, signingPayload, ...summary} = await input.fulfillmentSigning.prepare(actor, requestId, reauthenticate)
+        writeJson(response, 200, {...summary, original: Buffer.from(originalBytes).toString('base64'),
+          payload: Buffer.from(signingPayload).toString('base64')})
+        return
+      }
+      if (request.method === 'POST' && action === 'proofs') {
+        const body = await readJsonObject(request, 17000)
+        if (Object.keys(body).length !== 1 || typeof body.proof !== 'string') throw new FulfillmentSigningError('invalid')
+        writeJson(response, 200, await input.fulfillmentSigning.submit(actor, requestId, body.proof, reauthenticate))
+        return
+      }
+      writeJson(response, 404, {error: 'Route not found.'})
+      return
+    }
+
+    const agreementAction = url.pathname.match(/^\/v1\/document-index\/agreements\/([^/]+)\/(signing-request|proofs)$/u)
+    if (agreementAction && input.agreementProofs) {
+      const [, version, action] = agreementAction
+      response.setHeader('cache-control', 'no-store')
+      if (url.search) throw new AgreementProofError('invalid')
+      const reauthenticate = () => bearerCredential ? input.resolveActor(bearerCredential) : Promise.resolve(undefined)
+      if (request.method === 'GET' && action === 'signing-request') {
+        const {originalBytes, signingPayload, ...summary} = await input.agreementProofs.prepare(actor, version, reauthenticate)
+        writeJson(response, 200, {...summary, original: Buffer.from(originalBytes).toString('base64'),
+          payload: Buffer.from(signingPayload).toString('base64')})
+        return
+      }
+      if (request.method === 'POST' && action === 'proofs') {
+        const body = await readJsonObject(request, 17000)
+        if (Object.keys(body).length !== 1 || typeof body.proof !== 'string') throw new AgreementProofError('invalid')
+        writeJson(response, 200, await input.agreementProofs.submit(actor, version, body.proof, reauthenticate))
+        return
+      }
+      writeJson(response, 404, {error: 'Route not found.'})
+      return
+    }
+
+    const indexedFile = request.method === 'GET' ? url.pathname.match(/^\/v1\/document-index\/invoices\/([^/]+)\/file$/u) : undefined
+    if (input.invoiceIndex && indexedFile) {
+      response.setHeader('cache-control', 'no-store')
+      if (url.search) throw new InvoiceIndexError('invalid')
+      const original = await input.invoiceIndex.read(actor, decodeURIComponent(indexedFile[1]))
+      response.writeHead(200, {
+        'content-type': original.mediaType,
+        'content-length': String(original.bytes.byteLength),
+        'content-disposition': `attachment; filename="${safeAttachmentFileName(original.fileName)}"`,
+        'x-content-type-options': 'nosniff',
+      })
+      response.end(Buffer.from(original.bytes))
       return
     }
 
@@ -979,6 +1306,8 @@ async function handleGatewayRequest(
         throw new GatewayRequestError('PDF verification is computed by the server.')
       }
       const parsed = parseConfidentialArtifactInput(body)
+      const invoiceIndex = parsed.classification === invoiceClassification ? input.invoiceIndex : undefined
+      invoiceIndex?.validateUpload(actor, parsed.mediaType)
       const pdfVerification = parsed.mediaType === 'application/pdf' && input.pdfSignatureTrust
         ? await verifyPdfDocumentSignatures(parsed.bytes, input.pdfSignatureTrust)
         : undefined
@@ -988,9 +1317,12 @@ async function handleGatewayRequest(
         mediaType: parsed.mediaType,
         fileName: parsed.fileName,
         bytes: parsed.bytes,
+        ...(invoiceIndex ? {retryExact: true} : {}),
       })
+      const indexEntry = await invoiceIndex?.recordUploaded(actor, stored.artifactId, parsed.mediaType)
       writeJson(response, 201, {
-        document: parsed.document, artifact: stored, ...(pdfVerification ? { pdfVerification } : {}),
+        document: parsed.document, artifact: stored, ...(indexEntry ? {indexEntry} : {}),
+        ...(pdfVerification ? { pdfVerification } : {}),
       })
       return
     }
@@ -1015,7 +1347,7 @@ async function handleGatewayRequest(
       return
     }
 
-    if (request.method === 'POST' && url.pathname === '/v1/education/qualification-evidence') {
+    if (input.gateway && request.method === 'POST' && url.pathname === '/v1/education/qualification-evidence') {
       const body = await readJsonObject(request)
       rejectServerOwnedAuthority(body)
       const result = await input.gateway.recordEmployerEvidence({
@@ -1052,7 +1384,7 @@ async function handleGatewayRequest(
       return
     }
 
-    if (request.method === 'GET' && url.pathname === '/v1/clearing-house/inbox') {
+    if (input.gateway && request.method === 'GET' && url.pathname === '/v1/clearing-house/inbox') {
       const items = await input.gateway.listIssuerInbox({ actor })
       writeJson(response, 200, { items })
       return
@@ -1061,7 +1393,7 @@ async function handleGatewayRequest(
     const evidenceDetailMatch = request.method === 'GET'
       ? url.pathname.match(/^\/v1\/clearing-house\/evidence\/([^/]+)$/u)
       : undefined
-    if (evidenceDetailMatch) {
+    if (input.gateway && evidenceDetailMatch) {
       const result = await input.gateway.readIssuerEvidence({
         actor,
         evidenceLocator: decodeURIComponent(evidenceDetailMatch[1]),
@@ -1073,7 +1405,7 @@ async function handleGatewayRequest(
     const decisionMatch = request.method === 'POST'
       ? url.pathname.match(/^\/v1\/clearing-house\/evidence\/([^/]+)\/decision$/)
       : undefined
-    if (decisionMatch) {
+    if (input.gateway && decisionMatch) {
       const body = await readJsonObject(request)
       rejectServerOwnedAuthority(body)
       const result = await input.gateway.recordIssuerDecision({
@@ -1088,8 +1420,160 @@ async function handleGatewayRequest(
 
     writeJson(response, 404, { error: 'Route not found.' })
   } catch (error) {
+    if (error instanceof DocumentDisclosureError) {
+      writeJson(response, {invalid: 400, forbidden: 403, unavailable: 404}[error.code], {error: error.message})
+      return
+    }
+    if (error instanceof LinkedDocumentError || error instanceof InvoiceIndexError || error instanceof AgreementProofError || error instanceof InvoiceIssuingError || error instanceof FulfillmentSigningError || error instanceof EducationBookletExportError || error instanceof SectionDocumentError) {
+      const {code, message} = error
+      writeJson(response, {invalid: 400, forbidden: 403, unavailable: 404, conflict: 409}[code], {error: message})
+      return
+    }
     const message = error instanceof GatewayRequestError ? error.message : 'Invalid request.'
     writeJson(response, 400, { error: message })
+  }
+}
+
+async function handleSectionDocumentIndex(
+  index: SectionDocumentIndex,
+  resolveActor: AntifraudGatewayHttpDependencies['resolveActor'],
+  actor: WorkforceActor,
+  credential: string | undefined,
+  request: IncomingMessage,
+  response: ServerResponse,
+  url: URL,
+  route: RegExpMatchArray,
+): Promise<void> {
+  const [, section, action] = route
+  response.setHeader('cache-control', 'no-store')
+  if (request.method === 'GET' && section && !action) {
+    if ([...url.searchParams.keys()].some(key => key !== 'cursor') || url.searchParams.getAll('cursor').length > 1) {
+      throw new SectionDocumentError('invalid')
+    }
+    writeJson(response, 200, await index.list(actor, section, url.searchParams.get('cursor') ?? undefined))
+    return
+  }
+  if (url.search) throw new SectionDocumentError('invalid')
+  if (request.method === 'GET' && !section) {
+    writeJson(response, 200, {sections: await index.catalog(actor)})
+    return
+  }
+  if (request.method === 'POST' && section && action === 'uploads') {
+    const body = await readJsonObject(request)
+    if (Object.keys(body).length !== 3 || !Object.hasOwn(body, 'document')
+      || !Object.hasOwn(body, 'attachment') || !Object.hasOwn(body, 'fileName')) throw new SectionDocumentError('invalid')
+    rejectServerOwnedAuthority(body)
+    const {document, ...file} = parseConfidentialArtifactInput(body)
+    const documentReference = (body.document as SchemaOrgConfidentialDocumentGraphInput).documents[0].id
+    writeJson(response, 201, await index.upload(actor, section, {...file, documentReference}))
+    return
+  }
+  if (request.method === 'POST' && section && action === 'links') {
+    const body = await readJsonObject(request, 4096)
+    const {documentReference, classification, providerReference, providerDocumentReference} = body
+    if (Object.keys(body).length !== 4 || typeof documentReference !== 'string' || typeof classification !== 'string'
+      || typeof providerReference !== 'string' || typeof providerDocumentReference !== 'string') throw new SectionDocumentError('invalid')
+    writeJson(response, 201, await index.link(actor, section, {documentReference, classification, providerReference, providerDocumentReference}))
+    return
+  }
+  if (request.method === 'GET' && section && action?.endsWith('/file')) {
+    const entryId = action.slice(0, -'/file'.length)
+    const original = await index.read(actor, section, entryId)
+    const current = credential && await resolveActor(credential)
+    if (!current || current.tenantId !== actor.tenantId || current.organizationReference !== actor.organizationReference
+      || current.employeeReference !== actor.employeeReference || current.assignmentReference !== actor.assignmentReference) {
+      throw new SectionDocumentError('unavailable')
+    }
+    await index.exactEntry(current, section, entryId)
+    response.writeHead(200, {'content-type': original.mediaType, 'content-length': original.bytes.byteLength,
+      'content-disposition': `attachment; filename="${safeAttachmentFileName(original.fileName)}"`, 'x-content-type-options': 'nosniff'})
+    response.end(Buffer.from(original.bytes))
+    return
+  }
+  writeJson(response, 404, {error: 'Route not found.'})
+}
+
+async function handleDocumentDisclosure(
+  gateway: AntifraudGatewayHttpDependencies,
+  disclosures: DocumentDisclosureHttpDependencies,
+  request: IncomingMessage,
+  response: ServerResponse,
+  url: URL,
+  path: RegExpMatchArray,
+): Promise<void> {
+  response.setHeader('cache-control', 'no-store')
+  const [, id, action] = path
+  try {
+    if (url.search) throw new DocumentDisclosureError('invalid')
+    const bearer = readBearerCredential(request)
+    const {manager} = disclosures
+
+    if (request.method === 'GET' && (!id || action)) {
+      const reauthenticate = () => bearer ? disclosures.authenticateRecipient(bearer) : Promise.resolve(undefined)
+      const recipient = await reauthenticate()
+      if (!recipient) {
+        writeAuthRejection(response, 401, 'document_disclosure', 'recipient_authentication_required', 'Authentication is required.')
+        return
+      }
+      if (id && action === '/verification') {
+        const proof = await manager.checkInvoiceProof(recipient, id, reauthenticate, gateway.invoiceProofVerification)
+        const {status, artifactId} = proof
+        writeJson(response, 200, {status, artifactId, ...(status === 'verified' ? {
+          manifestVersion: proof.manifestVersion, ...(proof.acceptedFulfillmentOriginals === undefined ? {}
+            : {acceptedFulfillmentOriginals: proof.acceptedFulfillmentOriginals}),
+        } : {})})
+        return
+      }
+      if (id) {
+        const artifact = await manager.read(recipient, id, reauthenticate)
+        response.writeHead(200, {
+          'content-type': artifact.mediaType,
+          'content-length': String(artifact.bytes.byteLength),
+          'content-disposition': `attachment; filename="${safeAttachmentFileName(artifact.fileName)}"`,
+          'x-content-type-options': 'nosniff',
+        })
+        response.end(Buffer.from(artifact.bytes))
+        return
+      }
+      writeJson(response, 200, {items: await manager.list(recipient, reauthenticate)})
+      return
+    }
+
+    if ((request.method === 'POST' && !id) || (request.method === 'DELETE' && id && !action)) {
+      const actor = bearer ? await gateway.resolveActor(bearer) : undefined
+      if (!actor) {
+        writeAuthRejection(response, 401, 'document_disclosure', 'source_authentication_required', 'Authentication is required.')
+        return
+      }
+      if (id) {
+        await manager.revoke(actor, id)
+        response.writeHead(204).end()
+        return
+      }
+      const body = await readJsonObject(request, 4096)
+      const {artifactId, recipientReference, expiresAt} = body
+      if (Object.keys(body).length !== 3 || typeof artifactId !== 'string'
+        || typeof recipientReference !== 'string' || typeof expiresAt !== 'number') {
+        throw new DocumentDisclosureError('invalid')
+      }
+      writeJson(response, 201, await manager.create(actor, {artifactId, recipientReference, expiresAt}))
+      return
+    }
+    writeJson(response, 404, {error: 'Route not found.'})
+  } catch (error) {
+    if (error instanceof DocumentDisclosureError) {
+      if (error.code === 'forbidden') {
+        writeAuthRejection(response, 403, 'document_disclosure', 'source_not_authorized', error.message)
+      } else {
+        writeJson(response, error.code === 'unavailable' ? 404 : 400, {error: error.message})
+      }
+      return
+    }
+    if (error instanceof GatewayRequestError || error instanceof SyntaxError) {
+      writeJson(response, 400, {error: 'Invalid document disclosure request.'})
+      return
+    }
+    writeJson(response, 503, {error: 'Document disclosure service unavailable.'})
   }
 }
 
@@ -1188,6 +1672,7 @@ export async function handleReviewedWalletApprovalRequest(
 
 function parseConfidentialArtifactInput(body: Record<string, unknown>): Readonly<{
   artifactId: string
+  classification: string
   mediaType: string
   fileName: string
   bytes: Uint8Array
@@ -1219,6 +1704,7 @@ function parseConfidentialArtifactInput(body: Record<string, unknown>): Readonly
   const document = buildSchemaOrgConfidentialDocumentGraph(documentInput)
   return Object.freeze({
     artifactId: descriptor.contentId,
+    classification: documentInput.documents[0].additionalType,
     mediaType: descriptor.mediaType,
     fileName,
     bytes,
@@ -1275,8 +1761,8 @@ function rejectServerOwnedAuthority(body: Record<string, unknown>): void {
 
 function writeAuthRejection(
   response: ServerResponse, status: 401 | 403,
-  operation: 'protected_request' | 'controller_resource' | 'reviewed_wallet_approval' | 'booking_decision',
-  reason: 'bearer_required' | 'bearer_unrecognized' | 'controller_access_required' | 'reviewed_wallet_request_denied' | 'booking_decision_denied',
+  operation: 'protected_request' | 'controller_resource' | 'reviewed_wallet_approval' | 'booking_decision' | 'document_disclosure',
+  reason: 'bearer_required' | 'bearer_unrecognized' | 'controller_access_required' | 'reviewed_wallet_request_denied' | 'booking_decision_denied' | 'recipient_authentication_required' | 'source_authentication_required' | 'source_not_authorized',
   message: string,
 ): void {
   const requestId = randomUUID()

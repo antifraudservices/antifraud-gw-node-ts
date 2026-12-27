@@ -1,0 +1,222 @@
+import {createHash} from 'node:crypto'
+import {assertSha3_384EvidenceContentId, buildSha3_384EvidenceContentIdFromDigest} from 'antifraud-data-utils-ts'
+import type {ConfidentialArtifactRepository, WorkforceActor} from './index.js'
+
+export type LinkedDocumentSource = Readonly<{tenantId: string; organizationReference: string}>
+export type LinkedDocumentBindingScope = LinkedDocumentSource & Readonly<{section?: string}>
+type Original = Awaited<ReturnType<ConfidentialArtifactRepository['get']>>
+type ProviderDocumentReference = Readonly<{providerReference: string; documentReference: string}>
+type RegisterLinkedDocument = ProviderDocumentReference & Readonly<{artifactId: string}>
+type RegisteredLinkedDocument = Readonly<Omit<Original, 'bytes'> & {artifactId: string}>
+export type LinkedDocumentBinding = Readonly<RegisterLinkedDocument & RegisteredLinkedDocument>
+
+export interface LinkedDocumentRepository {
+  get(source: LinkedDocumentBindingScope, artifactId: string): Promise<LinkedDocumentBinding | undefined>
+  /** Atomically create an immutable association or recognize an exact replay. */
+  bind(source: LinkedDocumentBindingScope, binding: LinkedDocumentBinding): Promise<boolean>
+}
+
+export class InMemoryLinkedDocumentRepository implements LinkedDocumentRepository {
+  readonly #bindings = new Map<string, LinkedDocumentBinding>()
+
+  async get(source: LinkedDocumentBindingScope, artifactId: string): Promise<LinkedDocumentBinding | undefined> {
+    return this.#bindings.get(bindingKey(source, artifactId))
+  }
+
+  async bind(source: LinkedDocumentBindingScope, binding: LinkedDocumentBinding): Promise<boolean> {
+    const key = bindingKey(source, binding.artifactId)
+    const existing = this.#bindings.get(key)
+    if (existing) return sameLinkedDocumentBinding(existing, binding)
+    this.#bindings.set(key, Object.freeze({...binding}))
+    return true
+  }
+}
+
+function bindingKey(source: LinkedDocumentBindingScope, artifactId: string): string {
+  return JSON.stringify([source.tenantId, source.organizationReference, source.section ?? null, artifactId])
+}
+
+export function sameLinkedDocumentBinding(first: LinkedDocumentBinding, second: LinkedDocumentBinding): boolean {
+  return first.artifactId === second.artifactId && first.providerReference === second.providerReference
+    && first.documentReference === second.documentReference && first.mediaType === second.mediaType
+    && first.fileName === second.fileName
+}
+
+export class LinkedDocumentError extends Error {
+  constructor(readonly code: 'invalid' | 'forbidden' | 'unavailable' | 'conflict') {
+    super({
+      invalid: 'Invalid linked document request.',
+      forbidden: 'Linked document registration is not authorized.',
+      unavailable: 'Linked document unavailable.',
+      conflict: 'The original already has a different linked document binding.',
+    }[code])
+  }
+}
+
+type LinkedDocumentDependencies = Readonly<{
+  repository: LinkedDocumentRepository
+  /** Resolve the approved connection and credentials for the source and optional section. */
+  resolveProvider(source: LinkedDocumentSource, providerReference: string, section?: string): Promise<Readonly<{
+    read(documentReference: string): Promise<Original>
+  }> | undefined>
+}>
+
+const providerReferenceShape = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/u
+const scopeReferenceShape = /^[^\s\p{Cc}]{1,256}$/u
+const mediaTypeShape = /^[a-z0-9][a-z0-9!#$&^_.+-]*\/[a-z0-9][a-z0-9!#$&^_.+-]*$/u
+const safeFileName = /^[A-Za-z0-9_(). -]{1,160}$/u
+const maxDocumentByteCount = 8 * 1024 * 1024
+
+export class LinkedDocumentManager {
+  constructor(private readonly dependencies: LinkedDocumentDependencies) {}
+
+  async register(actor: WorkforceActor, command: RegisterLinkedDocument): Promise<RegisteredLinkedDocument> {
+    if (typeof command.artifactId !== 'string' || command.artifactId.length > 80) throw new LinkedDocumentError('invalid')
+    try {
+      assertSha3_384EvidenceContentId(command.artifactId)
+    } catch {
+      throw new LinkedDocumentError('invalid')
+    }
+    return this.#register(actor, command, command.artifactId)
+  }
+
+  /** Capture the version currently returned by a governed connection. */
+  registerFromProvider(actor: WorkforceActor, reference: ProviderDocumentReference): Promise<RegisteredLinkedDocument> {
+    return this.#register(actor, reference)
+  }
+
+  registerInSection(actor: WorkforceActor, reference: ProviderDocumentReference, section: string,
+    validate: (receipt: RegisteredLinkedDocument) => void,
+  ): Promise<RegisteredLinkedDocument> {
+    return this.#register(actor, reference, undefined, {section, validate})
+  }
+
+  async #register(
+    actor: WorkforceActor, reference: ProviderDocumentReference, expectedId?: string,
+    sectionBinding?: Readonly<{section: string; validate(receipt: RegisteredLinkedDocument): void}>,
+  ): Promise<RegisteredLinkedDocument> {
+    if (!actor.active || !actor.groupReferences.length || !actor.capabilities.includes('linked-document:register')
+      || typeof actor.tenantId !== 'string' || !scopeReferenceShape.test(actor.tenantId)
+      || typeof actor.organizationReference !== 'string' || !scopeReferenceShape.test(actor.organizationReference)) {
+      throw new LinkedDocumentError('forbidden')
+    }
+    const {providerReference, documentReference} = reference
+    if (typeof providerReference !== 'string' || !providerReferenceShape.test(providerReference)
+      || typeof documentReference !== 'string' || !providerReferenceShape.test(documentReference)) {
+      throw new LinkedDocumentError('invalid')
+    }
+
+    const source = {tenantId: actor.tenantId, organizationReference: actor.organizationReference}
+    const candidate = {providerReference, documentReference}
+    const {artifactId, mediaType, fileName} = await this.#recover(source, candidate, expectedId, sectionBinding?.section)
+    const receipt = Object.freeze({artifactId, mediaType, fileName})
+    sectionBinding?.validate(receipt)
+    const bindingScope = sectionBinding ? {...source, section: sectionBinding.section} : source
+    if (!await this.dependencies.repository.bind(bindingScope, {...candidate, ...receipt})) {
+      throw new LinkedDocumentError('conflict')
+    }
+    return receipt
+  }
+
+  /** Returns undefined only when no governed link is registered for this source and content identifier. */
+  async read(source: LinkedDocumentSource, artifactId: string, section?: string): Promise<Original | undefined> {
+    const binding = await this.dependencies.repository.get({...source, section}, artifactId)
+    if (!binding) return undefined
+    const current = await this.#recover(source, binding, artifactId, section)
+    if (current.mediaType !== binding.mediaType) throw new LinkedDocumentError('unavailable')
+    return Object.freeze({bytes: current.bytes, mediaType: current.mediaType, fileName: binding.fileName})
+  }
+
+  async #recover(
+    source: LinkedDocumentSource, candidate: ProviderDocumentReference, expectedId?: string, section?: string,
+  ): Promise<Original & {artifactId: string}> {
+    try {
+      const provider = await this.dependencies.resolveProvider(source, candidate.providerReference, section)
+      if (!provider) throw new LinkedDocumentError('unavailable')
+      const original = await provider.read(candidate.documentReference)
+      if (!(original.bytes instanceof Uint8Array) || !original.bytes.byteLength
+        || original.bytes.byteLength > maxDocumentByteCount || !mediaTypeShape.test(original.mediaType)
+        || !safeFileName.test(original.fileName) || !original.fileName.trim()) throw new LinkedDocumentError('unavailable')
+      const bytes = new Uint8Array(original.bytes)
+      const computed = buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update(bytes).digest())
+      if ((expectedId !== undefined && computed !== expectedId) || !await this.dependencies.resolveProvider(source, candidate.providerReference, section)) {
+        throw new LinkedDocumentError('unavailable')
+      }
+      return Object.freeze({artifactId: computed, bytes, mediaType: original.mediaType, fileName: original.fileName})
+    } catch {
+      // Provider failures and mismatched versions share one safe response.
+      throw new LinkedDocumentError('unavailable')
+    }
+  }
+}
+
+type HttpLinkedDocumentProviderConfig = Readonly<{
+  endpoint: string
+  resolveBearer(): Promise<string>
+  maxBytes?: number
+  timeoutMs?: number
+  /** Intended only for a test fixture using an explicitly selected loopback address. */
+  allowLoopbackTest?: boolean
+}>
+
+/** Build an adapter for a configured provider document API. Only opaque document references reach the adapter. */
+export function createHttpLinkedDocumentProvider(config: HttpLinkedDocumentProviderConfig): Readonly<{
+  read(documentReference: string): Promise<Original>
+}> {
+  const endpoint = new URL(config.endpoint)
+  const loopback = config.allowLoopbackTest && endpoint.protocol === 'http:'
+    && ['127.0.0.1', '[::1]'].includes(endpoint.hostname)
+  if ((endpoint.protocol !== 'https:' && !loopback) || endpoint.username || endpoint.password
+    || endpoint.search || endpoint.hash || !endpoint.pathname.endsWith('/')) {
+    throw new TypeError('A configured HTTPS document collection endpoint is required.')
+  }
+  const maxBytes = config.maxBytes ?? maxDocumentByteCount
+  const timeoutMs = config.timeoutMs ?? 8000
+  if (!Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > maxDocumentByteCount
+    || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 30000) {
+    throw new TypeError('Linked document provider limits are invalid.')
+  }
+  const resolveBearer = config.resolveBearer
+  return Object.freeze({
+    async read(documentReference: string): Promise<Original> {
+      if (typeof documentReference !== 'string' || !providerReferenceShape.test(documentReference)) {
+        throw new LinkedDocumentError('invalid')
+      }
+      const token = await resolveBearer()
+      if (typeof token !== 'string' || !/^[!-~]+$/u.test(token)) throw new LinkedDocumentError('unavailable')
+      const response = await fetch(new URL(encodeURIComponent(documentReference), endpoint), {
+        method: 'GET',
+        headers: {authorization: `Bearer ${token}`},
+        redirect: 'error',
+        signal: AbortSignal.timeout(timeoutMs),
+      })
+      const mediaType = response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() ?? ''
+      const declaredLength = Number(response.headers.get('content-length'))
+      if (response.status !== 200 || !response.body || declaredLength > maxBytes || !mediaTypeShape.test(mediaType)) {
+        await response.body?.cancel().catch(() => undefined)
+        throw new LinkedDocumentError('unavailable')
+      }
+      const chunks: Uint8Array[] = []
+      const reader = response.body.getReader()
+      let received = 0
+      try {
+        while (true) {
+          const chunk = await reader.read()
+          if (chunk.done) break
+          received += chunk.value.byteLength
+          if (received > maxBytes) throw new LinkedDocumentError('unavailable')
+          chunks.push(chunk.value)
+        }
+      } catch (error) {
+        await reader.cancel().catch(() => undefined)
+        throw error
+      } finally {
+        reader.releaseLock()
+      }
+      if (!received) throw new LinkedDocumentError('unavailable')
+      const extension = mediaType === 'application/pdf' ? '.pdf' : mediaType === 'application/xml' || mediaType === 'text/xml' ? '.xml' : ''
+      const fileName = documentReference.replaceAll(':', '_') + extension
+      return Object.freeze({bytes: Buffer.concat(chunks, received), mediaType, fileName})
+    },
+  })
+}

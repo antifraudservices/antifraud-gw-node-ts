@@ -1,0 +1,142 @@
+import {verifyPinnedJwt, type PinnedVerificationKeySet} from 'antifraud-data-utils-ts/clearing-house'
+import type {DocumentDisclosureRecipient} from './document-disclosure-manager.js'
+import type {WorkforceActor} from './index.js'
+
+type DocumentTokenTrust = Readonly<{
+  issuer: string
+  audience: string
+  clients: readonly string[]
+  jwks: PinnedVerificationKeySet
+  algorithm?: 'RS256' | 'ES256'
+}>
+
+export type DocumentAccessTokenBinding = Readonly<{
+  issuer: string
+  subject: string
+  clientId: string
+  tokenId: string
+}>
+
+type AccessTokenDependencies = Readonly<{
+  source: DocumentTokenTrust
+  recipient: DocumentTokenTrust
+  /** Returns the current verified individual or employee assignment for the enrolled token binding. */
+  resolveSource(binding: DocumentAccessTokenBinding): Promise<WorkforceActor | undefined>
+  /** Returns the current verified accounting organization, employee, role and installation for the enrolled token binding. */
+  resolveRecipient(binding: DocumentAccessTokenBinding): Promise<DocumentDisclosureRecipient | undefined>
+  /** Unix time in seconds. */
+  now?: () => number
+}>
+
+const capabilitiesByScope: ReadonlyMap<string, readonly string[]> = new Map([
+  ['education:export-booklet', ['education:export-booklet']],
+  ['agreement:sign', ['agreement:sign']],
+  ['invoice:issue-proof', ['invoice:issue-proof']],
+  ['fulfillment:request', ['fulfillment:request']],
+  ['fulfillment:accept', ['fulfillment:accept']],
+  ['document:register', ['linked-document:register', 'confidential-artifact:write']],
+  ['document-section:read', ['document-section:read']],
+  ['document-section:write', ['document-section:write']],
+  ['document:read-own', ['confidential-artifact:read']],
+  ['document:export-offline', ['document:export-offline']],
+  ['document:disclose', ['document-disclosure:manage']],
+])
+const accessTokenShape = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/u
+const referenceShape = /^[^\s\p{Cc}]{1,256}$/u
+
+type VerifiedDocumentToken = Readonly<{
+  binding: DocumentAccessTokenBinding
+  capabilities: readonly string[]
+  expiresAt: number
+}>
+
+/** Authenticate a Gateway access token and intersect its scope with live enrollment authority. */
+export function createDocumentAccessTokenResolvers(input: AccessTokenDependencies): Readonly<{
+  resolveActor(credential: string): Promise<WorkforceActor | undefined>
+  authenticateRecipient(credential: string): Promise<DocumentDisclosureRecipient | undefined>
+}> {
+  const now = input.now ?? (() => Math.floor(Date.now() / 1000))
+  const sourceTrust = pinTrust(input.source)
+  const recipientTrust = pinTrust(input.recipient)
+  if (sourceTrust.audience === recipientTrust.audience) {
+    throw new TypeError('Source and recipient document access require distinct audiences.')
+  }
+
+  return Object.freeze({
+    async resolveActor(credential: string): Promise<WorkforceActor | undefined> {
+      const verified = await verifyDocumentToken(credential, sourceTrust, now(), 'source')
+      if (!verified) return undefined
+      try {
+        const current = await input.resolveSource(verified.binding)
+        if (!current?.active || verified.expiresAt <= now() || !isReference(current.tenantId)
+          || !isReference(current.organizationReference) || !isReference(current.employeeReference)
+          || !isReference(current.assignmentReference) || !current.groupReferences.length
+          || !current.groupReferences.every(isReference)) return undefined
+        const capabilities = current.capabilities.filter(capability => verified.capabilities.includes(capability))
+        if (!capabilities.length) return undefined
+        return Object.freeze({
+          tenantId: current.tenantId, organizationReference: current.organizationReference,
+          employeeReference: current.employeeReference, assignmentReference: current.assignmentReference,
+          active: true, groupReferences: Object.freeze([...current.groupReferences]),
+          capabilities: Object.freeze(capabilities),
+        })
+      } catch {
+        return undefined
+      }
+    },
+    async authenticateRecipient(credential: string): Promise<DocumentDisclosureRecipient | undefined> {
+      const verified = await verifyDocumentToken(credential, recipientTrust, now(), 'recipient')
+      if (!verified) return undefined
+      try {
+        const current = await input.resolveRecipient(verified.binding)
+        if (!current || verified.expiresAt <= now()) return undefined
+        const {tenantId, organizationReference, employeeReference, assignmentReference, roleReference, installationReference} = current
+        if (![tenantId, organizationReference, employeeReference, assignmentReference, roleReference, installationReference]
+          .every(isReference)) return undefined
+        return Object.freeze({tenantId, organizationReference, employeeReference, assignmentReference, roleReference, installationReference})
+      } catch {
+        return undefined
+      }
+    },
+  })
+}
+
+async function verifyDocumentToken(
+  credential: string, trust: DocumentTokenTrust, now: number, kind: 'source' | 'recipient',
+): Promise<VerifiedDocumentToken | undefined> {
+  if (typeof credential !== 'string' || credential.length > 8192 || !accessTokenShape.test(credential)) return undefined
+  try {
+    const header: unknown = JSON.parse(Buffer.from(credential.split('.')[0], 'base64url').toString('utf8'))
+    if (!header || typeof header !== 'object' || !('typ' in header)
+      || (header.typ !== 'at+jwt' && header.typ !== 'application/at+jwt')) return undefined
+    const claims = await verifyPinnedJwt(credential, trust.jwks, trust.issuer, now, {
+      audience: trust.audience, allowedAlgorithms: new Set([trust.algorithm ?? 'RS256']),
+    })
+    const {sub, jti, iat, exp, client_id: clientId, scope} = claims
+    if (!isReference(sub) || !isReference(jti) || !isReference(clientId) || !trust.clients.includes(clientId)
+      || !(claims.aud === trust.audience || (Array.isArray(claims.aud) && claims.aud.length === 1 && claims.aud[0] === trust.audience))
+      || typeof iat !== 'number' || !Number.isSafeInteger(iat) || iat > now
+      || typeof exp !== 'number' || !Number.isSafeInteger(exp) || exp <= iat || exp - iat > 900
+      || typeof scope !== 'string' || scope.length > 256) return undefined
+    const scopes = scope.split(' ')
+    const capabilities = scopes.flatMap(value => capabilitiesByScope.get(value) ?? [])
+    if (kind === 'source' ? !capabilities.length : !scopes.includes('document:retrieve')) return undefined
+    return {binding: {issuer: trust.issuer, subject: sub, clientId, tokenId: jti}, capabilities, expiresAt: exp}
+  } catch {
+    return undefined
+  }
+}
+
+function isReference(value: unknown): value is string {
+  return typeof value === 'string' && referenceShape.test(value)
+}
+
+function pinTrust(profile: DocumentTokenTrust): DocumentTokenTrust {
+  const issuer = new URL(profile.issuer)
+  if (issuer.protocol !== 'https:' || issuer.username || issuer.password || issuer.search || issuer.hash
+    || !isReference(profile.audience) || !profile.clients.length || !profile.clients.every(isReference)
+    || !profile.jwks.keys.length || (profile.algorithm !== undefined && !['RS256', 'ES256'].includes(profile.algorithm))) {
+    throw new TypeError('Invalid document access token trust configuration.')
+  }
+  return Object.freeze({...profile, clients: Object.freeze([...profile.clients]), jwks: structuredClone(profile.jwks)})
+}

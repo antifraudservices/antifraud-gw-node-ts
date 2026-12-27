@@ -1,4 +1,4 @@
-// Flow contract: authenticated BFFs call the neutral evidence and controller APIs without supplying actor, organization, zone, channel or smart-contract authority; the server resolves authority, records evidence, maintains organization Place and Service state, publishes only a coherent public catalog, exposes only the addressed issuer inbox and persists decisions. Unknown credentials and browser-supplied authority fail closed. HTTP failures expose safe validation messages and keep internal exception details private.
+// Flow contract: authenticated BFFs call the neutral evidence and controller APIs without supplying actor, organization, zone, channel or smart-contract authority; the server resolves authority, records evidence, maintains organization Place and Service state, publishes only a coherent public catalog, exposes only the addressed issuer inbox and persists decisions. Unknown credentials and browser-supplied authority fail closed. HTTP failures expose safe validation messages and keep internal exception details private. Identical confidential invoices uploaded by verified organizations remain independently retrievable. A separately authenticated ERP installation discovers and retrieves a disclosed original until the source revokes the grant.
 import assert from 'node:assert/strict'
 import { createHash, generateKeyPairSync, sign, verify } from 'node:crypto'
 import { once } from 'node:events'
@@ -12,6 +12,8 @@ import {
 import { NodeManagedWallet } from 'antifraud-sdk-node-ts'
 import {
   ConfidentialArtifactStore,
+  DocumentDisclosureManager,
+  InMemoryDocumentDisclosureRepository,
   EducationQualificationGateway,
   InMemoryAddressedReferenceIndex,
   InMemoryConfidentialEvidenceVault,
@@ -385,17 +387,21 @@ test('stores and retrieves exact PDF bytes through Schema.org and DIDComm contra
       },
     }],
   }
+  const secondActor = {
+    ...actors.get('employer-token'),
+    tenantId: 'tenant-buyer',
+    organizationReference: 'org:buyer',
+    employeeReference: 'employee:buyer-reviewer',
+  }
+  const wallet = new NodeManagedWallet()
+  await wallet.provision(actors.get('employer-token').organizationReference)
+  await wallet.provision(secondActor.organizationReference)
   const store = new ConfidentialArtifactStore({
     objects: new InMemoryGatewayObjectBackend(),
     objectPrefix: 'test:artifacts:',
     wallet: {
-      async protectArtifact(owner, bytes) {
-        return `${owner}.${Buffer.from(bytes).toString('base64url')}`
-      },
-      async unprotectArtifact(owner, sealed) {
-        assert.ok(sealed.startsWith(`${owner}.`))
-        return Buffer.from(sealed.slice(owner.length + 1), 'base64url')
-      },
+      protectArtifact: (owner, bytes) => wallet.protectArtifactBytes(owner, bytes),
+      unprotectArtifact: (owner, sealed) => wallet.unprotectArtifactBytes(owner, sealed),
     },
   })
   const gateway = new EducationQualificationGateway({
@@ -403,11 +409,33 @@ test('stores and retrieves exact PDF bytes through Schema.org and DIDComm contra
     index: new InMemoryAddressedReferenceIndex(),
     directory: new StaticIssuerDirectory([]),
   })
+  const source = {
+    ...actors.get('employer-token'),
+    capabilities: [...actors.get('employer-token').capabilities, 'document-disclosure:manage'],
+  }
+  const recipient = {
+    tenantId: 'tenant:accounting', organizationReference: 'org:accounting', employeeReference: 'employee:accountant',
+    assignmentReference: 'assignment:accounting', roleReference: 'role:bookkeeper', installationReference: 'installation:erpnext',
+  }
+  const manager = new DocumentDisclosureManager({
+    artifacts: store,
+    repository: new InMemoryDocumentDisclosureRepository(),
+    resolveRecipient: async reference => reference === 'connection:erpnext' ? recipient : undefined,
+    now: () => 100,
+  })
   const handler = createAntifraudGatewayHttpHandler({
     gateway,
     artifacts: store,
     pdfSignatureTrust: { trustAnchorsPem: [] },
-    resolveActor: async bearer => actors.get(bearer),
+    resolveActor: async bearer => ({'buyer-token': secondActor, 'employer-token': source})[bearer] ?? actors.get(bearer),
+    disclosures: {
+      manager,
+      authenticateRecipient: async bearer => {
+        if (bearer === 'erp-token') return recipient
+        if (bearer === 'other-installation') return {...recipient, installationReference: 'installation:other'}
+        return undefined
+      },
+    },
   })
   const server = createServer(handler)
   server.listen(0, '127.0.0.1')
@@ -447,17 +475,60 @@ test('stores and retrieves exact PDF bytes through Schema.org and DIDComm contra
   })
   assert.equal('DocumentReference' in JSON.parse(JSON.stringify(created.body)), false)
 
+  const buyerUpload = await jsonRequest(`${baseUrl}/v1/confidential-artifacts`, 'POST', 'buyer-token', {
+    ...upload,
+    fileName: 'received-copy.pdf',
+  })
+  assert.equal(buyerUpload.response.status, 201)
+  assert.equal(buyerUpload.body.artifact.artifactId, created.body.artifact.artifactId)
+  assert.notEqual(buyerUpload.body.artifact.objectName, created.body.artifact.objectName)
+
+  const buyerRead = await fetch(`${baseUrl}/v1/confidential-artifacts/${encodeURIComponent(contentId)}`, {
+    headers: { authorization: 'Bearer buyer-token' },
+  })
+  assert.equal(buyerRead.status, 200)
+  assert.equal(buyerRead.headers.get('content-disposition'), 'attachment; filename="received-copy.pdf"')
+  assert.deepEqual(Buffer.from(await buyerRead.arrayBuffer()), pdfBytes)
+
   const retrieved = await fetch(`${baseUrl}/v1/confidential-artifacts/${encodeURIComponent(contentId)}`, {
     headers: { authorization: 'Bearer employer-token' },
   })
   assert.equal(retrieved.status, 200)
   assert.equal(retrieved.headers.get('content-type'), 'application/pdf')
+  assert.equal(retrieved.headers.get('content-disposition'), 'attachment; filename="synthetic-minimal.pdf"')
   assert.deepEqual(Buffer.from(await retrieved.arrayBuffer()), pdfBytes)
 
   const denied = await fetch(`${baseUrl}/v1/confidential-artifacts/${encodeURIComponent(contentId)}`, {
     headers: { authorization: 'Bearer issuer-token' },
   })
   assert.equal(denied.status, 400)
+
+  const disclosures = `${baseUrl}/v1/document-disclosures`
+  const command = {artifactId: contentId, recipientReference: 'connection:erpnext', expiresAt: 200}
+  const spoofed = await jsonRequest(disclosures, 'POST', 'employer-token', {...command, organizationReference: 'org:buyer'})
+  assert.equal(spoofed.response.status, 400)
+  const ownerGrant = await jsonRequest(disclosures, 'POST', 'employer-token', command)
+  assert.equal(ownerGrant.response.status, 201)
+  assert.equal(ownerGrant.response.headers.get('cache-control'), 'no-store')
+  assert.deepEqual(ownerGrant.body, {
+    id: ownerGrant.body.id, artifactId: contentId, sourceOrganizationReference: source.organizationReference, expiresAt: 200,
+  })
+  const file = `${disclosures}/${ownerGrant.body.id}/file`
+  const visible = await jsonRequest(disclosures, 'GET', 'erp-token')
+  assert.deepEqual(visible.body, {items: [ownerGrant.body]})
+  assert.deepEqual((await jsonRequest(disclosures, 'GET', 'other-installation')).body, {items: []})
+  assert.equal((await jsonRequest(file, 'GET', 'other-installation')).response.status, 404)
+  assert.equal((await jsonRequest(file, 'GET', 'employer-token')).response.status, 401)
+  const download = await fetch(file, {headers: {authorization: 'Bearer erp-token'}})
+  assert.equal(download.status, 200)
+  assert.equal(download.headers.get('cache-control'), 'no-store')
+  assert.equal(download.headers.get('x-content-type-options'), 'nosniff')
+  assert.deepEqual(Buffer.from(await download.arrayBuffer()), pdfBytes)
+  const revocationPath = `${disclosures}/${ownerGrant.body.id}`
+  assert.equal((await jsonRequest(revocationPath, 'DELETE', 'buyer-token')).response.status, 403)
+  assert.equal((await fetch(revocationPath, {method: 'DELETE', headers: {authorization: 'Bearer employer-token'}})).status, 204)
+  assert.deepEqual((await jsonRequest(disclosures, 'GET', 'erp-token')).body, {items: []})
+  assert.equal((await jsonRequest(file, 'GET', 'erp-token')).response.status, 404)
 })
 
 async function jsonRequest(url, method, token, body) {

@@ -1,3 +1,6 @@
+import { createHash } from 'node:crypto'
+import type {ConfidentialArtifactRepository} from './index.js'
+
 export type GatewayPersistenceEnvironment = 'demo' | 'test-network' | 'production'
 
 export type GatewayPersistenceProfile = Readonly<{
@@ -243,14 +246,15 @@ export interface ConfidentialArtifactWallet {
   unprotectArtifact(owner: string, sealed: string): Promise<Uint8Array>
 }
 
-type StoredArtifact = Readonly<{
+type ArtifactMetadata = Readonly<{
   artifactId: string
   organizationReference: string
   mediaType: string
   fileName: string
   byteCount: number
-  sealed: string
 }>
+type StoredArtifact = ArtifactMetadata & Readonly<{sealed: string}>
+type ScopedArtifact = ArtifactMetadata & Readonly<{tenantId: string; bytes: string}>
 
 export class ConfidentialArtifactStore {
   readonly #objects: GatewayObjectBackend
@@ -267,41 +271,108 @@ export class ConfidentialArtifactStore {
     this.#objectPrefix = input.objectPrefix
   }
 
-  async put(input: Readonly<{
-    artifactId: string
-    organizationReference: string
-    mediaType: string
-    fileName: string
-    bytes: Uint8Array
-  }>): Promise<Readonly<{artifactId: string; objectName: string; byteCount: number}>> {
+  forTenant(tenantId: string): ConfidentialArtifactRepository {
+    if (!/^[^\s\p{Cc}]{1,256}$/u.test(tenantId)) throw new TypeError('A governed tenant is required.')
+    return {
+      put: input => this.#put(input, tenantId),
+      get: (artifactId, organizationReference) => this.#get(artifactId, organizationReference, tenantId),
+    }
+  }
+
+  put(input: Parameters<ConfidentialArtifactRepository['put']>[0]) {
+    return this.#put(input)
+  }
+
+  async #put(input: Parameters<ConfidentialArtifactRepository['put']>[0], tenantId?: string) {
     if (!input.bytes.byteLength) throw new Error('Artifact bytes are required.')
-    const objectName = `${this.#objectPrefix}${Buffer.from(input.artifactId).toString('base64url')}.jwe.json`
-    const sealed = await this.#wallet.protectArtifact(input.organizationReference, input.bytes)
-    const stored: StoredArtifact = {
+    const legacyName = this.#legacyObjectName(input.artifactId)
+    const legacy = tenantId === undefined ? await this.#objects.get(legacyName) : undefined
+    if (legacy !== undefined &&
+      (JSON.parse(legacy) as StoredArtifact).organizationReference === input.organizationReference) {
+      if (input.retryExact) return this.#confirmRetry(input, legacyName)
+      throw new Error('Object already exists.')
+    }
+    const objectName = this.#objectName(input.artifactId, input.organizationReference, tenantId)
+    const metadata: ArtifactMetadata = {
       artifactId: input.artifactId,
       organizationReference: input.organizationReference,
       mediaType: input.mediaType,
       fileName: input.fileName,
       byteCount: input.bytes.byteLength,
-      sealed,
     }
-    await this.#objects.put(objectName, JSON.stringify(stored))
+    const payload = tenantId === undefined ? input.bytes
+      : Buffer.from(JSON.stringify({...metadata, tenantId, bytes: Buffer.from(input.bytes).toString('base64')}))
+    const sealed = await this.#wallet.protectArtifact(input.organizationReference, payload)
+    const stored = tenantId === undefined ? {...metadata, sealed} : {sealed}
+    try {
+      await this.#objects.put(objectName, JSON.stringify(stored))
+    } catch (error) {
+      if (!input.retryExact) throw error
+      return this.#confirmRetry(input, objectName, tenantId)
+    }
     return Object.freeze({artifactId: input.artifactId, objectName, byteCount: input.bytes.byteLength})
   }
 
-  async get(
+  async #confirmRetry(
+    request: {artifactId: string; organizationReference: string; bytes: Uint8Array; mediaType: string},
+    objectName: string,
+    tenantId?: string,
+  ) {
+    const original = await this.#get(request.artifactId, request.organizationReference, tenantId)
+    if (original.mediaType !== request.mediaType || !Buffer.from(original.bytes).equals(request.bytes)) {
+      throw new Error('Artifact retry does not match the original.')
+    }
+    return Object.freeze({artifactId: request.artifactId, objectName, byteCount: original.bytes.byteLength})
+  }
+
+  get(artifactId: string, authorizedOrganizationReference: string) {
+    return this.#get(artifactId, authorizedOrganizationReference)
+  }
+
+  async #get(
     artifactId: string,
     authorizedOrganizationReference: string,
+    tenantId?: string,
   ): Promise<Readonly<{mediaType: string; fileName: string; bytes: Uint8Array}>> {
-    const objectName = `${this.#objectPrefix}${Buffer.from(artifactId).toString('base64url')}.jwe.json`
-    const serialized = await this.#objects.get(objectName)
+    const serialized = await this.#objects.get(this.#objectName(artifactId, authorizedOrganizationReference, tenantId))
+      ?? (tenantId === undefined ? await this.#objects.get(this.#legacyObjectName(artifactId)) : undefined)
     if (!serialized) throw new Error('Artifact was not found.')
     const stored = JSON.parse(serialized) as StoredArtifact
-    if (stored.organizationReference !== authorizedOrganizationReference) {
-      throw new Error('Organization is not authorized to retrieve this artifact.')
+    if (tenantId === undefined) {
+      assertArtifactOwner(stored, authorizedOrganizationReference, artifactId)
+      const bytes = await this.#wallet.unprotectArtifact(authorizedOrganizationReference, stored.sealed)
+      return artifactOriginal(stored, bytes)
     }
-    const bytes = await this.#wallet.unprotectArtifact(stored.organizationReference, stored.sealed)
-    if (bytes.byteLength !== stored.byteCount) throw new Error('Unsealed artifact byte count does not match.')
-    return Object.freeze({mediaType: stored.mediaType, fileName: stored.fileName, bytes})
+
+    const payload = await this.#wallet.unprotectArtifact(authorizedOrganizationReference, stored.sealed)
+    const scoped = JSON.parse(Buffer.from(payload).toString('utf8')) as ScopedArtifact
+    if (scoped.tenantId !== tenantId) throw new Error('Artifact was not found.')
+    assertArtifactOwner(scoped, authorizedOrganizationReference, artifactId)
+    return artifactOriginal(scoped, Buffer.from(scoped.bytes, 'base64'))
   }
+
+  #objectName(artifactId: string, organizationReference: string, tenantId?: string): string {
+    const scope = tenantId === undefined ? [organizationReference, artifactId] : [tenantId, organizationReference, artifactId]
+    const key = createHash('sha256')
+      .update(JSON.stringify(scope))
+      .digest('hex')
+    const version = tenantId === undefined ? 'v2' : 'v3'
+    return `${this.#objectPrefix}${version}-${key}.jwe.json`
+  }
+
+  #legacyObjectName(artifactId: string): string {
+    return `${this.#objectPrefix}${Buffer.from(artifactId).toString('base64url')}.jwe.json`
+  }
+}
+
+
+function assertArtifactOwner(metadata: ArtifactMetadata, organizationReference: string, artifactId: string): void {
+  if (metadata.organizationReference !== organizationReference || metadata.artifactId !== artifactId) {
+    throw new Error('Artifact was not found.')
+  }
+}
+
+function artifactOriginal(metadata: ArtifactMetadata, bytes: Uint8Array) {
+  if (bytes.byteLength !== metadata.byteCount) throw new Error('Unsealed artifact byte count does not match.')
+  return Object.freeze({mediaType: metadata.mediaType, fileName: metadata.fileName, bytes})
 }

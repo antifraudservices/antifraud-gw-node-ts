@@ -1,0 +1,154 @@
+// Flow contract: an authorized source files the exact uploaded or provider-hosted invoice in its own private index. A new Gateway process can list and recover the same invoice. Another tenant using the same organization string cannot see the entry, and changing bytes or repeating the upload cannot replace a version.
+import assert from 'node:assert/strict'
+import {createHash} from 'node:crypto'
+import {once} from 'node:events'
+import {createServer} from 'node:http'
+import test from 'node:test'
+import {NodeManagedWallet} from 'antifraud-sdk-node-ts'
+import {
+  buildSha3_384EvidenceContentIdFromDigest, buildDidCommInlineBinaryAttachment,
+} from 'antifraud-data-utils-ts'
+import {
+  ConfidentialArtifactStore, createAntifraudGatewayHttpHandler, InMemoryGatewayObjectBackend,
+  InvoiceDocumentIndex, InMemoryInvoiceDocumentIndexRepository, InMemoryLinkedDocumentRepository, LinkedDocumentManager,
+  DocumentDisclosureManager, InMemoryDocumentDisclosureRepository,
+} from '../dist/index.js'
+
+const source = {
+  tenantId: 'tenant:index-one', organizationReference: 'org:index-source', employeeReference: 'employee:index',
+  assignmentReference: 'assignment:index', active: true, groupReferences: ['group:billing'],
+  capabilities: ['confidential-artifact:write', 'confidential-artifact:read', 'linked-document:register', 'document-disclosure:manage'],
+}
+const accountant = {
+  tenantId: 'tenant:accountant', organizationReference: 'org:accountant', employeeReference: 'employee:bookkeeper',
+  assignmentReference: 'assignment:books', roleReference: 'role:bookkeeper', installationReference: 'installation:erpnext',
+}
+const invoiceType = 'https://schema.org/Invoice'
+const base = '/v1/document-index/invoices'
+const bytes = Buffer.from('%PDF-1.4\nsynthetic indexed original\n%%EOF\n')
+const hosted = Buffer.from('%PDF-1.4\nsynthetic provider invoice\n%%EOF\n')
+const hash = value => createHash('sha3-384').update(value).digest()
+const id = value => buildSha3_384EvidenceContentIdFromDigest(hash(value))
+const pdfId = id(bytes)
+const hostedId = id(hosted)
+
+function uploadBody() {
+  const attachmentId = 'urn:attachment:index-original'
+  const doc = (reference, name) => ({id: reference, name, additionalType: invoiceType, version: '1'})
+  return {
+    document: {
+      manifest: doc('urn:manifest:index-original', 'Invoice original'),
+      documents: [{
+        ...doc('urn:document:index-original', 'Original PDF'),
+        attachment: {id: attachmentId, mediaType: 'application/pdf', contentSize: bytes.length,
+          contentUrl: '/v1/confidential-artifacts/' + pdfId, digestAlgorithm: 'sha3-384',
+          digest: hash(bytes).toString('base64'), contentId: pdfId},
+      }],
+    },
+    attachment: buildDidCommInlineBinaryAttachment({id: attachmentId, mediaType: 'application/pdf', bytes}),
+    fileName: 'invoice.pdf',
+  }
+}
+
+test('persists indexed originals independently of the request and keeps them private to source scope', async t => {
+  const repository = new InMemoryInvoiceDocumentIndexRepository()
+  const wallet = new NodeManagedWallet()
+  await wallet.provision(source.organizationReference)
+  const artifacts = new ConfidentialArtifactStore({
+    objects: new InMemoryGatewayObjectBackend(), objectPrefix: 'index-proof:',
+    wallet: {
+      protectArtifact: (owner, value) => wallet.protectArtifactBytes(owner, value),
+      unprotectArtifact: (owner, value) => wallet.unprotectArtifactBytes(owner, value),
+    },
+  })
+  const disclosureRepository = new InMemoryDocumentDisclosureRepository()
+  let providerBytes = hosted
+  const linkedDocuments = new LinkedDocumentManager({
+    repository: new InMemoryLinkedDocumentRepository(),
+    async resolveProvider(scope, providerReference) {
+      if (scope.tenantId === source.tenantId && providerReference === 'connection:billing') {
+        return {async read(documentReference) {
+          assert.equal(documentReference, 'invoice:014')
+          return {bytes: providerBytes, mediaType: 'application/pdf', fileName: 'linked-invoice.pdf'}
+        }}
+      }
+    },
+  })
+  async function start() {
+    const index = new InvoiceDocumentIndex({repository, artifacts, linkedDocuments, now: () => new Date('2026-12-26T18:00:00Z')})
+    const server = createServer(createAntifraudGatewayHttpHandler({
+      invoiceIndex: index, linkedDocuments, artifacts,
+      disclosures: {
+        manager: new DocumentDisclosureManager({artifacts, linkedDocuments, repository: disclosureRepository,
+          resolveRecipient: async reference => reference === 'connection:accountant' ? accountant : undefined}),
+        authenticateRecipient: async token => token === 'erp' ? accountant : undefined,
+      },
+      resolveActor: async token => token === 'owner' ? source
+        : token === 'other' ? {...source, tenantId: 'tenant:other'} : undefined,
+    }))
+    server.listen(0, '127.0.0.1')
+    await once(server, 'listening')
+    t.after(() => { if (server.listening) server.close() })
+    return {server, request: (path, token = 'owner', method = 'GET', body) =>
+      fetch(`http://127.0.0.1:${server.address().port}${path}`, {
+        method, headers: {authorization: `Bearer ${token}`, ...(body ? {'content-type': 'application/json'} : {})},
+        ...(body ? {body: JSON.stringify(body)} : {}),
+      })}
+  }
+
+  const created = await start()
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const put = await created.request('/v1/confidential-artifacts', 'owner', 'POST', uploadBody())
+    assert.equal(put.status, 201)
+    const receipt = await put.json()
+    assert.equal(receipt.artifact.artifactId, pdfId)
+    assert.equal(receipt.indexEntry.artifactId, pdfId)
+  }
+  const providerRequest = {providerReference: 'connection:billing', documentReference: 'invoice:014'}
+  const linked = await created.request(base, 'owner', 'POST', providerRequest)
+  assert.equal(linked.status, 201)
+  assert.equal((await linked.json()).artifactId, hostedId)
+  assert.equal((await created.request(base, 'owner', 'POST', {artifactId: hostedId})).status, 201)
+  assert.equal((await created.request(base, 'other', 'POST', providerRequest)).status, 404)
+  assert.equal((await created.request(base, 'owner', 'POST', {...providerRequest, url: 'https://unused.example'})).status, 400)
+  assert.equal((await created.request(base, 'other', 'POST', {artifactId: hostedId})).status, 404)
+  await new Promise(resolve => created.server.close(resolve))
+
+  const reopened = await start()
+  const visible = await reopened.request(base)
+  assert.equal(visible.status, 200)
+  assert.equal(visible.headers.get('cache-control'), 'no-store')
+  const {entries} = await visible.json()
+  assert.equal(entries.length, 2)
+  assert.deepEqual(entries.map(item => item.artifactId).toSorted(), [pdfId, hostedId].toSorted())
+  assert.equal(entries[0].classification, invoiceType)
+  assert.deepEqual((await (await reopened.request(base, 'other')).json()).entries, [])
+  const linkedPath = base + '/' + hostedId + '/file'
+  assert.equal((await reopened.request(linkedPath, 'other')).status, 404)
+  const direct = await reopened.request(base + '/' + pdfId + '/file')
+  assert.deepEqual(Buffer.from(await direct.arrayBuffer()), bytes)
+  assert.deepEqual(Buffer.from(await (await reopened.request(linkedPath)).arrayBuffer()), hosted)
+  const shareAt = artifactId => base + '/' + artifactId + '/disclosures'
+  const pdfShares = shareAt(pdfId)
+  const linkedShares = shareAt(hostedId)
+  const grantRequest = {recipientReference: 'connection:accountant', expiresAt: Date.now() + 60_000}
+  assert.equal((await reopened.request(pdfShares, 'owner', 'POST', {...grantRequest, expiresAt: Date.now() + 31 * 86_400_000})).status, 400)
+  const grants = await Promise.all([pdfShares, linkedShares].map(path => reopened.request(path, 'owner', 'POST', grantRequest)))
+  assert.deepEqual(grants.map(response => response.status), [201, 201])
+  const [pdfGrant, linkedGrant] = await Promise.all(grants.map(response => response.json()))
+  const managed = await (await reopened.request(pdfShares)).json()
+  assert.deepEqual(managed.entries.map(entry => [entry.id, entry.recipientReference]), [[pdfGrant.id, 'connection:accountant']])
+  assert.equal((await reopened.request(pdfShares, 'other')).status, 404)
+  const recipientOriginal = grant => reopened.request(`/v1/document-disclosures/${grant.id}/file`, 'erp')
+  assert.deepEqual(Buffer.from(await (await recipientOriginal(pdfGrant)).arrayBuffer()), bytes)
+  assert.deepEqual(Buffer.from(await (await recipientOriginal(linkedGrant)).arrayBuffer()), hosted)
+  assert.equal((await reopened.request(linkedShares + '/' + pdfGrant.id, 'owner', 'DELETE')).status, 404)
+  assert.equal((await reopened.request(pdfShares + '/' + pdfGrant.id, 'other', 'DELETE')).status, 404)
+  assert.equal((await reopened.request(pdfShares + '/' + pdfGrant.id, 'owner', 'DELETE')).status, 204)
+  assert.equal((await recipientOriginal(pdfGrant)).status, 404)
+  assert.deepEqual((await (await reopened.request(pdfShares)).json()).entries, [])
+  assert.equal((await recipientOriginal(linkedGrant)).status, 200)
+  providerBytes = Buffer.concat([hosted, Buffer.from(' ')])
+  assert.equal((await reopened.request(linkedPath)).status, 404)
+  assert.equal((await reopened.request(base + '?cursor=invalid/cursor')).status, 400)
+})

@@ -2,6 +2,89 @@
 
 ## Unreleased
 
+- Pin the published Node SDK 0.5.0 so the wallet offer emulator exercises
+  the exported transactional offer adapter with the exact registry contract.
+
+- Stage and rediscover invoice signing requests in the exact supplier
+  assignment's protected index. Bind the approved version and sources, and
+  recheck the authoritative invitation, buyer and key on review.
+
+- Review and submit an organization-signed invoice from the exact addressed
+  supplier assignment. Resolve current signing authority and receipt scope
+  server-side, check both representations and linked originals, and read
+  back both protected proof bindings before returning an issuance receipt.
+
+- Address acceptance requests from approved orders and list them in the
+  private recipient inbox. Recheck current order authority before review.
+
+- Review and register detached fulfillment acceptance from the exact
+  enrolled receiver and protected original.
+
+- Export the current invoice and independently verified recipient
+  acceptances in the opt-in offline package.
+
+- Require current receiving-party acceptance for configured invoice
+  transactions and protect detached receipt proofs in a private exact index.
+
+- Discover authorized private document sections and file uploaded or
+  provider-hosted originals under configured classifications. Reopen immutable
+  versions through a tenant-scoped index and recheck access before download.
+
+- List a verified holder’s education versions and export only their selected,
+  authorized and currently verified credentials in a private booklet.
+
+- Publish approved agreement versions to the exact enrolled participant
+  inbox and report current signing progress without retrieving the original.
+
+- Prepare a signing request for an exact reviewed agreement version, and
+  accept verified detached proofs from authorized signers. Persist approval
+  progress for independent and ordered signing in encrypted storage.
+
+- Offer a scoped offline invoice package after current issuer and owner
+  authorization checks. Preserve exact originals and attach verified evidence
+  and a snapshot from the configured issuer status authority.
+
+- Return a minimal invoice proof receipt to the authorized accounting
+  installation for an exact invoice grant. Recheck authority and withdrawal
+  after verification.
+
+- Register verified invoice issuer evidence through trusted document intake.
+  Persist both exact representations atomically under protected organization
+  lookups and recover the proof after restart.
+
+- Check the issuer proof for a private invoice index entry against the current
+  issuer key and exact registered originals. Return a scoped verification receipt.
+
+- Grant, list and withdraw exact disclosures directly from a private invoice
+  index entry. Preserve its original source and bind permissions to the
+  enrolled accounting connection.
+
+- Capture and index the exact invoice version returned by an approved
+  provider and opaque reference. Preserve the separate exact-ID registration
+  contract for existing clients.
+
+- Record exact uploaded and provider-hosted invoice originals in a private,
+  tenant-scoped index. List in bounded pages and verify content on read.
+
+- Add an opt-in document Gateway runtime that verifies separately scoped
+  OAuth source and ERP access tokens against current enrolled assignments
+  before serving document operations.
+
+- Register exact linked originals through an approved provider connection
+  and tenant-scoped immutable binding. Retrieve verified provider content
+  through a scoped disclosure while preserving the source of older grants.
+
+- Add opt-in original document disclosures bound to an authenticated
+  accounting connection and its current tenant, organization, employee,
+  assignment, role and installation. Check the original content ID,
+  expiration and withdrawal, including during a pending download. Add
+  protected Firestore grant storage with atomic withdrawal and a blinded
+  installation lookup.
+
+- Scope confidential artifact storage by the verified organization and content
+  identifier so separate organizations can keep private copies of the same
+  invoice. Keep existing owner-bound artifacts readable.
+
 - Expose service booking decisions through opt-in authenticated HTTP
   composition, with conflict responses and no-store decision receipts.
   Add a Firestore repository that commits booking and slot changes together
