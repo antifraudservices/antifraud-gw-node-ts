@@ -2,12 +2,12 @@ import {createHash} from 'node:crypto'
 import {assertSha3_384EvidenceContentId, buildSha3_384EvidenceContentIdFromDigest} from 'antifraud-data-utils-ts'
 import type {WorkforceActor} from './index.js'
 
-type EducationHolder = Readonly<{
+export type EducationBookletHolder = Readonly<{
   tenantId: string
   organizationReference: string
   subjectReference: string
 }>
-type EducationListing = Readonly<{credentialVersion: string; qualificationReference: string; type: string; label?: string}>
+export type EducationBookletItem = Readonly<{credentialVersion: string; qualificationReference: string; type: string; label?: string}>
 type CredentialEvidence = Readonly<{
   manifest: Uint8Array
   originals: readonly Readonly<{contentId: string; bytes: Uint8Array}>[]
@@ -17,14 +17,14 @@ type CredentialEvidence = Readonly<{
 
 export type EducationBookletExportDependencies = Readonly<{
   /** Resolve a verified holder binding from the live source assignment, never from request fields. */
-  resolveHolder(actor: WorkforceActor): Promise<EducationHolder | undefined>
-  list(holder: EducationHolder, after?: string): Promise<Readonly<{entries: readonly EducationListing[]; nextCursor?: string}>>
+  resolveHolder(actor: WorkforceActor): Promise<EducationBookletHolder | undefined>
+  list(holder: EducationBookletHolder, after?: string): Promise<Readonly<{entries: readonly EducationBookletItem[]; nextCursor?: string}>>
   /** Check that this exact source is currently exportable to this holder. */
-  authorize(holder: EducationHolder, version: string): Promise<boolean>
-  readCredential(holder: EducationHolder, version: string): Promise<CredentialEvidence | undefined>
+  authorize(holder: EducationBookletHolder, version: string): Promise<boolean>
+  readCredential(holder: EducationBookletHolder, version: string): Promise<CredentialEvidence | undefined>
   encodeIndex(selection: {subjectReference: string; credentialVersions: readonly string[]}): Uint8Array
   /** Invoke the shared booklet verifier with independently governed issuer status trust. */
-  verify(input: {holder: EducationHolder; index: Uint8Array; bookletVersion: string; credentials: readonly CredentialEvidence[]}):
+  verify(input: {holder: EducationBookletHolder; index: Uint8Array; bookletVersion: string; credentials: readonly CredentialEvidence[]}):
     Promise<Readonly<{status: string; bookletVersion?: string; entries?: readonly {credentialVersion: string; status: string}[]}>>
 }>
 
@@ -32,6 +32,7 @@ export const educationExportCapability = 'education:export-booklet'
 export const educationBookletMediaType = 'application/vnd.antifraud.education-booklet+json'
 const reference = /^[^\s\p{Cc}]{1,256}$/u
 const cursor = /^[0-9a-f]{64}$/u
+export const educationBookletPageSize = 25
 const qualifications = ['degree', 'certificate', 'licence', 'accreditation', 'training']
 const maxOriginalBytes = 32 * 1024 * 1024
 
@@ -45,6 +46,20 @@ export class EducationBookletExportError extends Error {
   }
 }
 
+export function projectEducationBookletItem(item: EducationBookletItem): EducationBookletItem {
+  const {credentialVersion, qualificationReference, type, label} = item
+  try {
+    assertSha3_384EvidenceContentId(credentialVersion)
+  } catch {
+    throw new EducationBookletExportError('unavailable')
+  }
+  if (typeof qualificationReference !== 'string' || !reference.test(qualificationReference)
+    || !qualifications.includes(type) || (label !== undefined && (typeof label !== 'string' || !label.trim() || label.length > 180))) {
+    throw new EducationBookletExportError('unavailable')
+  }
+  return {credentialVersion, qualificationReference, type, ...(label ? {label} : {})}
+}
+
 export class EducationBookletExportManager {
   constructor(private readonly deps: EducationBookletExportDependencies) {}
 
@@ -52,15 +67,13 @@ export class EducationBookletExportManager {
     if (after !== undefined && !cursor.test(after)) throw new EducationBookletExportError('invalid')
     const holder = await this.#holder(actor)
     const page = await this.deps.list(holder, after)
-    if (page.entries.length > 25 || (page.nextCursor !== undefined && !cursor.test(page.nextCursor))) {
+    if (page.entries.length > educationBookletPageSize || (page.nextCursor !== undefined && !cursor.test(page.nextCursor))) {
       throw new EducationBookletExportError('unavailable')
     }
     const entries = []
-    for (const {credentialVersion, qualificationReference, type, label} of page.entries) {
-      assertSha3_384EvidenceContentId(credentialVersion)
-      if (typeof qualificationReference !== 'string' || !reference.test(qualificationReference)
-        || !qualifications.includes(type) || (label !== undefined && (typeof label !== 'string' || !label.trim() || label.length > 180))) throw new EducationBookletExportError('unavailable')
-      if (await this.deps.authorize(holder, credentialVersion)) entries.push({credentialVersion, qualificationReference, type, ...(label ? {label} : {})})
+    for (const candidate of page.entries) {
+      const entry = projectEducationBookletItem(candidate)
+      if (await this.deps.authorize(holder, entry.credentialVersion)) entries.push(entry)
     }
     await this.#assertCurrent(actor, holder, refresh)
     return {entries, ...(page.nextCursor ? {nextCursor: page.nextCursor} : {})}
@@ -121,7 +134,7 @@ export class EducationBookletExportManager {
       }))}
   }
 
-  async #holder(actor: WorkforceActor): Promise<EducationHolder> {
+  async #holder(actor: WorkforceActor): Promise<EducationBookletHolder> {
     if (!actor.active || !actor.groupReferences.length || !actor.assignmentReference
       || !actor.capabilities.includes(educationExportCapability)) throw new EducationBookletExportError('forbidden')
     const holder = await this.deps.resolveHolder(actor)
@@ -130,14 +143,14 @@ export class EducationBookletExportManager {
     return {tenantId: holder.tenantId, organizationReference: holder.organizationReference, subjectReference: holder.subjectReference}
   }
 
-  async #assertCurrent(actor: WorkforceActor, holder: EducationHolder, refresh?: () => Promise<WorkforceActor | undefined>) {
+  async #assertCurrent(actor: WorkforceActor, holder: EducationBookletHolder, refresh?: () => Promise<WorkforceActor | undefined>) {
     const current = refresh ? await refresh() : actor
     if (!current || current.tenantId !== actor.tenantId || current.organizationReference !== actor.organizationReference
       || current.employeeReference !== actor.employeeReference || current.assignmentReference !== actor.assignmentReference
       || (await this.#holder(current)).subjectReference !== holder.subjectReference) throw new EducationBookletExportError('unavailable')
   }
 
-  async #authorizeSelection(holder: EducationHolder, selected: readonly string[]) {
+  async #authorizeSelection(holder: EducationBookletHolder, selected: readonly string[]) {
     for (const version of selected) {
       if (!await this.deps.authorize(holder, version)) throw new EducationBookletExportError('unavailable')
     }
