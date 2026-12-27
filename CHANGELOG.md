@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Resolve historical issuer keys for saved invoice proofs and recheck current signing trust before proof registration.
+
 - Provide an origin-bound ERPNext accounting transport for draft imports and exact private PDF readback.
 
 - Persist protected accounting installation approvals and block previously issued access when the connection is withdrawn.

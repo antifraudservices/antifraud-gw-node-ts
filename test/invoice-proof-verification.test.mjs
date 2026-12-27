@@ -1,10 +1,11 @@
-// Flow contract: the owner requests verification for the exact indexed original. An issuer key comes only from the current authority directory, and the proof must cover the selected invoice and all declared originals. Trusted registration writes both representations only after verification. Untrusted, revoked, missing or unrelated proofs never produce a verified receipt or registration. Live verification suppresses the receipt after an in-flight withdrawal and uses current rights for the export hint. Offline export has a separate current privilege, includes only verified source material and stops on withdrawal.
+// Flow contract: the owner requests verification for the exact indexed original. An issuer key comes only from the current authority directory, and the proof must cover the selected invoice and all declared originals. Trusted registration writes both representations only after verification. Untrusted, revoked, missing or unrelated proofs never produce a verified receipt or registration. Live verification suppresses the receipt after an in-flight withdrawal and uses current rights for the export hint. Offline export has a separate current privilege, includes only verified source material and stops on withdrawal. Already registered proofs remain verifiable after rotation only while their exact historical issuer key is trusted. Historical trust does not register new invoices.
 import assert from 'node:assert/strict'
-import {createHash, generateKeyPairSync} from 'node:crypto'
+import {createHash, generateKeyPairSync, sign} from 'node:crypto'
 import {once} from 'node:events'
 import {createServer} from 'node:http'
 import test from 'node:test'
 import {buildSha3_384EvidenceContentIdFromDigest} from 'antifraud-data-utils-ts'
+import {verifyPinnedDetachedJws} from 'antifraud-data-utils-ts/clearing-house'
 import {
   createAntifraudGatewayHttpHandler, InMemoryInvoiceDocumentIndexRepository, InvoiceDocumentIndex, InvoiceProofVerification, registerInvoiceProof,
 } from '../dist/index.js'
@@ -189,4 +190,76 @@ test('registers both invoice representations only after proving the issuer and e
   stillTrusted = true
   mode = 'conflict'
   assert.deepEqual(await registerInvoiceProof(registration, scope, evidence), {status: 'conflict'})
+})
+
+test('uses the exact historical key for existing proofs and the active key for registration', async () => {
+  const scope = {tenantId: actor.tenantId, organizationReference: actor.organizationReference}
+  const retired = generateKeyPairSync('ed25519')
+  const formerKey = {...retired.publicKey.export({format: 'jwk'}), kid: 'former-invoice-key'}
+  const makeProof = kid => {
+    const header = Buffer.from(JSON.stringify({alg: 'EdDSA', kid, b64: false, crit: ['b64']})).toString('base64url')
+    const signature = sign(null, Buffer.concat([Buffer.from(header + '.'), bytes('manifest')]), retired.privateKey)
+    return header + '..' + signature.toString('base64url')
+  }
+  const evidence = {
+    issuerReference: issuer, manifestBytes: bytes('manifest'), proof: makeProof(formerKey.kid),
+    originals: docs.map(document => ({artifactId: document.contentId, origin: 'uploaded'})),
+  }
+  let verificationKey = formerKey
+  let activeKey = key
+  let evidenceProof = evidence.proof
+  let bindCount = 0
+  let withdrawOnSnapshot = false
+  let historyLookups = 0
+  const dependencies = {
+    async resolveTrustedIssuer(reference, source) {
+      return reference === issuer && source.tenantId === scope.tenantId ? {reference, key: activeKey} : undefined
+    },
+    async resolveTrustedIssuerKey(reference, source, kid) {
+      historyLookups++
+      return (verificationKey && kid === formerKey.kid && reference === issuer
+        && source.tenantId === scope.tenantId && source.organizationReference === scope.organizationReference)
+        ? {reference, key: verificationKey} : undefined
+    },
+    async resolveEvidence() {return {...evidence, proof: evidenceProof}},
+    async readOriginal(_source, original) {return stored.get(original.artifactId)},
+    async verify({manifestBytes, proof, trustedIssuer}) {
+      await verifyPinnedDetachedJws(manifestBytes, proof, trustedIssuer.key)
+      return {versionId: cid('manifest'), manifest: {issuerReference: issuer, invoiceReference: 'inv:014', documents: docs}}
+    },
+    async readOfflineStatus(_source, trustedIssuer) {
+      assert.equal(trustedIssuer.key.kid, formerKey.kid)
+      if (withdrawOnSnapshot) verificationKey = undefined
+      return {bytes: bytes('snapshot'), proof: 'signed-snapshot'}
+    },
+    repository: {async bind() {bindCount++; return true}},
+    index: {async exactEntry() {return {origin: 'uploaded', mediaType: 'application/pdf'}}},
+  }
+  const verifier = new InvoiceProofVerification(dependencies)
+  assert.equal((await verifier.check(actor, selected)).status, 'verified')
+  assert.equal((await verifier.checkForGrant(scope, selected, 'uploaded')).status, 'verified')
+
+  const exporter = {...actor, capabilities: [...actor.capabilities, 'document:export-offline']}
+  assert.equal((await verifier.exportOffline(exporter, selected)).proof, evidence.proof)
+  withdrawOnSnapshot = true
+  await assert.rejects(verifier.exportOffline(exporter, selected), /unavailable/u)
+  assert.equal((await verifier.check(actor, selected)).status, 'unavailable')
+
+  verificationKey = {...key, kid: 'another-key'}
+  assert.equal((await verifier.check(actor, selected)).status, 'unavailable')
+  verificationKey = formerKey
+  evidenceProof = makeProof(key.kid)
+  assert.equal((await verifier.check(actor, selected)).status, 'unavailable')
+  const priorLookups = historyLookups
+  evidenceProof = 'not-a-detached-proof'
+  assert.equal((await verifier.check(actor, selected)).status, 'verification-failed')
+  assert.equal(historyLookups, priorLookups)
+
+  assert.equal((await registerInvoiceProof(dependencies, scope, evidence)).status, 'verification-failed')
+  assert.equal(historyLookups, priorLookups)
+  assert.equal(bindCount, 0)
+  activeKey = formerKey
+  const rechecked = await registerInvoiceProof(dependencies, scope, evidence, async () => {activeKey = key})
+  assert.equal(rechecked.status, 'unavailable')
+  assert.equal(bindCount, 0)
 })

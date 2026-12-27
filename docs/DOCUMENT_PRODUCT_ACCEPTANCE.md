@@ -1075,6 +1075,37 @@ This is partial local ASVS V5, V8 and V11 evidence. The run used synthetic
 enrollment and Firestore emulation. Live organization enrollment,
 authoritative request creation and network acceptance remain open.
 
+### Verify invoices across issuer key rotation
+
+A configured invoice verification source can provide
+`invoiceProofs.resolveTrustedIssuerKey(issuerReference, scope, keyId)`.
+It must return the currently trusted public verification key for the exact
+issuer, buyer tenant, buyer organization and key identifier, including a
+prior key retained for historical verification. The detached signature
+header supplies a lookup identifier. Authority comes from the configured
+directory and the signature still covers the original manifest and files.
+An unknown, withdrawn or mismatched key does not fall back to the active
+signing key. Existing deployments without the historical resolver keep
+their single-key verification behavior.
+
+The issuance source continues to select the current organization signing
+key through `resolveTrustedIssuer`. It rechecks signer authority after
+the final approval callback, before writing a proof. Before enabling
+historical verification, confirm that stored proofs have a protected key
+identifier and that the authority has the exact historical key and its
+current disposition. The directory must preserve the distinction between
+a rotated key permitted for historical verification and a revoked key.
+Offline exports ask the status authority about the actual verification
+key. A previously downloaded package has the freshness of its saved
+snapshot.
+
+Both local portal journeys rotated a synthetic issuer's active key after
+registration. The original ML-DSA-65 proof still verified with the trusted
+historical key. Both exported an offline package and completed exact
+private PDF readback in ERPNext. Removing historical trust blocked ERP
+verification and discovery and prevented a new offline package. The
+deployed issuer directory and status authority remain separate gates.
+
 ### Prepare an offline copy
 
 An offline deployment with `readOfflineFulfillmentStatus` issues
