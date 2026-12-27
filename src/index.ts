@@ -81,6 +81,7 @@ export type {FulfillmentProofSubject, InvoiceFulfillmentAuthority} from './invoi
 
 export * from './firestore-invoice-document-index.js'
 export * from './firestore-section-document-index.js'
+export * from './firestore-document-section-catalog.js'
 
 export * from './firestore-linked-document-repository.js'
 export * from './firestore-document-disclosure-repository.js'

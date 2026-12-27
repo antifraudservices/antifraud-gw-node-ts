@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add immutable encrypted organization section catalogs with source provenance and live group permissions.
+
 - Reject unusable, ambiguous or non-public issuer verification keys at document Gateway startup.
 
 - Persist private education booklet discovery metadata in the holder-scoped encrypted index and verify portal export after Gateway restart.
