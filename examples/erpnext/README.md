@@ -83,7 +83,8 @@ invoices.
 Pass `import_invoice_draft` a transport restricted to the configured ERPNext
 installation, a method to read a private attachment from that same
 installation, the mapped draft payload, the verified manifest version and
-the exact PDF bytes. The transport sends relative Frappe paths using the
+the exact PDF bytes. Supply `expected_payable` as a keyword argument using
+the decimal amount parsed from the verified invoice. The transport sends relative Frappe paths using the
 authorized account. It enforces timeouts, bounded responses and origin
 checks, and does not redirect to another host. The private reader returns
 bytes only on an authorized successful response.
@@ -94,10 +95,23 @@ future source access at the Gateway when the owner withdraws the grant.
 
 Two simultaneous requests may both read an empty result. The destination
 unique constraint chooses the winner. The other worker reads the winning
-record and checks its verified manifest, destination scope and exact
-private PDF bytes. A retry can recover a committed draft if the preceding
+record and checks its verified manifest, destination scope, approved
+commercial mapping and exact private PDF bytes. The adapter compares the
+payable amount with the ERP-calculated total, checks mapped line codes,
+quantities, rates, accounts and any supplied tax rows, and rechecks the
+draft before attaching the PDF and before returning success. ERPNext
+chooses its own posting date unless the mapping explicitly fixes it.
+A changed or incorrectly calculated draft needs reconciliation. If a
+draft was already created, it stays in ERPNext for that review. A retry can recover a committed draft if the preceding
 attempt stopped before uploading its attachment. Finalize the draft through
 the buyer's existing accounting workflow.
 
+Run the destination readback regression tests from the Gateway checkout.
+
+```bash
+python3 -B -m unittest discover -s examples/erpnext -v
+```
+
+- [ERPNext purchase invoice fields](https://docs.frappe.io/erpnext/purchase-invoice)
 - [ERPNext integration guide](https://docs.frappe.io/erpnext/integrating-erpnext-with-other-applications)
 - [Frappe database uniqueness](https://docs.frappe.io/framework/user/en/api/database#frappedbadd_unique)
