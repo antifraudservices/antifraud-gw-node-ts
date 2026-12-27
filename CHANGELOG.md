@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Record offline agreement verification on the installed Professional
+  Android emulator candidate.
+
 - Record offline verification of portal agreement downloads in both Expo
   Web variants and native bundle export coverage.
 
