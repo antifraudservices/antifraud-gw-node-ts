@@ -143,6 +143,7 @@ type DocumentDisclosureDependencies = Readonly<{
   standingInvoices?: Readonly<{
     getIndexedInvoice(source: OrganizationScope, artifactId: string): Promise<Pick<IndexedInvoice, 'origin' | 'indexedAt'> | undefined>
     verifyForGrant: InvoiceProofVerification['checkForGrant']
+    getRegisteredIssuer(source: OrganizationScope, artifactId: string): Promise<string | undefined>
   }>
   now?: () => number
 }>
@@ -219,6 +220,32 @@ export class DocumentDisclosureManager {
     })
     if (!recorded) throw new DocumentDisclosureError('unavailable')
     return {...entry, issuerReference, startsAt}
+  }
+
+  async listStandingInvoiceRules(actor: WorkforceActor, artifactId: string) {
+    const source = requireSource(actor)
+    if (!actor.capabilities.includes('confidential-artifact:read')) throw new DocumentDisclosureError('forbidden')
+    const {repository, standingInvoices} = this.#dependencies
+    if (!standingInvoices || !repository.listStandingInvoiceRules) throw new DocumentDisclosureError('unavailable')
+    try {assertSha3_384EvidenceContentId(artifactId)} catch {throw new DocumentDisclosureError('invalid')}
+    // Use the protected historical binding so an unavailable provider or withdrawn issuer key cannot hide a rule.
+    const issuer = await standingInvoices.getRegisteredIssuer(source, artifactId)
+    if (!issuer) return []
+    const rows = await repository.listStandingInvoiceRules(source, issuer)
+    if (rows.length > standingInvoiceRuleLimit) throw new DocumentDisclosureError('unavailable')
+    const now = this.#now()
+    return rows.flatMap(({entry, recipientReference, standingRule, revoked, source: owner}) =>
+      !revoked && sameOrganization(owner, source) && standingRule?.issuerReference === issuer
+      && entry.artifactId === artifactId && entry.expiresAt > now ? [{...entry, recipientReference, ...standingRule}] : [])
+  }
+
+  async revokeStandingInvoiceRule(actor: WorkforceActor, artifactId: string, id: string): Promise<void> {
+    const source = requireSource(actor)
+    const {repository, standingInvoices} = this.#dependencies
+    if (!standingInvoices) throw new DocumentDisclosureError('unavailable')
+    const record = identifier.test(id) ? await repository.get(id) : undefined
+    if (!record?.standingRule || record.entry.artifactId !== artifactId || !sameOrganization(record.source, source)
+      || !await repository.revoke(id, source)) throw new DocumentDisclosureError('unavailable')
   }
 
   /** Called after durable issuer proof readback, with exact representations from that trusted manifest. */
