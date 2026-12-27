@@ -1,3 +1,4 @@
+import {ConfidentialArtifactMissingError} from './demo-persistence.js'
 import {DocumentUploadQuotaError, type AdmitDocumentUpload} from './document-upload-quota.js'
 import {DocumentFileScanError} from './document-file-scanner.js'
 import {InvoiceIssuingError, type InvoiceIssuingManager} from './invoice-issuing-manager.js'
@@ -210,6 +211,7 @@ export interface IdentityEvidenceLedger {
 }
 
 export interface ConfidentialArtifactRepository {
+  forTenant?(tenantId: string): ConfidentialArtifactRepository
   put(input: Readonly<{
     artifactId: string
     organizationReference: string
@@ -747,6 +749,7 @@ type AntifraudGatewayHttpDependencies = {
   gateway?: EducationQualificationGateway
   controller?: OrganizationControllerGateway
   artifacts?: ConfidentialArtifactRepository
+  artifactsForTenant?(tenantId: string): ConfidentialArtifactRepository
   admitDocumentUpload?: AdmitDocumentUpload
   pdfSignatureTrust?: PdfSignatureTrust
   publications?: SocialPublicationDemoGateway
@@ -1365,7 +1368,8 @@ async function handleGatewayRequest(
       const pdfVerification = parsed.mediaType === 'application/pdf' && input.pdfSignatureTrust
         ? await verifyPdfDocumentSignatures(parsed.bytes, input.pdfSignatureTrust)
         : undefined
-      const stored = await input.artifacts.put({
+      const artifacts = input.artifactsForTenant?.(actor.tenantId) ?? input.artifacts
+      const stored = await artifacts.put({
         artifactId: parsed.artifactId,
         organizationReference: actor.organizationReference,
         mediaType: parsed.mediaType,
@@ -1387,10 +1391,16 @@ async function handleGatewayRequest(
     if (artifactMatch) {
       if (!input.artifacts) throw new Error('Confidential artifact storage is not configured.')
       requireActor(actor, 'confidential-artifact:read')
-      const artifact = await input.artifacts.get(
-        decodeURIComponent(artifactMatch[1]),
-        actor.organizationReference,
-      )
+      const artifacts = input.artifactsForTenant?.(actor.tenantId) ?? input.artifacts
+      const artifact = await artifacts.get(decodeURIComponent(artifactMatch[1]), actor.organizationReference).catch(error => {
+        if (!(error instanceof ConfidentialArtifactMissingError) || !input.artifactsForTenant) throw error
+        return undefined
+      })
+      const current = await resolveCurrentDocumentActor(input.resolveActor, bearerCredential, actor)
+      if (!artifact || !current?.active || !current.groupReferences.length || !current.capabilities.includes('confidential-artifact:read')) {
+        writeJson(response, 404, {error: 'Document original is unavailable.'})
+        return
+      }
       response.writeHead(200, {
         'content-type': artifact.mediaType,
         'content-length': String(artifact.bytes.byteLength),

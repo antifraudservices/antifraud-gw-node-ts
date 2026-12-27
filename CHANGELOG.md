@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Bind configured document uploads, invoice verification and accounting downloads to the tenant, with exact ownership checks for historical originals.
+
 - Verify local Firestore export and restoration of exact invoice originals, scoped access and committed withdrawals.
 
 - Reconcile ERPNext draft lines, mapped taxes and the verified payable amount before associating a private invoice original.

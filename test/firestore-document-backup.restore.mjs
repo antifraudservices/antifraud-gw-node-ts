@@ -163,10 +163,12 @@ test('restores authorized invoice originals and committed withdrawals in an empt
     })
     const invoiceIndex = new InvoiceDocumentIndex({
       repository: createFirestoreInvoiceDocumentIndexRepository(db, prefix, protection), artifacts,
+      artifactsForTenant: tenant => artifacts.forTenant(tenant),
       linkedDocuments: {async read() {return undefined}},
     })
     const manager = new DocumentDisclosureManager({
-      artifacts, repository: createFirestoreDocumentDisclosureRepository(db, prefix, protection),
+      artifacts, artifactsForTenant: tenant => artifacts.forTenant(tenant),
+      repository: createFirestoreDocumentDisclosureRepository(db, prefix, protection),
       resolveRecipient,
     })
     const endpoint = createHttpServer(createAntifraudGatewayHttpHandler({
@@ -211,7 +213,7 @@ test('restores authorized invoice originals and committed withdrawals in an empt
   const withdrawn = fixtureInvoice('synthetic-invoice-withdrawn')
   const grants = new Map()
   for (const file of [...active, ...withdrawn]) {
-    await first.artifacts.put({...file, organizationReference: owner.organizationReference})
+    await first.artifacts.forTenant(owner.tenantId).put({...file, organizationReference: owner.organizationReference})
     await first.invoiceIndex.recordUploaded(owner, file.artifactId, file.mediaType)
     const response = await first.request(sourceSession.token, '/v1/document-disclosures', 'POST', {
       artifactId: file.artifactId, recipientReference, expiresAt: Date.now() + 180_000,
