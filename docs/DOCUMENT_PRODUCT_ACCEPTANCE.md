@@ -431,6 +431,33 @@ Production section identifiers, classification links, permitted media and
 read or write rights come from the deployment's approved policy for the
 current actor and organization. Invoice intake retains its dedicated workflow.
 
+A trusted source can install an organization catalog with
+`createFirestoreDocumentSectionCatalog`. Each immutable revision preserves
+its source reference, section identifiers and labels, classification
+identifiers and labels, allowed media types and the groups assigned each
+operation. The catalog has an encrypted 64 KiB input bound. Exact replays
+return the same revision. A conflicting revision cannot replace it, and
+ambiguous section or classification IDs and the reserved Invoice
+classification are rejected.
+
+The deployment supplies the currently approved revision for each exact
+tenant and organization. `createDocumentSectionPolicyResolver` reads that
+revision on each request and rechecks the approved reference before
+projecting actions for the groups on the authenticated assignment. The
+existing section manager also checks the actor's token capability. A
+missing or changed approval returns no sections. A stored new revision
+takes effect when the deployment selects it.
+The current portal contract exposes section and classification IDs, media
+types and effective read or write rights. The protected catalog retains
+the original display labels and source reference for review.
+
+The synthetic agreements catalog tests this mechanism. Both real portals
+loaded catalog revisions from Firestore through a fresh reader. Each
+opened its existing private originals after activating the review
+revision, and a filing request from a previously open form was denied.
+The original investor classification remains pending as a source for a
+reviewed revision.
+
 The authenticated HTTP contract is under `/v1/document-index/sections`.
 
 | Method and relative path | Operation |
