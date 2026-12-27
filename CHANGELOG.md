@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Record ASVS 5.0.0 requirement coverage for the document release, with the evidence scope and Test Network acceptance tracked separately.
+
 - Compose invoice and document linking from enrolled provider authority in the configured Gateway and reject competing provider adapters at startup.
 
 - Persist scoped provider document authorizations in Firestore and reject stale changes after withdrawal.
