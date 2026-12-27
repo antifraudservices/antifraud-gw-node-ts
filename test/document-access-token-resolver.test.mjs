@@ -1,4 +1,4 @@
-// Flow contract: the normal Gateway HTTP entry points accept short-lived, correctly purposed OAuth access tokens for an individual controller, a workforce member and an ERP connection. Registered live assignments supply all authority. Stale assignments, wrong audiences, clients, keys and scopes fail before reading a provider. Agreement export requires its own scope and a live grant. An automated invoice workload uses its own audience, exact operation scopes and live service admission. Invalid configured verification keys prevent the document Gateway from opening.
+// Flow contract: the normal Gateway HTTP entry points accept short-lived, correctly purposed OAuth access tokens for an individual controller, a workforce member and an ERP connection. Registered live assignments supply all authority. Stale assignments, wrong audiences, clients, keys and scopes fail before reading a provider. Agreement export requires its own scope and a live grant. An automated invoice workload uses its own audience, exact operation scopes and live service admission. Unapproved provider originals are denied by the configured runtime. Invalid configured verification keys prevent the document Gateway from opening.
 import assert from 'node:assert/strict'
 import {createHash, generateKeyPairSync, sign} from 'node:crypto'
 import {once} from 'node:events'
@@ -97,17 +97,24 @@ test('real Gateway routes use signed tokens and current account bindings for an 
   const {config, live} = fixture()
   let upstreamReads = 0
   let withdrawTokenDuringRead = false
-  const linkedDocuments = new LinkedDocumentManager({
+  const linkedProviderAuthority = {
     repository: new InMemoryLinkedDocumentRepository(),
-    async resolveProvider(source) {
-      if (![person.organizationReference, worker.organizationReference].includes(source.organizationReference)) return undefined
-      return {async read() {
+    admissions: {async get(selection) {
+      if (![person, worker].some(actor => actor.tenantId === selection.tenantId
+        && actor.organizationReference === selection.organizationReference)
+        || selection.providerReference !== 'provider:portal' || selection.documentReference !== 'document:invoice') return
+      return {documentReference: selection.documentReference, revision: 'approved:1', readerReference: 'reader:fixture'}
+    }},
+    async openReader(selection, reader) {
+      assert.equal(reader, 'reader:fixture')
+      return {async read(reference) {
+        assert.equal(reference, selection.documentReference)
         upstreamReads++
         if (withdrawTokenDuringRead) live.recipientToken = false
         return {bytes, mediaType: 'application/pdf', fileName: 'invoice.pdf'}
       }}
     },
-  })
+  }
   const environment = {
     ANTIFRAUD_RUNTIME: 'documents',
     ANTIFRAUD_NETWORK_KIND: 'local-network',
@@ -121,7 +128,7 @@ test('real Gateway routes use signed tokens and current account bindings for an 
       assert.equal(networkKind, 'local-network')
       assert.equal(persistence.collectionPrefix, 'antifraud_test_network_')
       return {
-        authentication: config, linkedDocuments, disclosureRepository: new InMemoryDocumentDisclosureRepository(),
+        authentication: config, linkedProviderAuthority, disclosureRepository: new InMemoryDocumentDisclosureRepository(),
         artifacts: {async get() { throw new Error('This test uses a provider original.') }, async put() {}},
         resolveDisclosureRecipient: async reference => live.accountant && reference === 'recipient:erp' ? accountant : undefined,
         async close() { closed++ },
@@ -145,6 +152,7 @@ test('real Gateway routes use signed tokens and current account bindings for an 
   const people = [token(), token({sub: 'user:officer', client_id: 'portal-professional', jti: 'token:professional'})]
   const registration = {artifactId, providerReference: 'provider:portal', documentReference: 'document:invoice'}
   assert.equal((await request('/v1/linked-documents', token({scope: 'document:disclose'}), 'POST', registration)).status, 403)
+  assert.equal((await request('/v1/linked-documents', people[0], 'POST', {...registration, documentReference: 'document:unapproved'})).status, 404)
   assert.equal(upstreamReads, 0)
   assert.equal((await request('/v1/clearing-house/inbox', people[0])).status, 404)
   const issued = []
@@ -189,6 +197,29 @@ test('a document runtime requires explicitly enabled persistence and a trusted a
     {ANTIFRAUD_TEST_NETWORK_ENABLED: 'false'}, {ANTIFRAUD_NETWORK_KIND: 'test'},
     {ANTIFRAUD_DOCUMENT_SOURCE_MODULE: './relative.mjs'}, {ANTIFRAUD_DEMO_MODE: 'true'},
   ]) await assert.rejects(createConfiguredAntifraudServer({...environment, ...invalid}, never), /governed network/u)
+})
+
+test('rejects missing, incomplete or competing linked provider authority at startup', async () => {
+  const {config} = fixture()
+  const environment = {ANTIFRAUD_RUNTIME: 'documents', ANTIFRAUD_NETWORK_KIND: 'local-network',
+    ANTIFRAUD_TEST_NETWORK_ENABLED: 'true', ANTIFRAUD_DOCUMENT_SOURCE_MODULE: '/trusted/documents.mjs'}
+  const authority = {repository: new InMemoryLinkedDocumentRepository(),
+    admissions: {async get() {}}, async openReader() {}}
+  const legacy = new LinkedDocumentManager({repository: authority.repository, resolveProvider: async () => undefined})
+  let closed = 0
+  for (const adapters of [
+    {},
+    {linkedProviderAuthority: {...authority, admissions: {}}},
+    {linkedProviderAuthority: authority, linkedDocuments: legacy},
+  ]) {
+    await assert.rejects(createConfiguredAntifraudServer(environment, {
+      async openDocuments() {
+        return {...adapters, authentication: config, disclosureRepository: new InMemoryDocumentDisclosureRepository(),
+          artifacts: {async get() {}, async put() {}}, async resolveDisclosureRecipient() {}, async close() {closed++}}
+      },
+    }), /requires linked document authority|invalid or ambiguous/u)
+  }
+  assert.equal(closed, 3)
 })
 
 test('rejects malformed, ambiguous and non-public issuer keys during document Gateway startup', async () => {

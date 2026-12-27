@@ -20,7 +20,8 @@ import {
 } from './index.js'
 import {createDocumentAccessTokenResolvers} from './document-access-token-resolver.js'
 import {DocumentDisclosureManager, type DocumentDisclosureRecipient, type DocumentDisclosureRepository} from './document-disclosure-manager.js'
-import type {LinkedDocumentManager} from './linked-document-manager.js'
+import {LinkedDocumentManager, type LinkedDocumentRepository} from './linked-document-manager.js'
+import {createAdmittedLinkedProviderResolver} from './firestore-linked-provider-admissions.js'
 import {ReviewedWalletApprovalManager, reviewedWalletApprovalPath} from './reviewed-wallet-approval.js'
 
 type Environment = Readonly<Record<string, string | undefined>>
@@ -38,11 +39,20 @@ type OpenManaged = (config: SignerConfig, collectionPrefix: string, projectId?: 
   Pick<ApprovalDependencies, 'signReceipt' | 'replay'> & {close(): Promise<void>}>
 type ConfiguredServer = {server: Server; runtime: 'demo' | 'reviewed-wallet-authority' | 'documents'; close(): Promise<void>}
 
+type LinkedProviderAuthority = Readonly<{
+  repository: LinkedDocumentRepository
+  admissions: Parameters<typeof createAdmittedLinkedProviderResolver>[0]
+  openReader: Parameters<typeof createAdmittedLinkedProviderResolver>[1]
+}>
+
+type LinkedDocumentSourceConfiguration =
+  | Readonly<{linkedDocuments: LinkedDocumentManager; linkedProviderAuthority?: never}>
+  | Readonly<{linkedProviderAuthority: LinkedProviderAuthority; linkedDocuments?: never}>
+
 /** Server-owned adapters for enrollment, disclosure storage, and approved original retrieval. */
 export type DocumentServiceSource = Readonly<{
   authentication: Parameters<typeof createDocumentAccessTokenResolvers>[0]
   artifacts: ConfidentialArtifactRepository
-  linkedDocuments: LinkedDocumentManager
   disclosureRepository: DocumentDisclosureRepository
   invoiceIndexRepository?: InvoiceDocumentIndexRepository
   sectionDocuments?: Omit<SectionIndexDependencies, 'linkedDocuments'>
@@ -56,7 +66,7 @@ export type DocumentServiceSource = Readonly<{
   educationBooklets?: EducationBookletExportDependencies
   resolveDisclosureRecipient(reference: string): Promise<DocumentDisclosureRecipient | undefined>
   close(): Promise<void>
-}>
+}> & LinkedDocumentSourceConfiguration
 
 type OpenDocuments = (
   modulePath: string, networkKind: AuthorityNetwork, persistence: GatewayPersistenceProfile,
@@ -70,6 +80,23 @@ async function openDocuments(modulePath: string, networkKind: AuthorityNetwork, 
     throw new Error('Configured document source must export createDocumentServiceSource.')
   }
   return module.createDocumentServiceSource(networkKind, persistence)
+}
+
+function configureLinkedDocuments(source: LinkedDocumentSourceConfiguration): LinkedDocumentManager {
+  const {linkedDocuments, linkedProviderAuthority: authority} = source
+  if (authority) {
+    if (linkedDocuments || typeof authority.repository?.get !== 'function' || typeof authority.repository?.bind !== 'function'
+      || typeof authority.admissions?.get !== 'function' || typeof authority.openReader !== 'function') {
+      throw new Error('Configured linked provider authority is invalid or ambiguous.')
+    }
+    return new LinkedDocumentManager({repository: authority.repository,
+      resolveProvider: createAdmittedLinkedProviderResolver(authority.admissions, authority.openReader.bind(authority)),
+    })
+  }
+  if (typeof linkedDocuments?.read !== 'function' || typeof linkedDocuments.register !== 'function') {
+    throw new Error('Configured document source requires linked document authority.')
+  }
+  return linkedDocuments
 }
 
 async function createDocumentServer(environment: Environment, open: OpenDocuments): Promise<ConfiguredServer> {
@@ -88,15 +115,15 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
     if (typeof source?.close !== 'function' || typeof source.resolveDisclosureRecipient !== 'function'
       || typeof source.authentication?.resolveSource !== 'function' || typeof source.authentication?.resolveRecipient !== 'function'
       || typeof source.artifacts?.put !== 'function' || typeof source.artifacts?.get !== 'function'
-      || typeof source.linkedDocuments?.read !== 'function' || typeof source.linkedDocuments?.register !== 'function'
       || typeof source.disclosureRepository?.create !== 'function' || typeof source.disclosureRepository?.get !== 'function'
       || typeof source.disclosureRepository?.listForInstallation !== 'function'
       || typeof source.disclosureRepository?.revoke !== 'function'
       || (source.invoiceIndexRepository && typeof source.disclosureRepository?.listForInvoice !== 'function')) {
       throw new Error('Configured document source does not supply authoritative enrollment and document adapters.')
     }
+    const linkedDocuments = configureLinkedDocuments(source)
     const sections = source.sectionDocuments
-    if (sections && (typeof source.linkedDocuments.registerInSection !== 'function'
+    if (sections && (typeof linkedDocuments.registerInSection !== 'function'
       || typeof sections.artifactsForTenant !== 'function'
       || typeof sections.resolvePolicy !== 'function' || typeof sections.repository?.record !== 'function'
       || typeof sections.repository?.get !== 'function' || typeof sections.repository?.list !== 'function')) {
@@ -104,7 +131,7 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
     }
     const auth = createDocumentAccessTokenResolvers(source.authentication)
     const invoiceIndex = source.invoiceIndexRepository && new InvoiceDocumentIndex({
-      repository: source.invoiceIndexRepository, artifacts: source.artifacts, linkedDocuments: source.linkedDocuments,
+      repository: source.invoiceIndexRepository, artifacts: source.artifacts, linkedDocuments,
     })
     const invoiceProofs = source.invoiceProofs
     const invoiceProofVerification = invoiceIndex && invoiceProofs
@@ -119,7 +146,7 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
       throw new Error('Invoice workload access requires current proof verification and protected audit.')
     }
     const manager = new DocumentDisclosureManager({
-      artifacts: source.artifacts, linkedDocuments: source.linkedDocuments, repository: source.disclosureRepository,
+      artifacts: source.artifacts, linkedDocuments, repository: source.disclosureRepository,
       resolveRecipient: reference => source.resolveDisclosureRecipient(reference),
       ...(source.authentication.workload && invoiceProofVerification && source.recordWorkloadAccess ? {
         verifyWorkloadInvoice: invoiceProofVerification.checkForGrant.bind(invoiceProofVerification),
@@ -146,8 +173,8 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
     const resolveRequest = requests ? requests.resolveRequest.bind(requests) : signing?.resolveRequest
     if (signing && !resolveRequest) throw new Error('Fulfillment signing requires an authoritative request source.')
     const server = createServer(createAntifraudGatewayHttpHandler({
-      artifacts: source.artifacts, linkedDocuments: source.linkedDocuments, invoiceIndex, invoiceProofVerification,
-      sectionIndex: sections && new SectionDocumentIndex({...sections, linkedDocuments: source.linkedDocuments}),
+      artifacts: source.artifacts, linkedDocuments, invoiceIndex, invoiceProofVerification,
+      sectionIndex: sections && new SectionDocumentIndex({...sections, linkedDocuments}),
       invoiceIssuing: source.invoiceIssuing && new InvoiceIssuingManager(source.invoiceIssuing,
         source.standingInvoiceDisclosures ? manager.applyStandingInvoiceRules.bind(manager) : undefined),
       fulfillmentRequests: requests,
