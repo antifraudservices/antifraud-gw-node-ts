@@ -79,6 +79,7 @@ export type InvoiceProofReceipt = Readonly<{artifactId: string}> & (
       verifiedOriginals: number
       fulfillmentOriginals: number
       acceptedFulfillmentOriginals?: number
+      representation?: 'invoice-pdf' | 'invoice-ubl'
       offlineExportAvailable?: true
     }>
 )
@@ -99,15 +100,17 @@ export class InvoiceProofVerification {
 
   /** The disclosure manager has already authorized this exact indexed origin. */
   checkForGrant(scope: ProofScope, artifactId: string, origin: OriginalReference['origin']): Promise<InvoiceProofReceipt> {
-    return this.#checkOriginal(scope, artifactId, origin)
+    return this.#checkOriginal(scope, artifactId, origin, undefined, true)
   }
 
   async #checkOriginal(
-    scope: ProofScope, artifactId: string, origin: OriginalReference['origin'], mediaType?: string,
+    scope: ProofScope, artifactId: string, origin: OriginalReference['origin'], mediaType?: string, includeRepresentation = false,
   ): Promise<InvoiceProofReceipt> {
     const result = await this.#resolve(scope, artifactId, origin, mediaType)
     if (result.status !== 'verified') return {status: result.status, artifactId}
     const {manifest, versionId} = result.verified
+    const representation = manifest.documents.find(document => document.contentId === artifactId)?.role
+    if (representation !== 'invoice-pdf' && representation !== 'invoice-ubl') return {status: 'verification-failed', artifactId}
     let acceptedFulfillmentOriginals: number | undefined
     if (this.deps.fulfillmentAcceptance) {
       try {
@@ -122,6 +125,7 @@ export class InvoiceProofVerification {
     return {
       status: 'verified', artifactId, issuerReference: manifest.issuerReference, invoiceReference: manifest.invoiceReference,
       manifestVersion: versionId, verifiedOriginals: manifest.documents.length,
+      ...(includeRepresentation ? {representation} : {}),
       fulfillmentOriginals: manifest.documents.filter(document => !isInvoiceRepresentation(document)).length,
       ...(acceptedFulfillmentOriginals === undefined ? {} : {acceptedFulfillmentOriginals}),
     }

@@ -304,7 +304,7 @@ The HTTP adapter is opt-in. The artifact manager checks an already uploaded orig
 | `GET /v1/document-disclosures/{id}/file` | Same bound accounting connection | Exact original attachment, with private cache behavior. |
 | `DELETE /v1/document-disclosures/{id}` | Authorized source organization | Idempotent withdrawal. The connection loses future reads. Copies already retrieved remain subject to the recipient's handling obligations. |
 
-The ERPNext lab uses in-memory grants and synthetic identity resolution. A separate adapter test uses Firestore with encrypted grant claims, a protected installation index and atomic withdrawal. The hosted composition still requires deployment key custody, an authoritative source organization and workforce resolver, verified recipient and client enrollment, and attributable decision auditing. The exact-grant behavior does not yet implement recurring collection permissions, separate metadata and file authorization, or an index of externally linked originals.
+The ERPNext lab uses in-memory grants and synthetic identity resolution. A separate adapter test uses Firestore with encrypted grant claims, a protected installation index and atomic withdrawal. The hosted composition still requires deployment key custody, an authoritative source organization and workforce resolver, verified recipient and client enrollment, and attributable decision auditing. The private invoice index supports both uploaded originals and governed provider links. Standing grants for future invoices and separate metadata and file permissions remain open.
 
 [Firestore transactions](https://firebase.google.com/docs/firestore/manage-data/transactions)
 
@@ -827,6 +827,27 @@ authorized file endpoints and checks their exact content identifiers.
 A missing, unavailable, failed or mismatched proof stops draft import.
 Withdrawn grants lose proof and file access. The pilot runs the connector
 outside ERPNext and leaves purchase invoices as drafts.
+
+An accounting client can ask for `?representation=1` on the verification
+route to learn the signed role of the exact authorized original. The only
+roles returned are `invoice-pdf` and `invoice-ubl`. Existing callers receive
+the same receipt when they omit the query. Other original identifiers remain
+private. Signed role evidence lets the SDK group the authorized list by
+source organization and exact manifest version. It offers a pair only when
+both representations are present and the current receiving policy was
+evaluated. The connector can use that discovery on every accounting cycle.
+It checks both live grants before and after retrieving the bounded originals
+and parsing the UBL. This uses exact grants already authorized by the owner.
+
+The local browser journey granted the PDF and UBL separately in each portal,
+then used the discovery API without fixture document identifiers. The
+installation saw no pair with one grant, without required receiver acceptance,
+with a withdrawn receiving key, or after the owner withdrew the grants. Once
+eligible, the accounting flow read a real ERPNext draft and its private
+attachment and obtained the same draft on retry. Personal covered an accepted
+delivery and Professional covered an accepted service. The run used synthetic
+enrollment, signed tokens and Firestore emulation.
+
 
 ## Governed linked originals
 
