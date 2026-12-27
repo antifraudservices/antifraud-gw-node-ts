@@ -1042,6 +1042,13 @@ competing reference cannot replace the binding. A disclosure records its
 source at issuance, so a later linked registration cannot change an older
 uploaded-copy grant. Each authorized download of a linked original retrieves
 bytes from the approved provider and verifies the same content identifier.
+The provider resolver receives the opaque original reference along with the
+source, connection and optional section. It checks current authority before
+retrieving bytes and again before delivering them. With a configured
+authorization revision, withdrawal or replacement during the provider read
+withholds the result. Use a fresh opaque revision on any replacement or
+restoration. Existing connection-level adapters continue to check that the
+connection is still enrolled on both lookups.
 Changed bytes, a disconnected provider or a revoked disclosure fail closed.
 The receiver learns neither the source provider credentials nor its address.
 
@@ -1172,7 +1179,11 @@ The local disclosure evidence exercises parts of ASVS 5.0.0 controls
 invoke an operation, access to a particular item, enforcement at the trusted
 service, prompt withdrawal and tenant isolation. The current evidence covers
 one fixture profile and does not establish conformance for the deployed
-service. The originating employee and installation binding under 8.3.3
+service. A follow-up with a real local ERPNext source and both browser
+portals paused each download after the ERP read. Withdrawing or replacing
+the exact invoice assignment withheld the PDF. A new authorized request
+could read the original after reauthorization. This adds local evidence
+for the timeliness of access withdrawal under 8.3.2. The originating employee and installation binding under 8.3.3
 still requires configured identity and ERP enrollment evidence.
 
 [OWASP ASVS 5.0.0 authorization requirements](https://github.com/OWASP/ASVS/blob/v5.0.0/5.0/en/0x17-V8-Authorization.md) ·
