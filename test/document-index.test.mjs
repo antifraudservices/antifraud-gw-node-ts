@@ -1,4 +1,4 @@
-// Flow contract: an authorized source files the exact uploaded or provider-hosted invoice in its own private index. A new Gateway process can list and recover the same invoice. Another tenant using the same organization string cannot see the entry, and changing bytes or repeating the upload cannot replace a version.
+// Flow contract: an authorized source files the exact uploaded or provider-hosted invoice in its own private index. A new Gateway process can list and recover the same invoice. Another tenant using the same organization string cannot see the entry, and changing bytes or repeating the upload cannot replace a version. A withdrawal during a page or original read blocks the in-flight disclosure.
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
 import {once} from 'node:events'
@@ -51,7 +51,19 @@ function uploadBody() {
 }
 
 test('persists indexed originals independently of the request and keeps them private to source scope', async t => {
-  const repository = new InMemoryInvoiceDocumentIndexRepository()
+  const storedIndex = new InMemoryInvoiceDocumentIndexRepository()
+  let sourceActor = source
+  let afterPage
+  let afterProviderRead
+  const repository = {
+    record: (...args) => storedIndex.record(...args),
+    get: (...args) => storedIndex.get(...args),
+    async list(...args) {
+      const page = await storedIndex.list(...args)
+      afterPage?.()
+      return page
+    },
+  }
   const wallet = new NodeManagedWallet()
   await wallet.provision(source.organizationReference)
   const artifacts = new ConfidentialArtifactStore({
@@ -69,6 +81,7 @@ test('persists indexed originals independently of the request and keeps them pri
       if (scope.tenantId === source.tenantId && providerReference === 'connection:billing') {
         return {async read(documentReference) {
           assert.equal(documentReference, 'invoice:014')
+          afterProviderRead?.()
           return {bytes: providerBytes, mediaType: 'application/pdf', fileName: 'linked-invoice.pdf'}
         }}
       }
@@ -83,7 +96,7 @@ test('persists indexed originals independently of the request and keeps them pri
           resolveRecipient: async reference => reference === 'connection:accountant' ? accountant : undefined}),
         authenticateRecipient: async token => token === 'erp' ? accountant : undefined,
       },
-      resolveActor: async token => token === 'owner' ? source
+      resolveActor: async token => token === 'owner' ? sourceActor
         : token === 'other' ? {...source, tenantId: 'tenant:other'} : undefined,
     }))
     server.listen(0, '127.0.0.1')
@@ -148,6 +161,18 @@ test('persists indexed originals independently of the request and keeps them pri
   assert.equal((await recipientOriginal(pdfGrant)).status, 404)
   assert.deepEqual((await (await reopened.request(pdfShares)).json()).entries, [])
   assert.equal((await recipientOriginal(linkedGrant)).status, 200)
+  afterPage = () => { sourceActor = {...source, assignmentReference: 'assignment:replacement'} }
+  const withdrawnPage = await reopened.request(base)
+  assert.equal(withdrawnPage.status, 404)
+  assert.ok(!(await withdrawnPage.text()).includes(hostedId))
+  afterPage = undefined
+  sourceActor = source
+  afterProviderRead = () => { sourceActor = undefined }
+  const withdrawnFile = await reopened.request(linkedPath)
+  assert.equal(withdrawnFile.status, 404)
+  assert.ok(!(await withdrawnFile.text()).includes(hosted.toString()))
+  afterProviderRead = undefined
+  sourceActor = source
   providerBytes = Buffer.concat([hosted, Buffer.from(' ')])
   assert.equal((await reopened.request(linkedPath)).status, 404)
   assert.equal((await reopened.request(base + '?cursor=invalid/cursor')).status, 400)

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Recheck the source assignment and read capability before returning an invoice page or original.
+
 - Recheck the current assignment and classification policy before disclosing a private document section page.
 
 - Specify acceptance for the proposed verified supplier payment flow and distinguish it from the tested ERP invoice handoff.

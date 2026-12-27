@@ -1049,13 +1049,18 @@ async function handleGatewayRequest(
       return
     }
 
+    const refreshInvoiceActor = async () => {
+      const current = await resolveCurrentDocumentActor(input.resolveActor, bearerCredential, actor)
+      if (!current) throw new InvoiceIndexError('unavailable')
+      return current
+    }
     if (input.invoiceIndex && url.pathname === '/v1/document-index/invoices') {
       response.setHeader('cache-control', 'no-store')
       if (request.method === 'GET') {
         if ([...url.searchParams.keys()].some(key => key !== 'cursor') || url.searchParams.getAll('cursor').length > 1) {
           throw new InvoiceIndexError('invalid')
         }
-        writeJson(response, 200, await input.invoiceIndex.list(actor, url.searchParams.get('cursor') ?? undefined))
+        writeJson(response, 200, await input.invoiceIndex.list(actor, url.searchParams.get('cursor') ?? undefined, refreshInvoiceActor))
         return
       }
       if (request.method === 'POST') {
@@ -1165,10 +1170,8 @@ async function handleGatewayRequest(
         throw new InvoiceIndexError('unavailable')
       }
       const bundle = await input.invoiceProofVerification.exportOffline(actor, artifactId)
-      const current = bearerCredential && await input.resolveActor(bearerCredential)
-      if (!current || current.tenantId !== actor.tenantId || current.organizationReference !== actor.organizationReference
-        || current.employeeReference !== actor.employeeReference || current.assignmentReference !== actor.assignmentReference
-        || !current.capabilities.includes(invoiceOfflineCapability)) throw new InvoiceIndexError('unavailable')
+      const current = await refreshInvoiceActor()
+      if (!current.capabilities.includes(invoiceOfflineCapability)) throw new InvoiceIndexError('unavailable')
       await input.invoiceIndex.exactEntry(current, artifactId)
       const body = JSON.stringify(bundle)
       response.writeHead(200, {'content-type': invoiceOfflineMediaType, 'content-length': Buffer.byteLength(body),
@@ -1323,7 +1326,7 @@ async function handleGatewayRequest(
     if (input.invoiceIndex && indexedFile) {
       response.setHeader('cache-control', 'no-store')
       if (url.search) throw new InvoiceIndexError('invalid')
-      const original = await input.invoiceIndex.read(actor, decodeURIComponent(indexedFile[1]))
+      const original = await input.invoiceIndex.read(actor, decodeURIComponent(indexedFile[1]), refreshInvoiceActor)
       response.writeHead(200, {
         'content-type': original.mediaType,
         'content-length': String(original.bytes.byteLength),
@@ -1471,6 +1474,14 @@ async function handleGatewayRequest(
   }
 }
 
+async function resolveCurrentDocumentActor(
+  resolveActor: AntifraudGatewayHttpDependencies['resolveActor'], credential: string | undefined, actor: WorkforceActor,
+): Promise<WorkforceActor | undefined> {
+  const current = credential ? await resolveActor(credential) : undefined
+  if (current?.tenantId === actor.tenantId && current.organizationReference === actor.organizationReference
+    && current.employeeReference === actor.employeeReference && current.assignmentReference === actor.assignmentReference) return current
+}
+
 async function handleSectionDocumentIndex(
   index: SectionDocumentIndex,
   resolveActor: AntifraudGatewayHttpDependencies['resolveActor'],
@@ -1483,11 +1494,8 @@ async function handleSectionDocumentIndex(
 ): Promise<void> {
   const [, section, action] = route
   const refreshActor = async () => {
-    const current = credential && await resolveActor(credential)
-    if (!current || current.tenantId !== actor.tenantId || current.organizationReference !== actor.organizationReference
-      || current.employeeReference !== actor.employeeReference || current.assignmentReference !== actor.assignmentReference) {
-      throw new SectionDocumentError('unavailable')
-    }
+    const current = await resolveCurrentDocumentActor(resolveActor, credential, actor)
+    if (!current) throw new SectionDocumentError('unavailable')
     return current
   }
   response.setHeader('cache-control', 'no-store')
