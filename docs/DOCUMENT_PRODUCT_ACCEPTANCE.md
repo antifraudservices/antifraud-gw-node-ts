@@ -1103,6 +1103,37 @@ restrictions and protected audit evidence for the deployment.
 
 [OWASP guidance on outbound request controls](https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html)
 
+### File scanning in the configured Gateway
+
+Set `ANTIFRAUD_DOCUMENT_SCAN_SOCKET` to the absolute path of the local
+ClamAV daemon socket for the scanned document profile. The Gateway sends
+bytes over the socket using the ClamAV streaming protocol. It supplies no
+browser filename, identity or provider credentials to the daemon. A
+clean result is required before storing an upload, creating a linked
+document binding or releasing a retained or provider-hosted original.
+The scanned storage adapter covers general confidential files and scoped
+section uploads. Linked downloads recheck the current provider assignment
+after the scan. Signature and organization verification still apply.
+
+Use a private Unix socket with access limited to the Gateway and scanner,
+an updated signature database, and daemon limits that meet the supported
+file and scan policy. Reject incomplete scans and configure alerts on
+limits exceeded. The Gateway scans up to 8 MiB with a five-second deadline.
+A rejected upload is not stored. Scanner errors, invalid replies and
+timeouts withhold the file. Uploads and downloads continue only when
+the active scanner returns a clean result.
+
+In the local browser run both portals denied a marked PDF upload and
+a marked provider XML, and withheld a clean linked original while the
+scanner was disconnected. After reconnecting it, the clean original
+could be retrieved and ERPNext could import the verified invoice. The
+run used ClamAV 1.4.7 with a synthetic signature.
+
+The setting enables the scanned profile explicitly. Check its presence,
+scanner uptime, signature updates and alerting in Test Network before
+release. Ordinary provider admission, byte verification and authorizations
+remain independent checks. [ClamAV daemon protocol](https://docs.clamav.net/manual/Usage/ClamdProtocol.html)
+
 ## Mobile and outage acceptance
 
 Use one shared Expo codebase for the Antifraud mobile experience. Start from

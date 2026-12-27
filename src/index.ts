@@ -1,3 +1,4 @@
+import {DocumentFileScanError} from './document-file-scanner.js'
 import {InvoiceIssuingError, type InvoiceIssuingManager} from './invoice-issuing-manager.js'
 import type {FulfillmentRequestManager} from './fulfillment-request-manager.js'
 import {FulfillmentSigningError, type FulfillmentSigningManager} from './fulfillment-signing-manager.js'
@@ -85,6 +86,7 @@ export * from './firestore-document-section-catalog.js'
 
 export * from './firestore-linked-document-repository.js'
 export * from './firestore-linked-provider-admissions.js'
+export * from './document-file-scanner.js'
 export * from './firestore-document-disclosure-repository.js'
 export * from './demo-runtime.js'
 export * from './demo-server.js'
@@ -1465,6 +1467,10 @@ async function handleGatewayRequest(
 
     writeJson(response, 404, { error: 'Route not found.' })
   } catch (error) {
+    if (error instanceof DocumentFileScanError) {
+      writeJson(response, error.code === 'rejected' ? 422 : 503, {error: error.message})
+      return
+    }
     if (error instanceof DocumentDisclosureError) {
       writeJson(response, {invalid: 400, forbidden: 403, unavailable: 404}[error.code], {error: error.message})
       return
