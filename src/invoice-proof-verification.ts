@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto'
+import {decodeProtectedHeader} from 'jose'
 import {buildSha3_384EvidenceContentIdFromDigest} from 'antifraud-data-utils-ts'
 import type {PinnedVerificationKey} from 'antifraud-data-utils-ts/clearing-house'
 import {computeRfc7638JwkThumbprint} from 'antifraud-data-utils-ts/jwk-thumbprints'
@@ -12,6 +13,7 @@ import type {WorkforceActor} from './index.js'
 export type ProofScope = Readonly<{tenantId: string; organizationReference: string}>
 type OriginalReference = Readonly<{artifactId: string; origin: 'uploaded' | 'linked'}>
 type TrustedInvoiceIssuer = Readonly<{reference: string; key: PinnedVerificationKey}>
+type ResolveInvoiceIssuer = (reference: string, scope: ProofScope) => Promise<TrustedInvoiceIssuer | undefined>
 export type InvoiceEvidence = Readonly<{
   issuerReference: string
   manifestBytes: Uint8Array
@@ -34,8 +36,8 @@ export type VerifiedManifest = Readonly<{
 }>
 
 export type InvoiceProofAuthority = Readonly<{
-  /** Resolve current authoritative issuer trust. The proof is not a source of trust. */
-  resolveTrustedIssuer(reference: string, scope: ProofScope): Promise<TrustedInvoiceIssuer | undefined>
+  /** Resolve the current issuing key. The proof is not a source of trust. */
+  resolveTrustedIssuer: ResolveInvoiceIssuer
   /** Read the immutable original or the current exact version from a governed provider. */
   readOriginal(scope: ProofScope, original: OriginalReference): Promise<Uint8Array | undefined>
   /** Delegate canonical manifest and detached signature validation to the shared verifier. */
@@ -49,6 +51,8 @@ export type OfflineFulfillmentStatusRequest = Readonly<{
 }>
 
 export type InvoiceProofDependencies = InvoiceProofAuthority & Readonly<{
+  /** Resolve an exact currently trusted verification key for an already registered proof. No active-key fallback. */
+  resolveTrustedIssuerKey?(reference: string, scope: ProofScope, keyId: string): Promise<TrustedInvoiceIssuer | undefined>
   /** Resolve evidence registered for the exact owner and invoice version. */
   resolveEvidence(scope: ProofScope, artifactId: string): Promise<InvoiceEvidence | undefined>
   fulfillmentAcceptance?: InvoiceFulfillmentAuthority
@@ -63,7 +67,7 @@ type VerifiedEvidence =
   | Readonly<{status: VerificationFailure}>
   | Readonly<{
       status: 'verified'; verified: VerifiedManifest; evidence: InvoiceEvidence
-      originals: VerifyEvidenceInput['originals']; issuer: TrustedInvoiceIssuer
+      originals: VerifyEvidenceInput['originals']; issuer: TrustedInvoiceIssuer; resolveIssuer: ResolveInvoiceIssuer
     }>
 
 export const invoiceOfflineCapability = 'document:export-offline'
@@ -119,7 +123,7 @@ export class InvoiceProofVerification {
       try {
         const acceptance = await checkInvoiceFulfillment(this.deps.fulfillmentAcceptance, scope, manifest, result.issuer.key, result.originals)
         if (acceptance.status !== 'verified') return {status: acceptance.status, artifactId}
-        if (!await issuerStillTrusted(this.deps, scope, result.issuer)) return {status: 'unavailable', artifactId}
+        if (!await issuerStillTrusted(result.resolveIssuer, scope, result.issuer)) return {status: 'unavailable', artifactId}
         acceptedFulfillmentOriginals = acceptance.count
       } catch {
         return {status: 'unavailable', artifactId}
@@ -151,7 +155,7 @@ export class InvoiceProofVerification {
       }
       const fulfillment = this.deps.readOfflineFulfillmentStatus
         ? await this.#exportFulfillment(scope, result, this.deps.readOfflineFulfillmentStatus) : undefined
-      if (!await issuerStillTrusted(this.deps, scope, result.issuer)) throw new InvoiceIndexError('unavailable')
+      if (!await issuerStillTrusted(result.resolveIssuer, scope, result.issuer)) throw new InvoiceIndexError('unavailable')
       return fulfillment ? {...base, profile: 'offline-invoice-package-v2', fulfillment}
         : {...base, profile: 'offline-invoice-package-v1'}
     } catch {
@@ -194,7 +198,16 @@ export class InvoiceProofVerification {
       if (!evidence.originals.some(original => original.artifactId === artifactId && original.origin === origin)) {
         return {status: 'verification-failed'}
       }
-      const result = await verifyEvidence(this.deps, scope, evidence)
+      let resolveIssuer: ResolveInvoiceIssuer = (reference, owner) => this.deps.resolveTrustedIssuer(reference, owner)
+      if (this.deps.resolveTrustedIssuerKey) {
+        const keyId = readDetachedKeyId(evidence.proof)
+        if (keyId === undefined) return {status: 'verification-failed'}
+        resolveIssuer = async (reference, owner) => {
+          const trusted = await this.deps.resolveTrustedIssuerKey!(reference, owner, keyId)
+          return trusted?.key.kid === keyId ? trusted : undefined
+        }
+      }
+      const result = await verifyEvidence(this.deps, scope, evidence, resolveIssuer)
       if (result.status !== 'verified') return result
       if (!result.verified.manifest.documents.some(document => document.contentId === artifactId
         && isInvoiceRepresentation(document) && (!mediaType || document.mediaType === mediaType))) {
@@ -227,7 +240,10 @@ export async function registerInvoiceProof(
     if (!pdf || !ubl || documents.filter(isInvoiceRepresentation).length !== 2) {
       return {status: 'verification-failed'}
     }
-    if (beforeBind) await beforeBind()
+    if (beforeBind) {
+      await beforeBind()
+      if (!await issuerStillTrusted(result.resolveIssuer, fixedScope, result.issuer)) return {status: 'unavailable'}
+    }
     return await deps.repository.bind(fixedScope, [pdf.contentId, ubl.contentId], result.evidence)
       ? {status: 'registered', manifestVersion: result.verified.versionId}
       : {status: 'conflict'}
@@ -252,6 +268,7 @@ async function verifyEvidence(
   deps: InvoiceProofAuthority,
   scope: ProofScope,
   evidence: InvoiceEvidence,
+  resolveIssuer: ResolveInvoiceIssuer = (reference, owner) => deps.resolveTrustedIssuer(reference, owner),
 ): Promise<VerifiedEvidence> {
   const {issuerReference, manifestBytes, proof, originals: references} = evidence
   if (!Array.isArray(references) || references.length < 2 || references.length > 64
@@ -264,7 +281,7 @@ async function verifyEvidence(
   const originalReferences = references.map(({artifactId, origin}) => Object.freeze({artifactId, origin}))
   const payload = new Uint8Array(manifestBytes)
   const expectedVersion = buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update(payload).digest())
-  const resolved = await deps.resolveTrustedIssuer(issuerReference, scope)
+  const resolved = await resolveIssuer(issuerReference, scope)
   if (!resolved || resolved.reference !== issuerReference) return {status: 'unavailable'}
   const issuer = structuredClone(resolved)
   const originals = []
@@ -290,12 +307,22 @@ async function verifyEvidence(
     || !manifest.documents.every(document => expectedIds.delete(document.contentId))) {
     return {status: 'verification-failed'}
   }
-  if (!await issuerStillTrusted(deps, scope, issuer)) return {status: 'unavailable'}
-  return {status: 'verified', verified, evidence: {issuerReference, manifestBytes: payload, proof, originals: originalReferences}, originals, issuer}
+  if (!await issuerStillTrusted(resolveIssuer, scope, issuer)) return {status: 'unavailable'}
+  return {status: 'verified', verified, evidence: {issuerReference, manifestBytes: payload, proof, originals: originalReferences}, originals, issuer, resolveIssuer}
 }
 
-async function issuerStillTrusted(deps: InvoiceProofAuthority, scope: ProofScope, issuer: TrustedInvoiceIssuer): Promise<boolean> {
-  const current = await deps.resolveTrustedIssuer(issuer.reference, scope)
+async function issuerStillTrusted(resolveIssuer: ResolveInvoiceIssuer, scope: ProofScope, issuer: TrustedInvoiceIssuer): Promise<boolean> {
+  const current = await resolveIssuer(issuer.reference, scope)
   return !!current && current.reference === issuer.reference && current.key.kid === issuer.key.kid
     && computeRfc7638JwkThumbprint(current.key) === computeRfc7638JwkThumbprint(issuer.key)
+}
+
+function readDetachedKeyId(proof: string): string | undefined {
+  if (typeof proof !== 'string' || proof.length > 16384 || !/^[A-Za-z0-9_-]+\.\.[A-Za-z0-9_-]+$/u.test(proof)) return undefined
+  try {
+    const {kid} = decodeProtectedHeader(proof)
+    return typeof kid === 'string' && /^[^\s\p{Cc}]{1,256}$/u.test(kid) ? kid : undefined
+  } catch {
+    return undefined
+  }
 }
