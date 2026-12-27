@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Receive addressed invoice links through exact provider admissions and verify their versions without retaining the hosted file.
+
 - File authenticated addressed invoice copies in the recipient’s tenant index and return a durable retry-safe receipt.
 
 - Page accounting discovery with installation-bound cursors and current authorization on every page.

@@ -94,11 +94,13 @@ export class InvoiceDocumentIndex {
     return this.#record(source, artifactId, 'uploaded', requireInvoiceMediaType(mediaType))
   }
 
-  async recordLinked(actor: WorkforceActor, artifactId: string): Promise<IndexedInvoice> {
+  async recordLinked(actor: WorkforceActor, artifactId: string, beforeRecord?: () => Promise<void>): Promise<IndexedInvoice> {
     const source = requireScope(actor, 'linked-document:register')
     requireInvoiceId(artifactId)
     const original = await this.#original(source, artifactId, 'linked')
-    return this.#record(source, artifactId, 'linked', validateInvoiceOriginal(original))
+    const mediaType = validateInvoiceOriginal(original)
+    await beforeRecord?.()
+    return this.#record(source, artifactId, 'linked', mediaType)
   }
 
   async list(actor: WorkforceActor, after?: string, refreshActor: () => Promise<WorkforceActor> = async () => actor): Promise<IndexedInvoicePage> {
