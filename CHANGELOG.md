@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Identify upload quota and file scan rejections with bounded reason codes for trusted portal clients.
+
 - Add protected per-account quotas shared across original uploads and scoped document sections, with concurrent admission and retry-safe reservations.
 
 - Add a local scanner option for document intake and exact original delivery. Withhold files when the scanner rejects them or is unavailable.

@@ -1157,6 +1157,13 @@ storage write has an uncertain result, so a retry cannot exceed the limit.
 Reclamation requires authoritative storage reconciliation. The Gateway
 returns a capacity error without exposing the configured limit or another
 account's usage.
+For invoice uploads, the shared portal SDK interprets the Gateway's fixed
+admission reason and corresponding HTTP status. This gives Personal and
+Professional distinct messages for a storage limit, a file rejected by
+the scanner and an unavailable storage or file safety check. Missing or
+unrecognized reasons produce a generic response. The portal still requires
+exact readback before confirming an upload.
+
 
 ## Mobile and outage acceptance
 
