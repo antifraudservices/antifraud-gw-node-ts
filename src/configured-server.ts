@@ -49,6 +49,7 @@ export type DocumentServiceSource = Readonly<{
   invoiceProofs?: InvoiceProofDependencies
   invoiceIssuing?: InvoiceIssuingDependencies
   standingInvoiceDisclosures?: true
+  recordWorkloadAccess?: ConstructorParameters<typeof DocumentDisclosureManager>[0]['recordWorkloadAccess']
   agreementProofs?: AgreementProofDependencies
   fulfillmentSigning?: Omit<FulfillmentSigningDependencies, 'resolveRequest'> & Partial<Pick<FulfillmentSigningDependencies, 'resolveRequest'>>
   fulfillmentRequests?: Omit<FulfillmentRequestDependencies, 'readOriginal'>
@@ -114,9 +115,16 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
       || !source.disclosureRepository.createStandingInvoicePair)) {
       throw new Error('Standing invoice access requires proof, protected rule storage and trusted issuance.')
     }
+    if (source.authentication.workload && (!invoiceProofVerification || typeof source.recordWorkloadAccess !== 'function')) {
+      throw new Error('Invoice workload access requires current proof verification and protected audit.')
+    }
     const manager = new DocumentDisclosureManager({
       artifacts: source.artifacts, linkedDocuments: source.linkedDocuments, repository: source.disclosureRepository,
       resolveRecipient: reference => source.resolveDisclosureRecipient(reference),
+      ...(source.authentication.workload && invoiceProofVerification && source.recordWorkloadAccess ? {
+        verifyWorkloadInvoice: invoiceProofVerification.checkForGrant.bind(invoiceProofVerification),
+        recordWorkloadAccess: source.recordWorkloadAccess,
+      } : {}),
       ...(source.standingInvoiceDisclosures && source.invoiceIndexRepository && invoiceProofVerification && invoiceProofs ? {
         standingInvoices: {
           getIndexedInvoice: source.invoiceIndexRepository.get.bind(source.invoiceIndexRepository),

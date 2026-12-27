@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Authorize automatic invoice reads through a separate ERP workload admission, an exact source index grant and protected service audit.
+
 - Persist protected source and accounting token admissions and recheck live assignment, installation, expiry and revocation.
 
 - Record the clean package candidate matrix and real local Fabric readback for the identity and qualification anchors.

@@ -1,6 +1,7 @@
 import {verifyPinnedJwt, type PinnedVerificationKeySet} from 'antifraud-data-utils-ts/clearing-house'
 import {agreementOfflineExportCapability} from './agreement-proof-manager.js'
-import {standingInvoiceCapability, type DocumentDisclosureRecipient} from './document-disclosure-manager.js'
+import {standingInvoiceCapability} from './document-disclosure-manager.js'
+import {normalizeDocumentRecipient, type DocumentDisclosureRecipient} from './document-disclosure-principal.js'
 import type {WorkforceActor} from './index.js'
 
 type DocumentTokenTrust = Readonly<{
@@ -21,10 +22,12 @@ export type DocumentAccessTokenBinding = Readonly<{
 type AccessTokenDependencies = Readonly<{
   source: DocumentTokenTrust
   recipient: DocumentTokenTrust
+  workload?: DocumentTokenTrust
   /** Returns the current verified individual or employee assignment for the enrolled token binding. */
   resolveSource(binding: DocumentAccessTokenBinding): Promise<WorkforceActor | undefined>
   /** Returns the current verified accounting organization, employee, role and installation for the enrolled token binding. */
   resolveRecipient(binding: DocumentAccessTokenBinding): Promise<DocumentDisclosureRecipient | undefined>
+  resolveWorkload?(binding: DocumentAccessTokenBinding): Promise<DocumentDisclosureRecipient | undefined>
   /** Unix time in seconds. */
   now?: () => number
 }>
@@ -63,8 +66,13 @@ export function createDocumentAccessTokenResolvers(input: AccessTokenDependencie
   const now = input.now ?? (() => Math.floor(Date.now() / 1000))
   const sourceTrust = pinTrust(input.source)
   const recipientTrust = pinTrust(input.recipient)
-  if (sourceTrust.audience === recipientTrust.audience) {
-    throw new TypeError('Source and recipient document access require distinct audiences.')
+  const workloadTrust = input.workload && pinTrust(input.workload)
+  const audiences = [sourceTrust.audience, recipientTrust.audience, ...(workloadTrust ? [workloadTrust.audience] : [])]
+  if (new Set(audiences).size !== audiences.length) {
+    throw new TypeError('Source, recipient and workload document access require distinct audiences.')
+  }
+  if (workloadTrust && typeof input.resolveWorkload !== 'function') {
+    throw new TypeError('Workload access requires an independent admission resolver.')
   }
 
   return Object.freeze({
@@ -90,15 +98,16 @@ export function createDocumentAccessTokenResolvers(input: AccessTokenDependencie
       }
     },
     async authenticateRecipient(credential: string): Promise<DocumentDisclosureRecipient | undefined> {
-      const verified = await verifyDocumentToken(credential, recipientTrust, now(), 'recipient')
+      const recipient = await verifyDocumentToken(credential, recipientTrust, now(), 'recipient')
+      const workload = recipient || !workloadTrust ? undefined : await verifyDocumentToken(credential, workloadTrust, now(), 'workload')
+      const verified = recipient ?? workload
       if (!verified) return undefined
       try {
-        const current = await input.resolveRecipient(verified.binding)
+        const current = recipient ? await input.resolveRecipient(verified.binding) : await input.resolveWorkload?.(verified.binding)
         if (!current || verified.expiresAt <= now()) return undefined
-        const {tenantId, organizationReference, employeeReference, assignmentReference, roleReference, installationReference} = current
-        if (![tenantId, organizationReference, employeeReference, assignmentReference, roleReference, installationReference]
-          .every(isReference)) return undefined
-        return Object.freeze({tenantId, organizationReference, employeeReference, assignmentReference, roleReference, installationReference})
+        const identity = normalizeDocumentRecipient(current)
+        if (!identity || (identity.principalType === 'workload') !== !!workload) return undefined
+        return Object.freeze(identity)
       } catch {
         return undefined
       }
@@ -107,7 +116,7 @@ export function createDocumentAccessTokenResolvers(input: AccessTokenDependencie
 }
 
 async function verifyDocumentToken(
-  credential: string, trust: DocumentTokenTrust, now: number, kind: 'source' | 'recipient',
+  credential: string, trust: DocumentTokenTrust, now: number, kind: 'source' | 'recipient' | 'workload',
 ): Promise<VerifiedDocumentToken | undefined> {
   if (typeof credential !== 'string' || credential.length > 8192 || !accessTokenShape.test(credential)) return undefined
   try {
@@ -125,7 +134,7 @@ async function verifyDocumentToken(
       || typeof scope !== 'string' || scope.length > 256) return undefined
     const scopes = scope.split(' ')
     const capabilities = scopes.flatMap(value => capabilitiesByScope.get(value) ?? [])
-    if (kind === 'source' ? !capabilities.length : !scopes.includes('document:retrieve')) return undefined
+    if (kind === 'source' ? !capabilities.length : !scopes.includes(kind === 'workload' ? 'document:retrieve-invoices' : 'document:retrieve')) return undefined
     return {binding: {issuer: trust.issuer, subject: sub, clientId, tokenId: jti}, capabilities, expiresAt: exp}
   } catch {
     return undefined

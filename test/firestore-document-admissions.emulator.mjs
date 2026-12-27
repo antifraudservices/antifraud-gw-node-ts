@@ -1,4 +1,4 @@
-// Flow contract: 1. Bind independent source and ERP tokens to their exact assignments. 2. Authenticate them in a replacement Gateway from protected Firestore rows. 3. Deny another binding, a remapped assignment and a revoked token during a pending authority read. 4. Reopen again and check expiry and revocation. Persist neither bearer tokens nor clear workforce claims.
+// Flow contract: 1. Bind independent source and ERP tokens to their exact assignments. 2. Authenticate them in a replacement Gateway from protected Firestore rows. 3. Deny another binding, a remapped assignment and a revoked token during a pending authority read. 4. Reopen again and check expiry and revocation. The separate workload admission survives withdrawal of the employee admission for the same binding tuple. Persist neither bearer tokens nor clear workforce claims.
 import assert from 'node:assert/strict'
 import {generateKeyPairSync, randomBytes, randomUUID, sign} from 'node:crypto'
 import test from 'node:test'
@@ -20,6 +20,11 @@ test('durably binds the signed token to current source and accounting authority'
   const recipientIdentity = {tenantId:'tenant:accounting', organizationReference:'org:accounting', employeeReference:'employee:accountant',
     assignmentReference:'assignment:accountant', roleReference:'role:bookkeeping', installationReference:'installation:approved'}
   const recipientConnection = 'connection:accounting'
+  const workloadConnection = 'connection:accounting-workload'
+  const workloadIdentity = {principalType:'workload', tenantId:recipientIdentity.tenantId, organizationReference:recipientIdentity.organizationReference,
+    installationReference:recipientIdentity.installationReference, assignmentReference:'assignment:service', serviceReference:'service:erp-workload',
+    sourceTenantId:sourceIdentity.tenantId, sourceOrganizationReference:sourceIdentity.organizationReference, purpose:'invoice-accounting'}
+
   let source = {...sourceIdentity, active: true, groupReferences:['group:billing'],
     capabilities:['confidential-artifact:read','document-disclosure:manage']}
   let recipient = recipientIdentity
@@ -33,6 +38,7 @@ test('durably binds the signed token to current source and accounting authority'
       return source
     },
     async resolveDisclosureRecipient(reference) {
+      if (reference === workloadConnection) return workloadIdentity
       assert.equal(reference, recipientConnection)
       if (pending) {
         entered()
@@ -50,6 +56,12 @@ test('durably binds the signed token to current source and accounting authority'
   assert.equal(await writer.admitSource({...sourceAdmission, identity:{...sourceIdentity, assignmentReference:'assignment:other'}}), false)
   assert.equal(await writer.admitRecipient({binding: recipientBinding, identity: recipientIdentity,
     connectionReference: recipientConnection, expiresAt: expiry}), true)
+  assert.equal(await writer.admitWorkload({binding:recipientBinding,identity:workloadIdentity,
+    connectionReference:workloadConnection,expiresAt:expiry}),true)
+  assert.deepEqual(await reader.resolveWorkload(recipientBinding),workloadIdentity)
+  await assert.rejects(async () => writer.admitWorkload({binding,identity:recipientIdentity,
+    connectionReference:workloadConnection,expiresAt:expiry}), /Invalid recipient connection binding/)
+
 
   const {publicKey, privateKey} = generateKeyPairSync('rsa', {modulusLength: 2048})
   const jwks = {keys: [{...publicKey.export({format: 'jwk'}), kid: 'synthetic-key', alg: 'RS256'}]}
@@ -95,6 +107,10 @@ test('durably binds the signed token to current source and accounting authority'
   assert.equal(await inFlight,undefined)
   const replacement = gateway.createFirestoreDocumentAccessAdmissions(second,prefix,keys,dependencies)
   assert.equal(await replacement.resolveRecipient(recipientBinding),undefined)
+  assert.deepEqual(await replacement.resolveWorkload(recipientBinding),workloadIdentity)
+  await writer.revoke('workload',recipientBinding)
+  assert.equal(await replacement.resolveWorkload(recipientBinding),undefined)
+
   assert.equal(await writer.admitRecipient({binding:recipientBinding,identity:recipientIdentity,
     connectionReference:recipientConnection,expiresAt:expiry}),false)
   now = expiry
