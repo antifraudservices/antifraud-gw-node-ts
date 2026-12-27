@@ -52,7 +52,7 @@ export type AgreementProofDependencies = Readonly<{
     participants: readonly AgreementParticipant[]
     original: AgreementOwner
   }> | undefined>
-  readOriginal(owner: AgreementOwner, documentContentId: string): Promise<Uint8Array | undefined>
+  readOriginal(owner: AgreementOwner, documentContentId: string, manifestVersion: string): Promise<Uint8Array | undefined>
   /** Delegate canonical encoding and countersignature mechanics to the owning data contract. */
   decodeManifest(bytes: Uint8Array): AgreementManifest
   buildCountersignaturePayload(manifest: Uint8Array, predecessor: string): Uint8Array
@@ -100,7 +100,7 @@ export class AgreementProofManager {
   async publishInvitations(version: string): Promise<void> {
     if (!this.deps.invitations) throw new AgreementProofError('unavailable')
     const agreement = await this.#resolve(version)
-    await this.#readOriginal(agreement.original, agreement.manifest.documentContentId)
+    await this.#readOriginal(agreement.original, agreement.manifest.documentContentId, version)
     const keys = await Promise.all(agreement.roster.map(participant => this.deps.resolveSignerKey(version, participant)))
     if (!keys.every(eligibleKey)) throw new AgreementProofError('unavailable')
     await this.deps.invitations.address(version, agreement.roster)
@@ -199,7 +199,7 @@ export class AgreementProofManager {
     const state = await this.#metadata(actor, version)
     const {manifest, manifestBytes, records, participant, original} = state
     if (records.length !== manifest.requiredSigners.length) throw new AgreementProofError('conflict')
-    const originalBytes = await this.#readOriginal(original, manifest.documentContentId)
+    const originalBytes = await this.#readOriginal(original, manifest.documentContentId, version)
     const savedProofs = records.map(({proof}) => proof)
     const bytes = await build({
       agreementReference: manifest.agreementReference, manifestVersion: version, signing: manifest.signing,
@@ -225,7 +225,7 @@ export class AgreementProofManager {
 
   async #context(actor: WorkforceActor, version: string): Promise<SigningContext> {
     const state = await this.#metadata(actor, version)
-    const originalBytes = await this.#readOriginal(state.original, state.manifest.documentContentId)
+    const originalBytes = await this.#readOriginal(state.original, state.manifest.documentContentId, version)
     return {...state, originalBytes}
   }
 
@@ -278,8 +278,8 @@ export class AgreementProofManager {
     return {manifest, manifestBytes, participant, position, records, original, key}
   }
 
-  async #readOriginal(original: AgreementOwner, documentContentId: string): Promise<Uint8Array> {
-    const originalBytes = await this.deps.readOriginal(original, documentContentId)
+  async #readOriginal(original: AgreementOwner, documentContentId: string, version: string): Promise<Uint8Array> {
+    const originalBytes = await this.deps.readOriginal(original, documentContentId, version)
     if (!(originalBytes instanceof Uint8Array) || !originalBytes.length || originalBytes.length > maximumBytes) {
       throw new AgreementProofError('unavailable')
     }
