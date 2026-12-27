@@ -663,9 +663,23 @@ back a real ERPNext CAD 129.00 draft and private PDF, and recovered the
 same draft on retry. The owner withdrew both disclosure grants and the
 same connector lost access. The journey used synthetic enrollment,
 an authenticated loopback provider and encrypted Firestore emulator
-records. The service-acceptance variant is covered by the shared verifier
-test. This is partial local ASVS V5, V8 and V11 evidence. Live organization
-enrollment, authoritative request creation and network acceptance remain open.
+records.
+
+A follow-up local browser run used submitted ERPNext sales invoices and
+their private PDFs as the supplier originals. Personal independently signed
+a delivery receipt. Professional independently signed a sample service
+acceptance document. Both recipients checked the organization proof, the
+exact PDF and UBL XML, and the associated acceptance. The accounting
+connector refused import before acceptance and while the receiving key
+was withdrawn. Once eligible, each invoice produced one purchase invoice
+draft with authoritative ERPNext readback of the original PDF. A retry
+returned the same draft. Each portal downloaded and verified its offline
+package and withdrew the same connection's access to future retrieval of
+the shared originals. The test ended at the accounting draft stage.
+
+This is partial local ASVS V5, V8 and V11 evidence. The run used synthetic
+enrollment and Firestore emulation. Live organization enrollment,
+authoritative request creation and network acceptance remain open.
 
 ### Prepare an offline copy
 

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Record local browser evidence for ERPNext-issued invoices, including
+  Personal delivery receipt and Professional service acceptance, exact
+  original readback, accounting drafts and withdrawal.
+
 - Pin the published Node SDK 0.5.0 so the wallet offer emulator exercises
   the exported transactional offer adapter with the exact registry contract.
 
