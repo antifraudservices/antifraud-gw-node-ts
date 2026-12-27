@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Recheck the current assignment and classification policy before disclosing a private document section page.
+
 - Specify acceptance for the proposed verified supplier payment flow and distinguish it from the tested ERP invoice handoff.
 
 - Separate ERP workload discovery, proof verification and original download permissions across the token, current enrollment and source grant.

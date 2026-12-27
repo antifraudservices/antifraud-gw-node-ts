@@ -95,11 +95,13 @@ export class SectionDocumentIndex {
     return this.#record(scope(actor, section), request, original, 'linked')
   }
 
-  async list(actor: WorkforceActor, section: string, after?: string): Promise<SectionDocumentPage> {
+  async list(actor: WorkforceActor, section: string, after?: string,
+    refreshActor: () => Promise<WorkforceActor> = async () => actor): Promise<SectionDocumentPage> {
     const policy = await this.#policy(actor, section, 'read')
     if (after !== undefined && !entryShape.test(after)) throw new SectionDocumentError('invalid')
     const page = await this.deps.repository.list(scope(actor, section), after)
-    return {...page, entries: page.entries.filter(entry => permits(policy, entry))}
+    const currentPolicy = await this.#policy(await refreshActor(), section, 'read')
+    return {...page, entries: page.entries.filter(entry => permits(policy, entry) && permits(currentPolicy, entry))}
   }
 
   async read(actor: WorkforceActor, section: string, entryId: string): Promise<Original> {

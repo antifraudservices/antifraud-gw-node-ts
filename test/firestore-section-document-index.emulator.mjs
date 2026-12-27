@@ -1,4 +1,4 @@
-// Flow contract: signed Personal and Professional sessions file exact PDF originals and governed provider links. The configured Gateway reopens persisted sections after restart, denies cross-tenant and withdrawn access, and keeps confidential metadata out of the Firestore index.
+// Flow contract: signed Personal and Professional sessions file exact PDF originals and governed provider links. The configured Gateway reopens persisted sections after restart, denies cross-tenant access and assignments withdrawn during persisted page reads or provider fetches, and keeps confidential metadata out of the Firestore index.
 import assert from 'node:assert/strict'
 import {createHash, generateKeyPairSync, randomBytes, randomUUID, sign} from 'node:crypto'
 import {once} from 'node:events'
@@ -62,6 +62,7 @@ test('configured Gateway reopens scoped uploaded and hosted originals', async t 
   const live = new Set(clientIds)
   const providerFiles = new Map(clientIds.map(id => [id, bytes('Hosted original ' + id)]))
   const withdrawOnProviderRead = new Set()
+  const withdrawOnPageRead = new Set()
   const provider = createServer((req, res) => {
     const id = req.url.split('/').at(-1)
     const document = providerFiles.get(id)
@@ -98,6 +99,7 @@ test('configured Gateway reopens scoped uploaded and hosted originals', async t 
         return {read: reference => upstream.read(reference)}
       },
     })
+    const sectionRepository = createFirestoreSectionDocumentIndexRepository(firestore, prefix, keys)
     const runtime = await createConfiguredAntifraudServer({
       ANTIFRAUD_RUNTIME: 'documents', ANTIFRAUD_NETWORK_KIND: 'local-network',
       ANTIFRAUD_TEST_NETWORK_ENABLED: 'true', ANTIFRAUD_DOCUMENT_SOURCE_MODULE: '/trusted/synthetic-sections.mjs',
@@ -122,7 +124,15 @@ test('configured Gateway reopens scoped uploaded and hosted originals', async t 
           disclosureRepository: createFirestoreDocumentDisclosureRepository(firestore, prefix, keys),
           async resolveDisclosureRecipient() {},
           sectionDocuments: {
-            repository: createFirestoreSectionDocumentIndexRepository(firestore, prefix, keys),
+            repository: {
+              ...sectionRepository,
+              async list(scope, after) {
+                const page = await sectionRepository.list(scope, after)
+                const id = scope.tenantId.split(':').at(-1)
+                if (withdrawOnPageRead.has(id)) live.delete(id)
+                return page
+              },
+            },
             artifactsForTenant: tenant => artifacts.forTenant(tenant),
             resolvePolicy: async () => [{id: section, classifications: [{id: classification, mediaTypes: ['application/pdf']}],
               read: true, write: true}],
@@ -185,6 +195,13 @@ test('configured Gateway reopens scoped uploaded and hosted originals', async t 
     providerFiles.set(client, bytes('Replacement ' + client))
     assert.equal((await restarted.request(file(linked.entryId), bearer)).status, 404)
     providerFiles.set(client, savedBytes)
+    withdrawOnPageRead.add(client)
+    const withdrawnPage = await restarted.request(root + '/agreements', bearer)
+    assert.equal(withdrawnPage.status, 404)
+    assert.ok(!(await withdrawnPage.text()).includes(entry.documentReference))
+    assert.equal(live.has(client), false)
+    withdrawOnPageRead.delete(client)
+    live.add(client)
     withdrawOnProviderRead.add(client)
     assert.equal((await restarted.request(file(linked.entryId), bearer)).status, 404)
     assert.equal(live.has(client), false)
