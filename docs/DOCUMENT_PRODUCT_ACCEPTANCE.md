@@ -279,8 +279,16 @@ recovered from each 300 DPI PDF raster. The UI rejected an unexpected
 agreement version, a changed original, the other agreement's codes and
 stale signer status. The invoice acceptance flow passed after the same
 camera and file controls were reused. Metro exported native bundles for
-both variants on Android and iOS. Installed native acceptance, physical
-camera scanning and governed production trust provisioning remain open.
+both variants on Android and iOS.
+
+The locally installed Professional Android candidate also cold-started
+with airplane mode enabled and no development server. It opened the
+exact portal downloads in Android's file picker and verified the two
+required signatures in each signing policy using the saved proofs.
+Expo Crypto initialized the native random-values interface before JOSE
+loaded in Hermes. This run used an x86_64 emulator and synthetic approved
+trust. Native physical camera scanning, installed iOS acceptance and
+governed production trust provisioning remain open.
 
 Production enrollment, legal signing policy and network acceptance
 remain separate release gates.
