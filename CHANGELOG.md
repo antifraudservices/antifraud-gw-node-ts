@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Recheck signing assignment and original access before releasing agreement reviews, approval receipts and offline packages.
+
 - Add encrypted agreement approval intake tied to the exact filed section original and signing version.
 
 - Recheck the source session and enrolled recipient after original verification and before persisting accounting disclosure grants.
