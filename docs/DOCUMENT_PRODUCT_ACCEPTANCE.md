@@ -312,7 +312,7 @@ The ERPNext lab uses in-memory grants and synthetic identity resolution. A separ
 
 The opt-in document Gateway can authorize one accounting installation to retrieve new invoices from the issuer of a verified invoice already in the source organization's index. The source requires a current workforce assignment, original read and disclosure management permissions, and the separate `document:disclose-future` scope. Send the registered accounting connection and expiration in Unix milliseconds to `POST /v1/document-index/invoices/{artifactId}/standing-disclosures`. The server derives the issuer from the checked invoice, limits the rule to 30 days and returns the rule ID.
 
-After authorized supplier issuance, the Gateway binds the signed PDF and XML together if both versions joined the recipient's invoice index after authorization. Accounting discovery shows the pair only after current verification confirms both originals and any required recipient acceptance. Existing invoices and other suppliers require separate authorization. The source can recover active rules via `GET /v1/document-index/invoices/{artifactId}/standing-disclosures` and revoke one via `DELETE /v1/document-index/invoices/{artifactId}/standing-disclosures/{ruleId}`. Management uses the historical protected issuer binding, so a failed live verification of the reference invoice does not prevent withdrawal. Withdrawing the rule at `DELETE /v1/document-disclosures/{id}` closes future reads on both originals even for the previously authorized connection. The portal management experience and live production enrollment require independent evidence.
+After authorized supplier issuance, the Gateway binds the signed PDF and XML together if both versions joined the recipient's invoice index after authorization. Accounting discovery shows the pair only after current verification confirms both originals and any required recipient acceptance. Existing invoices and other suppliers require separate authorization. The source can recover active rules via `GET /v1/document-index/invoices/{artifactId}/standing-disclosures` and revoke one via `DELETE /v1/document-index/invoices/{artifactId}/standing-disclosures/{ruleId}`. Management uses the historical protected issuer binding, so a failed live verification of the reference invoice does not prevent withdrawal. Withdrawing the rule at `DELETE /v1/document-disclosures/{id}` closes future reads on both originals even for the previously authorized connection. Both portal candidates use the same shared management screen and server adapter. The browser evidence below covers the local candidate. The published dependency pins and live enrollment have separate acceptance gates.
 
 ## Private invoice index
 
@@ -1116,3 +1116,28 @@ still requires configured identity and ERP enrollment evidence.
   access for both originals from that same connection. The run used
   synthetic identities and ended at draft accounting. The rule reused
   the indexed original, document disclosure and issuer-proof contracts.
+
+
+### Future invoice portal candidate
+
+Personal and Professional both use `StandingInvoiceAccessWorkspace` from
+`antifraud-portal-components-react` inside the saved invoice accounting
+panel. Their session-bound routes at `/api/documents/standing-invoices`
+delegate to `serveConfiguredStandingInvoicePortal` from
+`antifraud-sdk-node-ts`, which calls the protected Gateway client. The
+shared component tests cover explicit consent and withdrawn permission
+readback. The shared server tests cover same-origin requests, enrolled
+connections and the minimum browser response. Both buyers use the same
+commercial workflow and each uses its own fixture identity. No clinical
+profile is involved.
+
+The Node.js 24 candidate used temporary packages, both real Next.js
+portals, the configured document Gateway, protected Firestore emulation and
+local ERPNext. Each buyer authorized one accounting connection from a
+saved invoice. ERPNext discovered the next approved invoice automatically
+and read back its purchase draft and exact original. The buyer reloaded the
+portal, reopened the same reference invoice and withdrew the active rule.
+The same ERP installation then lost access to both originals. The
+supplier, accounting installation and buyer logins were isolated
+fixtures. The packages require cumulative release and registry pinning
+before portal integration into main.
