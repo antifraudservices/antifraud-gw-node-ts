@@ -1113,7 +1113,7 @@ async function handleGatewayRequest(
           throw new DocumentDisclosureError('invalid')
         }
         writeJson(response, 201, await manager.createStandingInvoiceRule(actor, {artifactId, recipientReference, expiresAt},
-          () => bearerCredential ? input.resolveActor(bearerCredential) : Promise.resolve(undefined)))
+          () => resolveCurrentDocumentActor(input.resolveActor, bearerCredential, actor)))
         return
       }
     }
@@ -1140,7 +1140,8 @@ async function handleGatewayRequest(
         if (Object.keys(body).length !== 2 || typeof recipientReference !== 'string' || typeof expiresAt !== 'number') {
           throw new DocumentDisclosureError('invalid')
         }
-        writeJson(response, 201, await manager.createForInvoice(actor, {artifactId, recipientReference, expiresAt}, invoice.origin))
+        writeJson(response, 201, await manager.createForInvoice(actor, {artifactId, recipientReference, expiresAt}, invoice.origin,
+          () => resolveCurrentDocumentActor(input.resolveActor, bearerCredential, actor)))
         return
       }
       if (request.method === 'DELETE' && disclosureId) {
@@ -1631,7 +1632,8 @@ async function handleDocumentDisclosure(
         || typeof recipientReference !== 'string' || typeof expiresAt !== 'number') {
         throw new DocumentDisclosureError('invalid')
       }
-      writeJson(response, 201, await manager.create(actor, {artifactId, recipientReference, expiresAt}))
+      writeJson(response, 201, await manager.create(actor, {artifactId, recipientReference, expiresAt},
+        () => resolveCurrentDocumentActor(gateway.resolveActor, bearer, actor)))
       return
     }
     writeJson(response, 404, {error: 'Route not found.'})

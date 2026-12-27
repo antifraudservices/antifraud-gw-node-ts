@@ -354,6 +354,20 @@ remain separate release gates.
 
 The HTTP adapter is opt-in. The artifact manager checks an already uploaded original by content ID and binds its disclosure to a current recipient tenant, verified organization, employee, assignment, role and installation. Authentication of the source and recipient uses separate trusted adapters. The installation obtains only the explicitly disclosed reference and bytes. Source authority comes from the authenticated organization and the explicit management capability. The grant expires or is revoked, and a new request from the same connection is checked against current authority. A pending download checks again after reading the bytes.
 
+Before a new share is recorded, the service verifies the exact original
+and checks again that the requesting employee has the same active
+assignment and authority to share. It also resolves the selected
+accounting connection again. A withdrawn assignment or a changed
+recipient binding prevents the share from being recorded. Standing rules
+also recheck the required source scopes and current recipient binding
+after checking the reference invoice.
+In both local browser portals, the test paused a direct share during
+the ERPNext PDF read. It separately suspended the source assignment and
+recipient connection. The browser reported each refusal, the active
+grant list was unchanged after restoring enrollment, and Firestore had
+no new grant for the rejected share.
+
+
 | Request | Authenticated caller | Data or result |
 | --- | --- | --- |
 | `POST /v1/document-disclosures` | Source with the document disclosure management capability | Exact artifact ID, registered recipient connection reference and expiration in Unix milliseconds. The service returns the disclosure ID and source organization reference. |
