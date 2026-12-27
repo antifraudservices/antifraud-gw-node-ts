@@ -84,10 +84,38 @@ Pass `import_invoice_draft` a transport restricted to the configured ERPNext
 installation, a method to read a private attachment from that same
 installation, the mapped draft payload, the verified manifest version and
 the exact PDF bytes. Supply `expected_payable` as a keyword argument using
-the decimal amount parsed from the verified invoice. The transport sends relative Frappe paths using the
-authorized account. It enforces timeouts, bounded responses and origin
-checks, and does not redirect to another host. The private reader returns
-bytes only on an authorized successful response.
+the decimal amount parsed from the verified invoice.
+
+Use `ErpNextAccountingTransport` from `gudi_erpnext_transport.py` for
+this example. Create it with the installation's HTTPS origin and its
+dedicated API key and secret in `key:secret` form, loaded from the
+server-side credential store. Supply `transport.request` and
+`transport.read_private` to the importer. The transport admits Purchase
+Invoice and File resource calls and exact private attachment paths.
+It checks HTTPS certificates using Python's configured trust store,
+ignores environment proxy settings and refuses redirects. It applies a
+socket timeout and separate JSON and PDF response size limits. API
+failure responses expose the status and, for duplicate recovery, an
+approved error category. Use `allow_loopback_http=True` for explicitly
+configured local tests on a numeric loopback address.
+
+With the verified original and the approved mapping already in memory,
+the destination call is:
+
+```python
+from gudi_erpnext_import import import_invoice_draft
+from gudi_erpnext_transport import ErpNextAccountingTransport
+
+transport = ErpNextAccountingTransport(erpnext_origin, accounting_credential)
+result = import_invoice_draft(
+    transport.request,
+    transport.read_private,
+    approved_bill,
+    verified_manifest_version,
+    exact_pdf_bytes,
+    expected_payable=verified_payable,
+)
+```
 
 The connector must recheck current source grants before each import attempt.
 Already imported copies follow ERPNext's access and retention rules. Revoke
