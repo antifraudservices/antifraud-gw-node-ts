@@ -1,4 +1,4 @@
-// Flow contract: active holders file and reopen exact versions in sections supplied by trusted policy. Unknown classifications, cross-tenant requests and revoked access disclose no original. Provider links preserve the selected bytes.
+// Flow contract: active holders file and reopen exact versions in sections supplied by trusted policy. Unknown classifications, cross-tenant requests and revoked access disclose no original. Provider links preserve the selected bytes. A page discloses no references when its assignment or section permission is withdrawn while storage is being read.
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
 import test from 'node:test'
@@ -104,8 +104,19 @@ test('HTTP sections enforce their own scopes and publish only a governed origina
   const {once} = await import('node:events')
   const {buildDidCommInlineBinaryAttachment} = await import('antifraud-data-utils-ts')
   const storage = new Map()
+  const repository = new gateway.InMemorySectionDocumentIndexRepository()
+  let onList
+  let canReadSection = true
   const index = new gateway.SectionDocumentIndex({
-    repository: new gateway.InMemorySectionDocumentIndexRepository(),
+    repository: {
+      record: (...args) => repository.record(...args),
+      get: (...args) => repository.get(...args),
+      async list(...args) {
+        const page = await repository.list(...args)
+        onList?.()
+        return page
+      },
+    },
     artifactsForTenant: id => {
       assert.equal(id, tenantId)
       return {
@@ -115,7 +126,7 @@ test('HTTP sections enforce their own scopes and publish only a governed origina
     },
     linkedDocuments: {},
     resolvePolicy: async () => [{id: section, classifications: [{id: classification, mediaTypes: ['application/pdf']}],
-      read: true, write: true}],
+      read: canReadSection, write: true}],
   })
   let actor = holder
   const server = createServer(gateway.createAntifraudGatewayHttpHandler({
@@ -152,6 +163,18 @@ test('HTTP sections enforce their own scopes and publish only a governed origina
   assert.equal(downloaded.headers.get('cache-control'), 'no-store')
   assert.equal(downloaded.headers.get('x-content-type-options'), 'nosniff')
   assert.deepEqual(Buffer.from(await downloaded.arrayBuffer()), original)
+  assert.deepEqual(await (await request('/agreements')).json(), {entries: [entry]})
+  onList = () => { actor = {...holder, assignmentReference: 'assignment:replacement'} }
+  const afterReassignment = await request('/agreements')
+  assert.equal(afterReassignment.status, 404)
+  assert.ok(!(await afterReassignment.text()).includes(entry.documentReference))
+  actor = holder
+  onList = () => { canReadSection = false }
+  const afterPolicyWithdrawal = await request('/agreements')
+  assert.equal(afterPolicyWithdrawal.status, 404)
+  assert.ok(!(await afterPolicyWithdrawal.text()).includes(entry.documentReference))
+  const catalog = await (await request('')).json()
+  assert.deepEqual(catalog.sections.map(({read, write}) => ({read, write})), [{read: false, write: true}])
   actor = {...holder, capabilities: ['confidential-artifact:read', 'confidential-artifact:write']}
   assert.equal((await request(path)).status, 403)
   assert.equal((await request('/agreements/uploads', 'POST', body)).status, 403)

@@ -1482,12 +1482,20 @@ async function handleSectionDocumentIndex(
   route: RegExpMatchArray,
 ): Promise<void> {
   const [, section, action] = route
+  const refreshActor = async () => {
+    const current = credential && await resolveActor(credential)
+    if (!current || current.tenantId !== actor.tenantId || current.organizationReference !== actor.organizationReference
+      || current.employeeReference !== actor.employeeReference || current.assignmentReference !== actor.assignmentReference) {
+      throw new SectionDocumentError('unavailable')
+    }
+    return current
+  }
   response.setHeader('cache-control', 'no-store')
   if (request.method === 'GET' && section && !action) {
     if ([...url.searchParams.keys()].some(key => key !== 'cursor') || url.searchParams.getAll('cursor').length > 1) {
       throw new SectionDocumentError('invalid')
     }
-    writeJson(response, 200, await index.list(actor, section, url.searchParams.get('cursor') ?? undefined))
+    writeJson(response, 200, await index.list(actor, section, url.searchParams.get('cursor') ?? undefined, refreshActor))
     return
   }
   if (url.search) throw new SectionDocumentError('invalid')
@@ -1516,12 +1524,7 @@ async function handleSectionDocumentIndex(
   if (request.method === 'GET' && section && action?.endsWith('/file')) {
     const entryId = action.slice(0, -'/file'.length)
     const original = await index.read(actor, section, entryId)
-    const current = credential && await resolveActor(credential)
-    if (!current || current.tenantId !== actor.tenantId || current.organizationReference !== actor.organizationReference
-      || current.employeeReference !== actor.employeeReference || current.assignmentReference !== actor.assignmentReference) {
-      throw new SectionDocumentError('unavailable')
-    }
-    await index.exactEntry(current, section, entryId)
+    await index.exactEntry(await refreshActor(), section, entryId)
     response.writeHead(200, {'content-type': original.mediaType, 'content-length': original.bytes.byteLength,
       'content-disposition': `attachment; filename="${safeAttachmentFileName(original.fileName)}"`, 'x-content-type-options': 'nosniff'})
     response.end(Buffer.from(original.bytes))

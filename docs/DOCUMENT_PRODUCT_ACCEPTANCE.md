@@ -400,7 +400,7 @@ The authenticated HTTP contract is under `/v1/document-index/sections`.
 | Method and relative path | Operation |
 | --- | --- |
 | `GET /` | Discover sections, currently permitted classifications and access. Use the base path without a trailing slash. |
-| `GET /{section}` | List the caller's indexed versions, with an optional opaque `cursor`. Continue until the response omits `nextCursor`, including when a page contains only entries filtered by current classification policy. |
+| `GET /{section}` | List the caller's indexed versions with an optional opaque `cursor`. The Gateway rechecks the assignment and classification policy after reading the page. Continue until the response omits `nextCursor`, including when a page contains only entries filtered by current classification policy. |
 | `POST /{section}/uploads` | File one Schema.org document graph, inline DIDComm attachment and safe file name. The document node's identifier is the logical reference. |
 | `POST /{section}/links` | File `documentReference` and `classification` using a server-approved `providerReference` and opaque `providerDocumentReference`. |
 | `GET /{section}/{entryId}/file` | Download the exact original while the assignment and section policy still permit access. |
@@ -428,7 +428,7 @@ the configured Gateway with signed synthetic Personal and Professional
 sessions, protected Firestore persistence and an authenticated loopback
 provider. It verifies resuming a new Gateway instance, exact uploaded and
 hosted bytes, scope isolation, denial on provider changes and withdrawal
-during original retrieval. This provides local V5, V8, V9, V10 and V14
+during both page reads and original retrieval. This provides local V5, V8, V9, V10 and V14
 evidence within that tested scope.
 
 Both portals exercise the same `DocumentSectionPanel`, browser transport
@@ -437,7 +437,9 @@ actual Next.js portals with separate signed fixture sessions, selects the
 approved agreement section, uploads one PDF and binds one provider original
 in each portal, then reloads and downloads all four exact originals. It
 verifies a cross-tenant request, provider replacement and assignment
-withdrawal are denied. The index contains four encrypted entries. The
+withdrawal are denied. Both portals also deny a page when the assignment
+is withdrawn after Firestore returns its entries. The index contains four
+encrypted entries. The
 browser run uses pinned local TLS, temporary SDK and UI package candidates,
 and Firestore emulator persistence. The production catalog including the
 original investor taxonomy, deployed authorization and provider acceptance
