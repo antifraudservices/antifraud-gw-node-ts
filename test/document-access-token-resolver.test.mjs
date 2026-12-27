@@ -1,4 +1,4 @@
-// Flow contract: the normal Gateway HTTP entry points accept short-lived, correctly purposed OAuth access tokens for an individual controller, a workforce member and an ERP connection. Registered live assignments supply all authority. Stale assignments, wrong audiences, clients, keys and scopes fail before reading a provider. Agreement export requires its own scope and a live grant. An automated invoice workload uses its own audience, scope and live service admission.
+// Flow contract: the normal Gateway HTTP entry points accept short-lived, correctly purposed OAuth access tokens for an individual controller, a workforce member and an ERP connection. Registered live assignments supply all authority. Stale assignments, wrong audiences, clients, keys and scopes fail before reading a provider. Agreement export requires its own scope and a live grant. An automated invoice workload uses its own audience, exact operation scopes and live service admission.
 import assert from 'node:assert/strict'
 import {createHash, generateKeyPairSync, sign} from 'node:crypto'
 import {once} from 'node:events'
@@ -195,7 +195,7 @@ test('requires separate trust and scope for an invoice workload token', async ()
   const audience = 'https://gateway.example.invalid/invoice-workload'
   const workload = {principalType: 'workload', tenantId: accountant.tenantId, organizationReference: accountant.organizationReference,
     serviceReference: 'service:erp-job', assignmentReference: 'assignment:approved-job', installationReference: accountant.installationReference,
-    purpose: 'invoice-accounting', sourceTenantId: worker.tenantId, sourceOrganizationReference: worker.organizationReference}
+    purpose: 'invoice-accounting', operations: ['discover', 'verify', 'download'], sourceTenantId: worker.tenantId, sourceOrganizationReference: worker.organizationReference}
   let current = workload
   const workloadTrust = {issuer, audience, clients: ['erp-job-client'], jwks}
   const auth = createDocumentAccessTokenResolvers({...config, workload: workloadTrust,
@@ -203,18 +203,30 @@ test('requires separate trust and scope for an invoice workload token', async ()
   })
   const claims = {aud: audience, sub: workload.serviceReference, client_id: 'erp-job-client', scope: 'document:retrieve-invoices'}
   const credential = token(claims)
-  assert.deepEqual(await auth.authenticateRecipient(credential), workload)
+  assert.deepEqual(await auth.authenticateRecipient(credential, 'download'), {...workload, operations: ['download']})
+  assert.equal(await auth.authenticateRecipient(credential, 'discover'), undefined)
+  assert.equal(await auth.authenticateRecipient(credential, 'verify'), undefined)
+  assert.equal(await auth.authenticateRecipient(credential), undefined)
+  const readMetadata = token({...claims, scope: 'document:discover-invoices document:verify-invoices'})
+  assert.deepEqual(await auth.authenticateRecipient(readMetadata, 'discover'), {...workload, operations: ['discover','verify']})
+  assert.deepEqual(await auth.authenticateRecipient(readMetadata, 'verify'), {...workload, operations: ['discover','verify']})
+  assert.equal(await auth.authenticateRecipient(readMetadata, 'download'), undefined)
+  current = {...workload, operations: ['discover']}
+  assert.deepEqual(await auth.authenticateRecipient(readMetadata, 'discover'), current)
+  assert.equal(await auth.authenticateRecipient(readMetadata, 'verify'), undefined)
+  current = workload
+
   assert.equal(await auth.authenticateRecipient(token({...claims, scope: recipientScope})), undefined)
   assert.equal(await auth.authenticateRecipient(token({...claims, aud: erp})), undefined)
   const disabled = createDocumentAccessTokenResolvers({...config, resolveWorkload: async () => workload})
-  assert.equal(await disabled.authenticateRecipient(credential), undefined)
+  assert.equal(await disabled.authenticateRecipient(credential, 'download'), undefined)
 
   const mistaken = createDocumentAccessTokenResolvers({...config, resolveRecipient: async () => workload})
   assert.equal(await mistaken.authenticateRecipient(token({aud: erp, client_id: 'erpnext', scope: recipientScope})), undefined)
   current = {...workload, employeeReference: accountant.employeeReference}
-  assert.equal(await auth.authenticateRecipient(credential), undefined)
+  assert.equal(await auth.authenticateRecipient(credential, 'download'), undefined)
   current = undefined
-  assert.equal(await auth.authenticateRecipient(credential), undefined)
+  assert.equal(await auth.authenticateRecipient(credential, 'download'), undefined)
   assert.throws(() => createDocumentAccessTokenResolvers({...config, workload: {...workloadTrust, audience: erp},
     resolveWorkload: async () => workload}), /distinct/)
 })

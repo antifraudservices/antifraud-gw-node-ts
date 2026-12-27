@@ -1,7 +1,7 @@
 import {verifyPinnedJwt, type PinnedVerificationKeySet} from 'antifraud-data-utils-ts/clearing-house'
 import {agreementOfflineExportCapability} from './agreement-proof-manager.js'
 import {standingInvoiceCapability} from './document-disclosure-manager.js'
-import {normalizeDocumentRecipient, type DocumentDisclosureRecipient} from './document-disclosure-principal.js'
+import {normalizeDocumentRecipient, type DocumentDisclosureRecipient, type InvoiceWorkloadOperation} from './document-disclosure-principal.js'
 import type {WorkforceActor} from './index.js'
 
 type DocumentTokenTrust = Readonly<{
@@ -47,6 +47,12 @@ const capabilitiesByScope: ReadonlyMap<string, readonly string[]> = new Map([
   ['document:disclose', ['document-disclosure:manage']],
   ['document:disclose-future', [standingInvoiceCapability]],
 ])
+const workloadScope: Readonly<Record<InvoiceWorkloadOperation, string>> = {
+  discover: 'document:discover-invoices',
+  verify: 'document:verify-invoices',
+  download: 'document:retrieve-invoices',
+}
+
 export const maximumDocumentTokenLifetimeSeconds = 900
 
 const accessTokenShape = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/u
@@ -55,13 +61,14 @@ const referenceShape = /^[^\s\p{Cc}]{1,256}$/u
 type VerifiedDocumentToken = Readonly<{
   binding: DocumentAccessTokenBinding
   capabilities: readonly string[]
+  scopes: readonly string[]
   expiresAt: number
 }>
 
 /** Authenticate a Gateway access token and intersect its scope with live enrollment authority. */
 export function createDocumentAccessTokenResolvers(input: AccessTokenDependencies): Readonly<{
   resolveActor(credential: string): Promise<WorkforceActor | undefined>
-  authenticateRecipient(credential: string): Promise<DocumentDisclosureRecipient | undefined>
+  authenticateRecipient(credential: string, operation?: InvoiceWorkloadOperation): Promise<DocumentDisclosureRecipient | undefined>
 }> {
   const now = input.now ?? (() => Math.floor(Date.now() / 1000))
   const sourceTrust = pinTrust(input.source)
@@ -97,9 +104,11 @@ export function createDocumentAccessTokenResolvers(input: AccessTokenDependencie
         return undefined
       }
     },
-    async authenticateRecipient(credential: string): Promise<DocumentDisclosureRecipient | undefined> {
+    async authenticateRecipient(credential: string, operation?: InvoiceWorkloadOperation): Promise<DocumentDisclosureRecipient | undefined> {
       const recipient = await verifyDocumentToken(credential, recipientTrust, now(), 'recipient')
-      const workload = recipient || !workloadTrust ? undefined : await verifyDocumentToken(credential, workloadTrust, now(), 'workload')
+      const workload = recipient || !workloadTrust || !operation
+        ? undefined : await verifyDocumentToken(credential, workloadTrust, now(), 'workload')
+      if (workload && (!operation || !workload.scopes.includes(workloadScope[operation]))) return undefined
       const verified = recipient ?? workload
       if (!verified) return undefined
       try {
@@ -107,7 +116,10 @@ export function createDocumentAccessTokenResolvers(input: AccessTokenDependencie
         if (!current || verified.expiresAt <= now()) return undefined
         const identity = normalizeDocumentRecipient(current)
         if (!identity || (identity.principalType === 'workload') !== !!workload) return undefined
-        return Object.freeze(identity)
+        if (identity.principalType !== 'workload') return Object.freeze(identity)
+        const operations = identity.operations.filter(action => verified.scopes.includes(workloadScope[action]))
+        if (!operation || !operations.includes(operation)) return undefined
+        return Object.freeze({...identity, operations: Object.freeze(operations)})
       } catch {
         return undefined
       }
@@ -134,8 +146,10 @@ async function verifyDocumentToken(
       || typeof scope !== 'string' || scope.length > 256) return undefined
     const scopes = scope.split(' ')
     const capabilities = scopes.flatMap(value => capabilitiesByScope.get(value) ?? [])
-    if (kind === 'source' ? !capabilities.length : !scopes.includes(kind === 'workload' ? 'document:retrieve-invoices' : 'document:retrieve')) return undefined
-    return {binding: {issuer: trust.issuer, subject: sub, clientId, tokenId: jti}, capabilities, expiresAt: exp}
+    if (kind === 'source' && !capabilities.length) return undefined
+    if (kind === 'recipient' && !scopes.includes('document:retrieve')) return undefined
+    if (kind === 'workload' && !Object.values(workloadScope).some(value => scopes.includes(value))) return undefined
+    return {binding: {issuer: trust.issuer, subject: sub, clientId, tokenId: jti}, capabilities, scopes, expiresAt: exp}
   } catch {
     return undefined
   }

@@ -8,9 +8,9 @@ import type {ConfidentialArtifactRepository, WorkforceActor} from './index.js'
 import type {IndexedInvoice} from './invoice-document-index.js'
 import type {LinkedDocumentManager} from './linked-document-manager.js'
 import {
-  canReceiveFromSource, normalizeDocumentRecipient, sameDocumentRecipient as sameRecipient, type DocumentDisclosureRecipient, type InvoiceWorkloadRecipient,
+  canPerformInvoiceOperation, canReceiveFromSource, normalizeDocumentRecipient, sameDocumentRecipient as sameRecipient, type DocumentDisclosureRecipient, type InvoiceWorkloadOperation, type InvoiceWorkloadRecipient,
 } from './document-disclosure-principal.js'
-export type {DocumentDisclosureRecipient, EmployeeDocumentRecipient, InvoiceWorkloadRecipient} from './document-disclosure-principal.js'
+export type {DocumentDisclosureRecipient, EmployeeDocumentRecipient, InvoiceWorkloadOperation, InvoiceWorkloadRecipient} from './document-disclosure-principal.js'
 
 
 type OrganizationScope = Readonly<{
@@ -281,7 +281,7 @@ export class DocumentDisclosureManager {
       const buildChild = ({artifactId, origin}: typeof originals[number]): DocumentDisclosureRecord => ({
         entry: {id: standingChildId(rule.entry.id, artifactId), artifactId,
           sourceOrganizationReference: source.organizationReference, expiresAt: rule.entry.expiresAt},
-        source, recipientReference: rule.recipientReference, recipient, revoked: false, indexedInvoice: true,
+        source, recipientReference: rule.recipientReference, recipient: rule.recipient, revoked: false, indexedInvoice: true,
         ...(origin === 'linked' ? {origin} : {}), standingBinding: {ruleId: rule.entry.id, manifestVersion},
       })
       if (await repository.createStandingInvoicePair(rule, [buildChild(originals[0]), buildChild(originals[1])])) applied++
@@ -334,14 +334,15 @@ export class DocumentDisclosureManager {
     principal: DocumentDisclosureRecipient,
     reauthenticate?: ReauthenticateRecipient,
   ): Promise<readonly DocumentDisclosureEntry[]> {
+    if (!canPerformInvoiceOperation(principal, 'discover')) throw new DocumentDisclosureError('unavailable')
     const records = await this.#dependencies.repository.listForInstallation(principal.tenantId, principal.installationReference)
     const entries: DocumentDisclosureEntry[] = []
     for (const record of records) {
-      const current = await this.#activeRecord(record.entry.id, principal, record)
+      const current = await this.#activeRecord(record.entry.id, principal, 'discover', record)
       if (current) entries.push(current.entry)
     }
     if (principal.principalType === 'workload') await this.#auditWorkload({actor: principal, action: 'discover', attemptedAt: this.#now()})
-    await this.#requireSession(principal, reauthenticate)
+    await this.#requireSession(principal, reauthenticate, 'discover')
     return entries
   }
 
@@ -381,15 +382,15 @@ export class DocumentDisclosureManager {
     operation: 'download' | 'verify',
     action: (record: DocumentDisclosureRecord) => Promise<T>,
   ): Promise<T> {
-    const record = await this.#activeRecord(id, principal)
+    const record = await this.#activeRecord(id, principal, operation)
     if (!record) throw new DocumentDisclosureError('unavailable')
     if (principal.principalType === 'workload') {
       await this.#auditWorkload({actor: principal, action: operation, attemptedAt: this.#now(),
         disclosureId: record.entry.id, artifactId: record.entry.artifactId})
     }
     const result = await action(record)
-    await this.#requireSession(principal, reauthenticate)
-    if (!await this.#activeRecord(id, principal, record)) throw new DocumentDisclosureError('unavailable')
+    await this.#requireSession(principal, reauthenticate, operation)
+    if (!await this.#activeRecord(id, principal, operation, record)) throw new DocumentDisclosureError('unavailable')
     return result
   }
 
@@ -424,25 +425,27 @@ export class DocumentDisclosureManager {
     }
   }
 
-  async #requireSession(principal: DocumentDisclosureRecipient, reauthenticate?: ReauthenticateRecipient): Promise<void> {
+  async #requireSession(principal: DocumentDisclosureRecipient, reauthenticate: ReauthenticateRecipient | undefined, operation: InvoiceWorkloadOperation): Promise<void> {
     if (!reauthenticate) return
     const current = await reauthenticate()
-    if (!current || !sameRecipient(current, principal)) throw new DocumentDisclosureError('unavailable')
+    if (!current || !sameRecipient(current, principal) || !canPerformInvoiceOperation(current, operation)) throw new DocumentDisclosureError('unavailable')
   }
 
   async #activeRecord(
     id: string,
     principal: DocumentDisclosureRecipient,
+    operation: InvoiceWorkloadOperation,
     known?: DocumentDisclosureRecord,
   ): Promise<DocumentDisclosureRecord | undefined> {
-    if (!identifier.test(id)) return undefined
+    if (!identifier.test(id) || !canPerformInvoiceOperation(principal, operation)) return undefined
     const record = known ?? await this.#dependencies.repository.get(id)
     if (!record || record.revoked || record.standingRule || record.entry.expiresAt <= this.#now()
-      || !this.#mayReceive(principal, record.source, !!record.indexedInvoice) || !sameRecipient(record.recipient, principal)) return undefined
+      || !this.#mayReceive(principal, record.source, !!record.indexedInvoice) || !sameRecipient(record.recipient, principal)
+      || !canPerformInvoiceOperation(record.recipient, operation)) return undefined
     const live = await this.#dependencies.resolveRecipient(record.recipientReference)
-    if (!live || !sameRecipient(live, principal)) return undefined
+    if (!live || !sameRecipient(live, principal) || !canPerformInvoiceOperation(live, operation)) return undefined
     if (record.standingBinding) {
-      if (!await this.#standingProofEligible(record)) return undefined
+      if (!await this.#standingProofEligible(record, operation)) return undefined
     } else if (principal.principalType === 'workload') {
       const proof = await this.#workloadVerifier()?.(record.source, record.entry.artifactId, record.origin ?? 'uploaded')
       if (proof?.status !== 'verified' || proof.acceptedFulfillmentOriginals === undefined) return undefined
@@ -473,7 +476,7 @@ export class DocumentDisclosureManager {
     throw new DocumentDisclosureError('unavailable')
   }
 
-  async #standingProofEligible(record: DocumentDisclosureRecord) {
+  async #standingProofEligible(record: DocumentDisclosureRecord, operation: InvoiceWorkloadOperation) {
     const binding = record.standingBinding
     const verifier = this.#dependencies.standingInvoices
     if (!binding || !verifier) return false
@@ -484,6 +487,7 @@ export class DocumentDisclosureManager {
     return parent?.standingRule?.issuerReference === proof.issuerReference && !parent.revoked
       && parent.entry.expiresAt > this.#now() && sameOrganization(parent.source, record.source)
       && parent.recipientReference === record.recipientReference && sameRecipient(parent.recipient, record.recipient)
+      && canPerformInvoiceOperation(parent.recipient, operation)
   }
 
   async #readLinkedOriginal(artifactId: string, source: OrganizationScope) {

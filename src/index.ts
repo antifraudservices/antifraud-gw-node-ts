@@ -8,7 +8,7 @@ import {invoiceOfflineCapability, invoiceOfflineMediaType, type InvoiceProofVeri
 import {InvoiceIndexError, invoiceClassification, type InvoiceDocumentIndex} from './invoice-document-index.js'
 import {LinkedDocumentError, type LinkedDocumentManager} from './linked-document-manager.js'
 import {
-  DocumentDisclosureError, type DocumentDisclosureManager, type DocumentDisclosureRecipient,
+  DocumentDisclosureError, type DocumentDisclosureManager, type DocumentDisclosureRecipient, type InvoiceWorkloadOperation,
 } from './document-disclosure-manager.js'
 import { GatewayRequestError } from './gateway-request-error.js'
 import { CONTROLLER_READ_RESOURCES, ControllerAccessDenied } from './controller-administration.js'
@@ -730,8 +730,8 @@ type BookingHttpDependencies = Readonly<{
 
 type DocumentDisclosureHttpDependencies = Readonly<{
   manager: DocumentDisclosureManager
-  /** Authenticate the ERP credential and bind it to the current connection and delegated employee. */
-  authenticateRecipient(bearer: string): Promise<DocumentDisclosureRecipient | undefined>
+  /** Authenticate the ERP credential for the requested operation and current connection. */
+  authenticateRecipient(bearer: string, operation: InvoiceWorkloadOperation): Promise<DocumentDisclosureRecipient | undefined>
 }>
 
 type AntifraudGatewayHttpDependencies = {
@@ -1547,7 +1547,8 @@ async function handleDocumentDisclosure(
     const {manager} = disclosures
 
     if (request.method === 'GET' && (!id || action)) {
-      const reauthenticate = () => bearer ? disclosures.authenticateRecipient(bearer) : Promise.resolve(undefined)
+      const operation = id ? (action === '/verification' ? 'verify' : 'download') : 'discover'
+      const reauthenticate = () => bearer ? disclosures.authenticateRecipient(bearer, operation) : Promise.resolve(undefined)
       const recipient = await reauthenticate()
       if (!recipient) {
         writeAuthRejection(response, 401, 'document_disclosure', 'recipient_authentication_required', 'Authentication is required.')
