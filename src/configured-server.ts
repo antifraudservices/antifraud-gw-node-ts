@@ -13,7 +13,7 @@ import {isAbsolute} from 'node:path'
 import {pathToFileURL} from 'node:url'
 import {Firestore} from '@google-cloud/firestore'
 import {createGatewayDemoServer} from './demo-server.js'
-import {resolveGatewayPersistenceProfile, type GatewayPersistenceProfile} from './demo-persistence.js'
+import {ConfidentialArtifactMissingError, resolveGatewayPersistenceProfile, type GatewayPersistenceProfile} from './demo-persistence.js'
 import {FirestorePresentationReplayStore} from './firestore-presentation-replay-store.js'
 import {createKmsReviewedWalletReceiptSigner} from './kms-reviewed-wallet-receipt.js'
 import {
@@ -55,6 +55,9 @@ type LinkedDocumentSourceConfiguration =
 export type DocumentServiceSource = Readonly<{
   authentication: Parameters<typeof createDocumentAccessTokenResolvers>[0]
   artifacts: ConfidentialArtifactRepository
+  artifactsForTenant?(tenantId: string): ConfidentialArtifactRepository
+  /** Authoritative, exact legacy ownership for originals without a trusted uploaded invoice index entry. */
+  authorizeLegacyOriginal?(owner: {tenantId: string; organizationReference: string}, artifactId: string): Promise<boolean>
   disclosureRepository: DocumentDisclosureRepository
   reserveDocumentUpload?: ReserveDocumentUpload
   invoiceIndexRepository?: InvoiceDocumentIndexRepository
@@ -139,6 +142,34 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
       }
       : undefined
     const artifacts = scan ? withDocumentFileScan(source.artifacts, scan, false) : source.artifacts
+    const tenantStorage = source.artifactsForTenant?.bind(source) ?? source.artifacts.forTenant?.bind(source.artifacts)
+    if (!tenantStorage && network.networkKind !== 'local-network') {
+      throw new Error('Hosted document originals require tenant-scoped storage.')
+    }
+    const artifactsForTenant = tenantStorage && ((tenantId: string) => {
+      const scoped = tenantStorage(tenantId)
+      const admitted: ConfidentialArtifactRepository = {
+        put: scoped.put.bind(scoped),
+        async get(artifactId, organizationReference) {
+          try {
+            return await scoped.get(artifactId, organizationReference)
+          } catch (error) {
+            if (!(error instanceof ConfidentialArtifactMissingError)) throw error
+          }
+          const owner = {tenantId, organizationReference}
+          const legacyAllowed = async () => {
+            const indexed = await source.invoiceIndexRepository?.get(owner, artifactId)
+            if (indexed?.tenantScopedUpload) return false
+            return indexed?.origin === 'uploaded' || await source.authorizeLegacyOriginal?.(owner, artifactId)
+          }
+          if (!await legacyAllowed()) throw new ConfidentialArtifactMissingError()
+          const original = await source.artifacts.get(artifactId, organizationReference)
+          if (!await legacyAllowed()) throw new ConfidentialArtifactMissingError()
+          return original
+        },
+      }
+      return scan ? withDocumentFileScan(admitted, scan, false) : admitted
+    })
     const sections = source.sectionDocuments
     if (sections && (typeof linkedDocuments.registerInSection !== 'function'
       || typeof sections.artifactsForTenant !== 'function'
@@ -148,9 +179,17 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
     }
     const auth = createDocumentAccessTokenResolvers(source.authentication)
     const invoiceIndex = source.invoiceIndexRepository && new InvoiceDocumentIndex({
-      repository: source.invoiceIndexRepository, artifacts, linkedDocuments,
+      repository: source.invoiceIndexRepository, artifacts, artifactsForTenant, linkedDocuments,
     })
-    const invoiceProofs = source.invoiceProofs
+    const scopedInvoiceOriginals = <T extends Pick<InvoiceProofDependencies, 'readOriginal'>>(authority: T): T => ({
+      ...authority,
+      async readOriginal(scope: Parameters<T['readOriginal']>[0], original: Parameters<T['readOriginal']>[1]) {
+        if (!artifactsForTenant || original.origin !== 'uploaded') return authority.readOriginal(scope, original)
+        return (await artifactsForTenant(scope.tenantId).get(original.artifactId, scope.organizationReference)).bytes
+      },
+    })
+    const invoiceProofs = source.invoiceProofs && scopedInvoiceOriginals(source.invoiceProofs)
+    const invoiceIssuing = source.invoiceIssuing && scopedInvoiceOriginals(source.invoiceIssuing)
     const invoiceProofVerification = invoiceIndex && invoiceProofs
       ? new InvoiceProofVerification({...invoiceProofs, index: invoiceIndex})
       : undefined
@@ -163,7 +202,7 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
       throw new Error('Invoice workload access requires current proof verification and protected audit.')
     }
     const manager = new DocumentDisclosureManager({
-      artifacts, linkedDocuments, repository: source.disclosureRepository,
+      artifacts, artifactsForTenant, linkedDocuments, repository: source.disclosureRepository,
       resolveRecipient: reference => source.resolveDisclosureRecipient(reference),
       ...(source.authentication.workload && invoiceProofVerification && source.recordWorkloadAccess ? {
         verifyWorkloadInvoice: invoiceProofVerification.checkForGrant.bind(invoiceProofVerification),
@@ -201,8 +240,8 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
       educationBooklets = educationBooklets(sectionIndex)
     }
     const server = createServer(createAntifraudGatewayHttpHandler({
-      artifacts, linkedDocuments, invoiceIndex, invoiceProofVerification, admitDocumentUpload, sectionIndex,
-      invoiceIssuing: source.invoiceIssuing && new InvoiceIssuingManager(source.invoiceIssuing,
+      artifacts, artifactsForTenant, linkedDocuments, invoiceIndex, invoiceProofVerification, admitDocumentUpload, sectionIndex,
+      invoiceIssuing: invoiceIssuing && new InvoiceIssuingManager(invoiceIssuing,
         source.standingInvoiceDisclosures ? manager.applyStandingInvoiceRules.bind(manager) : undefined),
       fulfillmentRequests: requests,
       fulfillmentSigning: signing && resolveRequest && new FulfillmentSigningManager({...signing, resolveRequest}),

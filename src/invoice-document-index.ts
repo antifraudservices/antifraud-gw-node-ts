@@ -17,6 +17,8 @@ export type IndexedInvoice = Readonly<{
   indexedAt: string
 }>
 
+export type StoredIndexedInvoice = IndexedInvoice & Readonly<{tenantScopedUpload?: true}>
+
 export type IndexedInvoicePage = Readonly<{entries: readonly IndexedInvoice[]; nextCursor?: string}>
 
 const scopeReference = /^[^\s\p{Cc}]{1,256}$/u
@@ -25,17 +27,17 @@ export const invoiceIndexPageSize = 25
 
 export interface InvoiceDocumentIndexRepository {
   /** Return the existing or newly recorded entry in one atomic operation. */
-  record(source: IndexSource, invoice: IndexedInvoice): Promise<IndexedInvoice>
-  get(source: IndexSource, artifactId: string): Promise<IndexedInvoice | undefined>
-  list(source: IndexSource, after?: string): Promise<IndexedInvoicePage>
+  record(source: IndexSource, invoice: StoredIndexedInvoice): Promise<StoredIndexedInvoice>
+  get(source: IndexSource, artifactId: string): Promise<StoredIndexedInvoice | undefined>
+  list(source: IndexSource, after?: string): Promise<Readonly<{entries: readonly StoredIndexedInvoice[]; nextCursor?: string}>>
 }
 
 export class InMemoryInvoiceDocumentIndexRepository implements InvoiceDocumentIndexRepository {
-  readonly #scopes = new Map<string, Map<string, IndexedInvoice>>()
+  readonly #scopes = new Map<string, Map<string, StoredIndexedInvoice>>()
 
-  async record(source: IndexSource, invoice: IndexedInvoice): Promise<IndexedInvoice> {
+  async record(source: IndexSource, invoice: StoredIndexedInvoice): Promise<StoredIndexedInvoice> {
     const namespace = JSON.stringify([source.tenantId, source.organizationReference])
-    const scope = this.#scopes.get(namespace) ?? new Map<string, IndexedInvoice>()
+    const scope = this.#scopes.get(namespace) ?? new Map<string, StoredIndexedInvoice>()
     const previous = scope.get(invoice.artifactId)
     if (previous) return previous
     const entry = Object.freeze({...invoice})
@@ -44,11 +46,11 @@ export class InMemoryInvoiceDocumentIndexRepository implements InvoiceDocumentIn
     return entry
   }
 
-  async get(source: IndexSource, artifactId: string): Promise<IndexedInvoice | undefined> {
+  async get(source: IndexSource, artifactId: string): Promise<StoredIndexedInvoice | undefined> {
     return this.#scopes.get(JSON.stringify([source.tenantId, source.organizationReference]))?.get(artifactId)
   }
 
-  async list(source: IndexSource, after = ''): Promise<IndexedInvoicePage> {
+  async list(source: IndexSource, after = '') {
     const scope = this.#scopes.get(JSON.stringify([source.tenantId, source.organizationReference]))
     if (!scope) return {entries: []}
     const keys = [...scope.keys()].filter(id => id > after).sort().slice(0, invoiceIndexPageSize + 1)
@@ -72,6 +74,7 @@ export class InvoiceIndexError extends Error {
 type InvoiceIndexDependencies = Readonly<{
   repository: InvoiceDocumentIndexRepository
   artifacts: Pick<ConfidentialArtifactRepository, 'get'>
+  artifactsForTenant?(tenantId: string): Pick<ConfidentialArtifactRepository, 'get'>
   linkedDocuments: Pick<LinkedDocumentManager, 'read'>
   now?: () => Date
 }>
@@ -103,7 +106,7 @@ export class InvoiceDocumentIndex {
     if (after !== undefined && !cursorReference.test(after)) throw new InvoiceIndexError('invalid')
     const page = await this.deps.repository.list(source, after)
     requireScope(await refreshActor(), 'confidential-artifact:read')
-    return page
+    return {...page, entries: page.entries.map(publicInvoice)}
   }
 
   async exactEntry(actor: WorkforceActor, artifactId: string): Promise<IndexedInvoice> {
@@ -111,7 +114,7 @@ export class InvoiceDocumentIndex {
     requireInvoiceId(artifactId)
     const entry = await this.deps.repository.get(source, artifactId)
     if (!entry) throw new InvoiceIndexError('unavailable')
-    return entry
+    return publicInvoice(entry)
   }
 
   async read(actor: WorkforceActor, artifactId: string, refreshActor: () => Promise<WorkforceActor> = async () => actor): Promise<Original> {
@@ -127,16 +130,18 @@ export class InvoiceDocumentIndex {
     const entry = await this.deps.repository.record(source, Object.freeze({
       classification: invoiceClassification, artifactId, origin, mediaType,
       indexedAt: (this.deps.now?.() ?? new Date()).toISOString(),
+      ...(origin === 'uploaded' && this.deps.artifactsForTenant ? {tenantScopedUpload: true as const} : {}),
     }))
     if (entry.origin !== origin || entry.mediaType !== mediaType) throw new InvoiceIndexError('conflict')
-    return entry
+    return publicInvoice(entry)
   }
 
   async #original(source: IndexSource, artifactId: string, origin: IndexedInvoice['origin']): Promise<Original> {
     try {
+      const artifacts = this.deps.artifactsForTenant?.(source.tenantId) ?? this.deps.artifacts
       const original = origin === 'linked'
         ? await this.deps.linkedDocuments.read(source, artifactId)
-        : await this.deps.artifacts.get(artifactId, source.organizationReference)
+        : await artifacts.get(artifactId, source.organizationReference)
       if (original && buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update(original.bytes).digest()) === artifactId) {
         return original
       }
@@ -145,6 +150,10 @@ export class InvoiceDocumentIndex {
     }
     throw new InvoiceIndexError('unavailable')
   }
+}
+
+function publicInvoice({tenantScopedUpload: _scope, ...invoice}: StoredIndexedInvoice): IndexedInvoice {
+  return invoice
 }
 
 function requireScope(actor: WorkforceActor, capability: string): IndexSource {

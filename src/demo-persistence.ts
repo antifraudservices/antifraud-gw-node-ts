@@ -256,6 +256,10 @@ type ArtifactMetadata = Readonly<{
 type StoredArtifact = ArtifactMetadata & Readonly<{sealed: string}>
 type ScopedArtifact = ArtifactMetadata & Readonly<{tenantId: string; bytes: string}>
 
+export class ConfidentialArtifactMissingError extends Error {
+  constructor() { super('Artifact was not found.') }
+}
+
 export class ConfidentialArtifactStore {
   readonly #objects: GatewayObjectBackend
   readonly #wallet: ConfidentialArtifactWallet
@@ -336,7 +340,7 @@ export class ConfidentialArtifactStore {
   ): Promise<Readonly<{mediaType: string; fileName: string; bytes: Uint8Array}>> {
     const serialized = await this.#objects.get(this.#objectName(artifactId, authorizedOrganizationReference, tenantId))
       ?? (tenantId === undefined ? await this.#objects.get(this.#legacyObjectName(artifactId)) : undefined)
-    if (!serialized) throw new Error('Artifact was not found.')
+    if (!serialized) throw new ConfidentialArtifactMissingError()
     const stored = JSON.parse(serialized) as StoredArtifact
     if (tenantId === undefined) {
       assertArtifactOwner(stored, authorizedOrganizationReference, artifactId)

@@ -1,11 +1,13 @@
-// Flow contract: the normal Gateway HTTP entry points accept short-lived, correctly purposed OAuth access tokens for an individual controller, a workforce member and an ERP connection. Registered live assignments supply all authority. Stale assignments, wrong audiences, clients, keys and scopes fail before reading a provider. Agreement export requires its own scope and a live grant. An automated invoice workload uses its own audience, exact operation scopes and live service admission. Unapproved provider originals are denied by the configured runtime. Invalid configured verification keys prevent the document Gateway from opening.
+// Flow contract: the normal Gateway HTTP entry points accept short-lived, correctly purposed OAuth access tokens for an individual controller, a workforce member and an ERP connection. Registered live assignments supply all authority. Stale assignments, wrong audiences, clients, keys and scopes fail before reading a provider. Agreement export requires its own scope and a live grant. An automated invoice workload uses its own audience, exact operation scopes and live service admission. Unapproved provider originals are denied by the configured runtime. Uploaded originals and disclosures bind the exact tenant even if two tenants have the same organization reference. Invalid configured verification keys prevent the document Gateway from opening.
 import assert from 'node:assert/strict'
 import {createHash, generateKeyPairSync, sign} from 'node:crypto'
+import {NodeManagedWallet} from 'antifraud-sdk-node-ts'
 import {once} from 'node:events'
 import test from 'node:test'
-import {buildSha3_384EvidenceContentIdFromDigest} from 'antifraud-data-utils-ts'
+import {buildDidCommInlineBinaryAttachment, buildSha3_384EvidenceContentIdFromDigest} from 'antifraud-data-utils-ts'
 import {
-  createConfiguredAntifraudServer, createDocumentAccessTokenResolvers,
+  ConfidentialArtifactStore, createConfiguredAntifraudServer, createDocumentAccessTokenResolvers,
+  InMemoryGatewayObjectBackend, InMemoryInvoiceDocumentIndexRepository,
   InMemoryDocumentDisclosureRepository, InMemoryLinkedDocumentRepository, LinkedDocumentManager,
 } from '../dist/index.js'
 
@@ -310,4 +312,136 @@ test('requires separate trust and scope for an invoice workload token', async ()
   assert.equal(await auth.authenticateRecipient(credential, 'download'), undefined)
   assert.throws(() => createDocumentAccessTokenResolvers({...config, workload: {...workloadTrust, audience: erp},
     resolveWorkload: async () => workload}), /distinct/)
+})
+
+
+test('rejects hosted document storage without tenant selection', async () => {
+  const {config} = fixture()
+  const environment = {ANTIFRAUD_RUNTIME: 'documents', ANTIFRAUD_NETWORK_KIND: 'test-network',
+    ANTIFRAUD_TEST_NETWORK_ENABLED: 'true', ANTIFRAUD_DOCUMENT_SOURCE_MODULE: '/trusted/documents.mjs'}
+  await assert.rejects(createConfiguredAntifraudServer(environment, {
+    async openDocuments() {
+      return {
+        authentication: config, disclosureRepository: new InMemoryDocumentDisclosureRepository(),
+        artifacts: {async get() {}, async put() {}}, async resolveDisclosureRecipient() {}, async close() {},
+        linkedDocuments: new LinkedDocumentManager({repository: new InMemoryLinkedDocumentRepository(),
+          resolveProvider: async () => undefined}),
+      }
+    },
+  }), /require tenant-scoped storage/u)
+})
+
+test('scopes retained invoice bytes and legacy readback to their admitted tenant', async t => {
+  const {config} = fixture()
+  const first = {...person, capabilities: ['confidential-artifact:write', 'confidential-artifact:read', 'document-disclosure:manage']}
+  const second = {...first, tenantId: worker.tenantId, employeeReference: worker.employeeReference}
+  const auth = {...config, resolveSource: async binding => binding.subject === 'user:individual' ? first : second}
+  const own = token({scope: 'document:register document:read-own document:disclose'})
+  const other = token({sub: 'user:officer', scope: 'document:register document:read-own document:disclose'})
+  const erpToken = token({aud: erp, client_id: 'erpnext', jti: 'token:erp', sub: 'user:bookkeeper', scope: recipientScope})
+  const wallet = new NodeManagedWallet()
+  await wallet.provision(first.organizationReference)
+  const objects = new InMemoryGatewayObjectBackend()
+  let missingObject
+  const artifacts = new ConfidentialArtifactStore({
+    objects: {put: objects.put.bind(objects), get: async name => name === missingObject ? undefined : objects.get(name)},
+    objectPrefix: 'scoped-invoice:',
+    wallet: {
+      protectArtifact: (scope, value) => wallet.protectArtifactBytes(scope, value),
+      unprotectArtifact: (scope, value) => wallet.unprotectArtifactBytes(scope, value),
+    },
+  })
+  const index = new InMemoryInvoiceDocumentIndexRepository()
+  const payload = suffix => Buffer.from('%PDF-1.4\nScoped invoice ' + suffix + '\n%%EOF\n')
+  const contentId = value => buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update(value).digest())
+  const original = payload('new')
+  const historical = payload('historical')
+  const legacyId = contentId(historical)
+  const unindexedId = contentId(payload('unindexed historical document'))
+  let legacyAdmission = true
+  await artifacts.put({artifactId: unindexedId, organizationReference: first.organizationReference,
+    mediaType: 'application/pdf', fileName: 'historical-document.pdf', bytes: payload('unindexed historical document')})
+  await artifacts.put({artifactId: legacyId, organizationReference: first.organizationReference,
+    mediaType: 'application/pdf', fileName: 'historical.pdf', bytes: historical})
+  await index.record(first, {artifactId: legacyId, origin: 'uploaded', classification: 'https://schema.org/Invoice',
+    indexedAt: new Date().toISOString(), mediaType: 'application/pdf'})
+  const runtime = await createConfiguredAntifraudServer({
+    ANTIFRAUD_RUNTIME: 'documents', ANTIFRAUD_NETWORK_KIND: 'local-network',
+    ANTIFRAUD_TEST_NETWORK_ENABLED: 'true', ANTIFRAUD_DOCUMENT_SOURCE_MODULE: '/run/synthetic-documents.mjs',
+  }, {
+    async openDocuments() {
+      return {
+        artifacts, authentication: auth, invoiceIndexRepository: index, resolveDisclosureRecipient: async () => accountant,
+        authorizeLegacyOriginal: async (scope, artifactId) => legacyAdmission && scope.tenantId === first.tenantId
+          && scope.organizationReference === first.organizationReference && artifactId === unindexedId,
+        disclosureRepository: new InMemoryDocumentDisclosureRepository(),
+        linkedDocuments: new LinkedDocumentManager({repository: new InMemoryLinkedDocumentRepository(),
+          resolveProvider: async () => undefined}),
+        async close() {},
+      }
+    },
+  })
+  t.after(() => runtime.close())
+  runtime.server.listen(0, '127.0.0.1')
+  await once(runtime.server, 'listening')
+  const request = (credential, path, method = 'GET', body) => fetch('http://127.0.0.1:' + runtime.server.address().port + path, {
+    method, headers: {authorization: 'Bearer ' + credential, ...(body ? {'content-type': 'application/json'} : {})},
+    body: body && JSON.stringify(body),
+  })
+  const upload = (credential, fileName) => {
+    const attachmentId = 'urn:attachment:scoped-test'
+    const sourceDoc = {id: 'urn:synthetic:invoice', name: 'Invoice', additionalType: 'https://schema.org/Invoice', version: '1'}
+    return request(credential, '/v1/confidential-artifacts', 'POST', {
+      document: {manifest: sourceDoc, documents: [{...sourceDoc, id: 'urn:synthetic:original', attachment: {
+        id: attachmentId, mediaType: 'application/pdf', contentSize: original.length,
+        contentUrl: '/v1/confidential-artifacts/' + contentId(original),
+        digestAlgorithm: 'sha3-384', digest: createHash('sha3-384').update(original).digest('base64'),
+        contentId: contentId(original),
+      }}]},
+      attachment: buildDidCommInlineBinaryAttachment({id: attachmentId, mediaType: 'application/pdf', bytes: original}), fileName,
+    })
+  }
+  const newId = contentId(original)
+  const artifactRoute = id => '/v1/confidential-artifacts/' + id
+  const invoiceRoute = id => '/v1/document-index/invoices/' + id + '/file'
+  const uploaded = await upload(own, 'first-tenant.pdf')
+  assert.equal(uploaded.status, 201, await uploaded.clone().text())
+  const uploadedBody = await uploaded.json()
+  assert.equal(Object.hasOwn(uploadedBody.indexEntry, 'tenantScopedUpload'), false)
+  assert.equal((await request(other, artifactRoute(newId))).status, 404)
+  assert.equal((await request(other, invoiceRoute(newId))).status, 404)
+  for (const route of [artifactRoute(legacyId), invoiceRoute(legacyId)]) {
+    const access = await request(own, route)
+    assert.equal(access.status, 200)
+    assert.deepEqual(Buffer.from(await access.arrayBuffer()), historical)
+    assert.equal((await request(other, route)).status, 404)
+  }
+  assert.equal((await request(other, artifactRoute(unindexedId))).status, 404)
+  assert.equal((await request(own, artifactRoute(unindexedId))).status, 200)
+  legacyAdmission = false
+  assert.equal((await request(own, artifactRoute(unindexedId))).status, 404)
+  const share = (credential, artifactId) => request(credential, '/v1/document-disclosures', 'POST', {
+    artifactId, recipientReference: 'connection:bookkeeper', expiresAt: Date.now() + 120_000,
+  })
+  assert.equal((await share(other, newId)).status, 404)
+  assert.equal((await share(other, legacyId)).status, 404)
+  for (const [id, expected] of [[legacyId, historical], [newId, original]]) {
+    const granted = await share(own, id)
+    assert.equal(granted.status, 201)
+    const {id: grantId} = await granted.json()
+    const received = await request(erpToken, '/v1/document-disclosures/' + grantId + '/file')
+    assert.equal(received.status, 200)
+    assert.deepEqual(Buffer.from(await received.arrayBuffer()), expected)
+  }
+  const secondUpload = await upload(other, 'second-tenant.pdf')
+  assert.equal(secondUpload.status, 201)
+  assert.notEqual((await secondUpload.json()).artifact.objectName, uploadedBody.artifact.objectName)
+  assert.match((await request(own, artifactRoute(newId))).headers.get('content-disposition'), /first-tenant.pdf/)
+  assert.match((await request(other, artifactRoute(newId))).headers.get('content-disposition'), /second-tenant.pdf/)
+  await artifacts.put({artifactId: newId, organizationReference: first.organizationReference,
+    mediaType: 'application/pdf', fileName: 'unrelated-legacy-filename.pdf', bytes: original})
+  missingObject = uploadedBody.artifact.objectName
+  assert.equal((await request(own, artifactRoute(newId))).status, 404)
+  assert.equal((await request(own, invoiceRoute(newId))).status, 404)
+  assert.equal((await share(own, newId)).status, 404)
 })

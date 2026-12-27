@@ -1526,6 +1526,32 @@ supplier, accounting installation and buyer logins were isolated
 fixtures. The packages require cumulative release and registry pinning
 before portal integration into main.
 
+### Tenant-scoped originals in the configured document Gateway
+
+The configured Gateway selects confidential storage using the verified
+tenant before uploading an original or returning it by exact reference.
+Invoice verification, issuance and accounting disclosure read uploaded
+originals through the same scoped storage. The built-in repository binds
+the tenant, owner and exact original within the encrypted record. Two
+accounts with the same organization reference can upload the same bytes
+independently. The configured malware check applies to scoped and
+authorized historical reads.
+
+Provide either a repository with `forTenant` or an `artifactsForTenant`
+factory in the trusted document source. Hosted document profiles require
+one of these. A custom repository must signal an absent original with
+`ConfidentialArtifactMissingError` for the historical compatibility
+path. Storage and authentication failures stop the read.
+
+Historical uploads can still be read when the exact tenant's uploaded
+invoice entry authorizes the version. A trusted source may also supply
+`authorizeLegacyOriginal(owner, artifactId)` for older records backed
+by an independently verified tenant binding. The organization reference
+alone grants no historical access. When a new invoice was written to
+tenant-scoped storage, a missing artifact cannot fall back to an older
+object. Review historical originals without verified tenant bindings
+before extending access to them.
+
 ### Document recovery check
 
 Run the recovery test with Firebase CLI and its supported Java runtime.

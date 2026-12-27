@@ -147,6 +147,7 @@ type CreateDocumentDisclosure = Readonly<{
 type DocumentDisclosureDependencies = Readonly<{
   repository: DocumentDisclosureRepository
   artifacts: Pick<ConfidentialArtifactRepository, 'get'>
+  artifactsForTenant?(tenantId: string): Pick<ConfidentialArtifactRepository, 'get'>
   linkedDocuments?: Pick<LinkedDocumentManager, 'read'>
   /** Resolve the current verified organization, workforce assignment and approved installation. */
   resolveRecipient(reference: string): Promise<DocumentDisclosureRecipient | undefined>
@@ -550,7 +551,8 @@ export class DocumentDisclosureManager {
 
   async #readOriginal(artifactId: string, source: OrganizationScope): ReturnType<ConfidentialArtifactRepository['get']> {
     try {
-      const artifact = await this.#dependencies.artifacts.get(artifactId, source.organizationReference)
+      const artifacts = this.#dependencies.artifactsForTenant?.(source.tenantId) ?? this.#dependencies.artifacts
+      const artifact = await artifacts.get(artifactId, source.organizationReference)
       const computed = buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update(artifact.bytes).digest())
       if (computed === artifactId) return artifact
     } catch {
