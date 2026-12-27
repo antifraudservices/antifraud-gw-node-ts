@@ -1,3 +1,5 @@
+import {AddressedInvoiceIntakeError, addressedInvoiceIntakePath, type AddressedInvoiceIntake} from './addressed-invoice-intake.js'
+import {readInlineDocumentAttachment} from './inline-document-attachment.js'
 import {ConfidentialArtifactMissingError} from './demo-persistence.js'
 import {DocumentUploadQuotaError, type AdmitDocumentUpload} from './document-upload-quota.js'
 import {DocumentFileScanError} from './document-file-scanner.js'
@@ -58,6 +60,7 @@ export * from './controller-administration.js'
 export * from './booking-decision-manager.js'
 export * from './in-memory-booking-repository.js'
 export * from './firestore-booking-repository.js'
+export * from './addressed-invoice-intake.js'
 export * from './demo-persistence.js'
 export * from './document-disclosure-manager.js'
 export * from './document-access-token-resolver.js'
@@ -761,6 +764,7 @@ type AntifraudGatewayHttpDependencies = {
   disclosures?: DocumentDisclosureHttpDependencies
   linkedDocuments?: LinkedDocumentManager
   invoiceIndex?: InvoiceDocumentIndex
+  addressedInvoiceIntake?: AddressedInvoiceIntake
   sectionIndex?: SectionDocumentIndex
   invoiceIssuing?: InvoiceIssuingManager
   invoiceProofVerification?: InvoiceProofVerification
@@ -809,6 +813,21 @@ async function handleGatewayRequest(
     }
     if (request.method === 'POST' && url.pathname === '/v1/service-bookings/decisions') {
       await handleBookingDecision(request, response, url, input.booking)
+      return
+    }
+    if (url.pathname === addressedInvoiceIntakePath && request.method === 'POST' && input.addressedInvoiceIntake) {
+      response.setHeader('cache-control', 'no-store')
+      if (url.search) throw new AddressedInvoiceIntakeError('invalid')
+      const credential = readBearerCredential(request)
+      if (!credential) throw new AddressedInvoiceIntakeError('forbidden')
+      const authority = await input.addressedInvoiceIntake.authorize(credential)
+      const body = await readJsonObject(request)
+      const receipt = await input.addressedInvoiceIntake.receive(credential, authority, body).catch(error => {
+        if (error instanceof AddressedInvoiceIntakeError || error instanceof InvoiceIndexError
+          || error instanceof DocumentUploadQuotaError || error instanceof DocumentFileScanError) throw error
+        return undefined
+      })
+      writeJson(response, receipt ? 200 : 503, receipt ?? {error: 'Addressed invoice delivery is unavailable.'})
       return
     }
     const disclosurePath = url.pathname.match(/^\/v1\/document-disclosures(?:\/([a-f0-9-]{36})(\/(?:file|verification))?)?$/u)
@@ -1484,6 +1503,10 @@ async function handleGatewayRequest(
 
     writeJson(response, 404, { error: 'Route not found.' })
   } catch (error) {
+    if (error instanceof AddressedInvoiceIntakeError) {
+      writeJson(response, {invalid: 400, forbidden: 401, unavailable: 404, conflict: 409}[error.code], {error: error.message})
+      return
+    }
     if (error instanceof DocumentUploadQuotaError) {
       if (error.code !== 'invalid') response.setHeader('x-antifraud-upload-reason', 'quota-' + error.code)
       writeJson(response, {invalid: 400, limit: 409, unavailable: 503}[error.code], {error: error.message})
@@ -1780,18 +1803,14 @@ function parseConfidentialArtifactInput(body: Record<string, unknown>): Readonly
   if (!documentInput || !Array.isArray(documentInput.documents) || documentInput.documents.length !== 1) {
     throw new GatewayRequestError('One Schema.org confidential document is required per artifact upload.')
   }
-  if (!attachment || typeof attachment !== 'object' || !attachment.data || typeof attachment.data.base64 !== 'string') {
-    throw new GatewayRequestError('One inline DIDComm binary attachment is required.')
-  }
   const descriptor = documentInput.documents[0].attachment
-  if (attachment.id !== descriptor.id || attachment.media_type !== descriptor.mediaType) {
-    throw new GatewayRequestError('DIDComm attachment identity and media type must match the Schema.org MediaObject.')
-  }
-  const bytes = decodeBase64Url(attachment.data.base64)
-  if (!bytes.byteLength || attachment.byte_count !== bytes.byteLength || descriptor.contentSize !== bytes.byteLength) {
-    throw new GatewayRequestError('DIDComm and Schema.org attachment byte counts must match the exact bytes.')
-  }
-  const digest = createHash('sha3-384').update(bytes).digest()
+  const {bytes, digest} = (() => {
+    try {
+      return readInlineDocumentAttachment(attachment, descriptor)
+    } catch (error) {
+      throw new GatewayRequestError(error instanceof TypeError ? error.message : 'Invalid inline attachment.')
+    }
+  })()
   if (Buffer.from(descriptor.digest, 'base64').length !== 48
     || !Buffer.from(descriptor.digest, 'base64').equals(digest)) {
     throw new GatewayRequestError('Artifact bytes do not match the Schema.org SHA3-384 digest.')
@@ -1805,15 +1824,6 @@ function parseConfidentialArtifactInput(body: Record<string, unknown>): Readonly
     bytes,
     document,
   })
-}
-
-function decodeBase64Url(value: string): Uint8Array {
-  if (!/^[A-Za-z0-9_-]+={0,2}$/u.test(value)) throw new GatewayRequestError('DIDComm attachment base64 must be base64url encoded.')
-  const bytes = Buffer.from(value, 'base64url')
-  if (!bytes.byteLength || bytes.toString('base64url') !== value.replace(/=+$/u, '')) {
-    throw new GatewayRequestError('DIDComm attachment base64 is invalid.')
-  }
-  return bytes
 }
 
 function safeAttachmentFileName(value: string): string {

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- File authenticated addressed invoice copies in the recipient’s tenant index and return a durable retry-safe receipt.
+
 - Page accounting discovery with installation-bound cursors and current authorization on every page.
 
 - Bind configured document uploads, invoice verification and accounting downloads to the tenant, with exact ownership checks for historical originals.
