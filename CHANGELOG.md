@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Record the disconnected Expo Web verification of both ERPNext-issued
+  invoice packages and their delivery and service acceptance QR annexes.
+
 - Record local browser evidence for ERPNext-issued invoices, including
   Personal delivery receipt and Professional service acceptance, exact
   original readback, accounting drafts and withdrawal.
