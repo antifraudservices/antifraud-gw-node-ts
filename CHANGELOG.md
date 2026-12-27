@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Reject unusable, ambiguous or non-public issuer verification keys at document Gateway startup.
+
 - Persist private education booklet discovery metadata in the holder-scoped encrypted index and verify portal export after Gateway restart.
 
 - Validate the filename and file type before admitting uploaded or linked invoice originals, with bounded XML parsing and no document type declarations.

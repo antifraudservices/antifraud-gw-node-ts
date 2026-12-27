@@ -486,9 +486,13 @@ remain release gates.
 The opt-in `documents` runtime accepts OAuth access tokens for separate
 document source and accounting audiences. It verifies the signature with
 pinned issuer keys, requires the access token type and an approved client,
-and enforces a maximum lifetime of 15 minutes. Source permissions are
-the intersection of the token scopes and the current enrollment's
-capabilities. The registered token binding is looked up before every
+and enforces a maximum lifetime of 15 minutes. At startup, each configured
+audience must have public verification keys with unique identifiers for its
+selected signature algorithm. The server accepts RS256 keys of at least
+2048 bits and ES256 keys on P-256. Unrelated public keys for other policies
+may coexist in the supplied set. An invalid verification set aborts startup
+and closes the source. The Gateway grants only the permissions shared by
+the token scopes and the current enrollment's capabilities. The registered token binding is looked up before every
 operation, using issuer, subject, client and token identifiers. A protected
 read checks the recipient credential again after retrieving provider bytes
 and before releasing the original. The source
@@ -1105,6 +1109,15 @@ conformance level.
 | V9 Self-contained Tokens and V10 OAuth/OIDC | Prove configured issuer, audience, client binding, expiry, scope and replay protections. Check secret isolation and disconnect behavior. |
 | V11 Cryptography, V12 Secure Communication, V13 Configuration | Prove version and proof binding, approved signing key custody, provider trust, supported algorithm and transport configurations. Measure QR scan results separately from key and revocation assurance. |
 | V16 Security Logging and Error Handling | Record the authorized actor or service, action, safe result and audit reference. Prove secrets, credentials and document contents stay out of client errors and operational logs. |
+
+Local document token tests exercise ASVS 5.0.0 9.1.1 through 9.1.3 for
+signature, algorithm and preconfigured key enforcement. They cover trusted
+RS256 and ES256 tokens and a Gateway that refuses to start with missing,
+malformed or ambiguous keys for its selected algorithm. The test also
+checks cleanup of the source adapters when startup fails.
+
+[OWASP ASVS 5.0.0 token requirements](https://github.com/OWASP/ASVS/blob/v5.0.0/5.0/en/0x18-V9-Self-contained-Tokens.md) ·
+[RFC 9068](https://www.rfc-editor.org/rfc/rfc9068.html#section-4)
 
 The local disclosure evidence exercises parts of ASVS 5.0.0 controls
 8.2.1, 8.2.2, 8.3.1, 8.3.2 and 8.4.1. The controls cover permission to
