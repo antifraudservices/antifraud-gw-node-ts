@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Store protected invoice issuer key rotations and irreversible revocations per buyer organization.
+
 - Resolve historical issuer keys for saved invoice proofs and recheck current signing trust before proof registration.
 
 - Provide an origin-bound ERPNext accounting transport for draft imports and exact private PDF readback.
