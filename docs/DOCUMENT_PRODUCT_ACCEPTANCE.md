@@ -371,6 +371,16 @@ The opt-in document Gateway can authorize one accounting installation to retriev
 
 After authorized supplier issuance, the Gateway binds the signed PDF and XML together if both versions joined the recipient's invoice index after authorization. Accounting discovery shows the pair only after current verification confirms both originals and any required recipient acceptance. Existing invoices and other suppliers require separate authorization. The source can recover active rules via `GET /v1/document-index/invoices/{artifactId}/standing-disclosures` and revoke one via `DELETE /v1/document-index/invoices/{artifactId}/standing-disclosures/{ruleId}`. Management uses the historical protected issuer binding, so a failed live verification of the reference invoice does not prevent withdrawal. Withdrawing the rule at `DELETE /v1/document-disclosures/{id}` closes future reads on both originals even for the previously authorized connection. Both portal candidates use the same shared management screen and server adapter. The browser evidence below covers the local candidate. The published dependency pins and live enrollment have separate acceptance gates.
 
+At the end of accounting discovery, the Gateway reads the eligible grants
+and their standing rules together from protected storage. A withdrawn
+grant or rule is omitted even when its signature and acceptance were
+already verified during that request. The owner can still manage the
+historical invoice entry. Verification and download recheck the
+installation session after the final proof lookup and check persisted
+withdrawal before returning the result. Both browser portals withdrew
+the standing rule while the same ERP installation's discovery waited
+for its final Firestore read. The request returned neither representation.
+
 ## Private invoice index
 
 The invoice pilot uses the canonical [Schema.org Invoice](https://schema.org/Invoice)
