@@ -427,6 +427,7 @@ establish organization authority.
 | `document:disclose` | Create or withdraw exact disclosures as allowed by the source enrollment. |
 | `document:disclose-future` | Authorize future invoices for a verified supplier and an approved accounting connection. The source also needs read and disclosure management authority. |
 | `document:retrieve` | Request existing disclosures for the registered ERP installation and employee. |
+| `document:retrieve-invoices` | Retrieve verified invoices for an independently enrolled accounting workload and its exact approved source index. |
 
 To start this runtime, set `ANTIFRAUD_RUNTIME=documents`, the governed
 network and the corresponding persistence enablement. Set
@@ -449,6 +450,26 @@ The deployment-owned token lifecycle handler calls the admissions writer.
 The adapter replaces the fixture token-binding lookup and reuses the existing
 authority callbacks. The enrolled issuer and the organization and workforce
 authorities continue to govern credential issuance and participant verification.
+
+Automated invoice discovery uses a separate token audience, a registered
+service assignment and its approved ERP installation. That assignment
+identifies the source tenant and organization and the invoice accounting
+purpose. The index owner grants access to that specific workload connection
+as an exact indexed invoice grant or a standing supplier rule. The Gateway
+rechecks the issued original and any required receipt or service acceptance
+before the workload can read. The configured document runtime requires a
+protected audit writer for this capability. It records discovery, proof
+and download attempts with the service as actor, and checks the grant and
+token again before returning protected results. The Firestore audit adapter
+encrypts the access record under the source index scope.
+
+The local ERPNext run used an employee admission for Personal and an
+independent workload admission for Professional. It read back each
+purchase draft and its matching private PDF. The employee could not
+open the Professional workload's invoice. While the owner grant was
+active, the revoked workload token lost access and a second admitted token
+continued to retrieve the same original. The encrypted audit collection
+recorded the workload's discovery, verification and download attempts.
 
 Production still requires an approved issuer, authoritative enrollment,
 managed keys and provider credentials. This runtime leaves the education

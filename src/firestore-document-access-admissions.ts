@@ -1,7 +1,7 @@
 import {isDeepStrictEqual} from 'node:util'
 import type {Firestore} from '@google-cloud/firestore'
 import {maximumDocumentTokenLifetimeSeconds, type DocumentAccessTokenBinding} from './document-access-token-resolver.js'
-import type {DocumentDisclosureRecipient} from './document-disclosure-manager.js'
+import {normalizeDocumentRecipient, type DocumentDisclosureRecipient} from './document-disclosure-principal.js'
 import {createFirestoreProtectedDocumentIndex, type ProtectedDocumentIndexKeys} from './firestore-protected-document-index.js'
 import type {WorkforceActor} from './index.js'
 
@@ -9,7 +9,7 @@ type SourceIdentity = Required<Pick<WorkforceActor, 'tenantId' | 'organizationRe
 type AdmissionBase = Readonly<{binding: DocumentAccessTokenBinding; expiresAt: number}>
 type SourceAdmission = AdmissionBase & Readonly<{identity: SourceIdentity}>
 type RecipientAdmission = AdmissionBase & Readonly<{identity: DocumentDisclosureRecipient; connectionReference: string}>
-type Admission = (SourceAdmission & {kind: 'source'}) | (RecipientAdmission & {kind: 'recipient'})
+type Admission = (SourceAdmission & {kind: 'source'}) | (RecipientAdmission & {kind: 'recipient' | 'workload'})
 type AdmissionKind = Admission['kind']
 type IndexScope = Readonly<{kind: AdmissionKind; binding: DocumentAccessTokenBinding}>
 type Revocation = Readonly<{tokenId: string; expiresAt: number}>
@@ -44,12 +44,6 @@ function identityOf(actor: Pick<WorkforceActor, keyof SourceIdentity>): SourceId
   const {tenantId, organizationReference, employeeReference, assignmentReference} = actor
   if (!assignmentReference || ![tenantId, organizationReference, employeeReference, assignmentReference].every(isReference)) return
   return {tenantId, organizationReference, employeeReference, assignmentReference}
-}
-
-function recipientIdentityOf(actor: DocumentDisclosureRecipient): DocumentDisclosureRecipient | undefined {
-  const {tenantId, organizationReference, employeeReference, assignmentReference, roleReference, installationReference} = actor
-  if (![tenantId, organizationReference, employeeReference, assignmentReference, roleReference, installationReference].every(isReference)) return
-  return {tenantId, organizationReference, employeeReference, assignmentReference, roleReference, installationReference}
 }
 
 /**
@@ -104,19 +98,34 @@ export function createFirestoreDocumentAccessAdmissions(
     return entry
   }
 
+  function admitAccounting({binding, identity: supplied, connectionReference, expiresAt}: RecipientAdmission, kind: 'recipient' | 'workload') {
+    const identity = normalizeDocumentRecipient(supplied)
+    if (!identity || !isReference(connectionReference) || (identity.principalType === 'workload') !== (kind === 'workload')) {
+      throw new TypeError('Invalid recipient connection binding.')
+    }
+    return save({kind, binding: safeBinding(binding), identity, connectionReference, expiresAt})
+  }
+
+  async function resolveAccounting(binding: DocumentAccessTokenBinding, kind: 'recipient' | 'workload') {
+    const scope = {kind, binding: safeBinding(binding)}
+    const entry = await currentAdmission(scope)
+    if (entry?.kind !== kind) return undefined
+    const live = await authority.resolveDisclosureRecipient(entry.connectionReference)
+    if (!live || await isRevoked(scope) || entry.expiresAt <= now()) return undefined
+    const current = normalizeDocumentRecipient(live)
+    return isDeepStrictEqual(current, entry.identity) ? current : undefined
+  }
+
   return {
     async admitSource({binding, identity: supplied, expiresAt}: SourceAdmission) {
       const identity = identityOf(supplied)
       if (!identity) throw new TypeError('Invalid source assignment binding.')
       return save({kind: 'source', binding: safeBinding(binding), identity, expiresAt})
     },
-    async admitRecipient({binding, identity: supplied, connectionReference, expiresAt}: RecipientAdmission) {
-      const identity = recipientIdentityOf(supplied)
-      if (!identity || !isReference(connectionReference)) throw new TypeError('Invalid recipient connection binding.')
-      return save({kind: 'recipient', binding: safeBinding(binding), identity, connectionReference, expiresAt})
-    },
+    admitRecipient: (admission: RecipientAdmission) => admitAccounting(admission, 'recipient'),
+    admitWorkload: (admission: RecipientAdmission) => admitAccounting(admission, 'workload'),
     async revoke(kind: AdmissionKind, binding: DocumentAccessTokenBinding) {
-      if (kind !== 'source' && kind !== 'recipient') throw new TypeError('Invalid document token admission kind.')
+      if (kind !== 'source' && kind !== 'recipient' && kind !== 'workload') throw new TypeError('Invalid document token admission kind.')
       const scope = {kind, binding: safeBinding(binding)}
       const expiresAt = Math.min(lastFirestoreSecond, now() + maximumDocumentTokenLifetimeSeconds)
       await revocations.record(scope, {tokenId: scope.binding.tokenId, expiresAt})
@@ -131,14 +140,7 @@ export function createFirestoreDocumentAccessAdmissions(
       if (!current.active || !isDeepStrictEqual(identityOf(current), entry.identity)) return undefined
       return current
     },
-    async resolveRecipient(binding: DocumentAccessTokenBinding) {
-      const scope = {kind: 'recipient' as const, binding: safeBinding(binding)}
-      const entry = await currentAdmission(scope)
-      if (entry?.kind !== 'recipient') return undefined
-      const live = await authority.resolveDisclosureRecipient(entry.connectionReference)
-      if (!live || await isRevoked(scope) || entry.expiresAt <= now()) return undefined
-      const current = recipientIdentityOf(live)
-      return isDeepStrictEqual(current, entry.identity) ? current : undefined
-    },
+    resolveRecipient: (binding: DocumentAccessTokenBinding) => resolveAccounting(binding, 'recipient'),
+    resolveWorkload: (binding: DocumentAccessTokenBinding) => resolveAccounting(binding, 'workload'),
   }
 }

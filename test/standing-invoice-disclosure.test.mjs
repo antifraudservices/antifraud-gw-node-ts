@@ -1,4 +1,4 @@
-// Flow contract: the owner authorizes future invoices from the issuer of a verified seed invoice for an exact accounting installation. Durable issuance expands the rule only for a newly filed, complete invoice pair. Late acceptance makes the pair visible. The owner can recover active rules by exact seed even when its proof becomes unavailable. Replays are idempotent, and withdrawal, wrong installations, wrong issuers and older filings never disclose either original.
+// Flow contract: the owner authorizes future invoices from the issuer of a verified seed invoice for an exact accounting installation. Durable issuance expands the rule only for a newly filed, complete invoice pair. Late acceptance makes the pair visible. The owner can recover active rules by exact seed even when its proof becomes unavailable. Replays are idempotent, and withdrawal, wrong installations, wrong issuers and older filings never disclose either original. A workload can use only an explicit invoice grant for its assigned source, including current proof and acceptance.
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
 import test from 'node:test'
@@ -96,4 +96,52 @@ test('applies and withdraws standing access without granting unrelated or alread
   assert.deepEqual(await manager.list(recipient), [])
   await assert.rejects(manager.read(recipient, grants[0].id), {code: 'unavailable'})
   assert.equal(await manager.applyStandingInvoiceRules(scope, approvedIssuer, version, [pdf, xml]), 0)
+})
+
+test('limits an automated accounting workload to verified invoices from its approved source', async () => {
+  const invoice = makeOriginal('workload invoice', fixedNow - 1000)
+  const workload = {principalType:'workload', tenantId:recipient.tenantId,
+    organizationReference:recipient.organizationReference, serviceReference:'service:accountant',
+    installationReference:recipient.installationReference, assignmentReference:'assignment:automatic-bookkeeping',
+    purpose:'invoice-accounting', sourceTenantId:scope.tenantId, sourceOrganizationReference:scope.organizationReference}
+  let live = workload
+  let accepted = true
+  let auditAvailable = true
+  const audited = []
+  const manager = new DocumentDisclosureManager({
+    now: () => fixedNow, repository: new InMemoryDocumentDisclosureRepository(),
+    resolveRecipient: async id => id === 'connection:workload' ? live : recipient,
+    async recordWorkloadAccess(event) {
+      if (!auditAvailable) throw new Error('Audit unavailable.')
+      audited.push(event)
+    },
+    artifacts: {async get(id) {return {bytes:funding.get(id), mediaType:'application/pdf', fileName:'invoice.pdf'}}},
+    standingInvoices: {
+      async getRegisteredIssuer() {return approvedIssuer},
+      async getIndexedInvoice() {return invoice},
+      async verifyForGrant(_scope, artifactId) {return {status:'verified', artifactId, manifestVersion:version,
+        issuerReference:approvedIssuer, ...(accepted ? {acceptedFulfillmentOriginals:1} : {})}},
+    },
+  })
+  const command = {artifactId:invoice.artifactId, recipientReference:'connection:workload', expiresAt:fixedNow+60000}
+  await assert.rejects(manager.create(owner,command),{code:'unavailable'})
+  await assert.rejects(manager.createForInvoice({...owner,tenantId:'tenant:another'},command,'uploaded'),{code:'unavailable'})
+  const manual = await manager.createForInvoice(owner,{...command,recipientReference:'connection:employee'},'uploaded')
+  const automated = await manager.createForInvoice(owner,command,'uploaded')
+  assert.deepEqual(await manager.list(workload),[automated])
+  assert.deepEqual(await manager.list(recipient),[manual])
+  await assert.rejects(manager.read(workload,manual.id),{code:'unavailable'})
+  await assert.rejects(manager.read(recipient,automated.id),{code:'unavailable'})
+  assert.deepEqual((await manager.read(workload,automated.id)).bytes,funding.get(invoice.artifactId))
+  assert.deepEqual(audited.at(-1), {actor:workload, action:'download', attemptedAt:fixedNow,
+    disclosureId:automated.id, artifactId:invoice.artifactId})
+  auditAvailable = false
+  await assert.rejects(manager.read(workload,automated.id),{code:'unavailable'})
+  auditAvailable = true
+  accepted = false
+  assert.deepEqual(await manager.list(workload),[])
+  await assert.rejects(manager.read(workload,automated.id),{code:'unavailable'})
+  accepted = true
+  live = {...workload, serviceReference:'service:other'}
+  assert.deepEqual(await manager.list(workload),[])
 })
