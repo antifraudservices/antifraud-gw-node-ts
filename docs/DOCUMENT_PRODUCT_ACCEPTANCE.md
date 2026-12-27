@@ -425,6 +425,7 @@ establish organization authority.
 | `document-section:read` | Discover and read sections and classifications allowed by current section policy. |
 | `document-section:write` | File an original under an approved section and classification. Registering a provider link also requires `document:register` and its underlying link capability. |
 | `document:disclose` | Create or withdraw exact disclosures as allowed by the source enrollment. |
+| `document:disclose-future` | Authorize future invoices for a verified supplier and an approved accounting connection. The source also needs read and disclosure management authority. |
 | `document:retrieve` | Request existing disclosures for the registered ERP installation and employee. |
 
 To start this runtime, set `ANTIFRAUD_RUNTIME=documents`, the governed
@@ -433,6 +434,22 @@ network and the corresponding persistence enablement. Set
 exporting `createDocumentServiceSource(networkKind, persistence)`. It
 provides current enrollment and provider resolution, the artifact and
 disclosure adapters, issuer key configuration and a shutdown hook.
+The Firestore document admission adapter lets a trusted token lifecycle
+handler admit a short-lived source or accounting token and write a
+revocation. It consumes the exact issuer, subject, client and token ID
+binding. It stores encrypted assignment or installation references, with
+a separate keyed lookup index. Each read compares the admitted identity
+with the current
+workforce assignment or registered accounting connection. Revocation during
+authority lookup is checked again before the adapter returns an actor. The
+operations collection uses a `deleteAfter` timestamp for TTL housekeeping.
+The expiry rule is enforced independently of physical deletion.
+
+The deployment-owned token lifecycle handler calls the admissions writer.
+The adapter replaces the fixture token-binding lookup and reuses the existing
+authority callbacks. The enrolled issuer and the organization and workforce
+authorities continue to govern credential issuance and participant verification.
+
 Production still requires an approved issuer, authoritative enrollment,
 managed keys and provider credentials. This runtime leaves the education
 and wallet service endpoints with their existing profiles.
