@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Recheck the source session and enrolled recipient after original verification and before persisting accounting disclosure grants.
+
 - Recheck direct grants and their standing permissions at the end of accounting discovery, and revalidate the installation session after the final proof lookup.
 
 - Identify upload quota and file scan rejections with bounded reason codes for trusted portal clients.

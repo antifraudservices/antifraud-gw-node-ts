@@ -1,3 +1,4 @@
+import {isDeepStrictEqual} from 'node:util'
 import type {InvoiceProofReceipt, InvoiceProofVerification} from './invoice-proof-verification.js'
 import {createHash, randomUUID} from 'node:crypto'
 import {
@@ -162,6 +163,7 @@ type DocumentDisclosureDependencies = Readonly<{
 const opaqueReference = /^[^\s\p{Cc}]{1,256}$/u
 const identifier = /^[a-f0-9-]{36}$/u
 type ReauthenticateRecipient = () => Promise<DocumentDisclosureRecipient | undefined>
+type ReauthenticateSource = () => Promise<WorkforceActor | undefined>
 
 export class DocumentDisclosureError extends Error {
   constructor(readonly code: 'invalid' | 'forbidden' | 'unavailable') {
@@ -182,20 +184,21 @@ export class DocumentDisclosureManager {
     this.#now = dependencies.now ?? Date.now
   }
 
-  create(actor: WorkforceActor, command: CreateDocumentDisclosure): Promise<DocumentDisclosureEntry> {
-    return this.#create(actor, command)
+  create(actor: WorkforceActor, command: CreateDocumentDisclosure, reauthenticate?: ReauthenticateSource): Promise<DocumentDisclosureEntry> {
+    return this.#create(actor, command, undefined, reauthenticate)
   }
 
   createForInvoice(
     actor: WorkforceActor,
     command: CreateDocumentDisclosure,
     origin: 'uploaded' | 'linked',
+    reauthenticate?: ReauthenticateSource,
   ): Promise<DocumentDisclosureEntry> {
-    return this.#create(actor, command, origin)
+    return this.#create(actor, command, origin, reauthenticate)
   }
 
   async createStandingInvoiceRule(
-    actor: WorkforceActor, command: CreateDocumentDisclosure, reauthenticate?: () => Promise<WorkforceActor | undefined>,
+    actor: WorkforceActor, command: CreateDocumentDisclosure, reauthenticate?: ReauthenticateSource,
   ) {
     const source = requireSource(actor)
     if (!actor.assignmentReference || !actor.capabilities.includes(standingInvoiceCapability)
@@ -219,13 +222,11 @@ export class DocumentDisclosureManager {
     const {issuerReference} = proof
     const resolvedRecipient = await this.#dependencies.resolveRecipient(recipientReference)
     const recipient = resolvedRecipient && normalizeDocumentRecipient(resolvedRecipient)
-    const live = reauthenticate ? await reauthenticate() : actor
-    if (!live?.active || !live.groupReferences.length || !live.capabilities.includes(standingInvoiceCapability)
-      || !live.capabilities.includes('document-disclosure:manage') || !live.capabilities.includes('confidential-artifact:read')
-      || !sameOrganization(live, source) || live.employeeReference !== actor.employeeReference
-      || live.assignmentReference !== actor.assignmentReference) throw new DocumentDisclosureError('forbidden')
+    if (!recipient || !this.#mayReceive(recipient, source, true)) throw new DocumentDisclosureError('unavailable')
+    await this.#requireSourceSession(actor, reauthenticate, ['confidential-artifact:read', standingInvoiceCapability])
+    await this.#requireCurrentRecipient(recipientReference, recipient)
     const startsAt = this.#now()
-    if (!recipient || !this.#mayReceive(recipient, source, true) || expiresAt <= startsAt) throw new DocumentDisclosureError('unavailable')
+    if (expiresAt <= startsAt) throw new DocumentDisclosureError('unavailable')
     const entry = {id: randomUUID(), artifactId, sourceOrganizationReference: source.organizationReference, expiresAt}
     const recorded = await repository.createStandingInvoiceRule({
       entry, source, recipientReference, recipient, revoked: false, standingRule: {issuerReference, startsAt},
@@ -298,6 +299,7 @@ export class DocumentDisclosureManager {
     actor: WorkforceActor,
     command: CreateDocumentDisclosure,
     indexedOrigin?: 'uploaded' | 'linked',
+    reauthenticate?: ReauthenticateSource,
   ): Promise<DocumentDisclosureEntry> {
     const source = requireSource(actor)
     const {artifactId, recipientReference, expiresAt} = command
@@ -320,6 +322,8 @@ export class DocumentDisclosureManager {
       if (indexedOrigin === 'linked') throw new DocumentDisclosureError('unavailable')
       await this.#readOriginal(artifactId, source)
     }
+    await this.#requireSourceSession(actor, reauthenticate)
+    await this.#requireCurrentRecipient(recipientReference, recipient)
     if (expiresAt <= this.#now()) throw new DocumentDisclosureError('unavailable')
     const entry = Object.freeze({
       id: randomUUID(),
@@ -333,6 +337,23 @@ export class DocumentDisclosureManager {
       ...(indexedOrigin ? {indexedInvoice: true as const} : {}),
     }))
     return entry
+  }
+
+  async #requireSourceSession(
+    actor: WorkforceActor, reauthenticate: ReauthenticateSource | undefined, capabilities: readonly string[] = [],
+  ): Promise<void> {
+    const current = reauthenticate ? await reauthenticate() : actor
+    if (!current || !sameOrganization(requireSource(current), actor) || current.employeeReference !== actor.employeeReference
+      || current.assignmentReference !== actor.assignmentReference
+      || capabilities.some(capability => !current.capabilities.includes(capability))) {
+      throw new DocumentDisclosureError('forbidden')
+    }
+  }
+
+  async #requireCurrentRecipient(reference: string, expected: DocumentDisclosureRecipient): Promise<void> {
+    const recipient = await this.#dependencies.resolveRecipient(reference)
+    const current = recipient && normalizeDocumentRecipient(recipient)
+    if (!isDeepStrictEqual(current, expected)) throw new DocumentDisclosureError('unavailable')
   }
 
   async list(

@@ -1,4 +1,4 @@
-// Flow contract: the authenticated source grants an exact original to a verified accounting assignment and installation. The same connection discovers and reads it until expiry, assignment suspension or owner revocation. A different source, employee, role or installation cannot discover or read it. In-flight discovery and reads are checked again before metadata or bytes leave.
+// Flow contract: the authenticated source grants an exact original to a verified accounting assignment and installation. The same connection discovers and reads it until expiry, assignment suspension or owner revocation. A different source, employee, role or installation cannot discover or read it. In-flight discovery and reads are checked again before metadata or bytes leave. Grant creation rechecks both assignments after the original read and before persistence.
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
 import test from 'node:test'
@@ -19,8 +19,9 @@ const artifactId = buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384
 function fixture({beforeRead = async () => {}, storedBytes = bytes} = {}) {
   let now = 100
   let enabled = true
+  const repository = new InMemoryDocumentDisclosureRepository()
   const manager = new DocumentDisclosureManager({
-    repository: new InMemoryDocumentDisclosureRepository(),
+    repository,
     resolveRecipient: async reference => enabled && reference === 'connection:erpnext' ? recipient : undefined,
     artifacts: {async get(id, organization) {
       assert.equal(id, artifactId)
@@ -31,7 +32,7 @@ function fixture({beforeRead = async () => {}, storedBytes = bytes} = {}) {
     now: () => now,
   })
   return {
-    manager, expire: () => { now = 200 }, suspend: () => { enabled = false },
+    manager, repository, expire: () => { now = 200 }, suspend: () => { enabled = false },
     create: () => manager.create(owner, {artifactId, recipientReference: 'connection:erpnext', expiresAt: 200}),
   }
 }
@@ -80,6 +81,27 @@ test('enforces expiry, recipient suspension and idempotent revocation on the sam
     await withdraw(f, id)
     assert.deepEqual(await f.manager.list(recipient), [])
     await assert.rejects(f.manager.read(recipient, id), {code: 'unavailable'})
+  }
+})
+
+test('does not persist a late share after the source assignment or recipient is withdrawn', async () => {
+  for (const withdrawSource of [true, false]) {
+    const duringRead = Promise.withResolvers()
+    const resume = Promise.withResolvers()
+    const {manager, repository, suspend} = fixture({async beforeRead() {
+      duringRead.resolve()
+      await resume.promise
+    }})
+    let sourceActive = true
+    const command = {artifactId, recipientReference: 'connection:erpnext', expiresAt: 200}
+    const share = assert.rejects(manager.createForInvoice(owner, command, 'uploaded', async () => sourceActive ? owner : undefined),
+      {code: withdrawSource ? 'forbidden' : 'unavailable'})
+    await duringRead.promise
+    if (withdrawSource) sourceActive = false
+    else suspend()
+    resume.resolve()
+    await share
+    assert.deepEqual(await repository.listForInstallation(recipient.tenantId, recipient.installationReference), [])
   }
 })
 
