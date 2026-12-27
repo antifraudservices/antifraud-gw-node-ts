@@ -5,6 +5,7 @@ import {
   buildSha3_384EvidenceContentIdFromDigest,
 } from 'antifraud-data-utils-ts'
 import type {ConfidentialArtifactRepository, WorkforceActor} from './index.js'
+import type {IndexedInvoice} from './invoice-document-index.js'
 import type {LinkedDocumentManager} from './linked-document-manager.js'
 
 type OrganizationScope = Readonly<{
@@ -34,9 +35,13 @@ export type DocumentDisclosureRecord = Readonly<{
   revoked: boolean
   origin?: 'linked'
   indexedInvoice?: true
+  standingRule?: Readonly<{issuerReference: string; startsAt: number}>
+  standingBinding?: Readonly<{ruleId: string; manifestVersion: string}>
 }>
 
 export const invoiceDisclosurePageSize = 25
+export const standingInvoiceCapability = 'document-disclosure:authorize-future'
+export const standingInvoiceRuleLimit = 25
 const invoiceDisclosureMaxLifetimeMs = 30 * 24 * 60 * 60 * 1000
 
 export type ManagedInvoiceDisclosure = DocumentDisclosureEntry & Readonly<{recipientReference: string}>
@@ -47,6 +52,11 @@ export interface DocumentDisclosureRepository {
   get(id: string): Promise<DocumentDisclosureRecord | undefined>
   listForInstallation(tenantId: string, installationReference: string): Promise<readonly DocumentDisclosureRecord[]>
   listForInvoice(source: OrganizationScope, artifactId: string, after?: string): Promise<InvoiceDisclosurePage>
+  /** Reserve one rule under the source and issuer capacity in the same transaction. */
+  createStandingInvoiceRule?(record: DocumentDisclosureRecord): Promise<boolean>
+  listStandingInvoiceRules?(source: OrganizationScope, issuerReference: string): Promise<readonly DocumentDisclosureRecord[]>
+  /** Atomically install both immutable children once, with the active rule as the transaction parent. */
+  createStandingInvoicePair?(rule: DocumentDisclosureRecord, children: readonly [DocumentDisclosureRecord, DocumentDisclosureRecord]): Promise<boolean>
   /** Atomically mark the record revoked only for the given source. Repeated revocation succeeds. */
   revoke(id: string, source: OrganizationScope): Promise<boolean>
 }
@@ -65,7 +75,7 @@ export class InMemoryDocumentDisclosureRepository implements DocumentDisclosureR
 
   async listForInstallation(tenantId: string, installationReference: string): Promise<readonly DocumentDisclosureRecord[]> {
     return [...this.#records.values()].filter(record =>
-      !record.revoked && record.recipient.tenantId === tenantId &&
+      !record.revoked && !record.standingRule && record.recipient.tenantId === tenantId &&
       record.recipient.installationReference === installationReference,
     )
   }
@@ -80,6 +90,34 @@ export class InMemoryDocumentDisclosureRepository implements DocumentDisclosureR
       records,
       ...(matches.length > records.length ? {nextCursor: records.at(-1)!.entry.id} : {}),
     }
+  }
+
+  async createStandingInvoiceRule(record: DocumentDisclosureRecord) {
+    const policy = record.standingRule
+    if (!policy || this.#records.has(record.entry.id)) return false
+    const matches = [...this.#records.values()].filter(rule => !rule.revoked && sameOrganization(rule.source, record.source)
+      && rule.standingRule?.issuerReference === policy.issuerReference)
+    const active = matches.filter(rule => rule.entry.expiresAt > policy.startsAt)
+    if (active.length >= standingInvoiceRuleLimit) return false
+    for (const rule of matches) {
+      if (rule.entry.expiresAt <= policy.startsAt) this.#records.set(rule.entry.id, {...rule, revoked: true})
+    }
+    this.#records.set(record.entry.id, record)
+    return true
+  }
+
+  async listStandingInvoiceRules(source: OrganizationScope, issuerReference: string) {
+    return [...this.#records.values()].filter(record => !record.revoked
+      && record.standingRule?.issuerReference === issuerReference && sameOrganization(record.source, source))
+  }
+
+  async createStandingInvoicePair(rule: DocumentDisclosureRecord, children: readonly [DocumentDisclosureRecord, DocumentDisclosureRecord]) {
+    const current = this.#records.get(rule.entry.id)
+    if (!current?.standingRule || current.revoked) return false
+    for (const child of children) {
+      if (!this.#records.has(child.entry.id)) this.#records.set(child.entry.id, child)
+    }
+    return true
   }
 
   async revoke(id: string, source: OrganizationScope): Promise<boolean> {
@@ -102,6 +140,10 @@ type DocumentDisclosureDependencies = Readonly<{
   linkedDocuments?: Pick<LinkedDocumentManager, 'read'>
   /** Resolve the current verified organization, workforce assignment and approved installation. */
   resolveRecipient(reference: string): Promise<DocumentDisclosureRecipient | undefined>
+  standingInvoices?: Readonly<{
+    getIndexedInvoice(source: OrganizationScope, artifactId: string): Promise<Pick<IndexedInvoice, 'origin' | 'indexedAt'> | undefined>
+    verifyForGrant: InvoiceProofVerification['checkForGrant']
+  }>
   now?: () => number
 }>
 
@@ -138,6 +180,79 @@ export class DocumentDisclosureManager {
     origin: 'uploaded' | 'linked',
   ): Promise<DocumentDisclosureEntry> {
     return this.#create(actor, command, origin)
+  }
+
+  async createStandingInvoiceRule(
+    actor: WorkforceActor, command: CreateDocumentDisclosure, reauthenticate?: () => Promise<WorkforceActor | undefined>,
+  ) {
+    const source = requireSource(actor)
+    if (!actor.assignmentReference || !actor.capabilities.includes(standingInvoiceCapability)
+      || !actor.capabilities.includes('confidential-artifact:read')) {
+      throw new DocumentDisclosureError('forbidden')
+    }
+    const {standingInvoices, repository} = this.#dependencies
+    if (!standingInvoices || !repository.createStandingInvoiceRule || !repository.listStandingInvoiceRules || !repository.createStandingInvoicePair) {
+      throw new DocumentDisclosureError('unavailable')
+    }
+    const {artifactId, recipientReference, expiresAt} = command
+    const now = this.#now()
+    if (!isReference(recipientReference) || !Number.isSafeInteger(expiresAt) || expiresAt <= now
+      || expiresAt - now > invoiceDisclosureMaxLifetimeMs) throw new DocumentDisclosureError('invalid')
+    try {assertSha3_384EvidenceContentId(artifactId)} catch {throw new DocumentDisclosureError('invalid')}
+    const indexed = await standingInvoices.getIndexedInvoice(source, artifactId)
+    if (!indexed) throw new DocumentDisclosureError('unavailable')
+    const proof = await standingInvoices.verifyForGrant(source, artifactId, indexed.origin)
+    if (proof.status !== 'verified' || proof.acceptedFulfillmentOriginals === undefined
+      || !isReference(proof.issuerReference)) throw new DocumentDisclosureError('unavailable')
+    const {issuerReference} = proof
+    const recipient = await this.#dependencies.resolveRecipient(recipientReference)
+    const live = reauthenticate ? await reauthenticate() : actor
+    if (!live?.active || !live.groupReferences.length || !live.capabilities.includes(standingInvoiceCapability)
+      || !live.capabilities.includes('document-disclosure:manage') || !live.capabilities.includes('confidential-artifact:read')
+      || !sameOrganization(live, source) || live.employeeReference !== actor.employeeReference
+      || live.assignmentReference !== actor.assignmentReference) throw new DocumentDisclosureError('forbidden')
+    const startsAt = this.#now()
+    if (!recipient || expiresAt <= startsAt) throw new DocumentDisclosureError('unavailable')
+    const entry = {id: randomUUID(), artifactId, sourceOrganizationReference: source.organizationReference, expiresAt}
+    const recorded = await repository.createStandingInvoiceRule({
+      entry, source, recipientReference, recipient, revoked: false, standingRule: {issuerReference, startsAt},
+    })
+    if (!recorded) throw new DocumentDisclosureError('unavailable')
+    return {...entry, issuerReference, startsAt}
+  }
+
+  /** Called after durable issuer proof readback, with exact representations from that trusted manifest. */
+  async applyStandingInvoiceRules(
+    source: OrganizationScope, issuerReference: string, manifestVersion: string,
+    originals: readonly Readonly<{artifactId: string; origin: IndexedInvoice['origin']}>[],
+  ): Promise<number> {
+    const {standingInvoices, repository} = this.#dependencies
+    if (!standingInvoices || !repository.listStandingInvoiceRules || !repository.createStandingInvoicePair || originals.length !== 2
+      || originals[0].artifactId === originals[1].artifactId) return 0
+    const rules = await repository.listStandingInvoiceRules(source, issuerReference)
+    if (!rules.length) return 0
+    if (rules.length > standingInvoiceRuleLimit) throw new DocumentDisclosureError('unavailable')
+    const indexed = await Promise.all(originals.map(async original => {
+      const row = await standingInvoices.getIndexedInvoice(source, original.artifactId)
+      return row?.origin === original.origin ? Date.parse(row.indexedAt) : NaN
+    }))
+    let applied = 0
+    for (const rule of rules) {
+      const now = this.#now()
+      const policy = rule.standingRule
+      if (!policy || policy.issuerReference !== issuerReference || !sameOrganization(rule.source, source)
+        || rule.revoked || rule.entry.expiresAt <= now || !indexed.every(time => time > policy.startsAt && time <= now)) continue
+      const recipient = await this.#dependencies.resolveRecipient(rule.recipientReference)
+      if (!recipient || !sameRecipient(recipient, rule.recipient)) continue
+      const buildChild = ({artifactId, origin}: typeof originals[number]): DocumentDisclosureRecord => ({
+        entry: {id: standingChildId(rule.entry.id, artifactId), artifactId,
+          sourceOrganizationReference: source.organizationReference, expiresAt: rule.entry.expiresAt},
+        source, recipientReference: rule.recipientReference, recipient, revoked: false, indexedInvoice: true,
+        ...(origin === 'linked' ? {origin} : {}), standingBinding: {ruleId: rule.entry.id, manifestVersion},
+      })
+      if (await repository.createStandingInvoicePair(rule, [buildChild(originals[0]), buildChild(originals[1])])) applied++
+    }
+    return applied
   }
 
   async #create(
@@ -281,12 +396,26 @@ export class DocumentDisclosureManager {
   ): Promise<DocumentDisclosureRecord | undefined> {
     if (!identifier.test(id)) return undefined
     const record = known ?? await this.#dependencies.repository.get(id)
-    if (!record || record.revoked || !sameRecipient(record.recipient, principal)) return undefined
+    if (!record || record.revoked || record.standingRule || !sameRecipient(record.recipient, principal)) return undefined
     const live = await this.#dependencies.resolveRecipient(record.recipientReference)
     if (!live || !sameRecipient(live, principal)) return undefined
+    if (record.standingBinding && !await this.#standingProofEligible(record)) return undefined
     const current = await this.#dependencies.repository.get(id)
     if (!current || current.revoked || current.entry.expiresAt <= this.#now()) return undefined
     return current
+  }
+
+  async #standingProofEligible(record: DocumentDisclosureRecord) {
+    const binding = record.standingBinding
+    const verifier = this.#dependencies.standingInvoices
+    if (!binding || !verifier) return false
+    const proof = await verifier.verifyForGrant(record.source, record.entry.artifactId, record.origin ?? 'uploaded')
+    if (proof.status !== 'verified' || proof.manifestVersion !== binding.manifestVersion
+      || proof.acceptedFulfillmentOriginals === undefined) return false
+    const parent = await this.#dependencies.repository.get(binding.ruleId)
+    return parent?.standingRule?.issuerReference === proof.issuerReference && !parent.revoked
+      && parent.entry.expiresAt > this.#now() && sameOrganization(parent.source, record.source)
+      && parent.recipientReference === record.recipientReference && sameRecipient(parent.recipient, record.recipient)
   }
 
   async #readLinkedOriginal(artifactId: string, source: OrganizationScope) {
@@ -329,4 +458,9 @@ function sameRecipient(first: DocumentDisclosureRecipient, second: DocumentDiscl
   return sameOrganization(first, second) && first.employeeReference === second.employeeReference
     && first.assignmentReference === second.assignmentReference && first.roleReference === second.roleReference
     && first.installationReference === second.installationReference
+}
+
+function standingChildId(ruleId: string, artifactId: string): string {
+  const hex = createHash('sha256').update(JSON.stringify(['antifraud.standing-invoice-grant.v1', ruleId, artifactId])).digest('hex')
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-8${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`
 }

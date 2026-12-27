@@ -70,7 +70,8 @@ export class InvoiceIssuingError extends Error {
 }
 
 export class InvoiceIssuingManager {
-  constructor(private readonly deps: InvoiceIssuingDependencies) {}
+  constructor(private readonly deps: InvoiceIssuingDependencies, private readonly synchronizeStandingAccess?:
+    (source: ProofScope, issuer: string, version: string, originals: InvoiceEvidence['originals']) => Promise<unknown>) {}
 
   get hasAddressedRequests(): boolean {
     return !!this.deps.requests
@@ -152,6 +153,11 @@ export class InvoiceIssuingManager {
       const readback = await Promise.all(lookupIds.map(entry => this.deps.repository.get(recipient, entry.contentId)))
       if (readback.length === 2 && readback.every(entry => entry?.issuerReference === issuerReference
         && entry.proof === proof && Buffer.from(entry.manifestBytes).equals(manifestBytes) && sameOriginals(entry.originals, originals))) {
+        if (this.synchronizeStandingAccess) {
+          const representations = new Set(lookupIds.map(entry => entry.contentId))
+          await this.synchronizeStandingAccess(recipient, issuerReference, result.manifestVersion,
+            originals.filter(original => representations.has(original.artifactId)))
+        }
         return result
       }
     } catch {

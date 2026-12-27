@@ -1,6 +1,6 @@
 import {verifyPinnedJwt, type PinnedVerificationKeySet} from 'antifraud-data-utils-ts/clearing-house'
 import {agreementOfflineExportCapability} from './agreement-proof-manager.js'
-import type {DocumentDisclosureRecipient} from './document-disclosure-manager.js'
+import {standingInvoiceCapability, type DocumentDisclosureRecipient} from './document-disclosure-manager.js'
 import type {WorkforceActor} from './index.js'
 
 type DocumentTokenTrust = Readonly<{
@@ -42,6 +42,7 @@ const capabilitiesByScope: ReadonlyMap<string, readonly string[]> = new Map([
   ['document:read-own', ['confidential-artifact:read']],
   ['document:export-offline', ['document:export-offline']],
   ['document:disclose', ['document-disclosure:manage']],
+  ['document:disclose-future', [standingInvoiceCapability]],
 ])
 const accessTokenShape = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/u
 const referenceShape = /^[^\s\p{Cc}]{1,256}$/u
