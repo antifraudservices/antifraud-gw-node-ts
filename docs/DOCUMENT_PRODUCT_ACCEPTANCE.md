@@ -736,6 +736,16 @@ a new package download. The local test used signed synthetic status
 snapshots. Hosted status authority onboarding and native acceptance are
 pending.
 
+A follow-up built both Expo Web variants from archived Git source with an
+immutable local data package. Once disconnected, each browser opened the
+package from its ERPNext-issued invoice and verified three originals.
+Personal verified delivery acceptance and Professional verified service
+acceptance. Each browser verified the pair of codes recovered from a
+200 DPI raster of the printable recipient annex. The browser rejected
+another invoice's recipient pair, the other edition's trust scope and a
+package without the required recipient acceptance. Code entry used the
+paste control. The physical paper and native camera tests remain open.
+
 ### Accounting verification before draft import
 
 `GET /v1/document-disclosures/{id}/verification` lets the enrolled
