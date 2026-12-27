@@ -66,7 +66,7 @@ export type DocumentServiceSource = Readonly<{
   agreementProofs?: AgreementProofDependencies
   fulfillmentSigning?: Omit<FulfillmentSigningDependencies, 'resolveRequest'> & Partial<Pick<FulfillmentSigningDependencies, 'resolveRequest'>>
   fulfillmentRequests?: Omit<FulfillmentRequestDependencies, 'readOriginal'>
-  educationBooklets?: EducationBookletExportDependencies
+  educationBooklets?: EducationBookletExportDependencies | ((sections: SectionDocumentIndex) => EducationBookletExportDependencies)
   resolveDisclosureRecipient(reference: string): Promise<DocumentDisclosureRecipient | undefined>
   close(): Promise<void>
 }> & LinkedDocumentSourceConfiguration
@@ -189,20 +189,25 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
     })
     const resolveRequest = requests ? requests.resolveRequest.bind(requests) : signing?.resolveRequest
     if (signing && !resolveRequest) throw new Error('Fulfillment signing requires an authoritative request source.')
+    const sectionIndex = sections && new SectionDocumentIndex({...sections, linkedDocuments, admitDocumentUpload,
+      artifactsForTenant: tenantId => {
+        const scoped = sections.artifactsForTenant(tenantId)
+        return scan ? withDocumentFileScan(scoped, scan, false) : scoped
+      },
+    })
+    let educationBooklets = source.educationBooklets
+    if (typeof educationBooklets === 'function') {
+      if (!sectionIndex) throw new Error('Indexed education booklets require governed document sections.')
+      educationBooklets = educationBooklets(sectionIndex)
+    }
     const server = createServer(createAntifraudGatewayHttpHandler({
-      artifacts, linkedDocuments, invoiceIndex, invoiceProofVerification, admitDocumentUpload,
-      sectionIndex: sections && new SectionDocumentIndex({...sections, linkedDocuments, admitDocumentUpload,
-        artifactsForTenant: tenantId => {
-          const scoped = sections.artifactsForTenant(tenantId)
-          return scan ? withDocumentFileScan(scoped, scan, false) : scoped
-        },
-      }),
+      artifacts, linkedDocuments, invoiceIndex, invoiceProofVerification, admitDocumentUpload, sectionIndex,
       invoiceIssuing: source.invoiceIssuing && new InvoiceIssuingManager(source.invoiceIssuing,
         source.standingInvoiceDisclosures ? manager.applyStandingInvoiceRules.bind(manager) : undefined),
       fulfillmentRequests: requests,
       fulfillmentSigning: signing && resolveRequest && new FulfillmentSigningManager({...signing, resolveRequest}),
       agreementProofs: source.agreementProofs && new AgreementProofManager(source.agreementProofs),
-      educationBooklets: source.educationBooklets && new EducationBookletExportManager(source.educationBooklets),
+      educationBooklets: educationBooklets && new EducationBookletExportManager(educationBooklets),
       resolveActor: auth.resolveActor, disclosures: {manager, authenticateRecipient: auth.authenticateRecipient},
     }))
     return {server, runtime: 'documents', close: closeRuntime(server, () => source.close(), async () => undefined)}

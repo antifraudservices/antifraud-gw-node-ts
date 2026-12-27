@@ -200,12 +200,32 @@ a conflicting entry cannot replace it. The source still checks disclosure
 and issuer trust for every selected version. The repository stores only
 the version, qualification reference, type and optional label.
 
+When a source files the qualification in governed document sections, use
+`createFirestoreIndexedEducationBookletSource` with the shared
+`decodeEducationCredentialManifest` decoder. Trusted intake records the
+exact canonical issuer manifest and the section entry for each signed
+representation. The entry must belong to the holder’s tenant and
+organization and match the qualification reference, content ID and
+media type. Bindings are immutable and encrypted. A linked original
+stays with its provider.
+
+Supply `educationBooklets` as a function of the configured section
+manager. The resulting export reads through the same section policy,
+provider admission and configured scanning as other section downloads.
+The deployment still resolves current holder disclosure, issuer QR proof
+and issuer status independently. Recording a filing does not supply
+those proofs or make the issuer trusted.
+
 Both local portals recovered the collection after the configured Gateway
 and its Firestore client restarted. Removing access to one credential
 blocked its download while the other remained visible. The lab rendered
 one PDF annex from each portal's authorized download, decoded each pair
 from a 300 DPI raster and verified that credential's PDF and structured
 original with networking denied. The annexes were generated in the lab.
+The indexed-source run repeated that journey using a confidential section
+upload for each PDF and an admitted, provider-hosted link for each JSON
+original. A provider returning replacement bytes caused the selected
+export to fail. The test used synthetic enrollment and issuer proofs.
 Production issuer provisioning and physical camera scans remain open.
 
 ### Signed agreements without connectivity
