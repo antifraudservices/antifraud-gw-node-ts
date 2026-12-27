@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Recover and revoke an active future invoice rule by its exact seed invoice and source organization.
+
 - Bind future invoices from a verified supplier to an authorized accounting installation, with atomic PDF and XML disclosure, live verification, expiration and withdrawal.
 
 - Expose the exact signed invoice representation to authorized accounting clients on opt-in verification receipts.

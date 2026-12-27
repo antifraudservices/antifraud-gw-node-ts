@@ -105,8 +105,9 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
     const invoiceIndex = source.invoiceIndexRepository && new InvoiceDocumentIndex({
       repository: source.invoiceIndexRepository, artifacts: source.artifacts, linkedDocuments: source.linkedDocuments,
     })
-    const invoiceProofVerification = invoiceIndex && source.invoiceProofs
-      ? new InvoiceProofVerification({...source.invoiceProofs, index: invoiceIndex})
+    const invoiceProofs = source.invoiceProofs
+    const invoiceProofVerification = invoiceIndex && invoiceProofs
+      ? new InvoiceProofVerification({...invoiceProofs, index: invoiceIndex})
       : undefined
     if (source.standingInvoiceDisclosures && (!source.invoiceIndexRepository || !invoiceProofVerification
       || !source.invoiceIssuing || !source.disclosureRepository.createStandingInvoiceRule || !source.disclosureRepository.listStandingInvoiceRules
@@ -116,10 +117,11 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
     const manager = new DocumentDisclosureManager({
       artifacts: source.artifacts, linkedDocuments: source.linkedDocuments, repository: source.disclosureRepository,
       resolveRecipient: reference => source.resolveDisclosureRecipient(reference),
-      ...(source.standingInvoiceDisclosures && source.invoiceIndexRepository && invoiceProofVerification ? {
+      ...(source.standingInvoiceDisclosures && source.invoiceIndexRepository && invoiceProofVerification && invoiceProofs ? {
         standingInvoices: {
           getIndexedInvoice: source.invoiceIndexRepository.get.bind(source.invoiceIndexRepository),
           verifyForGrant: invoiceProofVerification.checkForGrant.bind(invoiceProofVerification),
+          getRegisteredIssuer: async (owner, artifactId) => (await invoiceProofs.resolveEvidence(owner, artifactId))?.issuerReference,
         },
       } : {}),
     })

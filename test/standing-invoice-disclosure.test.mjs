@@ -1,4 +1,4 @@
-// Flow contract: the owner authorizes future invoices from the issuer of a verified seed invoice for an exact accounting installation. Durable issuance expands the rule only for a newly filed, complete invoice pair. Late acceptance makes the pair visible. Replays are idempotent, and withdrawal, wrong installations, wrong issuers and older filings never disclose either original.
+// Flow contract: the owner authorizes future invoices from the issuer of a verified seed invoice for an exact accounting installation. Durable issuance expands the rule only for a newly filed, complete invoice pair. Late acceptance makes the pair visible. The owner can recover active rules by exact seed even when its proof becomes unavailable. Replays are idempotent, and withdrawal, wrong installations, wrong issuers and older filings never disclose either original.
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
 import test from 'node:test'
@@ -31,6 +31,7 @@ test('applies and withdraws standing access without granting unrelated or alread
   let now = fixedNow
   let accepted = false
   let seedReads = 0
+  let seedTrust = true
   let issuer = approvedIssuer
   const repository = new InMemoryDocumentDisclosureRepository()
   const manager = new DocumentDisclosureManager({
@@ -38,6 +39,9 @@ test('applies and withdraws standing access without granting unrelated or alread
     resolveRecipient: async id => id === 'connection:erp' ? recipient : undefined,
     artifacts: {async get(id) {return {bytes: funding.get(id), mediaType: 'application/pdf', fileName: 'fixture.pdf'}}},
     standingInvoices: {
+      async getRegisteredIssuer(source, id) {
+        return source.tenantId === scope.tenantId && id === seed.artifactId ? approvedIssuer : undefined
+      },
       async getIndexedInvoice(source, id) {
         if (id === seed.artifactId) seedReads++
         assert.deepEqual(source, scope)
@@ -46,7 +50,7 @@ test('applies and withdraws standing access without granting unrelated or alread
       async verifyForGrant(source, artifactId, origin) {
         assert.deepEqual(source, scope)
         assert.equal(origin, 'uploaded')
-        if (artifactId !== seed.artifactId && !accepted) return {status: 'verification-failed', artifactId}
+        if ((artifactId === seed.artifactId && !seedTrust) || (artifactId !== seed.artifactId && !accepted)) return {status: 'verification-failed', artifactId}
         return {status: 'verified', artifactId, issuerReference: artifactId === seed.artifactId ? approvedIssuer : issuer,
           manifestVersion: artifactId === seed.artifactId ? cid('seed version') : version, acceptedFulfillmentOriginals: 1}
       },
@@ -60,6 +64,12 @@ test('applies and withdraws standing access without granting unrelated or alread
   assert.equal(seedReads, 0)
   const rule = await create(owner)
   assert.equal(rule.issuerReference, approvedIssuer)
+  seedTrust = false
+  assert.deepEqual(await manager.listStandingInvoiceRules(owner, seed.artifactId), [{...rule, recipientReference: 'connection:erp'}])
+  assert.deepEqual(await manager.listStandingInvoiceRules({...owner, tenantId: 'tenant:other'}, seed.artifactId), [])
+  assert.deepEqual(await manager.listForInvoice(owner, seed.artifactId), {entries: []})
+  assert.deepEqual(await manager.listStandingInvoiceRules(owner, pdf.artifactId), [])
+  await assert.rejects(manager.revokeStandingInvoiceRule(owner, pdf.artifactId, rule.id), {code: 'unavailable'})
   assert.deepEqual(await manager.list(recipient), [])
   assert.equal(await manager.applyStandingInvoiceRules(scope, approvedIssuer, version, [pdf, xml]), 0)
   now += 1000
@@ -80,7 +90,9 @@ test('applies and withdraws standing access without granting unrelated or alread
   await assert.rejects(manager.read(recipient, grants[0].id), {code: 'unavailable'})
   issuer = approvedIssuer
   await assert.rejects(manager.revoke({...owner, tenantId: 'tenant:other'}, rule.id), {code: 'unavailable'})
-  await manager.revoke(owner, rule.id)
+  await manager.revokeStandingInvoiceRule(owner, seed.artifactId, rule.id)
+  await manager.revokeStandingInvoiceRule(owner, seed.artifactId, rule.id)
+  assert.deepEqual(await manager.listStandingInvoiceRules(owner, seed.artifactId), [])
   assert.deepEqual(await manager.list(recipient), [])
   await assert.rejects(manager.read(recipient, grants[0].id), {code: 'unavailable'})
   assert.equal(await manager.applyStandingInvoiceRules(scope, approvedIssuer, version, [pdf, xml]), 0)
