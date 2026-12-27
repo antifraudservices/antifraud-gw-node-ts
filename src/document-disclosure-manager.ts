@@ -54,6 +54,7 @@ type InvoiceDisclosurePage = Readonly<{records: readonly DocumentDisclosureRecor
 export interface DocumentDisclosureRepository {
   create(record: DocumentDisclosureRecord): Promise<void>
   get(id: string): Promise<DocumentDisclosureRecord | undefined>
+  getMany?(ids: readonly string[]): Promise<readonly (DocumentDisclosureRecord | undefined)[]>
   listForInstallation(tenantId: string, installationReference: string): Promise<readonly DocumentDisclosureRecord[]>
   listForInvoice(source: OrganizationScope, artifactId: string, after?: string): Promise<InvoiceDisclosurePage>
   /** Reserve one rule under the source and issuer capacity in the same transaction. */
@@ -75,6 +76,10 @@ export class InMemoryDocumentDisclosureRepository implements DocumentDisclosureR
 
   async get(id: string): Promise<DocumentDisclosureRecord | undefined> {
     return this.#records.get(id)
+  }
+
+  async getMany(ids: readonly string[]) {
+    return ids.map(id => this.#records.get(id))
   }
 
   async listForInstallation(tenantId: string, installationReference: string): Promise<readonly DocumentDisclosureRecord[]> {
@@ -335,15 +340,16 @@ export class DocumentDisclosureManager {
     reauthenticate?: ReauthenticateRecipient,
   ): Promise<readonly DocumentDisclosureEntry[]> {
     if (!canPerformInvoiceOperation(principal, 'discover')) throw new DocumentDisclosureError('unavailable')
-    const records = await this.#dependencies.repository.listForInstallation(principal.tenantId, principal.installationReference)
-    const entries: DocumentDisclosureEntry[] = []
+    const repository = this.#dependencies.repository
+    const records = await repository.listForInstallation(principal.tenantId, principal.installationReference)
+    const eligible: DocumentDisclosureRecord[] = []
     for (const record of records) {
       const current = await this.#activeRecord(record.entry.id, principal, 'discover', record)
-      if (current) entries.push(current.entry)
+      if (current) eligible.push(current)
     }
     if (principal.principalType === 'workload') await this.#auditWorkload({actor: principal, action: 'discover', attemptedAt: this.#now()})
     await this.#requireSession(principal, reauthenticate, 'discover')
-    return entries
+    return this.#currentEntries(eligible, 'discover')
   }
 
   async read(
@@ -391,6 +397,8 @@ export class DocumentDisclosureManager {
     const result = await action(record)
     await this.#requireSession(principal, reauthenticate, operation)
     if (!await this.#activeRecord(id, principal, operation, record)) throw new DocumentDisclosureError('unavailable')
+    await this.#requireSession(principal, reauthenticate, operation)
+    if (!(await this.#currentEntries([record], operation)).length) throw new DocumentDisclosureError('unavailable')
     return result
   }
 
@@ -455,6 +463,24 @@ export class DocumentDisclosureManager {
     return current
   }
 
+  async #currentEntries(
+    eligible: readonly DocumentDisclosureRecord[], operation: InvoiceWorkloadOperation,
+  ): Promise<readonly DocumentDisclosureEntry[]> {
+    if (!eligible.length) return []
+    const repository = this.#dependencies.repository
+    const ids = [...new Set(eligible.flatMap(record => record.standingBinding
+      ? [record.entry.id, record.standingBinding.ruleId] : [record.entry.id]))]
+    const latest = repository.getMany ? await repository.getMany(ids) : await Promise.all(ids.map(id => repository.get(id)))
+    const byId = new Map(latest.flatMap(record => record ? [[record.entry.id, record] as const] : []))
+    const now = this.#now()
+    return eligible.flatMap(record => {
+      const current = byId.get(record.entry.id)
+      if (!current || current.revoked || current.entry.expiresAt <= now) return []
+      if (record.standingBinding && !this.#activeStandingParent(byId.get(record.standingBinding.ruleId), record, operation)) return []
+      return [current.entry]
+    })
+  }
+
   #workloadVerifier() {
     return this.#dependencies.verifyWorkloadInvoice ?? this.#dependencies.standingInvoices?.verifyForGrant
   }
@@ -484,8 +510,11 @@ export class DocumentDisclosureManager {
     if (proof.status !== 'verified' || proof.manifestVersion !== binding.manifestVersion
       || proof.acceptedFulfillmentOriginals === undefined) return false
     const parent = await this.#dependencies.repository.get(binding.ruleId)
-    return parent?.standingRule?.issuerReference === proof.issuerReference && !parent.revoked
-      && parent.entry.expiresAt > this.#now() && sameOrganization(parent.source, record.source)
+    return parent?.standingRule?.issuerReference === proof.issuerReference && this.#activeStandingParent(parent, record, operation)
+  }
+
+  #activeStandingParent(parent: DocumentDisclosureRecord | undefined, record: DocumentDisclosureRecord, operation: InvoiceWorkloadOperation) {
+    return !!parent?.standingRule && !parent.revoked && parent.entry.expiresAt > this.#now() && sameOrganization(parent.source, record.source)
       && parent.recipientReference === record.recipientReference && sameRecipient(parent.recipient, record.recipient)
       && canPerformInvoiceOperation(parent.recipient, operation)
   }

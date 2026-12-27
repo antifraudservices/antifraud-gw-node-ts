@@ -1,4 +1,4 @@
-// Flow contract: the owner authorizes future invoices from the issuer of a verified seed invoice for an exact accounting installation. Durable issuance expands the rule only for a newly filed, complete invoice pair. Late acceptance makes the pair visible. The owner can recover active rules by exact seed even when its proof becomes unavailable. Replays are idempotent, and withdrawal, wrong installations, wrong issuers and older filings never disclose either original. A workload can use only an explicit invoice grant for its assigned source, including current proof and acceptance.
+// Flow contract: the owner authorizes future invoices from the issuer of a verified seed invoice for an exact accounting installation. Durable issuance expands the rule only for a newly filed, complete invoice pair. Late acceptance makes the pair visible. The owner can recover active rules by exact seed even when its proof becomes unavailable. Replays are idempotent, and withdrawal, wrong installations, wrong issuers and older filings never disclose either original. A workload can use only an explicit invoice grant for its assigned source, including current proof, acceptance and session. Standing rule withdrawal during discovery removes already checked children.
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
 import test from 'node:test'
@@ -33,6 +33,7 @@ test('applies and withdraws standing access without granting unrelated or alread
   let seedReads = 0
   let seedTrust = true
   let issuer = approvedIssuer
+  let duringProof
   const repository = new InMemoryDocumentDisclosureRepository()
   const manager = new DocumentDisclosureManager({
     repository, now: () => now,
@@ -50,6 +51,7 @@ test('applies and withdraws standing access without granting unrelated or alread
       async verifyForGrant(source, artifactId, origin) {
         assert.deepEqual(source, scope)
         assert.equal(origin, 'uploaded')
+        await duringProof?.(artifactId)
         if ((artifactId === seed.artifactId && !seedTrust) || (artifactId !== seed.artifactId && !accepted)) return {status: 'verification-failed', artifactId}
         return {status: 'verified', artifactId, issuerReference: artifactId === seed.artifactId ? approvedIssuer : issuer,
           manifestVersion: artifactId === seed.artifactId ? cid('seed version') : version, acceptedFulfillmentOriginals: 1}
@@ -90,7 +92,11 @@ test('applies and withdraws standing access without granting unrelated or alread
   await assert.rejects(manager.read(recipient, grants[0].id), {code: 'unavailable'})
   issuer = approvedIssuer
   await assert.rejects(manager.revoke({...owner, tenantId: 'tenant:other'}, rule.id), {code: 'unavailable'})
-  await manager.revokeStandingInvoiceRule(owner, seed.artifactId, rule.id)
+  duringProof = async id => {
+    if (id === xml.artifactId) await manager.revokeStandingInvoiceRule(owner, seed.artifactId, rule.id)
+  }
+  assert.deepEqual(await manager.list(recipient), [])
+  duringProof = undefined
   await manager.revokeStandingInvoiceRule(owner, seed.artifactId, rule.id)
   assert.deepEqual(await manager.listStandingInvoiceRules(owner, seed.artifactId), [])
   assert.deepEqual(await manager.list(recipient), [])
@@ -110,6 +116,7 @@ test('limits an automated accounting workload to verified invoices from its appr
   let live = workload
   let accepted = true
   let auditAvailable = true
+  let duringWorkloadProof
   const audited = []
   const manager = new DocumentDisclosureManager({
     now: () => workloadNow, repository: new InMemoryDocumentDisclosureRepository(),
@@ -122,8 +129,11 @@ test('limits an automated accounting workload to verified invoices from its appr
     standingInvoices: {
       async getRegisteredIssuer() {return approvedIssuer},
       async getIndexedInvoice(_scope, id) {return [invoice, newPDF, newXML].find(row => row.artifactId === id)},
-      async verifyForGrant(_scope, artifactId) {return {status:'verified', artifactId, manifestVersion:version,
-        issuerReference:approvedIssuer, ...(accepted ? {acceptedFulfillmentOriginals:1} : {})}},
+      async verifyForGrant(_scope, artifactId) {
+        await duringWorkloadProof?.()
+        return {status:'verified', artifactId, manifestVersion:version,
+          issuerReference:approvedIssuer, ...(accepted ? {acceptedFulfillmentOriginals:1} : {})}
+      },
     },
   })
   const command = {artifactId:invoice.artifactId, recipientReference:'connection:workload', expiresAt:fixedNow+60000}
@@ -143,6 +153,13 @@ test('limits an automated accounting workload to verified invoices from its appr
   assert.deepEqual((await manager.read(workload,automated.id)).bytes,funding.get(invoice.artifactId))
   assert.deepEqual(audited.at(-1), {actor:workload, action:'download', attemptedAt:fixedNow,
     disclosureId:automated.id, artifactId:invoice.artifactId})
+  let sessionValid = true
+  let proofReads = 0
+  duringWorkloadProof = () => {
+    if (++proofReads === 2) sessionValid = false
+  }
+  await assert.rejects(manager.read(workload, automated.id, async () => sessionValid ? workload : undefined), {code:'unavailable'})
+  duringWorkloadProof = undefined
   auditAvailable = false
   await assert.rejects(manager.read(workload,automated.id),{code:'unavailable'})
   auditAvailable = true

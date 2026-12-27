@@ -83,6 +83,12 @@ export function createFirestoreDocumentDisclosureRepository(
     async get(id) {
       return open(await records.doc(blindIndex('grant', id)).get())
     },
+    async getMany(ids) {
+      if (!ids.length) return []
+      const documents = ids.map(id => records.doc(blindIndex('grant', id)))
+      const snapshots = await firestore.runTransaction(transaction => transaction.getAll(...documents), {readOnly: true})
+      return Promise.all(snapshots.map(open))
+    },
     async listForInstallation(tenantId, installationReference) {
       const index = blindIndex('installation', tenantId, installationReference)
       const matches = await records.where('installationIndex', '==', index).get()

@@ -1,4 +1,4 @@
-// Flow contract: the authenticated source grants an exact original to a verified accounting assignment and installation. The same connection discovers and reads it until expiry, assignment suspension or owner revocation. A different source, employee, role or installation cannot discover or read it. An in-flight read is checked again before any bytes leave.
+// Flow contract: the authenticated source grants an exact original to a verified accounting assignment and installation. The same connection discovers and reads it until expiry, assignment suspension or owner revocation. A different source, employee, role or installation cannot discover or read it. In-flight discovery and reads are checked again before metadata or bytes leave.
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
 import test from 'node:test'
@@ -83,6 +83,17 @@ test('enforces expiry, recipient suspension and idempotent revocation on the sam
   }
 })
 
+test('discovery omits the grant revoked while the same installation is reauthenticated', async () => {
+  const {manager, create} = fixture()
+  const withdrawn = await create()
+  const retained = await create()
+  const entries = await manager.list(recipient, async () => {
+    await manager.revoke(owner, withdrawn.id)
+    return recipient
+  })
+  assert.deepEqual(entries, [retained])
+})
+
 test('withdrawal during a pending storage read prevents delivery', async () => {
   const started = Promise.withResolvers()
   const finish = Promise.withResolvers()
@@ -99,6 +110,16 @@ test('withdrawal during a pending storage read prevents delivery', async () => {
   await manager.revoke(owner, id)
   finish.resolve()
   await read
+})
+
+test('download withholds bytes when the grant is revoked during the final session check', async () => {
+  const {manager, create} = fixture()
+  const {id} = await create()
+  let checks = 0
+  await assert.rejects(manager.read(recipient, id, async () => {
+    if (++checks === 2) await manager.revoke(owner, id)
+    return recipient
+  }), {code: 'unavailable'})
 })
 
 test('rejects a storage result whose bytes do not match the granted original', async () => {

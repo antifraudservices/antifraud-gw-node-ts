@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Recheck direct grants and their standing permissions at the end of accounting discovery, and revalidate the installation session after the final proof lookup.
+
 - Identify upload quota and file scan rejections with bounded reason codes for trusted portal clients.
 
 - Add protected per-account quotas shared across original uploads and scoped document sections, with concurrent admission and retry-safe reservations.
