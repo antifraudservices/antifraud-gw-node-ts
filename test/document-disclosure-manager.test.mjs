@@ -1,0 +1,107 @@
+// Flow contract: the authenticated source grants an exact original to a verified accounting assignment and installation. The same connection discovers and reads it until expiry, assignment suspension or owner revocation. A different source, employee, role or installation cannot discover or read it. An in-flight read is checked again before any bytes leave.
+import assert from 'node:assert/strict'
+import {createHash} from 'node:crypto'
+import test from 'node:test'
+import {buildSha3_384EvidenceContentIdFromDigest} from 'antifraud-data-utils-ts'
+import {DocumentDisclosureManager, InMemoryDocumentDisclosureRepository} from '../dist/index.js'
+
+const owner = {
+  tenantId: 'tenant:farm', organizationReference: 'org:farm', employeeReference: 'employee:owner',
+  active: true, groupReferences: ['group:billing'], capabilities: ['document-disclosure:manage'],
+}
+const recipient = {
+  tenantId: 'tenant:accounting', organizationReference: 'org:accounting', employeeReference: 'employee:accountant',
+  assignmentReference: 'assignment:accounting', roleReference: 'role:bookkeeper', installationReference: 'installation:erpnext',
+}
+const bytes = Buffer.from('synthetic original invoice')
+const artifactId = buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update(bytes).digest())
+
+function fixture({beforeRead = async () => {}, storedBytes = bytes} = {}) {
+  let now = 100
+  let enabled = true
+  const manager = new DocumentDisclosureManager({
+    repository: new InMemoryDocumentDisclosureRepository(),
+    resolveRecipient: async reference => enabled && reference === 'connection:erpnext' ? recipient : undefined,
+    artifacts: {async get(id, organization) {
+      assert.equal(id, artifactId)
+      if (organization !== owner.organizationReference) throw new Error('Unavailable')
+      await beforeRead()
+      return {bytes: storedBytes, mediaType: 'application/pdf', fileName: 'invoice.pdf'}
+    }},
+    now: () => now,
+  })
+  return {
+    manager, expire: () => { now = 200 }, suspend: () => { enabled = false },
+    create: () => manager.create(owner, {artifactId, recipientReference: 'connection:erpnext', expiresAt: 200}),
+  }
+}
+
+test('binds the exact original to the verified recipient and rejects other principals', async () => {
+  const {manager, create} = fixture()
+  const entry = await create()
+  assert.deepEqual(await manager.list(recipient), [entry])
+  assert.deepEqual((await manager.read(recipient, entry.id)).bytes, bytes)
+  for (const difference of [
+    {tenantId: 'tenant:other'}, {organizationReference: 'org:other'},
+    {employeeReference: 'employee:other'}, {assignmentReference: 'assignment:other'},
+    {roleReference: 'role:other'}, {installationReference: 'installation:other'},
+  ]) {
+    const unrelated = {...recipient, ...difference}
+    assert.deepEqual(await manager.list(unrelated), [])
+    await assert.rejects(manager.read(unrelated, entry.id), {code: 'unavailable'})
+  }
+  const otherOwner = {...owner, organizationReference: 'org:other'}
+  await assert.rejects(manager.revoke(otherOwner, entry.id), {code: 'unavailable'})
+  await assert.rejects(manager.create(otherOwner, {
+    artifactId, recipientReference: 'connection:erpnext', expiresAt: 200,
+  }), {code: 'unavailable'})
+  await assert.rejects(manager.create({...owner, capabilities: []}, {
+    artifactId, recipientReference: 'connection:erpnext', expiresAt: 200,
+  }), {code: 'forbidden'})
+  await assert.rejects(manager.create(owner, {
+    artifactId, recipientReference: 'connection:unknown', expiresAt: 200,
+  }), {code: 'unavailable'})
+  await assert.rejects(manager.create(owner, {
+    artifactId, recipientReference: 'connection:erpnext', expiresAt: 100,
+  }), {code: 'invalid'})
+})
+
+test('enforces expiry, recipient suspension and idempotent revocation on the same client', async () => {
+  for (const withdraw of [
+    ({expire}) => expire(),
+    ({suspend}) => suspend(),
+    async ({manager}, id) => {
+      await manager.revoke(owner, id)
+      await manager.revoke(owner, id)
+    },
+  ]) {
+    const f = fixture()
+    const {id} = await f.create()
+    await withdraw(f, id)
+    assert.deepEqual(await f.manager.list(recipient), [])
+    await assert.rejects(f.manager.read(recipient, id), {code: 'unavailable'})
+  }
+})
+
+test('withdrawal during a pending storage read prevents delivery', async () => {
+  const started = Promise.withResolvers()
+  const finish = Promise.withResolvers()
+  let gateRead = false
+  const {manager, create} = fixture({async beforeRead() {
+    if (!gateRead) return
+    started.resolve()
+    await finish.promise
+  }})
+  const {id} = await create()
+  gateRead = true
+  const read = assert.rejects(manager.read(recipient, id), {code: 'unavailable'})
+  await started.promise
+  await manager.revoke(owner, id)
+  finish.resolve()
+  await read
+})
+
+test('rejects a storage result whose bytes do not match the granted original', async () => {
+  const {create} = fixture({storedBytes: Buffer.alloc(bytes.length)})
+  await assert.rejects(create(), {code: 'unavailable'})
+})

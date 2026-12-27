@@ -1,12 +1,26 @@
+import {InvoiceIssuingManager, type InvoiceIssuingDependencies} from './invoice-issuing-manager.js'
+import {FulfillmentRequestManager, type FulfillmentRequestDependencies} from './fulfillment-request-manager.js'
+import {FulfillmentSigningManager, type FulfillmentSigningDependencies} from './fulfillment-signing-manager.js'
+import {SectionDocumentIndex, type SectionIndexDependencies} from './section-document-index.js'
+import {EducationBookletExportManager, type EducationBookletExportDependencies} from './education-booklet-export.js'
+import {AgreementProofManager, type AgreementProofDependencies} from './agreement-proof-manager.js'
+import {InvoiceProofVerification, type InvoiceProofDependencies} from './invoice-proof-verification.js'
+import {InvoiceDocumentIndex, type InvoiceDocumentIndexRepository} from './invoice-document-index.js'
 import {createServer, type Server} from 'node:http'
 import {isAbsolute} from 'node:path'
 import {pathToFileURL} from 'node:url'
 import {Firestore} from '@google-cloud/firestore'
 import {createGatewayDemoServer} from './demo-server.js'
-import {resolveGatewayPersistenceProfile} from './demo-persistence.js'
+import {resolveGatewayPersistenceProfile, type GatewayPersistenceProfile} from './demo-persistence.js'
 import {FirestorePresentationReplayStore} from './firestore-presentation-replay-store.js'
 import {createKmsReviewedWalletReceiptSigner} from './kms-reviewed-wallet-receipt.js'
-import {handleReviewedWalletApprovalRequest, resolveGatewayNetworkProfile} from './index.js'
+import {
+  createAntifraudGatewayHttpHandler, handleReviewedWalletApprovalRequest, resolveGatewayNetworkProfile,
+  type ConfidentialArtifactRepository,
+} from './index.js'
+import {createDocumentAccessTokenResolvers} from './document-access-token-resolver.js'
+import {DocumentDisclosureManager, type DocumentDisclosureRecipient, type DocumentDisclosureRepository} from './document-disclosure-manager.js'
+import type {LinkedDocumentManager} from './linked-document-manager.js'
 import {ReviewedWalletApprovalManager, reviewedWalletApprovalPath} from './reviewed-wallet-approval.js'
 
 type Environment = Readonly<Record<string, string | undefined>>
@@ -22,7 +36,110 @@ export type ReviewedWalletSource = Pick<ApprovalDependencies, 'authority' | 'evi
 type OpenSource = (modulePath: string, networkKind: AuthorityNetwork) => Promise<ReviewedWalletSource>
 type OpenManaged = (config: SignerConfig, collectionPrefix: string, projectId?: string) => Promise<
   Pick<ApprovalDependencies, 'signReceipt' | 'replay'> & {close(): Promise<void>}>
-type ConfiguredServer = {server: Server; runtime: 'demo' | 'reviewed-wallet-authority'; close(): Promise<void>}
+type ConfiguredServer = {server: Server; runtime: 'demo' | 'reviewed-wallet-authority' | 'documents'; close(): Promise<void>}
+
+/** Server-owned adapters for enrollment, disclosure storage, and approved original retrieval. */
+export type DocumentServiceSource = Readonly<{
+  authentication: Parameters<typeof createDocumentAccessTokenResolvers>[0]
+  artifacts: ConfidentialArtifactRepository
+  linkedDocuments: LinkedDocumentManager
+  disclosureRepository: DocumentDisclosureRepository
+  invoiceIndexRepository?: InvoiceDocumentIndexRepository
+  sectionDocuments?: Omit<SectionIndexDependencies, 'linkedDocuments'>
+  invoiceProofs?: InvoiceProofDependencies
+  invoiceIssuing?: InvoiceIssuingDependencies
+  agreementProofs?: AgreementProofDependencies
+  fulfillmentSigning?: Omit<FulfillmentSigningDependencies, 'resolveRequest'> & Partial<Pick<FulfillmentSigningDependencies, 'resolveRequest'>>
+  fulfillmentRequests?: Omit<FulfillmentRequestDependencies, 'readOriginal'>
+  educationBooklets?: EducationBookletExportDependencies
+  resolveDisclosureRecipient(reference: string): Promise<DocumentDisclosureRecipient | undefined>
+  close(): Promise<void>
+}>
+
+type OpenDocuments = (
+  modulePath: string, networkKind: AuthorityNetwork, persistence: GatewayPersistenceProfile,
+) => Promise<DocumentServiceSource>
+
+async function openDocuments(modulePath: string, networkKind: AuthorityNetwork, persistence: GatewayPersistenceProfile) {
+  const module: {createDocumentServiceSource?: (
+    networkKind: AuthorityNetwork, persistence: GatewayPersistenceProfile,
+  ) => Promise<DocumentServiceSource>} = await import(pathToFileURL(modulePath).href)
+  if (typeof module.createDocumentServiceSource !== 'function') {
+    throw new Error('Configured document source must export createDocumentServiceSource.')
+  }
+  return module.createDocumentServiceSource(networkKind, persistence)
+}
+
+async function createDocumentServer(environment: Environment, open: OpenDocuments): Promise<ConfiguredServer> {
+  const network = resolveGatewayNetworkProfile(environment as NodeJS.ProcessEnv)
+  const persistence = resolveGatewayPersistenceProfile(environment)
+  const modulePath = environment.ANTIFRAUD_DOCUMENT_SOURCE_MODULE
+  if (network.networkKind === 'test' || network.networkKind === 'demo' || !persistence.enabled
+    || persistence.disposable || !modulePath || !isAbsolute(modulePath) || !/\.m?js$/u.test(modulePath)) {
+    throw new Error('The document Gateway requires a governed network and an absolute source module.')
+  }
+  if (network.networkKind !== 'local-network' && (environment.FIRESTORE_EMULATOR_HOST || process.env.FIRESTORE_EMULATOR_HOST)) {
+    throw new Error('A hosted document Gateway requires managed persistence.')
+  }
+  const source = await open(modulePath, network.networkKind, persistence)
+  try {
+    if (typeof source?.close !== 'function' || typeof source.resolveDisclosureRecipient !== 'function'
+      || typeof source.authentication?.resolveSource !== 'function' || typeof source.authentication?.resolveRecipient !== 'function'
+      || typeof source.artifacts?.put !== 'function' || typeof source.artifacts?.get !== 'function'
+      || typeof source.linkedDocuments?.read !== 'function' || typeof source.linkedDocuments?.register !== 'function'
+      || typeof source.disclosureRepository?.create !== 'function' || typeof source.disclosureRepository?.get !== 'function'
+      || typeof source.disclosureRepository?.listForInstallation !== 'function'
+      || typeof source.disclosureRepository?.revoke !== 'function'
+      || (source.invoiceIndexRepository && typeof source.disclosureRepository?.listForInvoice !== 'function')) {
+      throw new Error('Configured document source does not supply authoritative enrollment and document adapters.')
+    }
+    const sections = source.sectionDocuments
+    if (sections && (typeof source.linkedDocuments.registerInSection !== 'function'
+      || typeof sections.artifactsForTenant !== 'function'
+      || typeof sections.resolvePolicy !== 'function' || typeof sections.repository?.record !== 'function'
+      || typeof sections.repository?.get !== 'function' || typeof sections.repository?.list !== 'function')) {
+      throw new Error('Document sections require scoped storage, links and an authoritative policy.')
+    }
+    const auth = createDocumentAccessTokenResolvers(source.authentication)
+    const manager = new DocumentDisclosureManager({
+      artifacts: source.artifacts, linkedDocuments: source.linkedDocuments, repository: source.disclosureRepository,
+      resolveRecipient: reference => source.resolveDisclosureRecipient(reference),
+    })
+    const invoiceIndex = source.invoiceIndexRepository && new InvoiceDocumentIndex({
+      repository: source.invoiceIndexRepository, artifacts: source.artifacts, linkedDocuments: source.linkedDocuments,
+    })
+    const invoiceProofVerification = invoiceIndex && source.invoiceProofs
+      ? new InvoiceProofVerification({...source.invoiceProofs, index: invoiceIndex})
+      : undefined
+    const signing = source.fulfillmentSigning
+    const orderSource = source.fulfillmentRequests
+    if (orderSource && (!signing || typeof signing.readOriginal !== 'function' || typeof orderSource.resolveOrder !== 'function'
+      || typeof orderSource.repository?.record !== 'function' || typeof orderSource.repository?.get !== 'function'
+      || typeof orderSource.repository?.list !== 'function')) {
+      throw new Error('Fulfillment requests require signing, an authoritative order source and protected request storage.')
+    }
+    const requests = orderSource && signing && new FulfillmentRequestManager({
+      ...orderSource, readOriginal: signing.readOriginal,
+    })
+    const resolveRequest = requests ? requests.resolveRequest.bind(requests) : signing?.resolveRequest
+    if (signing && !resolveRequest) throw new Error('Fulfillment signing requires an authoritative request source.')
+    const server = createServer(createAntifraudGatewayHttpHandler({
+      artifacts: source.artifacts, linkedDocuments: source.linkedDocuments, invoiceIndex, invoiceProofVerification,
+      sectionIndex: sections && new SectionDocumentIndex({...sections, linkedDocuments: source.linkedDocuments}),
+      invoiceIssuing: source.invoiceIssuing && new InvoiceIssuingManager(source.invoiceIssuing),
+      fulfillmentRequests: requests,
+      fulfillmentSigning: signing && resolveRequest && new FulfillmentSigningManager({...signing, resolveRequest}),
+      agreementProofs: source.agreementProofs && new AgreementProofManager(source.agreementProofs),
+      educationBooklets: source.educationBooklets && new EducationBookletExportManager(source.educationBooklets),
+      resolveActor: auth.resolveActor, disclosures: {manager, authenticateRecipient: auth.authenticateRecipient},
+    }))
+    return {server, runtime: 'documents', close: closeRuntime(server, () => source.close(), async () => undefined)}
+  } catch (error) {
+    if (typeof source?.close === 'function') await source.close()
+    throw error
+  }
+}
+
 
 async function openSource(modulePath: string, networkKind: AuthorityNetwork) {
   const module: {createReviewedWalletSource?: (networkKind: AuthorityNetwork) => Promise<ReviewedWalletSource>} =
@@ -58,12 +175,14 @@ function closeRuntime(server: Server, sourceClose: () => Promise<void>, managedC
 export async function createConfiguredAntifraudServer(environment: Environment, dependencies: {
   openSource?: OpenSource
   openManaged?: OpenManaged
+  openDocuments?: OpenDocuments
 } = {}): Promise<ConfiguredServer> {
   const runtime = environment.ANTIFRAUD_RUNTIME ?? 'demo'
   if (runtime === 'demo') {
     const server = createGatewayDemoServer(environment)
     return {server, runtime, close: () => closeServer(server)}
   }
+  if (runtime === 'documents') return createDocumentServer(environment, dependencies.openDocuments ?? openDocuments)
   if (runtime !== 'reviewed-wallet-authority') throw new Error('Unsupported Antifraud runtime.')
   const network = resolveGatewayNetworkProfile(environment as NodeJS.ProcessEnv)
   const persistence = resolveGatewayPersistenceProfile(environment)

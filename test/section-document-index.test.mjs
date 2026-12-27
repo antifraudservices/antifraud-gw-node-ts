@@ -1,0 +1,158 @@
+// Flow contract: active holders file and reopen exact versions in sections supplied by trusted policy. Unknown classifications, cross-tenant requests and revoked access disclose no original. Provider links preserve the selected bytes.
+import assert from 'node:assert/strict'
+import {createHash} from 'node:crypto'
+import test from 'node:test'
+import {buildSha3_384EvidenceContentIdFromDigest} from 'antifraud-data-utils-ts'
+import {NodeManagedWallet} from 'antifraud-sdk-node-ts'
+import * as gateway from '../dist/index.js'
+
+const tenantId = 'tenant:one'
+const organizationReference = 'org:holder'
+const holder = {tenantId, organizationReference, employeeReference: 'employee:holder', assignmentReference: 'assignment:holder',
+  active: true, groupReferences: ['group:holder'],
+  capabilities: ['document-section:read', 'document-section:write', 'linked-document:register']}
+const section = 'agreements'
+const classification = 'https://schema.org/DigitalDocument'
+const documentReference = 'urn:document:agreement-one'
+const original = Buffer.from('%PDF-1.4\nTest agreement\n%%EOF')
+const changed = Buffer.from('%PDF-1.4\nReplacement agreement\n%%EOF')
+const artifactId = bytes => buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update(bytes).digest())
+const upload = (bytes, overrides = {}) => ({
+  documentReference, classification, artifactId: artifactId(bytes), bytes, mediaType: 'application/pdf', fileName: 'agreement.pdf', ...overrides,
+})
+const hasCode = code => failure => failure.code === code
+
+test('section indexes keep exact uploaded and linked versions under live holder access', async () => {
+  const wallet = new NodeManagedWallet()
+  await wallet.provision(organizationReference)
+  const objects = new gateway.InMemoryGatewayObjectBackend()
+  const artifacts = new gateway.ConfidentialArtifactStore({
+    objects, objectPrefix: 'sections:',
+    wallet: {protectArtifact: (...args) => wallet.protectArtifactBytes(...args),
+      unprotectArtifact: (...args) => wallet.unprotectArtifactBytes(...args)},
+  })
+  const repository = new gateway.InMemorySectionDocumentIndexRepository()
+  let providerBytes = changed
+  let providerMediaType = 'application/pdf'
+  let providerReads = 0
+  const linkedDocuments = new gateway.LinkedDocumentManager({
+    repository: new gateway.InMemoryLinkedDocumentRepository(),
+    resolveProvider: async (source, reference) => source.tenantId === tenantId && reference === 'approved:provider' ? {
+      async read(reference) {
+        assert.equal(reference, 'provider:agreement')
+        ++providerReads
+        return {bytes: providerBytes, mediaType: providerMediaType, fileName: 'agreement.pdf'}
+      },
+    } : undefined,
+  })
+  let enabled = true
+  const setup = () => new gateway.SectionDocumentIndex({repository, linkedDocuments,
+    artifactsForTenant: scope => artifacts.forTenant(scope),
+    resolvePolicy: async () => enabled ? [{id: section, classifications: [{id: classification, mediaTypes: ['application/pdf']}],
+      read: true, write: true}] : [],
+  })
+  const index = setup()
+  assert.deepEqual((await index.catalog(holder)).map(entry => entry.id), [section])
+  await assert.rejects(index.upload(holder, section, upload(original, {classification: 'https://schema.org/Invoice'})), hasCode('invalid'))
+  await assert.rejects(index.upload(holder, section, upload(changed, {artifactId: artifactId(original)})), hasCode('invalid'))
+  const entry = await index.upload(holder, section, upload(original))
+  const retry = await artifacts.forTenant(tenantId).put({
+    artifactId: entry.artifactId, organizationReference, mediaType: 'application/pdf',
+    fileName: 'agreement.pdf', bytes: original, retryExact: true,
+  })
+  const encrypted = JSON.parse(await objects.get(retry.objectName))
+  assert.deepEqual(Object.keys(encrypted), ['sealed'])
+  for (const privateValue of [tenantId, organizationReference, entry.artifactId, 'agreement.pdf']) {
+    assert.equal(JSON.stringify(encrypted).includes(privateValue), false)
+  }
+  await assert.rejects(index.read(holder, 'other-section', entry.entryId), hasCode('unavailable'))
+  assert.deepEqual(await index.upload(holder, section, upload(original)), entry)
+  const duplicate = await index.upload(holder, section, upload(original, {documentReference: 'urn:document:another-agreement'}))
+  assert.notEqual(duplicate.entryId, entry.entryId)
+  assert.equal(duplicate.artifactId, entry.artifactId)
+  await assert.rejects(artifacts.get(entry.artifactId, organizationReference), /not found/u)
+  await assert.rejects(artifacts.forTenant('tenant:other').get(entry.artifactId, organizationReference), /not found/u)
+  const reopened = setup()
+  assert.deepEqual(Buffer.from((await reopened.read(holder, section, entry.entryId)).bytes), original)
+  const outsider = {...holder, tenantId: 'tenant:other'}
+  assert.deepEqual(await index.list(outsider, section), {entries: []})
+  await assert.rejects(index.read(outsider, section, entry.entryId), hasCode('unavailable'))
+  await assert.rejects(index.list({...holder, active: false}, section), hasCode('forbidden'))
+  const ref = {documentReference, classification, providerReference: 'approved:provider', providerDocumentReference: 'provider:agreement'}
+  await assert.rejects(index.link({...holder, capabilities: ['linked-document:register']}, section, ref), hasCode('forbidden'))
+  assert.equal(providerReads, 0)
+  providerMediaType = 'text/plain'
+  await assert.rejects(index.link(holder, section, ref), hasCode('invalid'))
+  assert.equal(await linkedDocuments.read(holder, artifactId(changed), section), undefined)
+  providerMediaType = 'application/pdf'
+  const linked = await index.link(holder, section, ref)
+  assert.notEqual(linked.entryId, entry.entryId)
+  assert.equal(linked.artifactId, artifactId(changed))
+  assert.equal(await linkedDocuments.read(holder, linked.artifactId), undefined)
+  assert.deepEqual(Buffer.from((await reopened.read(holder, section, linked.entryId)).bytes), changed)
+  providerBytes = original
+  await assert.rejects(reopened.read(holder, section, linked.entryId), hasCode('unavailable'))
+  const beforeWithdrawal = providerReads
+  enabled = false
+  assert.deepEqual(await index.catalog(holder), [])
+  await assert.rejects(index.read(holder, section, linked.entryId), hasCode('unavailable'))
+  assert.equal(providerReads, beforeWithdrawal)
+})
+
+test('HTTP sections enforce their own scopes and publish only a governed original download', async t => {
+  const {createServer} = await import('node:http')
+  const {once} = await import('node:events')
+  const {buildDidCommInlineBinaryAttachment} = await import('antifraud-data-utils-ts')
+  const storage = new Map()
+  const index = new gateway.SectionDocumentIndex({
+    repository: new gateway.InMemorySectionDocumentIndexRepository(),
+    artifactsForTenant: id => {
+      assert.equal(id, tenantId)
+      return {
+        async put(value) { storage.set(value.artifactId, value) },
+        async get(artifactId) { return storage.get(artifactId) },
+      }
+    },
+    linkedDocuments: {},
+    resolvePolicy: async () => [{id: section, classifications: [{id: classification, mediaTypes: ['application/pdf']}],
+      read: true, write: true}],
+  })
+  let actor = holder
+  const server = createServer(gateway.createAntifraudGatewayHttpHandler({
+    sectionIndex: index, resolveActor: async credential => credential === 'holder' ? actor : undefined,
+  }))
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => new Promise(resolve => server.close(resolve)))
+  const root = '/v1/document-index/sections'
+  const request = (path, method = 'GET', data) => fetch('http://127.0.0.1:' + server.address().port + root + path, {
+    method, headers: {authorization: 'Bearer holder', ...(data && {'content-type': 'application/json'})},
+    ...(data && {body: JSON.stringify(data)}),
+  })
+  assert.equal((await request('')).status, 200)
+  const file = upload(original)
+  const attachmentId = 'urn:attachment:section-agreement'
+  const body = {
+    document: {
+      manifest: {id: 'urn:manifest:section-agreement', name: 'Agreement', additionalType: classification, version: '1'},
+      documents: [{id: documentReference, name: 'Original', additionalType: classification, version: '1',
+        attachment: {id: attachmentId, mediaType: file.mediaType, contentSize: original.length,
+          contentUrl: '/v1/confidential-artifacts/' + file.artifactId, digestAlgorithm: 'sha3-384',
+          digest: createHash('sha3-384').update(original).digest('base64'), contentId: file.artifactId}}],
+    },
+    attachment: buildDidCommInlineBinaryAttachment({id: attachmentId, mediaType: file.mediaType, bytes: original}),
+    fileName: file.fileName,
+  }
+  const response = await request('/agreements/uploads', 'POST', body)
+  assert.equal(response.status, 201, await response.clone().text())
+  const entry = await response.json()
+  const path = '/agreements/' + entry.entryId + '/file'
+  const downloaded = await request(path)
+  assert.equal(downloaded.status, 200)
+  assert.equal(downloaded.headers.get('cache-control'), 'no-store')
+  assert.equal(downloaded.headers.get('x-content-type-options'), 'nosniff')
+  assert.deepEqual(Buffer.from(await downloaded.arrayBuffer()), original)
+  actor = {...holder, capabilities: ['confidential-artifact:read', 'confidential-artifact:write']}
+  assert.equal((await request(path)).status, 403)
+  assert.equal((await request('/agreements/uploads', 'POST', body)).status, 403)
+})

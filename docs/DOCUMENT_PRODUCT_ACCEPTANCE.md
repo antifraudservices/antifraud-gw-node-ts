@@ -1,0 +1,996 @@
+# Document and invoice product acceptance
+
+This register sets the conditions for releasing Personal and Professional
+document exchange. The first composed journey starts with a supplier invoice
+added by an authorized employee, followed by access from the accounting firm's
+real ERP client and denial after grant withdrawal. Personal uses the same
+index and grant mechanisms for an individual controller.
+
+## Parallel delivery tracks
+
+| Track | Work in progress | Independent acceptance gate |
+| --- | --- | --- |
+| Document intake and taxonomy | Map existing sections and locate the prior investor taxonomy. Preserve original files and approved external links. | An authorized actor retrieves the exact version after reopening the index. |
+| Invoice and ERP | Compose workforce, customer grants and a real external client around protected artifacts. Preserve invoice and fulfillment references. | A new invoice appears in the accountant's workflow, with exact PDF, no duplicate draft and denial after grant withdrawal. |
+| Agreements and issuer proofs | Use the shared manifest, managed signing and detached proof interfaces. Prove independent and ordered signatures separately. | Original version, actor purpose and required issuer or signatures verify, including incorrect versions and missing proofs. |
+| Education and booklets | Preserve the existing education credential flow and add the shared evidence and verification experience to the collection. | An issued qualification and its source are verifiable, including through a portable booklet. |
+| Offline and Expo | Reuse neutral storage, scan and verification code. Prove offline trust handling separately on supported native builds. | A cold start without network verifies the retained original and paper annex with an applicable trust snapshot. |
+| Security and release evidence | Track ASVS, mobile MASVS and lifecycle acceptance for the exact candidate, with evidence from each surface. | No applicable control is silently skipped. Complete local acceptance, the applicable Fabric boundary and Test Network before promotion. |
+
+These tracks proceed concurrently wherever their dependencies permit.
+An open partner registration, taxonomy source or mobile device gate does
+not stall independent Gateway, proof transport or policy work. Shared
+interfaces still close in dependency order. Each track preserves its own
+acceptance criteria and evidence state.
+
+## Document and proof model
+
+Use the existing claims-first JSON:API primary document with Schema.org
+`DigitalDocument` and `MediaObject` and the governed DIDComm attachment
+transport. A section is an approved classification and data-access boundary.
+An invoice is a business document type with its own structured information and
+lifecycle. Keep the issuer's original PDF, XML or other file immutable. Use
+separate references for the logical document, exact version, transport file
+and each proof. Link alternative encodings in an immutable manifest with a
+digest per file. A correction or credit note has its own identity and
+references the earlier document. Preserve issuer, source provenance and version.
+
+Resolve existing document classifications before adding section identifiers.
+The prior investor document classification remains an input to locate and
+validate. Local repository and filename searches have not located its
+authoritative source. Preserve its terms and map them to reusable sections
+once verified. Do not substitute an invented startup classification or claim
+coverage for that source. Keep existing education credential classifications.
+
+For an external copy, keep the original issuer and the authorized provider
+reference. A shared link is a locator. Retrieve bytes only through an approved
+provider integration under the applicable credentials and grant. Probe no
+arbitrary destinations from the gateway and store no logins or tokens in the
+index. Establish or validate the reference digest against the authorized
+source, then recalculate it when serving the exact version. Distinguish
+unavailable source, changed bytes, absence of an issuer proof and invalid
+issuer proof. Integrity of an uploaded file establishes the bytes registered
+by the uploader. Issuer authenticity is a separate verification.
+
+Where the proof profile uses a verifiable credential, the subject identifier
+may reference the immutable document version. Use the required credential
+fields and issuer binding for the selected profile. For multiple principals,
+independently issued attestations can reference the same version. A governed
+multi-proof envelope may use an independent proof set for unordered signatures
+or a proof chain for required countersignature order. Bind proof purpose
+and service context as well as version, key and signing authority. The
+organization is the issuer when policy requires an organizational signature.
+Record the authorized human approval or delegated workflow as a separate
+audit fact. A native signed PDF can be preserved and verified with its
+existing embedded proof. An Antifraud detached proof is stored separately
+and covers the original bytes through the signed manifest.
+
+The shared detached proof transport carries RFC 7797 JSON Web Signatures in
+numbered decimal QR chunks. The compressed and Base45-encoded card profile is
+a different carrier for a signed card. For the proposed offline annex, keep
+the exact manifest, original digital file and the approved key and trust
+snapshot available to the verifier. Each required ML-DSA-65 proof can be
+rendered as two version 33-L labels for the tested fixture. Retest actual
+metadata and camera scans. A paper copy alone cannot establish a digital
+file's exact bytes. Offline verification reports the freshness of its trust
+and revocation snapshot. The ledger records a privacy-minimized integrity
+anchor and proof references. Contracts, invoices and proof bodies belong in
+protected storage. A digest alone provides neither availability nor trusted
+issuer identity.
+
+[UBL 2.3](https://docs.oasis-open.org/ubl/os-UBL-2.3/UBL-2.3.html) ·
+[W3C Data Integrity](https://www.w3.org/TR/vc-data-integrity/) ·
+[Detached JWS](https://www.rfc-editor.org/rfc/rfc7515.html#appendix-F) ·
+[Unencoded JWS payload](https://www.rfc-editor.org/rfc/rfc7797.html) ·
+[NIST ML-DSA](https://csrc.nist.gov/pubs/fips/204/final)
+
+## Release journeys
+
+| Journey | Observable acceptance |
+| --- | --- |
+| Intake and classification | An owner or authorized employee uploads or links the original, classifies it in an approved section and retrieves the exact version after a fresh session. File limits, content restrictions, provenance and source access apply before publication. |
+| Invoice to an ERP | A new supplier invoice is saved in the source index. A verified accounting firm and its approved employee or separately authorized connector read only the permitted fields and file. A real ERP client creates one draft where allowed. A repeated import does not duplicate it. An unrelated organization and an unassigned employee are denied. After withdrawal, the same client cannot discover or download it. |
+| Fulfillment and invoicing | Link a dispatch or delivery note to the separate receipt or proof of delivery where used. For a service, link a service completion or acceptance record where the transaction requires one. Link the applicable records from the invoice and verify the invoice issuer's organization proof. A service agreement establishes agreed terms and has its own signature policy. |
+| Signed agreement | Two authorized parties sign the same immutable version. An altered version, a wrong issuer, or a missing mandatory signature fails acceptance. Where ordering is required, a countersignature references its predecessor. Printed annex testing includes complete, missing and mismatched QR sets. |
+| Education and international booklets | A training provider or educational institution signs a completion or qualification credential. The recipient can verify the original PDF and any structured credential, with exact versions and issuer provenance. A booklet assembles selected verified records under the owner's disclosure rules. It does not replace source records or their signatures. |
+| Reconstruct and promote | Read the same state after service restart. For a Fabric-backed release, record the real transaction reference and authoritative readback. Repeat the applicable positive and denial paths on the exact Test Network candidate before production promotion. |
+
+### Education booklet verification
+
+The reusable verifier preserves the existing qualification type,
+classification and issuer references. An education booklet selects exact
+credential versions for one holder. Each credential retains its original
+PDF or structured record, issuer proof and a signed status specific to the
+selected version. The holder's disclosure policy remains the authority for
+which credentials may be collected and shared.
+
+The local demonstration assembled a certificate and a training record from
+two synthetic issuers. It used the existing Schema.org qualification
+projection for the structured originals. A desktop process denied network
+access read four QR codes from the booklet annex at 200 DPI and verified
+both source PDF and JSON files for each record. It rejected a substituted
+structured original, an incomplete collection and stale issuer status.
+The configured document Gateway now lists an authenticated holder's
+available education versions through
+`GET /v1/document-index/education-booklets`. For
+`POST /v1/document-index/education-booklets`, the holder sends only the
+selected `credentialVersions`. The holder and subject come from the
+verified assignment and its `education:export-booklet` permission.
+The Gateway authorizes each version, recovers the exact originals and
+calls the shared verifier using trust configured by the evidence source.
+It checks current per-version disclosure and holder authorization again
+before returning the private attachment. A denied version fails the
+selection without returning a partial package.
+
+The local configured Gateway and Firestore run used synthetic issuer
+evidence and holder enrollment. It listed two records and exported only
+the selected one. Denied tests covered another tenant, a caller-selected
+subject, an unknown version and authorization withdrawn during
+verification. A network-denied process reopened the actual downloaded
+package and verified its PDF and structured original against the pinned
+test authority. Verified production issuer and holder enrollment, native scans and Test
+Network remain separate acceptance gates.
+
+### Education booklet in Personal and Professional
+
+Both portals use the same collection and selection screen under
+Documents. The holder opens the available list, selects exact credential
+versions and explicitly requests the download. The portal session
+determines the holder, forwards only the selected version identifiers
+and returns the Gateway attachment with no-store caching policy. A
+previous list result does not confer export access. The Gateway checks
+current authorization before returning originals. Downloaded packages
+carry the selected confidential originals and their existing issuer
+proofs.
+
+The browser acceptance journey used separate Personal and Professional
+sessions for a synthetic holder. Each portal selected a different record
+from the same governed collection. Each download read only the selected
+PDF and JSON originals. A subsequent withdrawal prevented another
+download. A network-denied verifier opened both actual portal attachments
+with independently pinned issuer trust and confirmed the selected
+originals.
+
+### Signed agreements without connectivity
+
+The local agreement verifier checks the digital original against the exact
+manifest version saved by the approving workflow. It requires the saved
+signer policy and an authority-signed status snapshot for each signer. Both
+independent signatures and ordered countersignatures reuse the shared
+detached proof chain. The verifier checks the order of signing when
+required. It accepts QR pairs presented in either order.
+
+A desktop lab rasterized both printable annexes at 200 DPI, recovered two
+QR codes per signer and verified both policies in a process with network
+access denied. The test used synthetic parties and a synthetic authority.
+It rejected a changed file, missing proof, stale status and proof from the
+other signing policy. The production workflow still requires proof of
+signer enrollment, approval and original version management through the
+portal and Gateway, plus installed mobile and paper camera testing.
+
+### Gateway approval of a signed agreement
+
+The configured document runtime accepts an agreement version from its
+trusted approval source. This source owns the immutable canonical
+manifest, the protected original locator and the exact participant
+bindings. Each binding identifies the organization, employee and
+assignment entitled to sign for that party. The authenticated source
+token and live assignment both need `agreement:sign`.
+
+`GET /v1/document-index/agreements/{version}/signing-request` returns
+the exact original and the payload to approve, encoded as standard Base64.
+It includes the expected key identifier, the manifest version, the
+document content identifier and the signing policy. It checks the
+requester's enrollment before reading the original, recomputes the
+original identifier and rechecks the requester's session before returning
+the bytes. In an ordered agreement the next signer can obtain a signing
+payload after the preceding proof is committed.
+
+`POST /v1/document-index/agreements/{version}/proofs` accepts only the
+detached proof. Signer keys are resolved from the source's trusted
+enrollment. The Gateway verifies the signature and checks exact
+version, actor and key continuity before storing the proof. Private
+signing keys remain with the signing wallet. The response gives the
+version and aggregate progress. The repository encrypts the proof and
+actor with the version as context, uses a protected lookup and appends
+at the expected position inside a transaction. Retrying the same proof
+returns progress without appending another signature. Stored proof
+records remain available to the trusted source for verification.
+
+The loopback configured Gateway used separate synthetic OAuth tokens for
+two participating organizations, wallet-protected original storage and
+Firestore persistence. It completed independent and ordered workflows
+after reopening the Gateway and its Firestore client between signatures.
+A different organization, insufficient permission, suspended assignment and changed original were denied. The shared offline verifier
+accepted the saved proof sets under the corresponding policy.
+
+Personal and Professional present the same agreement approval screen.
+An authorized participant opens the version, can download the exact
+original and explicitly confirms the review. The portal compares the
+current Gateway signing request with the version, original identifier,
+key and payload originally displayed. A changed signing request
+requires a fresh review. A trusted document session can supply an
+enrolled wallet approval callback. The callback receives the reviewed
+intent through the backend and must apply the wallet's approval and
+custody policy. The wallet returns the detached proof to the backend,
+which sends it to the Gateway and shows the resulting progress.
+
+The trusted approval workflow publishes invitations only after
+validating the original, required participant bindings and signer keys.
+It writes an encrypted index row per participant, with a protected lookup
+bound to tenant, organization, employee and assignment. Repeating
+publication is idempotent. Public callers cannot publish or retarget
+invitations.
+
+`GET /v1/document-index/agreements/invitations` checks the current signing
+assignment, then revalidates each invitation against the approved roster
+and current signer keys. It returns the agreement reference, immutable
+version and current signature progress in bounded pages. The inbox
+performs no original file read. A signer opens the exact original only
+when beginning review. Revoked assignments cannot use the inbox, and an
+invitation never grants another actor authority.
+
+Production enrollment, legal signing policy and network acceptance
+remain separate release gates.
+
+## Scoped original disclosure
+
+The HTTP adapter is opt-in. The artifact manager checks an already uploaded original by content ID and binds its disclosure to a current recipient tenant, verified organization, employee, assignment, role and installation. Authentication of the source and recipient uses separate trusted adapters. The installation obtains only the explicitly disclosed reference and bytes. Source authority comes from the authenticated organization and the explicit management capability. The grant expires or is revoked, and a new request from the same connection is checked against current authority. A pending download checks again after reading the bytes.
+
+| Request | Authenticated caller | Data or result |
+| --- | --- | --- |
+| `POST /v1/document-disclosures` | Source with the document disclosure management capability | Exact artifact ID, registered recipient connection reference and expiration in Unix milliseconds. The service returns the disclosure ID and source organization reference. |
+| `GET /v1/document-disclosures` | Bound accounting connection | Entries for its current assignment and installation. |
+| `GET /v1/document-disclosures/{id}/file` | Same bound accounting connection | Exact original attachment, with private cache behavior. |
+| `DELETE /v1/document-disclosures/{id}` | Authorized source organization | Idempotent withdrawal. The connection loses future reads. Copies already retrieved remain subject to the recipient's handling obligations. |
+
+The ERPNext lab uses in-memory grants and synthetic identity resolution. A separate adapter test uses Firestore with encrypted grant claims, a protected installation index and atomic withdrawal. The hosted composition still requires deployment key custody, an authoritative source organization and workforce resolver, verified recipient and client enrollment, and attributable decision auditing. The exact-grant behavior does not yet implement recurring collection permissions, separate metadata and file authorization, or an index of externally linked originals.
+
+[Firestore transactions](https://firebase.google.com/docs/firestore/manage-data/transactions)
+
+## Private invoice index
+
+The invoice pilot uses the canonical [Schema.org Invoice](https://schema.org/Invoice)
+type as the governed classification for a private collection of invoice
+originals. The file remains a DigitalDocument and MediaObject. The
+classification does not validate the accounting data or establish that the
+issuer signed it.
+
+When the document service source provides an invoice index repository,
+uploading that classified document records its exact version for the
+authenticated tenant and organization. An exact upload may be retried
+without a duplicate reference. For a provider-hosted original an authorized
+owner can index an already-governed original or capture its exact version
+through an approved provider connection and opaque reference.
+The source is fixed at registration. Lookup and download require current
+owner read authority and match the complete scope and content identifier.
+
+| Route | Purpose |
+| --- | --- |
+| `GET /v1/document-index/invoices` | List the current tenant and organization's indexed invoices in bounded pages. |
+| `POST /v1/document-index/invoices` | Index a governed linked original by exact artifact ID, or register and index the exact version returned for an approved provider and opaque document reference. |
+| `GET /v1/document-index/invoices/{artifactId}/file` | Check the scope and return the exact stored or linked original. |
+
+The Firestore adapter encrypts metadata, indexes only a protected scope
+identifier and returns an opaque pagination cursor. The emulator exercised
+concurrent writes, storage readback with a new database client, pagination
+and cross-tenant denial. The pilot uses the invoice class while the
+approved investor and other sector taxonomies are resolved separately.
+
+## Private document sections
+
+A deployment can enable private sections in the document runtime through
+`sectionDocuments`. The source module supplies current section policy,
+encrypted metadata storage and a tenant-scoped original store.
+The Gateway scopes provider bindings to the exact section and supplies that
+section to the trusted provider resolver. The initial fixture
+contains an agreements section using Schema.org `DigitalDocument` PDFs.
+Production section identifiers, classification links, permitted media and
+read or write rights come from the deployment's approved policy for the
+current actor and organization. Invoice intake retains its dedicated workflow.
+
+The authenticated HTTP contract is under `/v1/document-index/sections`.
+
+| Method and relative path | Operation |
+| --- | --- |
+| `GET /` | Discover sections, currently permitted classifications and access. Use the base path without a trailing slash. |
+| `GET /{section}` | List the caller's indexed versions, with an optional opaque `cursor`. Continue until the response omits `nextCursor`, including when a page contains only entries filtered by current classification policy. |
+| `POST /{section}/uploads` | File one Schema.org document graph, inline DIDComm attachment and safe file name. The document node's identifier is the logical reference. |
+| `POST /{section}/links` | File `documentReference` and `classification` using a server-approved `providerReference` and opaque `providerDocumentReference`. |
+| `GET /{section}/{entryId}/file` | Download the exact original while the assignment and section policy still permit access. |
+
+An index entry identifies the logical document, classification, immutable
+file content identifier, recorded source and indexing time. The service
+creates the entry identifier from the logical reference and content
+identifier. An exact retry returns the same entry. A replacement file has a
+new content identifier and can be filed as a separate version. A provider
+link whose bytes change stops serving the previous entry. Filing preserves
+provenance and exact bytes. A signature or issuer verification continues
+through its separate workflow.
+
+The Gateway derives scope from the current tenant and organization.
+Section metadata uses encrypted storage and keyed exact lookup. Uploaded
+originals and their file metadata are sealed under the organization wallet
+with a tenant-bound envelope and independent object namespace. Generic
+artifact and invoice grants use their own storage paths. File responses are
+private attachments and the Gateway rechecks the active assignment after
+fetching an original.
+
+Run `test/section-document-index.test.mjs` for the manager and HTTP
+contracts. `test/firestore-section-document-index.emulator.mjs` exercises
+the configured Gateway with signed synthetic Personal and Professional
+sessions, protected Firestore persistence and an authenticated loopback
+provider. It verifies resuming a new Gateway instance, exact uploaded and
+hosted bytes, scope isolation, denial on provider changes and withdrawal
+during original retrieval. This provides local V5, V8, V9, V10 and V14
+evidence within that tested scope.
+
+Both portals exercise the same `DocumentSectionPanel`, browser transport
+and `/api/documents/sections` route. The local browser journey starts the
+actual Next.js portals with separate signed fixture sessions, selects the
+approved agreement section, uploads one PDF and binds one provider original
+in each portal, then reloads and downloads all four exact originals. It
+verifies a cross-tenant request, provider replacement and assignment
+withdrawal are denied. The index contains four encrypted entries. The
+browser run uses pinned local TLS, temporary SDK and UI package candidates,
+and Firestore emulator persistence. The production catalog including the
+original investor taxonomy, deployed authorization and provider acceptance
+remain release gates.
+
+## Authenticated document Gateway
+
+The opt-in `documents` runtime accepts OAuth access tokens for separate
+document source and accounting audiences. It verifies the signature with
+pinned issuer keys, requires the access token type and an approved client,
+and enforces a maximum lifetime of 15 minutes. Source permissions are
+the intersection of the token scopes and the current enrollment's
+capabilities. The registered token binding is looked up before every
+operation, using issuer, subject, client and token identifiers. A protected
+read checks the recipient credential again after retrieving provider bytes
+and before releasing the original. The source
+module supplies the individual or employee assignment and the ERP
+installation assignment. Browser and token authorization claims do not
+establish organization authority.
+
+| Scope | Gateway capability |
+| --- | --- |
+| `document:register` | Register linked originals or upload an original when the enrollment also allows that action. |
+| `document:read-own` | Read an original held by the source organization when allowed by its enrollment. |
+| `document-section:read` | Discover and read sections and classifications allowed by current section policy. |
+| `document-section:write` | File an original under an approved section and classification. Registering a provider link also requires `document:register` and its underlying link capability. |
+| `document:disclose` | Create or withdraw exact disclosures as allowed by the source enrollment. |
+| `document:retrieve` | Request existing disclosures for the registered ERP installation and employee. |
+
+To start this runtime, set `ANTIFRAUD_RUNTIME=documents`, the governed
+network and the corresponding persistence enablement. Set
+`ANTIFRAUD_DOCUMENT_SOURCE_MODULE` to an absolute deployment-owned module
+exporting `createDocumentServiceSource(networkKind, persistence)`. It
+provides current enrollment and provider resolution, the artifact and
+disclosure adapters, issuer key configuration and a shutdown hook.
+Production still requires an approved issuer, authoritative enrollment,
+managed keys and provider credentials. This runtime leaves the education
+and wallet service endpoints with their existing profiles.
+
+The local HTTP acceptance used real signed JWTs from a fixture issuer.
+Wrong audiences, unapproved clients, wrong keys, an identity token type,
+overlong lifetimes and missing scopes were denied. Removing the token
+binding during an in-flight provider read also stopped delivery. The normal runtime
+served each of an individual and employee role. The real local ERPNext
+journey separately verified that suspension invalidates the existing
+connector token before another provider read. These checks provide
+partial evidence for ASVS 5.0.0 V8, V9 and V10. They do not establish
+the live issuer, token enrollment lifecycle, portal sessions or
+production ASVS conformance.
+
+[OAuth JWT access-token profile](https://www.rfc-editor.org/rfc/rfc9068.html) ·
+[JWT security practices](https://www.rfc-editor.org/rfc/rfc8725.html)
+
+## Access management from an indexed invoice
+
+An authorized source can grant, list and withdraw exact invoice disclosures
+under `/v1/document-index/invoices/{artifactId}/disclosures`. The invoice
+entry fixes the source as uploaded or provider-hosted. The recipient grant
+binds the selected connection to the enrolled organization, employee, role
+and installation. Withdrawal is limited to the same source and exact invoice.
+The owner list is private, paginated and includes grants issued through this
+endpoint. Existing general document disclosures retain their existing
+contract and can be revoked by their identifier. New invoice grants have
+a maximum lifetime of 30 days at the Gateway. The portals default to one
+day and offer one-hour and seven-day durations.
+
+Firestore encrypts the grant record and stores protected lookup indices
+for the accounting installation and the source invoice. Withdrawal removes
+both lookup indices transactionally. Revocation blocks future retrieval
+from the Gateway. A copy already exported to an authorized system follows
+the recipient's retention policy.
+
+## Issuer proof on a saved invoice
+
+`GET /v1/document-index/invoices/{artifactId}/verification` checks the exact
+invoice entry in the caller's private index. The document source resolves the
+registered proof through `invoiceProofs` for the exact tenant, organization
+and artifact. It resolves the issuer's current enrolled key independently,
+recovers each bound original through its authorized source and invokes the
+shared manifest and detached signature verifier. The Gateway checks the
+manifest version and selected invoice representation, then checks issuer
+trust again before returning a verification receipt.
+
+The receipt records the issuer, invoice reference, manifest version and
+counts of verified originals. Missing proof, unavailable trust or originals,
+and failed verification have distinct statuses. Authorization takes place
+before proof lookup. A successful supplier signature binds the original
+invoice representations and the listed fulfillment records. Independent
+acceptance by the receiving party requires its own proof.
+
+Trusted document intake can invoke `registerInvoiceProof` once the
+receiving tenant and organization have been resolved, and the exact original
+sources are available. It verifies the shared invoice manifest with the
+current issuer key and derives the PDF and XML lookup references from the
+verified manifest. The
+Firestore repository encrypts the proof and manifest and uses a separate
+key for private lookup. It binds both representations to the same
+evidence in a single transaction, accepts identical retries and rejects
+conflicts without creating a partial binding. Tenant, organization,
+collection and exact representation are bound to the storage context.
+
+### Supplier review and proof submission
+
+When the document runtime configures `invoiceIssuing.requests`, it exposes
+`POST /v1/document-index/invoice-issuance/requests` for staging by approved
+invoice reference and `GET /v1/document-index/invoice-issuance/requests`
+for bounded discovery. Both use the live invoice issuance scope. The
+approved invoice resolver supplies the exact addressed assignment,
+recipient, signed-manifest input, original references and expiry. The
+Gateway checks the current issuer key and all originals before accepting
+a request. It returns only the persisted request reference, current invoice
+label, version and expiry. Identical retries resolve to one row.
+
+The Firestore adapter reuses the protected index used by fulfillment
+requests. It stores an encrypted invoice source reference and an opaque
+request identifier under the supplier employee assignment. Keyed indexes
+and authenticated encryption bind the row to that scope. It stores no
+document bytes or wallet material. A new version, recipient, expiry or
+source binding cannot reuse the old address. Listings and signing review
+reopen the authoritative approval and recheck enrollment. Deployments with
+their own governed request workflow can still use the exact-reference
+review path.
+
+In the local Chrome acceptance, Professional staged a request for each
+buyer's filed invoice. A fresh Gateway and Firestore client discovered
+the same request in the supplier inbox before any signing operation.
+The protected collection contained only the tenant-scoped encrypted
+row and authenticated index fields. The two buyer journeys each reached
+a real ERPNext draft after independent recipient acceptance.
+
+
+A configured document runtime can enable `invoiceIssuing` for an
+authoritative addressed issuance source and an enrolled organizational
+signer. `GET /v1/document-index/invoice-issuance/{id}/signing-request` requires
+an active supplier employee, the exact addressed assignment and the
+`invoice:issue-proof` token scope intersected with current enrollment.
+The response contains the canonical manifest payload, its version,
+the enrolled key identifier and the exact protected originals for review.
+Manifest and original bytes are base64 in this private response. The
+cumulative original size limit is 32 MiB. The response is not cacheable.
+
+`POST /v1/document-index/invoice-issuance/{id}/proofs` accepts only
+`manifestVersion` and a detached `proof`. The server resolves the
+recipient, invoice, originals and participating organization independently
+of the request body. The signer and the recipient's issuer trust must
+pin the same organization key. The normal registration verifier checks
+the exact manifest, signature and complete originals. The Gateway rereads
+the originals and rechecks current token authority, assignment, request,
+recipient, source selection and organization key before binding. It
+returns a receipt only after reading back the same protected proof from
+both the PDF and XML entries. Exact retries are idempotent.
+A supplier proof identifies the issuer and exact artifacts. Independent
+receiver acceptance remains a separate check before accounting import.
+
+A separately protected supplier test session completed issuance over the
+configured Gateway for invoices filed through both actual buyer portals.
+The token without invoice issuance scope and the buyer's token were
+refused. The supplied detached ML-DSA-65 proof was refused when the
+fixture organization key enrollment was withdrawn. With the enrollment
+active, the same exact proof bound both originals, survived a new Gateway
+and Firestore client, and remained valid for the accounting import after
+the separate recipient acceptance. ERPNext read back each draft and its
+private attachment. The same accounting connection lost access after
+withdrawal. This exercises local portions of ASVS V8, V9, V11 and V14.
+
+The Professional Documents panel also completed this journey in Chrome
+through its same-origin BFF and the high-level SDK. The enrolled supplier
+opened each addressed request, downloaded three exact originals and
+explicitly approved the reviewed version. Withdrawing the enrolled key
+before the click blocked approval before the wallet call. Restoring
+enrollment allowed issuance and an exact retry from the same wallet
+fixture. After restarting the Gateway, both buying portals verified the
+persisted issuer proof and separately approved delivery. ERPNext created
+two drafts and returned both private attachments before access was
+withdrawn. The run used synthetic sessions and key enrollment with
+Firestore emulation. A production source for addressed issuance
+requests, actual wallet authorization and Test Network remain open.
+
+The local browser journey used a synthetic ML-DSA-65 supplier proof. The
+intake used the uploaded PDF, the linked Universal Business Language XML
+and one delivery receipt. After registration, the Gateway reopened with
+a new Firestore proof client. Personal and Professional verified the
+persisted evidence from either saved representation in their ordinary
+document screen. A different owner received 404. Changing the provider
+XML bytes prevented verification even when starting from the uploaded
+PDF. In the same journey each portal shared the originals with ERPNext,
+verified a draft purchase invoice and withdrew the connection's access.
+
+The emulator contract also covers concurrent identical writes, an
+incompatible write with a different XML, lookups under a different
+organization or tenant, and the rejection of ciphertext copied from
+another protected reference. This is local evidence. Production still
+requires real issuer enrollment, a production source for the authorized
+issuance request, deployed custody and network acceptance.
+
+### Require recipient acceptance of delivery or service
+
+A governed invoice deployment can supply `fulfillmentAcceptance` under
+`invoiceProofs`. The deployment resolves which exact linked originals the
+transaction requires and who was authorized to accept them. A requirement
+must match a receipt or service acceptance in the verified issuer manifest.
+An explicit empty policy permits a transaction without acceptance. An
+unavailable policy denies a verified result.
+
+The receiving party signs a separate canonical statement for the exact
+original, purpose, supplier and receiving party. The authority supplies
+the currently enrolled receiving key independently of the proof.
+The Gateway checks the original, requires a key distinct from the
+supplier's and rereads the keys and governing policy before returning a
+verified result. Encrypted acceptance records are separate from the immutable
+supplier proof, so authorized intake can attach an acceptance before or
+after the invoice is filed. A proof does not establish that someone had
+authority to submit it. Production intake must use enrolled receiving
+authority and governed submission.
+
+#### Review and sign as the recipient
+
+A document runtime can configure `fulfillmentSigning` with a trusted
+request resolver, recipient key resolver, original reader, shared
+acceptance encoder and verifier, and private acceptance repository.
+`GET /v1/document-index/fulfillment/{requestId}/signing-request` serves the
+exact original and its canonical signing statement to the active addressed
+assignment. `POST /v1/document-index/fulfillment/{requestId}/proofs` accepts
+one detached proof. The request identifier is only a locator. The issued
+token also needs `fulfillment:accept`, intersected with the actor's
+enrolled capability, and the trusted request must still address that
+tenant, organization, person and assignment.
+
+Personal and Professional share the acceptance panel. It opens the exact
+original and lets the recipient confirm the delivery or service. The
+same-origin portal route reopens the current review and binds approval
+to the exact payload before invoking the enrolled wallet adapter. Only the
+wallet signs. The Gateway rechecks the source, assignment and enrolled
+key before committing and reads back the immutable proof. Exact retries
+are recognized. A conflicting proof is refused. A request can be signed
+before the invoice exists.
+
+The local browser run opened both addressed requests with signed fixture
+sessions and downloaded the exact receipt originals. A different tenant
+was denied. Each explicit receiver confirmation made exactly one call to a
+separate ML-DSA-65 wallet fixture. The Gateway committed the proofs through
+the normal route and an authorized accounting connection imported a real
+ERPNext CAD 129.00 draft. It recovered the same draft on retry and lost
+access after withdrawal. The wallet fixture kept its private keys outside
+both portals and the Gateway. This provides partial local ASVS V8 and V11
+evidence for the review, approval and storage boundary.
+
+#### Issue a request from an approved order
+
+A deployment can configure `fulfillmentRequests` with a trusted order
+resolver and a protected request repository. A supplier with active
+`fulfillment:request` authority sends only an order reference to
+`POST /v1/document-index/fulfillment/requests`. The Gateway resolves the
+approved source, receiving organization and assignment, exact original and
+expiry from the current order. It checks the original and rechecks order
+and actor authority before storing the request. Repeating the same order
+version returns the same request.
+
+The recipient opens the inbox through
+`GET /v1/document-index/fulfillment/requests` with `fulfillment:accept`.
+Firestore seals the request and protects the tenant, organization, person
+and assignment lookup. The inbox receives a small summary and no original
+bytes. Listing and signing reread the order authority. Expiry or
+reassignment suppresses the previous request. The original can remain
+with the authorized supplier while the recipient reviews it through the
+addressed request. Acceptance is still recorded under the receiver's
+scope. Production integrations must supply authoritative order records and
+enrollment decisions.
+
+In the local browser run a supplier created two addressed requests
+before the recipients filed the invoices. A new Gateway instance served
+each request through its recipient's inbox. Both recipients downloaded
+their own original from supplier custody and used independent wallet
+fixtures to register their acceptances. The authorized ERPNext connector
+imported both invoices as drafts and lost access after withdrawal.
+The Firestore emulator showed two protected request rows and the
+bounded lookup test denied each wrong assignment dimension. This provides
+local evidence for the ASVS V8 authorization and V14 protected storage
+boundaries. The authoritative production order adapter and live
+organization enrollment are pending.
+
+##### ERPNext as a fulfillment order source
+
+The Node SDK `createErpNextDeliveryEvidenceReader` reads a submitted Sales
+Order and submitted Delivery Note through Frappe's REST API. The deployment
+supplies the approved installation, expected company and customer, exact ERP
+identifiers and previously bound original digest. The connector checks that
+every delivery line references a line in the same order and that the File
+record marks the PDF private and attached to that Delivery Note. It reads
+the original through that same ERP installation and recomputes its content
+identifier. Returns, cancelled documents, unrelated attachments, changed
+bytes and unavailable ERP permissions yield no evidence.
+
+The connector accepts a server-managed API credential and fixed HTTPS ERP
+origin. The browser supplies the order locator only. Current receiving
+assignments and external customer-to-organization mappings remain in the
+governed application. A Delivery Note supports dispatch provenance. The
+recipient separately signs acceptance through the normal Antifraud workflow.
+
+The local end-to-end run checked ERPNext 16.64.1 on Frappe 16.68.0.
+A dedicated read-only connector read two submitted Sales Orders, their
+Delivery Notes and two private recipient acknowledgement PDFs attached
+in ERPNext. Both Personal and Professional then reviewed and signed the
+exact PDF available from that installation. The submitted order and
+delivery read preceded filing the invoice. Both accounting imports
+produced drafts with exact PDF readback. ERPNext denied the unassigned
+role and the connector's attempted write. Cancelling either Delivery Note
+stopped its existing Antifraud signing request. The local partner-to-customer
+and employee-to-assignment bindings were synthetic. Production enrollment
+and the real server-managed counterpart mapping remain acceptance gates.
+
+[Frappe REST API](https://docs.frappe.io/framework/user/en/api/rest) ·
+[ERPNext Delivery Note](https://docs.frappe.io/erpnext/delivery-note)
+
+The owner receipt shows how many linked originals have independent
+recipient acceptance when a policy was evaluated. An eligible accounting
+disclosure returns only the exact invoice identifiers, verification status
+and optional acceptance count. A connector requiring acceptance must check
+the count for both representations and recheck before import. An offline
+verifier can check recipient acceptance when its saved package includes
+the separate signed acceptance policy and proofs.
+
+The local browser journey exercised this policy with separately signed
+ML-DSA-65 supplier and recipient statements for a delivery receipt, from
+both Personal and Professional. The enrolled accounting connector was denied
+while recipient acceptance was absent and again while its receiving key
+was withdrawn. After acceptance it matched the UBL receipt reference, read
+back a real ERPNext CAD 129.00 draft and private PDF, and recovered the
+same draft on retry. The owner withdrew both disclosure grants and the
+same connector lost access. The journey used synthetic enrollment,
+an authenticated loopback provider and encrypted Firestore emulator
+records. The service-acceptance variant is covered by the shared verifier
+test. This is partial local ASVS V5, V8 and V11 evidence. Live organization
+enrollment, authoritative request creation and network acceptance remain open.
+
+### Prepare an offline copy
+
+An offline deployment with `readOfflineFulfillmentStatus` issues
+`offline-invoice-package-v2` after verifying the full current transaction
+requirements. The status authority signs the exact invoice manifest version
+and entire required set, including the current independent recipient keys.
+The Gateway rechecks receiving authority and requirements after requesting
+the snapshot and before releasing the package. The reader pins its trust
+authority independently, tests revision and validity using the device clock,
+and verifies the exact originals and signatures. It can also use a separate
+printed QR pair for a recipient acceptance. A strict reader with
+`requireFulfillment` rejects a supplier-only package. Offline verification
+reflects the last trusted snapshot and cannot observe revocations made
+while disconnected.
+
+
+
+The invoice owner or authorized worker can download an offline package
+from the private index after checking the issuer proof. The token scope and
+live assignment must both include `document:export-offline`, in addition
+to read access to the exact invoice. The Gateway checks each original in
+the manifest, verifies the issuer proof and requests a signed status
+snapshot from the configured status authority. It checks current
+issuer trust and the requesting owner or worker assignment again before returning an
+attachment. The ordinary recipient disclosure route cannot export the
+owner's evidence package.
+
+In the local acceptance run both portal sessions exported the complete
+package. Expo Web verified it after browser networking was disabled and
+accepted the recipient QR pair recovered from a 200 DPI print raster. The
+reader rejected the other invoice's QR pair, a different trust scope and a
+supplier-only downgrade while acceptance was required. This run used
+synthetic authorities, approved loopback originals and a local encrypted
+index. Native camera results and production trust provisioning are still
+required.
+
+The supplier-only `offline-invoice-package-v1` JSON attachment contains the exact
+originals, manifest, detached proof and the signed issuer status. File
+bytes use padded standard Base64. The portable verifier needs an already
+pinned authority for the expected trust scope. Contents in the download
+cannot establish that authority. This file contains confidential originals
+and must be stored with the same care as the source invoice. The Expo
+verification screen opens it as a transient local input. Download and
+verification exercise different authority boundaries. An authorized local
+copy can still be checked without contacting the Gateway under the saved
+issuer status policy.
+
+The local browser journey downloaded the package from each portal. Expo
+web opened those actual downloaded files with the browser offline,
+verified their PDF, XML and delivery receipt, and denied the package from
+the other configured trust scope. A changed provider copy also prevented
+a new package download. The local test used signed synthetic status
+snapshots. Hosted status authority onboarding and native acceptance are
+pending.
+
+### Accounting verification before draft import
+
+`GET /v1/document-disclosures/{id}/verification` lets the enrolled
+accounting client check the issuer proof for an exact invoice original
+shared from the private index. The ordinary file disclosure endpoint
+retains its existing behavior. The verification endpoint checks the
+installation, current assignment, role, expiry and withdrawal before
+verification and again before returning the result. A general file
+grant carries no invoice proof status. The recipient gets the status
+and exact disclosed artifact identifier. A verified result also carries
+the manifest version so the client can match the separately authorized
+PDF and XML. It receives no other document identifiers, signatures,
+issuer keys or information about unrelated grants.
+
+The proof-required ERPNext pilot obtains both receipts with the enrolled
+accounting credential. It requires the same verified manifest version
+for the PDF and XML, then retrieves the originals through the normal
+authorized file endpoints and checks their exact content identifiers.
+A missing, unavailable, failed or mismatched proof stops draft import.
+Withdrawn grants lose proof and file access. The pilot runs the connector
+outside ERPNext and leaves purchase invoices as drafts.
+
+## Governed linked originals
+
+The opt-in `POST /v1/linked-documents` route records an exact content
+identifier against a provider connection and opaque document reference.
+Only an authenticated source with the linked-document registration
+capability can register the original. The service resolves the provider
+connection for that tenant and organization. The route takes no URLs or
+credentials. The configured HTTP adapter uses an HTTPS collection endpoint,
+requires its provider credential, refuses redirects and caps response bytes
+and time. Explicit loopback is for fixture tests.
+
+The binding is immutable. An exact registration replay succeeds and a
+competing reference cannot replace the binding. A disclosure records its
+source at issuance, so a later linked registration cannot change an older
+uploaded-copy grant. Each authorized download of a linked original retrieves
+bytes from the approved provider and verifies the same content identifier.
+Changed bytes, a disconnected provider or a revoked disclosure fail closed.
+The receiver learns neither the source provider credentials nor its address.
+
+The Firestore emulator preserved the encrypted binding across independent
+clients and rejected replacement during concurrent registration. The
+production gate includes connection enrollment, managed keys, egress
+restrictions and protected audit evidence for the deployment.
+
+[OWASP guidance on outbound request controls](https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html)
+
+## Mobile and outage acceptance
+
+Use one shared Expo codebase for the Antifraud mobile experience. Start from
+two explicit product configurations, Personal and Professional, with shared
+navigation, white-label configuration and verification tools. Build distinct
+branded distributions when partners need different customer and employee
+apps. If a distribution presents more than one workspace, require an explicit
+context switch and isolate the active session, local data and keys by
+profile and organization. The shared data representation of legal and
+individual organizations does not imply shared authority.
+
+Keep Controller administration in its current separate online workspace for
+the first release. Keep research as a separate workspace and authorization
+boundary. Decisions about a future research app follow its own user journeys
+and data requirements. Emergency applications can reuse neutral file import,
+document-byte matching, QR assembly, trust snapshot and protected local vault
+interfaces. Clinical forms, clinical authorization and emergency workflows
+remain with their health adapters.
+
+Before an outage, an authorized user can explicitly make a document available
+offline. Store either an authorized protected local copy or allow the user
+to supply the original digital file. Verification must work with the exact
+manifest, proof set, issuer keys and an approved signed trust and status
+snapshot. Keep confidential files and profile caches encrypted. A printed
+QR annex is a portable proof carrier. If the digital original or manifest
+is absent, the verifier reports which checks cannot be completed. An
+expired or unavailable snapshot does not establish current issuer status.
+Access grants and controller actions continue to require online authority.
+Reconnect to refresh trust and reconcile local actions that the applicable
+product policy allows to be queued.
+
+A local invoice verifier now recovered both proof codes from an annex PDF
+rasterized at 200 DPI. The verification process had network calls denied
+by the operating system. The run checked both PDF and XML with a signed
+synthetic status snapshot, repeated with the PDF alone, and rejected a
+stale snapshot, missing originals and an incomplete QR pair. Issuer
+provisioning, status refresh and protected revision persistence still
+need the production trust authority. Verification uses the status as of
+the signed snapshot and requires the corresponding digital originals.
+
+The first Expo verification screen shares one implementation between
+Personal and Professional. Both static web builds accepted local originals
+and a signed status snapshot after browser networking was disabled. The
+browser test entered both QR values decoded from the rasterized annex,
+verified two originals, rejected a modified PDF, and checked that clearing
+and reopening removed the selection. Each variant exported iOS and Android
+JavaScript bundles. Installing the app, granting camera permission and
+reading actual paper on the native devices remain separate release gates.
+
+Prove on real iOS and Android device builds with network disabled and the
+Gateway unreachable. Cold start, import a saved original, scan the printed
+pairs, check independent or ordered proofs as required, and show the
+trust snapshot timestamp. Exercise expired and missing snapshots, unknown
+issuers, altered originals, mixed or missing QR parts, app restart, and
+a profile switch that cannot expose another organization's cache. Verify
+that no private document or key leaks to shared storage, notifications,
+logs or platform backups. Repeat with a health proof through the same
+neutral verifier and the health profile's own trust and data rules.
+Assess the exact mobile builds against OWASP MASVS using MASTG evidence.
+A PNG decode on the desktop is distinct evidence from this release gate.
+
+[Expo application variants](https://docs.expo.dev/build-reference/variants/) ·
+[Expo local database and encryption options](https://docs.expo.dev/versions/latest/sdk/sqlite/) ·
+[OWASP MASVS](https://mas.owasp.org/MASVS/) ·
+[OWASP mobile testing guide](https://mas.owasp.org/MASTG/)
+
+## OWASP verification
+
+Use OWASP Application Security Verification Standard 5.0.0. Reuse the Connect
+Health requirement and evidence checklist structure. Start the applicable
+Level 3 review for protected document and signing workflows, including
+applicable lower-level controls. Record the exact requirement IDs, deployment
+and component versions, reviewer, result and repeatable evidence. A
+component test, configured policy or lab QR result is partial evidence for
+its control. Review applicability and every open control before stating a
+conformance level.
+
+| ASVS area | Evidence the release candidate must supply |
+| --- | --- |
+| V5 File Handling and V14 Data Protection | Prove input limits, file type and parser isolation, controlled storage and download, original-byte integrity and data retention. Verify external link resolver policy, failed source authentication and unavailable or changed content. |
+| V6 Authentication, V7 Sessions, V8 Authorization | Verify the actual login and recovery profile, enforced actor and verified organization bindings, exact index and document authorization, metadata versus binary access, separate automated grants, tenant isolation and revocation across fresh and already connected clients. |
+| V9 Self-contained Tokens and V10 OAuth/OIDC | Prove configured issuer, audience, client binding, expiry, scope and replay protections. Check secret isolation and disconnect behavior. |
+| V11 Cryptography, V12 Secure Communication, V13 Configuration | Prove version and proof binding, approved signing key custody, provider trust, supported algorithm and transport configurations. Measure QR scan results separately from key and revocation assurance. |
+| V16 Security Logging and Error Handling | Record the authorized actor or service, action, safe result and audit reference. Prove secrets, credentials and document contents stay out of client errors and operational logs. |
+
+The local disclosure evidence exercises parts of ASVS 5.0.0 controls
+8.2.1, 8.2.2, 8.3.1, 8.3.2 and 8.4.1. The controls cover permission to
+invoke an operation, access to a particular item, enforcement at the trusted
+service, prompt withdrawal and tenant isolation. The current evidence covers
+one fixture profile and does not establish conformance for the deployed
+service. The originating employee and installation binding under 8.3.3
+still requires configured identity and ERP enrollment evidence.
+
+[OWASP ASVS 5.0.0 authorization requirements](https://github.com/OWASP/ASVS/blob/v5.0.0/5.0/en/0x17-V8-Authorization.md) ·
+[OWASP ASVS 5.0.0](https://github.com/OWASP/ASVS/releases/tag/v5.0.0) ·
+[OWASP file handling guidance](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html)
+
+## Current evidence
+
+- The local artifact HTTP test exercises synthetic uploads and actual managed
+  wallet encryption. Two organizations store the same content independently
+  and retrieve their own original bytes and filenames. Persistence tests
+  cover legacy-owner readback.
+- The Node SDK validates the artifact identifier and SHA3-384 digest before
+  returning downloaded bytes. The adapter tests include an altered response
+  with the same byte count. A separately packed local SDK candidate also
+  completed upload and exact readback through the real loopback Gateway
+  test service. A second organization and an unrecognized bearer were
+  denied. This used the existing confidential artifact route and in-memory
+  network profile.
+- A local proof lab reconstructed two independent detached ML-DSA-65 proofs
+  from their rendered version 33-L PNG pairs and verified the same synthetic
+  manifest with both keys. The same proofs were also verified from a two-page
+  printable PDF rasterized at 200 DPI by a macOS process with network access
+  denied. Physical paper scans, mobile acceptance, live issuer trust and
+  integration with persisted Gateway proofs remain open.
+- The ordered proof lab rasterized a two-page printable PDF at 200 DPI and
+  reconstructed the ML-DSA-65 signature and countersignature while the
+  verifier had no network access. The exact original, manifest and pinned key
+  order were required. Reversed, missing and altered proofs or manifests were
+  rejected by the offline lab and focused contract tests. This is synthetic
+  proof evidence with locally pinned keys.
+- The Firestore emulator test restarted the HTTP handler and its Firestore
+  client and read the existing disclosure. A different tenant could not
+  withdraw it. Concurrent withdrawal requests were idempotent, and a fresh
+  handler and client denied discovery and download thereafter. The emulator
+  stored encrypted disclosure claims and removed the protected installation
+  entry at withdrawal. The original was uploaded through HTTP, stored under
+  the existing wallet protection and reopened byte for byte by a new wallet
+  instance. This test used synthetic authorities and a counterpart HTTP client.
+- A real local ERPNext instance received the exact PDF from the loopback
+  Gateway through a headless connector and read back the private attachment
+  on a draft purchase invoice. The upload, disclosure and download used the
+  actual Gateway HTTP handler and managed wallet. Repeating the import
+  found the same draft. The authenticated support role was denied the ERP
+  invoice and attachment. After withdrawal the same Gateway connection
+  received an empty list and a 404 for the file. The Gateway identities and
+  invoice accounting fields were synthetic, and the connector ran outside
+  ERPNext. Normal portal intake and index discovery, actual enrollment,
+  supported invoice field mapping, linked originals, Fabric anchoring and
+  Test Network remain open.
+- A second local ERPNext proof downloaded the exact Universal Business
+  Language (UBL) XML invoice and its matching lab PDF using the candidate
+  Node SDK. The connector obtained the invoice ID, dates, supplier key,
+  currency, quantities, unit prices and payable amount from the XML bytes.
+  The draft read back the mapped supplier, item, dates and CAD 129.00 total.
+  ERP master data mapping was explicitly configured for the lab. The XML
+  also carried a dispatch and a receipt reference, with standalone evidence
+  records and trusted links still open. The PDF and XML were shared by two
+  exact grants. Each was unavailable after withdrawal with the same
+  accounting credential. A repeat found the same ERPNext draft.
+- The draft adapter accepts a bounded, unadjusted CAD or USD invoice and
+  checks that exact decimal line calculations reconcile to the payable
+  amount. Unsupported adjustments, taxes, malformed XML and ambiguous fields
+  are rejected before draft import. Complete UBL schema agreement, broader
+  business profiles, signed binding of the XML to the PDF, issuer authority
+  and normal portal intake remain release acceptance items.
+- A third local ERPNext proof required a synthetic supplier's detached
+  ML-DSA-65 proof over a canonical invoice document manifest. The headless
+  connector recovered the manifest, UBL, PDF, despatch and receipt through
+  the actual Gateway and candidate SDK. It verified the four exact
+  originals, rejected an omitted fulfillment original and matched the UBL
+  despatch and receipt references to the signed links before import.
+  ERPNext read back the CAD 129.00 draft and its private attachment.
+  Withdrawal made all five exact disclosures unavailable to the same
+  connection. Supplier trust was pinned out of band for the lab. This
+  run covered the supplier signature. The later recipient acceptance
+  journey checks the separate signature in the ERP path.
+- The next loopback ERPNext run registered the UBL original through a
+  protected HTTP test provider. It rejected changed upstream bytes, then
+  verified the restored original with the supplier proof and fulfillment
+  set and read back the accounting draft and its private PDF. After
+  withdrawal all five disclosures were denied, with no additional call
+  to the provider. The provider and Gateway identity bindings were
+  synthetic. The portal intake, live provider enrollment and Test Network
+  gates remain open.
+- A follow-up run used the configured document runtime with individually
+  signed source and ERP access tokens from the local test issuer. Real
+  ERPNext read back the same verified signed and linked invoice flow.
+  Suspending the registered accounting assignment denied the still-signed
+  token before the provider was contacted. The authorized source then
+  revoked its disclosures, which were inaccessible again after the
+  accounting assignment was restored.
+- Chrome exercised the Documents panels of both actual Next portals and
+  their intake routes with the released Node SDKs and a configured local
+  document Gateway. Each portal uploaded a distinct private PDF, waited
+  for authorized byte-for-byte readback before displaying the receipt,
+  and rejected the other portal's test session. The other organization
+  could not retrieve the original directly from the Gateway. Accounts,
+  tokens and the persistence profile were synthetic. This result covers
+  the browser upload journey. A live login, an authoritative index
+  entry and list, linked registration from the browser, the live
+  network gates and signer acceptance are separate checks.
+- In the follow-up Chrome journey each portal indexed the uploaded PDF
+  under the Schema.org invoice classification. After a page reload it
+  listed the same original and downloaded byte-for-byte matching content
+  through the invoice index BFF. A different organization and the other
+  portal's session were denied. The Gateway used the Firestore emulator
+  for the protected index and encrypted originals. The emulator also
+  verified that the scoped index survives a new client, that concurrent
+  registration is idempotent, and that paginated discovery loses no
+  entries. Production enrollment, a live network and the additional
+  sector and investor classifications remain open.
+
+- The browser linked-invoice acceptance selected an enrolled provider in
+  Personal and Professional and submitted an opaque invoice reference.
+  The Gateway contacted an authenticated local provider, captured the
+  exact original and recorded the private linked entry. Each portal
+  rediscovered the entry after reload and downloaded the same PDF. A
+  different organization was denied before the provider was called, and
+  a changed source version was denied by the original's content identifier.
+  The test used synthetic provider connections and Firestore emulation
+  for the link bindings and index. Live provider connections, production
+  identity enrollment and the broader release gates remain open.
+- From each browser portal the source opened an indexed invoice and
+  granted its exact PDF and provider-hosted UBL versions to an enrolled
+  accounting connection. The connector used its distinct access token
+  and read both originals, and a real ERPNext sandbox returned a CAD
+  129.00 draft and private PDF. The source withdrew the two permissions
+  from the browser. The same ERP connection then discovered neither
+  grant and could download neither file. The test used synthetic source
+  and accounting identities, an authenticated provider fixture,
+  Firestore emulation and a real local ERPNext instance. Deployment
+  enrollment and Test Network remain separate release gates.

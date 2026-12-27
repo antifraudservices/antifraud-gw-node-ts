@@ -1,0 +1,178 @@
+// Flow contract: the normal Gateway HTTP entry points accept short-lived, correctly purposed OAuth access tokens for an individual controller, a workforce member and an ERP connection. Registered live assignments supply all authority. Stale assignments, wrong audiences, clients, keys and scopes fail before reading a provider.
+import assert from 'node:assert/strict'
+import {createHash, generateKeyPairSync, sign} from 'node:crypto'
+import {once} from 'node:events'
+import test from 'node:test'
+import {buildSha3_384EvidenceContentIdFromDigest} from 'antifraud-data-utils-ts'
+import {
+  createConfiguredAntifraudServer, createDocumentAccessTokenResolvers,
+  InMemoryDocumentDisclosureRepository, InMemoryLinkedDocumentRepository, LinkedDocumentManager,
+} from '../dist/index.js'
+
+const {publicKey, privateKey} = generateKeyPairSync('rsa', {modulusLength: 2048})
+const secondKey = generateKeyPairSync('rsa', {modulusLength: 2048}).privateKey
+const jwks = {keys: [{...publicKey.export({format: 'jwk'}), kid: 'auth-1', alg: 'RS256'}]}
+const now = 1_800_000_000
+const issuer = 'https://issuer.example.invalid/'
+const portal = 'https://gateway.example.invalid/document-source'
+const erp = 'https://gateway.example.invalid/document-recipient'
+const sourceScope = 'document:register document:disclose'
+const recipientScope = 'document:retrieve'
+const person = {
+  tenantId: 'tenant:individual', organizationReference: 'org:individual', employeeReference: 'controller:self',
+  assignmentReference: 'assignment:self', active: true, groupReferences: ['group:personal-records'],
+  capabilities: ['linked-document:register', 'document-disclosure:manage'],
+}
+const worker = {...person, tenantId: 'tenant:farm', organizationReference: 'org:farm', employeeReference: 'employee:officer'}
+const accountant = {
+  tenantId: 'tenant:accountant', organizationReference: 'org:accountant', employeeReference: 'employee:bookkeeper',
+  assignmentReference: 'assignment:bookkeeping', roleReference: 'role:bookkeeper', installationReference: 'installation:erpnext',
+}
+const bytes = Buffer.from('exact original linked file')
+const artifactId = buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update(bytes).digest())
+
+function token(overrides = {}, options = {}) {
+  const header = {typ: options.typ ?? 'at+jwt', alg: 'RS256', kid: 'auth-1'}
+  const payload = {iss: issuer, aud: portal, sub: 'user:individual', client_id: 'portal-personal',
+    iat: now - 5, exp: now + 60, jti: 'token:personal', scope: sourceScope, ...overrides}
+  const parts = [header, payload].map(value => Buffer.from(JSON.stringify(value)).toString('base64url'))
+  const signature = sign('sha256', Buffer.from(parts.join('.')), options.key ?? privateKey)
+  return [...parts, signature.toString('base64url')].join('.')
+}
+
+function fixture() {
+  const live = {person: true, worker: true, accountant: true, recipientToken: true}
+  const lookups = []
+  const config = {
+    source: {issuer, audience: portal, clients: ['portal-personal', 'portal-professional'], jwks},
+    recipient: {issuer, audience: erp, clients: ['erpnext'], jwks},
+    now: () => now,
+    async resolveSource(binding) {
+      lookups.push(binding)
+      if (live.person && binding.clientId === 'portal-personal' && binding.subject === 'user:individual'
+        && binding.tokenId === 'token:personal') return person
+      if (live.worker && binding.clientId === 'portal-professional' && binding.subject === 'user:officer'
+        && binding.tokenId === 'token:professional') return worker
+    },
+    async resolveRecipient(binding) {
+      lookups.push(binding)
+      if (live.accountant && live.recipientToken && binding.clientId === 'erpnext' && binding.subject === 'user:bookkeeper'
+        && binding.tokenId === 'token:erp') return accountant
+    },
+  }
+  const auth = createDocumentAccessTokenResolvers(config)
+  return {live, lookups, auth, config}
+}
+
+test('rejects bad token purpose, client, key, dates and scopes before delegating', async () => {
+  const {auth, lookups} = fixture()
+  for (const bearer of [
+    token({aud: erp}), token({aud: [portal, erp]}), token({iss: 'https://other.example.invalid/'}),
+    token({client_id: 'other'}), token({nbf: now + 1}), token({exp: now}), token({exp: now + 3600}),
+    token({scope: 'document:retrieve'}), token({}, {typ: 'JWT'}), token({}, {key: secondKey}),
+  ]) assert.equal(await auth.resolveActor(bearer), undefined)
+  assert.equal(lookups.length, 0)
+  const upload = await auth.resolveActor(token({scope: 'document:register', capabilities: ['controller:admin']}))
+  assert.deepEqual(upload.capabilities, ['linked-document:register'])
+  assert.equal(upload.organizationReference, person.organizationReference)
+  assert.equal(await auth.authenticateRecipient(token({aud: erp, client_id: 'erpnext'})), undefined)
+  assert.equal(await auth.resolveActor(token({jti: 'token:revoked'})), undefined)
+})
+
+test('real Gateway routes use signed tokens and current account bindings for an individual, employee and ERP', async t => {
+  const {config, live} = fixture()
+  let upstreamReads = 0
+  let withdrawTokenDuringRead = false
+  const linkedDocuments = new LinkedDocumentManager({
+    repository: new InMemoryLinkedDocumentRepository(),
+    async resolveProvider(source) {
+      if (![person.organizationReference, worker.organizationReference].includes(source.organizationReference)) return undefined
+      return {async read() {
+        upstreamReads++
+        if (withdrawTokenDuringRead) live.recipientToken = false
+        return {bytes, mediaType: 'application/pdf', fileName: 'invoice.pdf'}
+      }}
+    },
+  })
+  const environment = {
+    ANTIFRAUD_RUNTIME: 'documents',
+    ANTIFRAUD_NETWORK_KIND: 'local-network',
+    ANTIFRAUD_TEST_NETWORK_ENABLED: 'true',
+    ANTIFRAUD_DOCUMENT_SOURCE_MODULE: '/trusted/documents.mjs',
+  }
+  let closed = 0
+  const local = await createConfiguredAntifraudServer(environment, {
+    async openDocuments(path, networkKind, persistence) {
+      assert.equal(path, '/trusted/documents.mjs')
+      assert.equal(networkKind, 'local-network')
+      assert.equal(persistence.collectionPrefix, 'antifraud_test_network_')
+      return {
+        authentication: config, linkedDocuments, disclosureRepository: new InMemoryDocumentDisclosureRepository(),
+        artifacts: {async get() { throw new Error('This test uses a provider original.') }, async put() {}},
+        resolveDisclosureRecipient: async reference => live.accountant && reference === 'recipient:erp' ? accountant : undefined,
+        async close() { closed++ },
+      }
+    },
+  })
+  assert.equal(local.runtime, 'documents')
+  const {server} = local
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(async () => {
+    await local.close()
+    await local.close()
+    assert.equal(closed, 1)
+  })
+  const base = `http://127.0.0.1:${server.address().port}`
+  const request = (path, bearer, method = 'GET', payload) => fetch(base + path, {
+    method, headers: {authorization: `Bearer ${bearer}`, ...(payload ? {'content-type': 'application/json'} : {})},
+    ...(payload ? {body: JSON.stringify(payload)} : {}),
+  })
+  const people = [token(), token({sub: 'user:officer', client_id: 'portal-professional', jti: 'token:professional'})]
+  const registration = {artifactId, providerReference: 'provider:portal', documentReference: 'document:invoice'}
+  assert.equal((await request('/v1/linked-documents', token({scope: 'document:disclose'}), 'POST', registration)).status, 403)
+  assert.equal(upstreamReads, 0)
+  assert.equal((await request('/v1/clearing-house/inbox', people[0])).status, 404)
+  const issued = []
+  for (const actor of people) {
+    assert.equal((await request('/v1/linked-documents', actor, 'POST', registration)).status, 201)
+    const grant = await request('/v1/document-disclosures', actor, 'POST', {
+      artifactId, recipientReference: 'recipient:erp', expiresAt: now * 1000 + 600_000,
+    })
+    assert.equal(grant.status, 201)
+    issued.push(await grant.json())
+  }
+  live.worker = false
+  assert.equal((await request('/v1/linked-documents', people[1], 'POST', registration)).status, 401)
+  const erpBearer = token({aud: erp, sub: 'user:bookkeeper', client_id: 'erpnext', jti: 'token:erp', scope: recipientScope})
+  assert.deepEqual((await (await request('/v1/document-disclosures', erpBearer)).json()).items, issued)
+  const file = `/v1/document-disclosures/${issued[0].id}/file`
+  assert.equal((await request(file, people[0])).status, 401)
+  const download = await request(file, erpBearer)
+  assert.equal(download.status, 200)
+  assert.deepEqual(Buffer.from(await download.arrayBuffer()), bytes)
+  withdrawTokenDuringRead = true
+  const duringWithdrawal = await request(file, erpBearer)
+  assert.equal(duringWithdrawal.status, 404)
+  assert.equal(Buffer.from(await duringWithdrawal.arrayBuffer()).includes(bytes), false)
+  withdrawTokenDuringRead = false
+  live.recipientToken = true
+  live.accountant = false
+  const before = upstreamReads
+  assert.equal((await request(file, erpBearer)).status, 401)
+  assert.equal(upstreamReads, before)
+})
+
+test('a document runtime requires explicitly enabled persistence and a trusted admission module', async () => {
+  const environment = {
+    ANTIFRAUD_RUNTIME: 'documents',
+    ANTIFRAUD_NETWORK_KIND: 'local-network',
+    ANTIFRAUD_TEST_NETWORK_ENABLED: 'true',
+    ANTIFRAUD_DOCUMENT_SOURCE_MODULE: '/trusted/documents.mjs',
+  }
+  const never = {openDocuments: async () => { assert.fail('Invalid configuration reached the source module.') }}
+  for (const invalid of [
+    {ANTIFRAUD_TEST_NETWORK_ENABLED: 'false'}, {ANTIFRAUD_NETWORK_KIND: 'test'},
+    {ANTIFRAUD_DOCUMENT_SOURCE_MODULE: './relative.mjs'}, {ANTIFRAUD_DEMO_MODE: 'true'},
+  ]) await assert.rejects(createConfiguredAntifraudServer({...environment, ...invalid}, never), /governed network/u)
+})

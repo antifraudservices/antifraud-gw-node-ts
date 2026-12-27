@@ -1,0 +1,100 @@
+// Flow contract: a verified holder can select exact education versions from their private collection. Export requires current holder and per-item permission before and after shared verification. Unselected, private and unverified originals do not leave the Gateway.
+import assert from 'node:assert/strict'
+import {createHash} from 'node:crypto'
+import {once} from 'node:events'
+import {createServer} from 'node:http'
+import test from 'node:test'
+import {buildSha3_384EvidenceContentIdFromDigest} from 'antifraud-data-utils-ts'
+import * as gateway from '../dist/index.js'
+
+const cid = bytes => buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update(bytes).digest())
+const actor = {tenantId: 'tenant:my-records', organizationReference: 'org:individual', employeeReference: 'holder:my-account',
+  assignmentReference: 'assignment:my-account', active: true, groupReferences: ['group:education'],
+  capabilities: ['education:export-booklet']}
+const holder = {tenantId: actor.tenantId, organizationReference: actor.organizationReference, subjectReference: 'subject:student'}
+const originals = ['synthetic training original', 'synthetic diploma original', 'other student original'].map(value => Buffer.from(value))
+const manifests = ['training manifest', 'diploma manifest', 'other manifest'].map(value => Buffer.from(value))
+const versions = manifests.map(cid)
+const selected = [versions[1]]
+const index = Buffer.from('synthetic booklet index')
+const summary = {credentialVersion: versions[1], qualificationReference: 'qual:diploma', type: 'degree', label: 'Diploma'}
+
+test('exports only the authorized holder selection and rechecks after verification', async t => {
+  let available = true
+  let verified = true
+  let sessionActive = true
+  let mode = 'normal'
+  let requests = 0
+  const authority = new gateway.EducationBookletExportManager({
+    resolveHolder: async input => input.assignmentReference === actor.assignmentReference ? holder : undefined,
+    list: async scope => {
+      assert.deepEqual(scope, holder)
+      return {entries: [summary]}
+    },
+    authorize: async (scope, version) => {
+      assert.deepEqual(scope, holder)
+      return available && versions.slice(0, 2).includes(version)
+    },
+    readCredential: async (scope, version) => {
+      assert.deepEqual(scope, holder)
+      assert.equal(version, versions[1])
+      requests++
+      return {manifest: manifests[1], originals: [{contentId: cid(originals[1]), bytes: originals[1]}],
+        qrParts: ['synthetic-code-one', 'synthetic-code-two'],
+        snapshot: {bytes: Buffer.from('synthetic signed status'), proof: 'synthetic status proof'}}
+    },
+    encodeIndex(input) {
+      assert.deepEqual(input, {subjectReference: holder.subjectReference, credentialVersions: selected})
+      return index
+    },
+    verify: async input => {
+      assert.deepEqual(input.holder, holder)
+      assert.equal(input.bookletVersion, cid(index))
+      assert.equal(input.credentials.length, 1)
+      if (mode === 'grant-withdrawn') available = false
+      if (mode === 'credential-withdrawn') verified = false
+      if (mode === 'session-withdrawn') sessionActive = false
+      return verified ? {status: 'verified', bookletVersion: cid(index), entries: [{credentialVersion: versions[1], status: 'verified'}]}
+        : {status: 'incomplete'}
+    },
+  })
+  const server = createServer(gateway.createAntifraudGatewayHttpHandler({
+    educationBooklets: authority,
+    resolveActor: async token => token === 'holder' ? (sessionActive ? actor : undefined)
+      : token === 'staff' ? {...actor, assignmentReference: 'assignment:other-staff'}
+        : token === 'read-only' ? {...actor, capabilities: ['confidential-artifact:read']} : undefined,
+  }))
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => server.close())
+  const url = `http://127.0.0.1:${server.address().port}/v1/document-index/education-booklets`
+  const headers = token => ({authorization: 'Bearer ' + token, 'content-type': 'application/json'})
+  const list = await fetch(url, {headers: headers('holder')})
+  assert.equal(list.status, 200)
+  assert.deepEqual(await list.json(), {entries: [summary]})
+  const download = (fields = {credentialVersions: selected}, token = 'holder') =>
+    fetch(url, {method: 'POST', headers: headers(token), body: JSON.stringify(fields)})
+  assert.equal((await download()).headers.get('cache-control'), 'no-store')
+  assert.equal(requests, 1)
+  assert.equal((await download({credentialVersions: [versions[1], versions[2]]})).status, 404)
+  assert.equal((await download({credentialVersions: [versions[1], versions[1]]})).status, 400)
+  assert.equal((await download({credentialVersions: selected, subjectReference: 'student:other'})).status, 400)
+  assert.equal((await download({credentialVersions: selected}, 'staff')).status, 404)
+  assert.equal((await download({credentialVersions: selected}, 'read-only')).status, 403)
+  assert.equal(requests, 1)
+  const complete = await download()
+  assert.equal(complete.status, 200)
+  assert.match(complete.headers.get('content-disposition'), /attachment;.*education-booklet/u)
+  const bundle = await complete.json()
+  assert.equal(bundle.profile, 'offline-education-booklet-v1')
+  assert.equal(bundle.bookletVersion, cid(index))
+  assert.deepEqual(bundle.credentials.map(entry => entry.originals[0].contentId), [cid(originals[1])])
+  assert.equal(Buffer.from(bundle.credentials[0].originals[0].bytes, 'base64').toString(), originals[1].toString())
+  for (const value of ['grant-withdrawn', 'credential-withdrawn', 'session-withdrawn']) {
+    mode = value
+    assert.equal((await download()).status, 404)
+    available = true
+    verified = true
+    sessionActive = true
+  }
+})

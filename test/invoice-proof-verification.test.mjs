@@ -1,0 +1,176 @@
+// Flow contract: the owner requests verification for the exact indexed original. An issuer key comes only from the current authority directory, and the proof must cover the selected invoice and all declared originals. Trusted registration writes both representations only after verification. Untrusted, revoked, missing or unrelated proofs never produce a verified receipt or registration. Offline export has a separate current privilege, includes only verified source material and stops on withdrawal.
+import assert from 'node:assert/strict'
+import {createHash, generateKeyPairSync} from 'node:crypto'
+import {once} from 'node:events'
+import {createServer} from 'node:http'
+import test from 'node:test'
+import {buildSha3_384EvidenceContentIdFromDigest} from 'antifraud-data-utils-ts'
+import {
+  createAntifraudGatewayHttpHandler, InMemoryInvoiceDocumentIndexRepository, InvoiceDocumentIndex, InvoiceProofVerification, registerInvoiceProof,
+} from '../dist/index.js'
+
+const actor = {
+  tenantId: 'tenant:invoice-proof', organizationReference: 'org:invoice-reader', employeeReference: 'employee:reader',
+  active: true, groupReferences: ['group:billing'], capabilities: ['confidential-artifact:read', 'confidential-artifact:write'],
+}
+const issuer = 'org:supplier'
+const key = {...generateKeyPairSync('ed25519').publicKey.export({format: 'jwk'}), kid: 'supplier-key'}
+const bytes = part => Buffer.from('exact synthetic invoice ' + part)
+const cid = part => buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update(bytes(part)).digest())
+const selected = cid('pdf')
+const other = cid('other')
+const docs = [
+  {contentId: selected, role: 'invoice-pdf', mediaType: 'application/pdf'},
+  {contentId: cid('xml'), role: 'invoice-ubl', mediaType: 'application/xml'},
+  {contentId: cid('receipt'), role: 'receipt', mediaType: 'application/pdf'},
+]
+const stored = new Map([['pdf', selected], ['xml', docs[1].contentId], ['receipt', docs[2].contentId], ['other', other]]
+  .map(([part, contentId]) => [contentId, bytes(part)]))
+
+test('reports proof status for the scoped invoice without leaking signer keys or proof bytes', async t => {
+  const artifacts = {async get(contentId) {return {bytes: stored.get(contentId), mediaType: 'application/pdf', fileName: 'invoice.pdf'}}}
+  const invoiceIndex = new InvoiceDocumentIndex({
+    repository: new InMemoryInvoiceDocumentIndexRepository(), artifacts, linkedDocuments: {async read() {}},
+  })
+  await invoiceIndex.recordUploaded(actor, selected, 'application/pdf')
+  await invoiceIndex.recordUploaded(actor, other, 'application/pdf')
+  const calls = []
+  let proofState = 'good'
+  let trusted = true
+  let exportAllowed = true
+  let exportState = 'active'
+  const exporter = {...actor, capabilities: [...actor.capabilities, 'document:export-offline']}
+  const verification = new InvoiceProofVerification({
+    index: invoiceIndex,
+    async resolveEvidence(source, artifactId) {
+      if (proofState === 'none') return undefined
+      assert.equal(source.tenantId, actor.tenantId)
+      assert.equal(source.organizationReference, actor.organizationReference)
+      calls.push(artifactId)
+      return {
+        issuerReference: issuer, manifestBytes: bytes('manifest'), proof: 'private-proof',
+        originals: docs.map(document => ({artifactId: document.contentId, origin: 'uploaded'})),
+      }
+    },
+    async readOfflineStatus(scope, trustedIssuer) {
+      assert.equal(scope.tenantId, actor.tenantId)
+      assert.equal(trustedIssuer.key.kid, key.kid)
+      if (exportState === 'missing') return undefined
+      if (exportState === 'withdrawn-session') exportAllowed = false
+      if (exportState === 'withdrawn-issuer') trusted = false
+      return {bytes: bytes('snapshot'), proof: 'signed-snapshot'}
+    },
+    async resolveTrustedIssuer(reference) {
+      return trusted && reference === issuer ? {reference, key} : undefined
+    },
+    async readOriginal(source, original) {
+      assert.equal(source.tenantId, actor.tenantId)
+      if (proofState === 'missing' && original.artifactId === docs[2].contentId) return undefined
+      return stored.get(original.artifactId)
+    },
+    async verify(input) {
+      assert.equal(input.trustedIssuer.reference, issuer)
+      assert.equal(input.trustedIssuer.key.kid, key.kid)
+      assert.deepEqual(input.originals.map(original => original.contentId), docs.map(document => document.contentId))
+      if (proofState === 'bad-signature') throw new Error('signature details')
+      if (proofState === 'withdrawn') trusted = false
+      return {versionId: cid('manifest'), manifest: {issuerReference: issuer, invoiceReference: 'inv:014', documents: docs}}
+    },
+  })
+  const server = createServer(createAntifraudGatewayHttpHandler({
+    invoiceIndex, invoiceProofVerification: verification,
+    resolveActor: async token => token === 'owner' ? actor : token === 'exporter' ? exportAllowed ? exporter : actor
+      : token === 'other' ? {...exporter, tenantId: 'tenant:unrelated'} : undefined,
+  }))
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => server.close())
+  const get = (artifactId = selected, token = 'owner') => fetch(
+    `http://127.0.0.1:${server.address().port}/v1/document-index/invoices/${artifactId}/verification`,
+    {headers: {authorization: `Bearer ${token}`}},
+  )
+  assert.equal((await get(selected, 'other')).status, 404)
+  assert.deepEqual(calls, [])
+  const valid = await get()
+  assert.equal(valid.headers.get('cache-control'), 'no-store')
+  assert.deepEqual(await valid.json(), {
+    status: 'verified', artifactId: selected, issuerReference: issuer, invoiceReference: 'inv:014',
+    manifestVersion: cid('manifest'), verifiedOriginals: 3, fulfillmentOriginals: 1,
+  })
+  assert.equal((await (await get(other)).json()).status, 'verification-failed')
+  const download = (token = 'exporter', suffix = '') => fetch(
+    `http://127.0.0.1:${server.address().port}/v1/document-index/invoices/${selected}/offline-package${suffix}`,
+    {headers: {authorization: `Bearer ${token}`}},
+  )
+  const beforeDownload = calls.length
+  assert.equal((await download('owner')).status, 403)
+  assert.equal((await download('other')).status, 404)
+  assert.equal((await download('exporter', '?issuer=another')).status, 400)
+  assert.equal(calls.length, beforeDownload)
+  const offline = await download()
+  assert.equal(offline.status, 200)
+  assert.equal(offline.headers.get('cache-control'), 'no-store')
+  assert.match(offline.headers.get('content-disposition'), /^attachment;/u)
+  assert.deepEqual(await offline.json(), {
+    profile: 'offline-invoice-package-v1',
+    manifest: bytes('manifest').toString('base64'),
+    proof: 'private-proof',
+    snapshot: {bytes: bytes('snapshot').toString('base64'), proof: 'signed-snapshot'},
+    originals: docs.map(doc => ({contentId: doc.contentId, bytes: stored.get(doc.contentId).toString('base64')})),
+  })
+  for (const reason of ['missing', 'withdrawn-session', 'withdrawn-issuer']) {
+    exportState = reason
+    assert.equal((await download()).status, 404)
+    trusted = true
+    exportAllowed = true
+  }
+
+  for (const [state, expected] of [['none', 'no-proof'], ['missing', 'unavailable'], ['bad-signature', 'verification-failed'],
+    ['withdrawn', 'unavailable']]) {
+    proofState = state
+    assert.deepEqual(await (await get()).json(), {status: expected, artifactId: selected})
+  }
+})
+
+test('registers both invoice representations only after proving the issuer and exact originals', async () => {
+  const scope = {tenantId: actor.tenantId, organizationReference: actor.organizationReference}
+  const evidence = {
+    issuerReference: issuer, manifestBytes: bytes('manifest'), proof: 'private-proof',
+    originals: docs.map(document => ({artifactId: document.contentId, origin: 'uploaded'})),
+  }
+  let mode = 'valid'
+  let stillTrusted = true
+  const binds = []
+  const registration = {
+    async resolveTrustedIssuer(reference) { return stillTrusted && reference === issuer ? {reference, key} : undefined },
+    async readOriginal(_scope, original) {
+      if (mode === 'missing' && original.artifactId === selected) return undefined
+      return stored.get(original.artifactId)
+    },
+    async verify() {
+      if (mode === 'invalid') throw new Error('Invalid proof')
+      if (mode === 'withdrawn') stillTrusted = false
+      const documents = mode === 'unrelated' ? docs.map((doc, index) => index === 0 ? {...doc, contentId: other} : doc) : docs
+      return {versionId: cid('manifest'), manifest: {issuerReference: issuer, invoiceReference: 'inv:014', documents}}
+    },
+    repository: {async bind(source, representations, validated) {
+      binds.push({source, representations, validated})
+      return mode !== 'conflict'
+    }},
+  }
+  assert.deepEqual(await registerInvoiceProof(registration, scope, evidence), {status: 'registered', manifestVersion: cid('manifest')})
+  assert.equal(binds.length, 1)
+  assert.deepEqual(binds[0].source, scope)
+  assert.deepEqual(binds[0].representations, [selected, docs[1].contentId])
+  for (const [condition, expected] of [
+    ['missing', 'unavailable'], ['invalid', 'verification-failed'], ['unrelated', 'verification-failed'],
+    ['withdrawn', 'unavailable'],
+  ]) {
+    mode = condition
+    assert.deepEqual(await registerInvoiceProof(registration, scope, evidence), {status: expected})
+  }
+  assert.equal(binds.length, 1)
+  stillTrusted = true
+  mode = 'conflict'
+  assert.deepEqual(await registerInvoiceProof(registration, scope, evidence), {status: 'conflict'})
+})

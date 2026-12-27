@@ -1,0 +1,294 @@
+import {createHash} from 'node:crypto'
+import {buildSha3_384EvidenceContentIdFromDigest} from 'antifraud-data-utils-ts'
+import type {PinnedVerificationKey} from 'antifraud-data-utils-ts/clearing-house'
+import {computeRfc7638JwkThumbprint} from 'antifraud-data-utils-ts/jwk-thumbprints'
+import {
+  checkInvoiceFulfillment, type InvoiceFulfillmentAuthority, type InvoiceFulfillmentReference,
+} from './invoice-fulfillment-verification.js'
+import type {InvoiceProofRepository} from './firestore-invoice-proof-repository.js'
+import {InvoiceIndexError, type InvoiceDocumentIndex} from './invoice-document-index.js'
+import type {WorkforceActor} from './index.js'
+
+export type ProofScope = Readonly<{tenantId: string; organizationReference: string}>
+type OriginalReference = Readonly<{artifactId: string; origin: 'uploaded' | 'linked'}>
+type TrustedInvoiceIssuer = Readonly<{reference: string; key: PinnedVerificationKey}>
+export type InvoiceEvidence = Readonly<{
+  issuerReference: string
+  manifestBytes: Uint8Array
+  proof: string
+  originals: readonly OriginalReference[]
+}>
+type VerifyEvidenceInput = Readonly<{
+  manifestBytes: Uint8Array
+  proof: string
+  trustedIssuer: TrustedInvoiceIssuer
+  originals: readonly Readonly<{contentId: string; bytes: Uint8Array}>[]
+}>
+export type VerifiedManifest = Readonly<{
+  versionId: string
+  manifest: Readonly<{
+    issuerReference: string
+    invoiceReference: string
+    documents: readonly InvoiceFulfillmentReference[]
+  }>
+}>
+
+export type InvoiceProofAuthority = Readonly<{
+  /** Resolve current authoritative issuer trust. The proof is not a source of trust. */
+  resolveTrustedIssuer(reference: string, scope: ProofScope): Promise<TrustedInvoiceIssuer | undefined>
+  /** Read the immutable original or the current exact version from a governed provider. */
+  readOriginal(scope: ProofScope, original: OriginalReference): Promise<Uint8Array | undefined>
+  /** Delegate canonical manifest and detached signature validation to the shared verifier. */
+  verify(input: VerifyEvidenceInput): Promise<VerifiedManifest>
+}>
+
+type OfflineProofEnvelope = Readonly<{bytes: Uint8Array; proof: string}>
+export type OfflineFulfillmentStatusRequest = Readonly<{
+  manifestVersion: string
+  requirements: readonly Readonly<{contentId: string; receiverReference: string; key: PinnedVerificationKey}>[]
+}>
+
+export type InvoiceProofDependencies = InvoiceProofAuthority & Readonly<{
+  /** Resolve evidence registered for the exact owner and invoice version. */
+  resolveEvidence(scope: ProofScope, artifactId: string): Promise<InvoiceEvidence | undefined>
+  fulfillmentAcceptance?: InvoiceFulfillmentAuthority
+  /** A governed status authority supplies a current, signed offline snapshot for this exact scope and key. */
+  readOfflineStatus?(scope: ProofScope, issuer: TrustedInvoiceIssuer): Promise<OfflineProofEnvelope | undefined>
+  /** Sign the exact receiving requirements and independently verify their current authority. */
+  readOfflineFulfillmentStatus?(scope: ProofScope, evidence: OfflineFulfillmentStatusRequest): Promise<OfflineProofEnvelope | undefined>
+}>
+
+type VerificationFailure = 'unavailable' | 'verification-failed'
+type VerifiedEvidence =
+  | Readonly<{status: VerificationFailure}>
+  | Readonly<{
+      status: 'verified'; verified: VerifiedManifest; evidence: InvoiceEvidence
+      originals: VerifyEvidenceInput['originals']; issuer: TrustedInvoiceIssuer
+    }>
+
+export const invoiceOfflineCapability = 'document:export-offline'
+export const invoiceOfflineMediaType = 'application/vnd.antifraud.offline-invoice+json'
+
+export type InvoiceProofReceipt = Readonly<{artifactId: string}> & (
+  | Readonly<{status: 'no-proof' | 'unavailable' | 'verification-failed'}>
+  | Readonly<{
+      status: 'verified'
+      issuerReference: string
+      invoiceReference: string
+      manifestVersion: string
+      verifiedOriginals: number
+      fulfillmentOriginals: number
+      acceptedFulfillmentOriginals?: number
+      offlineExportAvailable?: true
+    }>
+)
+
+const maximumEvidenceBytes = 32 * 1024 * 1024
+
+export class InvoiceProofVerification {
+  constructor(private readonly deps: InvoiceProofDependencies & {index: Pick<InvoiceDocumentIndex, 'exactEntry'>}) {}
+
+  async check(actor: WorkforceActor, artifactId: string): Promise<InvoiceProofReceipt> {
+    const invoice = await this.deps.index.exactEntry(actor, artifactId)
+    const scope = {tenantId: actor.tenantId, organizationReference: actor.organizationReference}
+    const receipt = await this.#checkOriginal(scope, artifactId, invoice.origin, invoice.mediaType)
+    return receipt.status === 'verified' && this.deps.readOfflineStatus && actor.capabilities.includes(invoiceOfflineCapability)
+      ? {...receipt, offlineExportAvailable: true}
+      : receipt
+  }
+
+  /** The disclosure manager has already authorized this exact indexed origin. */
+  checkForGrant(scope: ProofScope, artifactId: string, origin: OriginalReference['origin']): Promise<InvoiceProofReceipt> {
+    return this.#checkOriginal(scope, artifactId, origin)
+  }
+
+  async #checkOriginal(
+    scope: ProofScope, artifactId: string, origin: OriginalReference['origin'], mediaType?: string,
+  ): Promise<InvoiceProofReceipt> {
+    const result = await this.#resolve(scope, artifactId, origin, mediaType)
+    if (result.status !== 'verified') return {status: result.status, artifactId}
+    const {manifest, versionId} = result.verified
+    let acceptedFulfillmentOriginals: number | undefined
+    if (this.deps.fulfillmentAcceptance) {
+      try {
+        const acceptance = await checkInvoiceFulfillment(this.deps.fulfillmentAcceptance, scope, manifest, result.issuer.key, result.originals)
+        if (acceptance.status !== 'verified') return {status: acceptance.status, artifactId}
+        if (!await issuerStillTrusted(this.deps, scope, result.issuer)) return {status: 'unavailable', artifactId}
+        acceptedFulfillmentOriginals = acceptance.count
+      } catch {
+        return {status: 'unavailable', artifactId}
+      }
+    }
+    return {
+      status: 'verified', artifactId, issuerReference: manifest.issuerReference, invoiceReference: manifest.invoiceReference,
+      manifestVersion: versionId, verifiedOriginals: manifest.documents.length,
+      fulfillmentOriginals: manifest.documents.filter(document => !isInvoiceRepresentation(document)).length,
+      ...(acceptedFulfillmentOriginals === undefined ? {} : {acceptedFulfillmentOriginals}),
+    }
+  }
+
+  async exportOffline(actor: WorkforceActor, artifactId: string) {
+    if (!actor.capabilities.includes(invoiceOfflineCapability)) throw new InvoiceIndexError('forbidden')
+    const invoice = await this.deps.index.exactEntry(actor, artifactId)
+    if (!this.deps.readOfflineStatus) throw new InvoiceIndexError('unavailable')
+    const scope = {tenantId: actor.tenantId, organizationReference: actor.organizationReference}
+    const result = await this.#resolve(scope, artifactId, invoice.origin, invoice.mediaType)
+    if (result.status !== 'verified') throw new InvoiceIndexError('unavailable')
+    try {
+      const snapshot = await this.deps.readOfflineStatus(scope, structuredClone(result.issuer))
+      const base = {
+        manifest: Buffer.from(result.evidence.manifestBytes).toString('base64'),
+        proof: result.evidence.proof,
+        snapshot: encodeOfflineSnapshot(snapshot, 16384),
+        originals: result.originals.map(({contentId, bytes}) => ({contentId, bytes: Buffer.from(bytes).toString('base64')})),
+      }
+      const fulfillment = this.deps.readOfflineFulfillmentStatus
+        ? await this.#exportFulfillment(scope, result, this.deps.readOfflineFulfillmentStatus) : undefined
+      if (!await issuerStillTrusted(this.deps, scope, result.issuer)) throw new InvoiceIndexError('unavailable')
+      return fulfillment ? {...base, profile: 'offline-invoice-package-v2', fulfillment}
+        : {...base, profile: 'offline-invoice-package-v1'}
+    } catch {
+      throw new InvoiceIndexError('unavailable')
+    }
+  }
+
+  async #exportFulfillment(
+    scope: ProofScope,
+    result: Extract<VerifiedEvidence, {status: 'verified'}>,
+    readStatus: NonNullable<InvoiceProofDependencies['readOfflineFulfillmentStatus']>,
+  ) {
+    const authority = this.deps.fulfillmentAcceptance
+    if (!authority) throw new InvoiceIndexError('unavailable')
+    let bundle: {
+      snapshot: ReturnType<typeof encodeOfflineSnapshot>
+      proofs: {contentId: string; proof: string}[]
+    } | undefined
+    const checked = await checkInvoiceFulfillment(authority, scope, result.verified.manifest, result.issuer.key,
+      result.originals, async accepted => {
+        const requirements = accepted.map(({selection, trust}) => ({
+          contentId: selection.contentId, receiverReference: selection.receiverReference, key: trust.key,
+        }))
+        const status = await readStatus(scope, {manifestVersion: result.verified.versionId, requirements})
+        bundle = {
+          snapshot: encodeOfflineSnapshot(status, 512 * 1024),
+          proofs: accepted.map(({selection, proof}) => ({contentId: selection.contentId, proof})),
+        }
+      })
+    if (checked.status !== 'verified' || !bundle) throw new InvoiceIndexError('unavailable')
+    return bundle
+  }
+
+  async #resolve(
+    scope: ProofScope, artifactId: string, origin: OriginalReference['origin'], mediaType?: string,
+  ): Promise<VerifiedEvidence | {status: 'no-proof'}> {
+    try {
+      const evidence = await this.deps.resolveEvidence(scope, artifactId)
+      if (!evidence) return {status: 'no-proof'}
+      if (!evidence.originals.some(original => original.artifactId === artifactId && original.origin === origin)) {
+        return {status: 'verification-failed'}
+      }
+      const result = await verifyEvidence(this.deps, scope, evidence)
+      if (result.status !== 'verified') return result
+      if (!result.verified.manifest.documents.some(document => document.contentId === artifactId
+        && isInvoiceRepresentation(document) && (!mediaType || document.mediaType === mediaType))) {
+        return {status: 'verification-failed'}
+      }
+      return result
+    } catch {
+      return {status: 'unavailable'}
+    }
+  }
+}
+
+/** A server-owned intake invokes this only after resolving the authorized recipient scope. */
+export async function registerInvoiceProof(
+  deps: InvoiceProofAuthority & {repository: Pick<InvoiceProofRepository, 'bind'>},
+  scope: ProofScope,
+  evidence: InvoiceEvidence,
+  beforeBind?: () => Promise<void>,
+): Promise<
+  | Readonly<{status: 'registered'; manifestVersion: string}>
+  | Readonly<{status: VerificationFailure | 'conflict'}>
+> {
+  const fixedScope = {...scope}
+  try {
+    const result = await verifyEvidence(deps, fixedScope, evidence)
+    if (result.status !== 'verified') return {status: result.status}
+    const documents = result.verified.manifest.documents
+    const pdf = documents.find(document => document.role === 'invoice-pdf' && document.mediaType === 'application/pdf')
+    const ubl = documents.find(document => document.role === 'invoice-ubl' && document.mediaType === 'application/xml')
+    if (!pdf || !ubl || documents.filter(isInvoiceRepresentation).length !== 2) {
+      return {status: 'verification-failed'}
+    }
+    if (beforeBind) await beforeBind()
+    return await deps.repository.bind(fixedScope, [pdf.contentId, ubl.contentId], result.evidence)
+      ? {status: 'registered', manifestVersion: result.verified.versionId}
+      : {status: 'conflict'}
+  } catch {
+    return {status: 'unavailable'}
+  }
+}
+
+function encodeOfflineSnapshot(snapshot: OfflineProofEnvelope | undefined, maxBytes: number) {
+  if (!snapshot || !(snapshot.bytes instanceof Uint8Array) || !snapshot.bytes.length || snapshot.bytes.length > maxBytes
+    || typeof snapshot.proof !== 'string' || !snapshot.proof.length || snapshot.proof.length > 16384) {
+    throw new InvoiceIndexError('unavailable')
+  }
+  return {bytes: Buffer.from(snapshot.bytes).toString('base64'), proof: snapshot.proof}
+}
+
+function isInvoiceRepresentation(document: {role: string}): boolean {
+  return document.role === 'invoice-ubl' || document.role === 'invoice-pdf'
+}
+
+async function verifyEvidence(
+  deps: InvoiceProofAuthority,
+  scope: ProofScope,
+  evidence: InvoiceEvidence,
+): Promise<VerifiedEvidence> {
+  const {issuerReference, manifestBytes, proof, originals: references} = evidence
+  if (!Array.isArray(references) || references.length < 2 || references.length > 64
+    || new Set(references.map(original => original.artifactId)).size !== references.length
+    || !(manifestBytes instanceof Uint8Array) || !manifestBytes.byteLength || manifestBytes.byteLength > 65536
+    || typeof proof !== 'string' || !proof || proof.length > 16384) {
+    return {status: 'verification-failed'}
+  }
+
+  const originalReferences = references.map(({artifactId, origin}) => Object.freeze({artifactId, origin}))
+  const payload = new Uint8Array(manifestBytes)
+  const expectedVersion = buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update(payload).digest())
+  const resolved = await deps.resolveTrustedIssuer(issuerReference, scope)
+  if (!resolved || resolved.reference !== issuerReference) return {status: 'unavailable'}
+  const issuer = structuredClone(resolved)
+  const originals = []
+  let size = 0
+  for (const original of originalReferences) {
+    const bytes = await deps.readOriginal(scope, original)
+    if (!(bytes instanceof Uint8Array) || !bytes.byteLength) return {status: 'unavailable'}
+    size += bytes.byteLength
+    if (size > maximumEvidenceBytes) return {status: 'unavailable'}
+    originals.push({contentId: original.artifactId, bytes: new Uint8Array(bytes)})
+  }
+
+  let verified: VerifiedManifest
+  try {
+    verified = await deps.verify({manifestBytes: new Uint8Array(payload), proof, trustedIssuer: issuer, originals})
+  } catch {
+    return {status: 'verification-failed'}
+  }
+  const {manifest, versionId} = verified
+  const expectedIds = new Set(originalReferences.map(original => original.artifactId))
+  if (versionId !== expectedVersion || manifest.issuerReference !== issuerReference
+    || manifest.documents.length !== expectedIds.size
+    || !manifest.documents.every(document => expectedIds.delete(document.contentId))) {
+    return {status: 'verification-failed'}
+  }
+  if (!await issuerStillTrusted(deps, scope, issuer)) return {status: 'unavailable'}
+  return {status: 'verified', verified, evidence: {issuerReference, manifestBytes: payload, proof, originals: originalReferences}, originals, issuer}
+}
+
+async function issuerStillTrusted(deps: InvoiceProofAuthority, scope: ProofScope, issuer: TrustedInvoiceIssuer): Promise<boolean> {
+  const current = await deps.resolveTrustedIssuer(issuer.reference, scope)
+  return !!current && current.reference === issuer.reference && current.key.kid === issuer.key.kid
+    && computeRfc7638JwkThumbprint(current.key) === computeRfc7638JwkThumbprint(issuer.key)
+}

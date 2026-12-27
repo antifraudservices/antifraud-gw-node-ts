@@ -1,0 +1,77 @@
+// Flow contract: an active grant from the invoice index permits an accounting installation to check the exact invoice proof. General file grants, different installations and withdrawn grants cannot obtain proof status. A withdrawal during verification suppresses an otherwise valid result. The response includes no other original identifiers or issuer details.
+import assert from 'node:assert/strict'
+import {createHash} from 'node:crypto'
+import {once} from 'node:events'
+import {createServer} from 'node:http'
+import test from 'node:test'
+import {buildSha3_384EvidenceContentIdFromDigest} from 'antifraud-data-utils-ts'
+import {
+  createAntifraudGatewayHttpHandler, DocumentDisclosureManager, InMemoryDocumentDisclosureRepository,
+} from '../dist/index.js'
+
+test('a scoped disclosure gives accounting a minimal proof receipt until withdrawal', async t => {
+  const bytes = Buffer.from('synthetic invoice PDF')
+  const artifactId = buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update(bytes).digest())
+  const manifestVersion = buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update('synthetic manifest').digest())
+  const source = {tenantId: 'tenant:owner', organizationReference: 'org:owner', employeeReference: 'employee:owner',
+    active: true, groupReferences: ['group:billing'], capabilities: ['document-disclosure:manage']}
+  const recipient = {tenantId: 'tenant:accounting', organizationReference: 'org:accounting',
+    employeeReference: 'employee:bookkeeper', assignmentReference: 'assignment:accounting',
+    roleReference: 'role:accountant', installationReference: 'installation:erp'}
+  const manager = new DocumentDisclosureManager({
+    repository: new InMemoryDocumentDisclosureRepository(),
+    resolveRecipient: async ref => ref === 'connection:accounting' ? recipient : undefined,
+    artifacts: {async get() {return {bytes, fileName: 'invoice.pdf', mediaType: 'application/pdf'}}},
+  })
+  const command = {artifactId, recipientReference: 'connection:accounting', expiresAt: Date.now() + 10_000}
+  const invoice = await manager.createForInvoice(source, command, 'uploaded')
+  const general = await manager.create(source, command)
+  const entered = Promise.withResolvers()
+  const resume = Promise.withResolvers()
+  let hold = false
+  let checks = 0
+  let fulfillmentVerified = false
+  const server = createServer(createAntifraudGatewayHttpHandler({
+    resolveActor: async token => token === 'owner' ? source : undefined,
+    invoiceProofVerification: {async checkForGrant(scope, id, origin) {
+      assert.deepEqual(scope, {tenantId: source.tenantId, organizationReference: source.organizationReference})
+      assert.equal(id, artifactId)
+      assert.equal(origin, 'uploaded')
+      checks++
+      if (hold) {
+        entered.resolve()
+        await resume.promise
+      }
+      return {status: 'verified', artifactId, manifestVersion, issuerReference: 'org:supplier', invoiceReference: 'private-bill', ...(fulfillmentVerified ? {acceptedFulfillmentOriginals: 1} : {})}
+    }},
+    disclosures: {manager, authenticateRecipient: async token => token === 'erp' ? recipient
+      : token === 'wrong' ? {...recipient, installationReference: 'installation:other'} : undefined},
+  }))
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => server.close())
+  const request = (id, {token = 'erp', suffix = '', method = 'GET'} = {}) => fetch(
+    `http://127.0.0.1:${server.address().port}/v1/document-disclosures/${id}/verification${suffix}`,
+    {method, headers: {authorization: 'Bearer ' + token}},
+  )
+  assert.equal((await request(invoice.id, {token: 'owner'})).status, 401)
+  assert.equal((await request(invoice.id, {token: 'wrong'})).status, 404)
+  assert.equal((await request(general.id)).status, 404)
+  assert.equal((await request(invoice.id, {token: 'owner', method: 'DELETE'})).status, 404)
+  assert.equal((await request(invoice.id, {suffix: '?issuer=other'})).status, 400)
+  assert.equal(checks, 0)
+  const result = await request(invoice.id)
+  assert.equal(result.status, 200)
+  assert.equal(result.headers.get('cache-control'), 'no-store')
+  assert.deepEqual(await result.json(), {status: 'verified', artifactId, manifestVersion})
+  fulfillmentVerified = true
+  assert.deepEqual(await (await request(invoice.id)).json(), {status: 'verified', artifactId, manifestVersion, acceptedFulfillmentOriginals: 1})
+  hold = true
+  const pending = request(invoice.id)
+  await entered.promise
+  await manager.revoke(source, invoice.id)
+  resume.resolve()
+  assert.equal((await pending).status, 404)
+  assert.equal((await request(invoice.id)).status, 404)
+  assert.equal(checks, 3)
+})

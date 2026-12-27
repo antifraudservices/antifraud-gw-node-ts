@@ -1,4 +1,5 @@
-// Flow contract: reuse shared test fixtures and canonical types; do not introduce duplicated literals.
+// Flow contract: environment prefixes and organization-bound confidential artifacts preserve independent readback.
+// Each verified organization keeps its own record even when another submits identical content.
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
@@ -83,11 +84,69 @@ test('stores only wallet-sealed artifact bytes and requires exact organization a
   assert.equal((await objects.raw(receipt.objectName)).includes('%PDF'), false)
   await assert.rejects(
     store.get('artifact:synthetic-pdf', 'organization:other'),
-    /not authorized/u,
+    /not found/u,
   )
   assert.deepEqual(
     await store.get('artifact:synthetic-pdf', 'organization:synthetic'),
     {mediaType: 'application/pdf', fileName: 'synthetic.pdf', bytes},
   )
   assert.deepEqual(walletCalls.map(call => call[0]), ['protect', 'unprotect'])
+})
+
+test('keeps organizations independent when both attach the same document', async () => {
+  const objects = new InMemoryGatewayObjectBackend()
+  const wallet = {
+    async protectArtifact(owner, bytes) {
+      return JSON.stringify({owner, body: Buffer.from(bytes).toString('base64url')})
+    },
+    async unprotectArtifact(owner, sealed) {
+      const document = JSON.parse(sealed)
+      assert.equal(document.owner, owner)
+      return Buffer.from(document.body, 'base64url')
+    },
+  }
+  const options = {objects, wallet, objectPrefix: 'test:attachments:'}
+  const store = new ConfidentialArtifactStore(options)
+  const bytes = Buffer.from('One synthetic invoice shared by two organizations')
+  const artifactId = 'artifact:shared-invoice'
+  const mediaType = 'application/pdf'
+  const seller = {organizationReference: 'organization:seller', fileName: 'issued.pdf'}
+  const buyer = {organizationReference: 'organization:buyer', fileName: 'received.pdf'}
+
+  const receipts = await Promise.all([seller, buyer].map(owner =>
+    store.put({artifactId, mediaType, bytes, ...owner})))
+  assert.notEqual(receipts[0].objectName, receipts[1].objectName)
+  const restarted = new ConfidentialArtifactStore(options)
+  for (const owner of [seller, buyer]) {
+    assert.deepEqual(await restarted.get(artifactId, owner.organizationReference), {
+      fileName: owner.fileName, mediaType, bytes,
+    })
+  }
+  await assert.rejects(restarted.get(artifactId, 'organization:unrelated'), /not found/u)
+})
+
+test('reads legacy artifacts for their recorded owner without claiming them for another organization', async () => {
+  const objects = new InMemoryGatewayObjectBackend()
+  const artifactId = 'artifact:legacy-invoice'
+  const owner = 'organization:legacy'
+  const bytes = Buffer.from('Existing synthetic attachment')
+  const mediaType = 'application/pdf'
+  const fileName = 'original.pdf'
+  const objectPrefix = 'test:attachments:'
+  const legacyKey = `${objectPrefix}${Buffer.from(artifactId).toString('base64url')}.jwe.json`
+  const wallet = {
+    async protectArtifact(_owner, content) { return Buffer.from(content).toString('base64url') },
+    async unprotectArtifact(_owner, sealed) { return Buffer.from(sealed, 'base64url') },
+  }
+  const originalRecord = JSON.stringify({
+    artifactId, organizationReference: owner, fileName, mediaType,
+    byteCount: bytes.byteLength, sealed: await wallet.protectArtifact(owner, bytes),
+  })
+  await objects.put(legacyKey, originalRecord)
+  const store = new ConfidentialArtifactStore({objects, wallet, objectPrefix})
+  await assert.rejects(store.get(artifactId, 'organization:other'), /not found/u)
+  await assert.rejects(store.put({artifactId, organizationReference: owner, mediaType, fileName, bytes}), /already exists/u)
+  await store.put({artifactId, organizationReference: 'organization:other', mediaType, fileName: 'copy.pdf', bytes})
+  assert.deepEqual(await store.get(artifactId, owner), {mediaType, fileName, bytes})
+  assert.equal(await objects.raw(legacyKey), originalRecord)
 })
