@@ -546,6 +546,15 @@ network and the corresponding persistence enablement. Set
 exporting `createDocumentServiceSource(networkKind, persistence)`. It
 provides current enrollment and provider resolution, the artifact and
 disclosure adapters, issuer key configuration and a shutdown hook.
+The module can return `linkedProviderAuthority` with protected link storage,
+a current admissions reader and an approved reader factory. The Gateway
+composes one manager for the invoice index, document sections and recipient
+disclosures. Existing deployment modules can supply `linkedDocuments`
+instead. Missing, incomplete or competing authority fails startup. A local
+acceptance run loaded the fixture deployment module through the configured
+module path, with separate provider admissions for PDF and UBL. Both
+portals verified and shared the pair, and ERPNext read back the draft and
+the exact private PDF. Provider withdrawal still applied after restart.
 The Firestore document admission adapter lets a trusted token lifecycle
 handler admit a short-lived source or accounting token and write a
 revocation. It consumes the exact issuer, subject, client and token ID

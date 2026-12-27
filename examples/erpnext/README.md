@@ -24,11 +24,18 @@ null expected revision, requires the current revision for updates, and
 withdraws by setting the reader reference to null. A stale writer gets no
 result and must reconcile against the latest enrollment decision.
 
-Compose `createAdmittedLinkedProviderResolver` with the Gateway's provider
-resolver. It attaches the current assignment revision to the reader. The
-Gateway queries the same authority after the ERP read, before returning any
-bytes. On reauthorization use the current withdrawn revision. A new one is
-generated automatically. Reuse the Node SDK's
+The deployment module loaded through `ANTIFRAUD_DOCUMENT_SOURCE_MODULE`
+returns `linkedProviderAuthority` with `repository`, `admissions` and
+`openReader(selection, readerReference)`. Use the protected linked
+document repository, pass the admissions reader and resolve each approved
+reader using the current installation configuration. The configured
+Gateway uses this authority for linking, invoice verification and disclosed
+downloads. Supply one authority. Existing deployments can continue to
+supply a preconfigured `linkedDocuments` manager.
+
+The Gateway queries the exact assignment again after the ERP read, before
+returning any bytes. On reauthorization use the current withdrawn
+revision. A new one is generated automatically. Reuse the Node SDK's
 `createErpNextDeliveryEvidenceReader` and `readSalesInvoice` to read and
 check those records. Return the verified PDF as a linked original. Return
 an unavailable result when the connection or assignment is withdrawn,

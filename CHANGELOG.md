@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Compose invoice and document linking from enrolled provider authority in the configured Gateway and reject competing provider adapters at startup.
+
 - Persist scoped provider document authorizations in Firestore and reject stale changes after withdrawal.
 
 - Recheck linked original access for the exact provider document before and after retrieval, including a changed provider authorization revision.
