@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Persist scoped provider document authorizations in Firestore and reject stale changes after withdrawal.
+
 - Recheck linked original access for the exact provider document before and after retrieval, including a changed provider authorization revision.
 
 - Document and verify ERPNext hosted invoice PDFs through both portals, including original readback, cancellation denial and scoped draft imports.

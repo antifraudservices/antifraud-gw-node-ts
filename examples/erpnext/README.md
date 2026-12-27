@@ -14,11 +14,21 @@ references assigned to that buyer, with the supplier's ERPNext Company,
 customer, Sales Order, Delivery Note, submitted Sales Invoice, private File
 and expected PDF content identifier. Resolve those bindings and the
 read-only ERPNext credential on the server. The invoice reference alone
-does not authorize an ERPNext lookup. Return the assignment's opaque
-`authorizationRevision` alongside the reader. Changing or restoring a
-connection or document assignment requires a fresh revision. The Gateway
-looks up the exact document's current assignment again after the ERP read,
-before returning any bytes. Reuse the Node SDK's
+does not authorize an ERPNext lookup. Use
+`createFirestoreLinkedProviderAdmissions` in the trusted enrollment module
+to assign the exact tenant, organization, optional section, connection and
+document reference. Store the opaque reader reference, which selects a
+versioned server-owned connection and invoice binding. Keep ERP credentials
+in the installation credential store. The admissions writer begins with a
+null expected revision, requires the current revision for updates, and
+withdraws by setting the reader reference to null. A stale writer gets no
+result and must reconcile against the latest enrollment decision.
+
+Compose `createAdmittedLinkedProviderResolver` with the Gateway's provider
+resolver. It attaches the current assignment revision to the reader. The
+Gateway queries the same authority after the ERP read, before returning any
+bytes. On reauthorization use the current withdrawn revision. A new one is
+generated automatically. Reuse the Node SDK's
 `createErpNextDeliveryEvidenceReader` and `readSalesInvoice` to read and
 check those records. Return the verified PDF as a linked original. Return
 an unavailable result when the connection or assignment is withdrawn,
