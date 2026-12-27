@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Page accounting discovery with installation-bound cursors and current authorization on every page.
+
 - Bind configured document uploads, invoice verification and accounting downloads to the tenant, with exact ownership checks for historical originals.
 
 - Verify local Firestore export and restoration of exact invoice originals, scoped access and committed withdrawals.

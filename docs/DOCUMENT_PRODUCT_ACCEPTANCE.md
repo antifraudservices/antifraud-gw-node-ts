@@ -95,6 +95,26 @@ issuer identity.
 | Education and international booklets | A training provider or educational institution signs a completion or qualification credential. The recipient can verify the original PDF and any structured credential, with exact versions and issuer provenance. A booklet assembles selected verified records under the owner's disclosure rules. It does not replace source records or their signatures. |
 | Reconstruct and promote | Read the same state after service restart. For a Fabric-backed release, record the real transaction reference and authoritative readback. Repeat the applicable positive and denial paths on the exact Test Network candidate before production promotion. |
 
+### Authorized access and delivered copies
+
+A buyer can file a supplier invoice in the buyer's organization index or
+link the exact version held by an approved provider. A linked original
+stays at the provider. A verified accountant approved for that invoice
+can view it or download a copy. An approved accounting installation may
+retain the file it imports with the purchase draft. Withdrawal stops
+later Gateway retrieval. A copy already imported follows the recipient's
+retention policy. The MVP uses one file-retrieval permission.
+
+For an addressed document delivery, a sender can include the exact file as
+a protected attachment. The primary JSON:API document describes the
+document, its version and the attachment reference. DIDComm carries the
+file bytes, or a protected reference to them, in `attachments[]`.
+An authorized recipient can file the delivered copy in its own index.
+This is distinct from restoring a backup. The tested invoice pilot uses
+the index and Gateway download path. Addressed delivery needs separate
+acceptance before it is claimed as an end-to-end Antifraud flow.
+[DIDComm attachment format](https://identity.foundation/didcomm-messaging/spec/v2.1/#attachments)
+
 ### Verified invoice payment extension
 
 The ERPNext demonstration ends with the verified invoice and the buyer's
@@ -1090,6 +1110,18 @@ both representations are present and the current receiving policy was
 evaluated. The connector can use that discovery on every accounting cycle.
 It checks both live grants before and after retrieving the bounded originals
 and parsing the UBL. This uses exact grants already authorized by the owner.
+
+For a large accounting installation, request
+`GET /v1/document-disclosures?page=1` and continue with the returned
+`cursor` alongside `page=1`. Each page processes at most 25 candidate
+grants. A page can be empty because of assignment, expiry, issuer proof
+or withdrawal checks. Continue while it supplies a cursor. The Gateway
+binds the cursor to the tenant and installation, and checks current
+authority before returning each page. Group PDF and UBL representations
+across pages by source and signed invoice version. The SDK rechecks both
+grants when preparing the draft. Start the next accounting scan from the
+first page to include grants filed during an earlier scan. Existing clients
+can still request the original unpaged list.
 
 The [ERPNext destination example](../examples/erpnext/README.md) uses unique
 destination fields to converge simultaneous deliveries on one draft and one

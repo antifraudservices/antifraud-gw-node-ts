@@ -1590,7 +1590,10 @@ async function handleDocumentDisclosure(
   const [, id, action] = path
   try {
     const includeRepresentation = request.method === 'GET' && action === '/verification' && url.search === '?representation=1'
-    if (url.search && !includeRepresentation) throw new DocumentDisclosureError('invalid')
+    const paged = request.method === 'GET' && !id && url.searchParams.getAll('page').length === 1
+      && url.searchParams.get('page') === '1' && url.searchParams.getAll('cursor').length <= 1
+      && [...url.searchParams.keys()].every(key => key === 'page' || key === 'cursor')
+    if (url.search && !includeRepresentation && !paged) throw new DocumentDisclosureError('invalid')
     const bearer = readBearerCredential(request)
     const {manager} = disclosures
 
@@ -1623,7 +1626,10 @@ async function handleDocumentDisclosure(
         response.end(Buffer.from(artifact.bytes))
         return
       }
-      writeJson(response, 200, {items: await manager.list(recipient, reauthenticate)})
+      const page = paged
+        ? await manager.listPage(recipient, url.searchParams.get('cursor') ?? undefined, reauthenticate)
+        : {items: await manager.list(recipient, reauthenticate)}
+      writeJson(response, 200, page)
       return
     }
 

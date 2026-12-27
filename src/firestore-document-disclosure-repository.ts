@@ -1,7 +1,7 @@
 import {createHmac, createSecretKey, randomBytes} from 'node:crypto'
 import {FieldPath, type DocumentSnapshot, type Firestore} from '@google-cloud/firestore'
 import {AesManager, type ProtectedDataAES} from 'antifraud-data-utils-ts/cryptography'
-import {DocumentDisclosureError, invoiceDisclosurePageSize, standingInvoiceRuleLimit, type DocumentDisclosureRecord, type DocumentDisclosureRepository} from './document-disclosure-manager.js'
+import {DocumentDisclosureError, invoiceDisclosurePageSize, readInstallationCursor, standingInvoiceRuleLimit, type DocumentDisclosureRecord, type DocumentDisclosureRepository} from './document-disclosure-manager.js'
 
 type DisclosureProtectionKeys = Readonly<{encryptionKey: Uint8Array; indexKey: Uint8Array}>
 type ProtectedDisclosure = ProtectedDataAES & Readonly<{installationIndex?: string; invoiceIndex?: string; standingIndex?: string}>
@@ -25,7 +25,7 @@ export function createFirestoreDocumentDisclosureRepository(
   const records = firestore.collection(`${collectionPrefix}document_disclosures`)
   const guards = firestore.collection(`${collectionPrefix}invoice_disclosure_rule_guards`)
 
-  function blindIndex(purpose: 'grant' | 'installation' | 'invoice' | 'standing', ...references: string[]): string {
+  function blindIndex(purpose: 'grant' | 'installation' | 'invoice' | 'standing' | 'installation-cursor', ...references: string[]): string {
     const input = JSON.stringify(['antifraud.document-disclosure.v1', records.path, purpose, ...references])
     return createHmac('sha256', indexKey).update(input).digest('hex')
   }
@@ -102,6 +102,21 @@ export function createFirestoreDocumentDisclosureRepository(
         disclosures.push(record)
       }
       return disclosures
+    },
+    async listInstallationPage(tenantId, installationReference, cursor) {
+      const index = blindIndex('installation', tenantId, installationReference)
+      const signature = (after: string) => blindIndex('installation-cursor', index, after)
+      const after = readInstallationCursor(cursor, signature)
+      const query = records.where('installationIndex', '==', index).orderBy(FieldPath.documentId()).limit(invoiceDisclosurePageSize + 1)
+      const matches = await (after ? query.startAfter(after) : query).get()
+      const page = matches.docs.slice(0, invoiceDisclosurePageSize)
+      const grants = await Promise.all(page.map(async snapshot => {
+        const grant = await open(snapshot)
+        if (!grant || installationIndex(grant) !== index) throw new Error('Document disclosure is outside the installation scope.')
+        return grant
+      }))
+      const last = page.at(-1)?.id
+      return {records: grants, ...(matches.docs.length > page.length && last ? {nextCursor: last + '.' + signature(last)} : {})}
     },
     async listForInvoice(source, artifactId, after) {
       if (after !== undefined && !/^[0-9a-f]{64}$/u.test(after)) throw new DocumentDisclosureError('invalid')
