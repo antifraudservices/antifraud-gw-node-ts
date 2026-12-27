@@ -1171,6 +1171,7 @@ A PNG decode on the desktop is distinct evidence from this release gate.
 
 ## OWASP verification
 
+Track individual requirements in the [document release security register](security/ASVS_DOCUMENT_RELEASE.md).
 Use OWASP Application Security Verification Standard 5.0.0. Reuse the Connect
 Health requirement and evidence checklist structure. Start the applicable
 Level 3 review for protected document and signing workflows, including

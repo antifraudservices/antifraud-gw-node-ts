@@ -1,0 +1,67 @@
+# Application security verification for the document release
+
+This review covers the Antifraud Personal and Professional web portals,
+their server routes, the document Gateway, and the identity, storage,
+signing, external provider and ERP connections that those workflows use.
+It includes invoice intake and accounting, linked originals, delivery
+and service acceptance, agreements and education booklet export. Native
+physical QR verification needs separate device and mobile security evidence.
+
+The [release register](asvs-5.0.0-level3-status.csv) lists all 345 requirement
+IDs for the Level 3 review, including the Level 1 and Level 2 requirements.
+Its IDs, levels, chapters and sections come from the pinned
+[OWASP ASVS 5.0.0 CSV](https://raw.githubusercontent.com/OWASP/ASVS/v5.0.0/5.0/docs_en/OWASP_Application_Security_Verification_Standard_5.0.0_en.csv)
+with SHA-256
+`98c8fe911b9edb403af8ee05d3ce8201ecac2659e313b053890a62847cdcf680`.
+The format follows the Connect Health security register. The evidence entries
+below come from Antifraud.
+
+- **APPLICABLE** means the requirement concerns an enabled or planned
+  component in the release scope. **REVIEW_REQUIRED** requires a documented
+  applicability decision against the enabled services and their configuration.
+- **PARTIAL_EVIDENCE** identifies an exercised behavior for a requirement
+  and the boundary covered. **OPEN** awaits sufficient supporting evidence.
+- **PENDING** in the Test Network column means the requirement has no
+  accepted Test Network result for this release register.
+
+The baseline records 44 requirements with partial evidence and 301 open
+requirements. Level 3 conformance remains unestablished. Each result needs
+the tested revision and environment, the observer, acceptance criteria,
+the observed outcome and a durable reference to supporting evidence.
+Record the reason and reviewer for any later inapplicability decision.
+
+## Local evidence and its limits
+
+| Register key | Observed behavior and limits | Evidence |
+| --- | --- | --- |
+| `access-policy` | The release guide defines document scopes and rules for exact originals, permitted invoice operations, withdrawal and data returned to accounting clients. Review the full deployed role and field inventory. | [Document release guide](../DOCUMENT_PRODUCT_ACCEPTANCE.md) |
+| `identity` | Tests enforce signed access tokens, configured verification keys, correct purpose, expiry, audience, client, registered assignment and operation scopes. The Firestore test reconstructs the exact token admission. Deployed login, recovery, issuer enrollment and token lifecycle require environment evidence. | [Token and runtime tests](../../test/document-access-token-resolver.test.mjs), [durable admission test](../../test/firestore-document-admissions.emulator.mjs) |
+| `provider` | The file adapter refuses redirects and oversized responses. The trusted resolver blocks unassigned originals, checks current authorization after a read and retains withdrawals across restart. Managed egress and live connection enrollment remain to be verified. | [Provider HTTP tests](../../test/linked-document-disclosure.test.mjs), [durable provider admissions](../../test/firestore-linked-provider-admissions.emulator.mjs) |
+| `files` | Gateway tests reject malformed invoice PDF and XML input and a filename extension that conflicts with the declared type. The accounting SDK rejects unsupported or inconsistent XML and a document type declaration. Verify the remainder of the MIME profile, resource budgets and malware controls in deployment. | [Gateway invoice file tests](../../test/document-index.test.mjs), Node SDK `test/ubl-invoice.test.mjs` |
+| `downloads` | Indexed originals carry controlled media and download headers. The tests assert `nosniff` and `no-store` on protected routes. Proxy and browser behavior across all enabled routes needs separate evidence. | [Section download tests](../../test/section-document-index.test.mjs), [invoice file tests](../../test/document-index.test.mjs), Node SDK `test/document-section-route.test.mjs` |
+| `portal` | Portal server tests limit document changes to the intended origin, resolve the current session and provider choices on the server, and project approved fields. The browser runs used laboratory sessions. | Node SDK `test/document-section-route.test.mjs` and `test/standing-invoice-portal-route.test.mjs` |
+| `storage` | The Firestore tests preserve encrypted, scoped metadata and original references across reconnects. The artifact tests check organization ownership and exact bytes. Deployed key custody, retention, backup and restoration remain to be checked. | [Linked original storage](../../test/firestore-linked-document-repository.emulator.mjs), [section storage](../../test/firestore-section-document-index.emulator.mjs), [exact original indexing](../../test/document-index.test.mjs) |
+| `sections` | The catalog tests check the approved section revision and group rights. Section routes deny access after withdrawal before returning protected content. Full business taxonomy review needs the original approved source. | [Catalog persistence](../../test/firestore-document-section-catalog.emulator.mjs), [section authorization](../../test/section-document-index.test.mjs) |
+| `issuer-proof` | The Gateway checks the supplier proof against exact invoice representations and returns a limited status. Tests also bind ordered and independent agreement approvals to their selected version. The production signer and offline trust snapshot require separate evidence. | [Invoice proof tests](../../test/invoice-proof-verification.test.mjs), [agreement approval tests](../../test/agreement-proof-manager.test.mjs), [durable agreement proof](../../test/firestore-agreement-proofs.emulator.mjs) |
+| `booklets` | The export checks the holder and the exact selection and rechecks access before release. The persisted booklet lab exercised both browsers and separate offline verification. Physical paper, Expo builds and live trust remain separate checks. | [Booklet export tests](../../test/education-booklet-export.test.mjs), [education booklet acceptance](../DOCUMENT_PRODUCT_ACCEPTANCE.md#education-booklet-verification) |
+| `accounting` | Both browser portals and a real local ERPNext installation exercised separately authorized originals, fulfillment acceptance, one draft after concurrent import, and loss of access after withdrawal. The shared authorization paths use laboratory enrollments. | `ERPNext configured invoice authority browser evidence - 261227-utc-214407.json` in the local evidence archive, [accounting verification contract](../DOCUMENT_PRODUCT_ACCEPTANCE.md#accounting-verification-before-draft-import) |
+| `audit` | The ERP workload run recorded discover, verify and download operations and checked the encrypted Firestore representation. Authorization-denial fixtures produced redacted Gateway events. Coverage for other actors, operational log access, forwarding, retention and alerting remains open. | [Workload audit adapter](../../src/firestore-invoice-workload-audit.ts), `ERPNext configured invoice authority browser evidence - 261227-utc-214407.json` |
+| `dependencies` | A point-in-time npm production-lockfile advisory scan supplies evidence for its exact package graphs. The deployed image, temporary package overlays, site dependencies and documented remediation timelines require their own checks. | `Antifraud npm dependency audit evidence - 261227-utc-214810.json` in the local evidence archive |
+
+The local ERPNext run used Gateway commit `69f1ddd`. The browser proof
+used package candidates and synthetic enrollment with protected Firestore
+emulation. The evidence archive records the exact commits for the tested
+portals, SDK and components. Earlier section, agreement and education
+results remain independent evidence for the versions that ran them.
+
+## Next release checks
+
+| Boundary | Evidence needed in Test Network |
+| --- | --- |
+| Sign-in and session lifecycle | Actual enrollment, recovery, account disablement, expired and withdrawn sessions, and independently authorized ERP credentials. Capture issuer and client configuration and current ICA readback. |
+| File intake and storage | Enabled format and archive policy, MIME and resource limits, per-account quotas, malware admission, access enforcement, retention, backup restoration and exact-byte readback on the deployed stack. |
+| Provider and accounting access | Live approved endpoints and credentials, effective egress controls, cancellation and withdrawal during reads, correct recipient and service delegation, and import into the registered ERP with no duplicate draft or attachment. |
+| Transport, keys and logging | Deployed TLS and headers, production key custody, credential rotation, protected security-event forwarding and end-to-end correlation with redaction. |
+| Release artifact | Exact image digest, portal revisions, immutable dependency graphs, applicable ledger writes and authoritative readback, plus evidence for every applicable row and signed review of remaining gaps. |
+
+[OWASP ASVS](https://asvs.owasp.org/) · [Document and invoice acceptance](../DOCUMENT_PRODUCT_ACCEPTANCE.md)
