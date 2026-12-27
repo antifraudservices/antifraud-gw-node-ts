@@ -1,4 +1,4 @@
-// Flow contract: the normal Gateway HTTP entry points accept short-lived, correctly purposed OAuth access tokens for an individual controller, a workforce member and an ERP connection. Registered live assignments supply all authority. Stale assignments, wrong audiences, clients, keys and scopes fail before reading a provider.
+// Flow contract: the normal Gateway HTTP entry points accept short-lived, correctly purposed OAuth access tokens for an individual controller, a workforce member and an ERP connection. Registered live assignments supply all authority. Stale assignments, wrong audiences, clients, keys and scopes fail before reading a provider. Agreement export requires its own scope and a live grant.
 import assert from 'node:assert/strict'
 import {createHash, generateKeyPairSync, sign} from 'node:crypto'
 import {once} from 'node:events'
@@ -77,6 +77,19 @@ test('rejects bad token purpose, client, key, dates and scopes before delegating
   assert.equal(upload.organizationReference, person.organizationReference)
   assert.equal(await auth.authenticateRecipient(token({aud: erp, client_id: 'erpnext'})), undefined)
   assert.equal(await auth.resolveActor(token({jti: 'token:revoked'})), undefined)
+})
+
+test('intersects the distinct offline agreement scope with live assignment authority', async () => {
+  const {config} = fixture()
+  let allowExport = true
+  const auth = createDocumentAccessTokenResolvers({...config, async resolveSource() {
+    return {...person, capabilities: ['agreement:sign', ...(allowExport ? ['agreement:export-offline'] : [])]}
+  }})
+  const full = token({scope: 'agreement:sign agreement:export-offline'})
+  assert.deepEqual((await auth.resolveActor(full)).capabilities, ['agreement:sign', 'agreement:export-offline'])
+  assert.deepEqual((await auth.resolveActor(token({scope: 'agreement:sign'}))).capabilities, ['agreement:sign'])
+  allowExport = false
+  assert.deepEqual((await auth.resolveActor(full)).capabilities, ['agreement:sign'])
 })
 
 test('real Gateway routes use signed tokens and current account bindings for an individual, employee and ERP', async t => {

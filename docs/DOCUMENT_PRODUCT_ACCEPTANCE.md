@@ -230,6 +230,37 @@ performs no original file read. A signer opens the exact original only
 when beginning review. Revoked assignments cannot use the inbox, and an
 invitation never grants another actor authority.
 
+#### Download a completed agreement
+
+When the document runtime supplies an offline agreement builder,
+`GET /v1/document-index/agreements/{version}/offline-package` serves a
+private attachment with `Cache-Control: no-store`. The addressed worker
+needs both `agreement:sign` and `agreement:export-offline` in the source
+token and active assignment. An incomplete agreement returns a conflict.
+The Gateway reads the exact original and persisted signature pairs. The
+trusted builder loads current signer status and validates the evidence
+against the expected policy before encoding it. The Gateway checks the
+export permission and current agreement binding again before serving the
+bytes.
+
+The package carries the original, manifest, signed status snapshots and
+two QR code values per proof. The verifier must know the expected agreement
+and signer status authorities through its trusted workflow. Opening a file
+cannot establish that authority. The package should be stored with the
+same care as the original.
+
+The local configured Gateway held proofs in the Firestore emulator and
+reopened its client between signatures. The SDK backend handler downloaded
+both completed agreements over HTTP from that Gateway. The scoped route
+refused a signing-only token, another party, a changed original and revoked
+signer status. For each downloaded package, a PDF annex printed four codes
+across two pages. The verifier recovered all four codes from a 200 DPI
+raster while denied network access and checked the exact downloaded
+original using the independently pinned synthetic authority. It rejected an
+altered original and the QR pairs from the other agreement. This evidence
+covers the backend handler and desktop verifier. The portal download
+control, native scanning and production authority remain open.
+
 Production enrollment, legal signing policy and network acceptance
 remain separate release gates.
 
