@@ -1,0 +1,274 @@
+// Flow contract: 1. File two invoice PDF and XML pairs in a new local Firestore emulator.
+// 2. Share both pairs with one enrolled installation and withdraw one pair before exporting.
+// 3. Shut down the source and restore into an independent emulator.
+// 4. A replacement Gateway and the same accounting installation can discover only the surviving pair.
+// 5. Recover its exact bytes and deny withdrawn grants, a revoked token and an unrelated installation.
+// Isolation: only synthetic data, temporary keys, and dedicated loopback emulator processes.
+import assert from 'node:assert/strict'
+import {execFile, spawn} from 'node:child_process'
+import {createHash, generateKeyPairSync, randomBytes, randomUUID, sign} from 'node:crypto'
+import {once} from 'node:events'
+import {mkdtemp, readdir, readFile, rm, writeFile} from 'node:fs/promises'
+import {createServer as createHttpServer} from 'node:http'
+import {createServer} from 'node:net'
+import {resolve} from 'node:path'
+import {tmpdir} from 'node:os'
+import test from 'node:test'
+import {setTimeout as delay} from 'node:timers/promises'
+import {promisify} from 'node:util'
+import {Firestore} from '@google-cloud/firestore'
+import {buildSha3_384EvidenceContentIdFromDigest} from 'antifraud-data-utils-ts'
+import {NodeManagedWallet} from 'antifraud-sdk-node-ts'
+import {
+  ConfidentialArtifactStore, DocumentDisclosureManager, FirestoreGatewayDocumentBackend,
+  GatewayDocumentObjectBackend, InvoiceDocumentIndex, NamespacedGatewayDocumentStore,
+  createAntifraudGatewayHttpHandler, createDocumentAccessTokenResolvers, createFirestoreDocumentAccessAdmissions,
+  createFirestoreDocumentDisclosureRepository, createFirestoreInvoiceDocumentIndexRepository,
+} from '../dist/index.js'
+
+const loopback = '127.0.0.1'
+const execute = promisify(execFile)
+const id = bytes => buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update(bytes).digest())
+
+async function usePorts(count) {
+  const servers = Array.from({length: count}, () => createServer())
+  try {
+    await Promise.all(servers.map(async server => {
+      server.listen(0, loopback)
+      await once(server, 'listening')
+    }))
+    return servers.map(server => server.address().port)
+  } finally {
+    await Promise.all(servers.map(server => new Promise(done => server.close(done))))
+  }
+}
+
+async function emulator(projectId, directory, snapshot) {
+  const [port, hubPort, loggingPort] = await usePorts(3)
+  const host = loopback + ':' + port
+  const config = resolve(directory, 'firebase.json')
+  await writeFile(config, JSON.stringify({emulators: {
+    firestore: {host: loopback, port}, hub: {host: loopback, port: hubPort},
+    logging: {host: loopback, port: loggingPort}, ui: {enabled: false}, singleProjectMode: true,
+  }}))
+  const env = {...process.env, CI: 'true'}
+  delete env.FIRESTORE_EMULATOR_HOST
+  const cli = process.env.ANTIFRAUD_FIREBASE_CLI ?? 'firebase'
+  const args = ['--project', projectId, '--config', config, '--non-interactive']
+  const child = spawn(cli, ['emulators:start', '--only', 'firestore', ...args, ...(snapshot ? ['--import', snapshot] : [])],
+    {cwd: directory, env, stdio: ['ignore', 'pipe', 'pipe']})
+  const exit = new Promise((done, fail) => {
+    child.once('exit', done)
+    child.once('error', fail)
+  })
+  let output = ''
+  for (const stream of [child.stdout, child.stderr]) stream.on('data', chunk => {output = (output + chunk).slice(-5000)})
+  const stop = async () => {
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGINT')
+    await exit
+  }
+  try {
+    await Promise.race([exit.then(() => {throw new Error(output)}), (async () => {
+      for (let i = 0; i < 200; i++) {
+        if (output.includes('All emulators ready')) return
+        await delay(200, undefined, {ref: false})
+      }
+      throw new Error('The isolated Firestore emulator did not become ready. ' + output)
+    })()])
+    return {
+      host, stop,
+      exportTo: path => execute(cli, ['emulators:export', path, ...args], {cwd: directory, env, timeout: 30_000}),
+    }
+  } catch (error) {
+    await stop()
+    throw error
+  }
+}
+
+const owner = {tenantId: 'tenant:buyer', organizationReference: 'org:buyer', employeeReference: 'employee:owner',
+  assignmentReference: 'assignment:owner', active: true, groupReferences: ['group:accounts'],
+  capabilities: ['confidential-artifact:read', 'confidential-artifact:write', 'document-disclosure:manage']}
+const recipient = {tenantId: 'tenant:accounting', organizationReference: 'org:accounting',
+  employeeReference: 'employee:bookkeeper', assignmentReference: 'assignment:bookkeeper',
+  roleReference: 'role:bookkeeper', installationReference: 'installation:erpnext'}
+const recipientReference = 'connection:erpnext'
+
+function fixtureInvoice(reference) {
+  return [
+    {mediaType: 'application/pdf', fileName: reference + '.pdf', bytes: Buffer.from('%PDF-1.4\n' + reference + '\n%%EOF\n')},
+    {mediaType: 'application/xml', fileName: reference + '.xml', bytes: Buffer.from('<Invoice><ID>' + reference + '</ID></Invoice>')},
+  ].map(file => ({...file, artifactId: id(file.bytes)}))
+}
+
+test('restores authorized invoice originals and committed withdrawals in an empty Firestore emulator', {timeout: 135_000}, async t => {
+  const projectId = 'demo-antifraud-restore-' + randomBytes(3).toString('hex')
+  const work = await mkdtemp(resolve(tmpdir(), 'antifraud-document-recovery-'))
+  const prefix = 'antifraud_recovery_' + randomUUID().replaceAll('-', '') + '_'
+  const keys = {encryptionKey: randomBytes(32), indexKey: randomBytes(32)}
+  const walletSeed = randomBytes(32).toString('hex')
+  const issuer = 'https://synthetic-restore.example.invalid'
+  const {publicKey, privateKey} = generateKeyPairSync('rsa', {modulusLength: 2048})
+  const jwks = {keys: [{...publicKey.export({format: 'jwk'}), kid: 'synthetic-issuer', alg: 'RS256'}]}
+  const other = {...recipient, installationReference: 'installation:other'}
+  const otherConnection = 'connection:other'
+  const resolveRecipient = async reference => reference === recipientReference ? recipient
+    : reference === otherConnection ? other : undefined
+  const now = Math.floor(Date.now() / 1000)
+  const expiresAt = now + 600
+  const setupSession = (role, scope) => {
+    const binding = {issuer, subject: role, clientId: 'client:' + role, tokenId: randomUUID()}
+    const audience = role === 'owner' ? 'urn:antifraud:restore:source' : 'urn:antifraud:restore:accounting'
+    const parts = [{typ: 'at+jwt', alg: 'RS256', kid: 'synthetic-issuer'}, {
+      iss: issuer, aud: audience, sub: binding.subject, client_id: binding.clientId, jti: binding.tokenId,
+      iat: now, exp: expiresAt, scope,
+    }].map(value => Buffer.from(JSON.stringify(value)).toString('base64url')).join('.')
+    return {binding, audience, token: parts + '.' + sign('sha256', Buffer.from(parts), privateKey).toString('base64url')}
+  }
+  const sourceSession = setupSession('owner', 'document:disclose document:read-own')
+  const accounting = setupSession('accounting', 'document:retrieve')
+  const withdrawnSession = setupSession('revoked-accounting', 'document:retrieve')
+  const unrelated = setupSession('unrelated-accounting', 'document:retrieve')
+  const admissionKey = {indexKey: randomBytes(32), encryptionKey: randomBytes(32)}
+  const snapshot = resolve(work, 'snapshot')
+  const stops = []
+  t.after(async () => {
+    const failures = []
+    for (const stop of stops.reverse()) {
+      try { await stop() } catch (error) { failures.push(error) }
+    }
+    await rm(work, {recursive: true, force: true})
+    if (failures.length) throw new AggregateError(failures, 'Could not stop the recovery environment.')
+  })
+
+  async function startGateway(host, protection = keys) {
+    const db = new Firestore({projectId, host, ssl: false})
+    const admissions = createFirestoreDocumentAccessAdmissions(db, prefix, admissionKey, {
+      resolveSourceAssignment: async () => owner, resolveDisclosureRecipient: resolveRecipient,
+    })
+    const auth = createDocumentAccessTokenResolvers({
+      source: {issuer, audience: sourceSession.audience, clients: [sourceSession.binding.clientId], jwks},
+      recipient: {issuer, audience: accounting.audience,
+        clients: [accounting.binding.clientId, withdrawnSession.binding.clientId, unrelated.binding.clientId], jwks},
+      resolveSource: admissions.resolveSource, resolveRecipient: admissions.resolveRecipient,
+    })
+    const wallet = new NodeManagedWallet()
+    await wallet.provision(owner.organizationReference, {seedMaterial: walletSeed})
+    const artifacts = new ConfidentialArtifactStore({
+      objects: new GatewayDocumentObjectBackend(new NamespacedGatewayDocumentStore(new FirestoreGatewayDocumentBackend(db), 'antifraud_demo_')),
+      objectPrefix: prefix,
+      wallet: {
+        protectArtifact: (scope, input) => wallet.protectArtifactBytes(scope, input),
+        unprotectArtifact: (scope, input) => wallet.unprotectArtifactBytes(scope, input),
+      },
+    })
+    const invoiceIndex = new InvoiceDocumentIndex({
+      repository: createFirestoreInvoiceDocumentIndexRepository(db, prefix, protection), artifacts,
+      linkedDocuments: {async read() {return undefined}},
+    })
+    const manager = new DocumentDisclosureManager({
+      artifacts, repository: createFirestoreDocumentDisclosureRepository(db, prefix, protection),
+      resolveRecipient,
+    })
+    const endpoint = createHttpServer(createAntifraudGatewayHttpHandler({
+      artifacts, invoiceIndex,
+      resolveActor: auth.resolveActor,
+      disclosures: {manager, authenticateRecipient: auth.authenticateRecipient},
+    }))
+    endpoint.listen(0, loopback)
+    await once(endpoint, 'listening')
+    const baseUrl = 'http://' + loopback + ':' + endpoint.address().port
+    const request = (credential, path = '/v1/document-disclosures', method = 'GET', body) =>
+      fetch(baseUrl + path, {method,
+        headers: {authorization: 'Bearer ' + credential, ...(body ? {'content-type': 'application/json'} : {})},
+        body: body && JSON.stringify(body),
+      })
+    const list = async (credential = accounting.token) => {
+      const response = await request(credential)
+      assert.equal(response.status, 200)
+      return (await response.json()).items
+    }
+    let stopped = false
+    const stop = async () => {
+      if (stopped) return
+      stopped = true
+      await new Promise(done => endpoint.close(done))
+      await db.terminate()
+    }
+    stops.push(stop)
+    return {admissions, artifacts, invoiceIndex, request, list, stop}
+  }
+
+  const source = await emulator(projectId, work)
+  stops.push(source.stop)
+  const first = await startGateway(source.host)
+  assert.equal(await first.admissions.admitSource({binding: sourceSession.binding, identity: owner, expiresAt}), true)
+  for (const session of [accounting, withdrawnSession, unrelated]) {
+    const alternate = session === unrelated
+    assert.equal(await first.admissions.admitRecipient({binding: session.binding, identity: alternate ? other : recipient,
+      connectionReference: alternate ? otherConnection : recipientReference, expiresAt}), true)
+  }
+  const active = fixtureInvoice('synthetic-invoice-retained')
+  const withdrawn = fixtureInvoice('synthetic-invoice-withdrawn')
+  const grants = new Map()
+  for (const file of [...active, ...withdrawn]) {
+    await first.artifacts.put({...file, organizationReference: owner.organizationReference})
+    await first.invoiceIndex.recordUploaded(owner, file.artifactId, file.mediaType)
+    const response = await first.request(sourceSession.token, '/v1/document-disclosures', 'POST', {
+      artifactId: file.artifactId, recipientReference, expiresAt: Date.now() + 180_000,
+    })
+    assert.equal(response.status, 201)
+    grants.set(file.artifactId, await response.json())
+  }
+  assert.equal((await first.list()).length, 4)
+  for (const file of withdrawn) {
+    const response = await first.request(sourceSession.token, '/v1/document-disclosures/' + grants.get(file.artifactId).id, 'DELETE')
+    assert.equal(response.status, 204)
+  }
+  assert.equal((await first.list(withdrawnSession.token)).length, 2)
+  await first.admissions.revoke('recipient', withdrawnSession.binding)
+  await first.stop()
+  await source.exportTo(snapshot)
+  const partitionFiles = (await readdir(snapshot, {recursive: true, withFileTypes: true})).filter(file => file.isFile())
+  assert.ok(partitionFiles.some(file => file.name.startsWith('output-')))
+  for (const file of partitionFiles) {
+    const contents = await readFile(resolve(file.parentPath, file.name))
+    for (const original of [...active, ...withdrawn]) {
+      assert.equal(contents.includes(original.bytes), false)
+      assert.equal(contents.includes(original.bytes.toString('base64')), false)
+    }
+    for (const session of [sourceSession, accounting, withdrawnSession, unrelated]) {
+      assert.equal(contents.includes(session.token), false)
+    }
+    assert.equal(contents.includes(walletSeed), false)
+  }
+  await source.stop()
+
+  const restored = await emulator(projectId, work, snapshot)
+  stops.push(restored.stop)
+  assert.notEqual(restored.host, source.host)
+  const replacement = await startGateway(restored.host)
+  const read = file => replacement.request(accounting.token, '/v1/document-disclosures/' + grants.get(file.artifactId).id + '/file')
+  const expected = active.map(file => file.artifactId).sort()
+  assert.deepEqual((await replacement.list()).map(grant => grant.artifactId).sort(), expected)
+  for (const file of active) {
+    const original = await read(file)
+    assert.equal(original.status, 200)
+    assert.equal(original.headers.get('content-type'), file.mediaType)
+    assert.deepEqual(Buffer.from(await original.arrayBuffer()), file.bytes)
+  }
+  for (const file of withdrawn) {
+    assert.equal((await read(file)).status, 404)
+  }
+  assert.deepEqual(await replacement.list(unrelated.token), [])
+  assert.equal((await replacement.request(withdrawnSession.token)).status, 401)
+  const ownerIndex = await replacement.request(sourceSession.token, '/v1/document-index/invoices')
+  assert.equal(ownerIndex.status, 200)
+  assert.deepEqual((await ownerIndex.json()).entries.map(file => file.artifactId).sort(),
+    [...active, ...withdrawn].map(file => file.artifactId).sort())
+  const wrongKeys = await startGateway(restored.host, {indexKey: keys.indexKey, encryptionKey: randomBytes(32)})
+  const unavailable = await wrongKeys.request(accounting.token)
+  assert.equal(unavailable.status, 503)
+  assert.deepEqual(await unavailable.json(), {error: 'Document disclosure service unavailable.'})
+  t.diagnostic(JSON.stringify({restoredFileTypes: active.map(file => file.mediaType), originalsAndTokensAbsentFromExport: true, restoredGrantCount: 2,
+    withdrawnGrantCount: 2, revokedTokenDenied: true, unrelatedInstallationDenied: true, incorrectKeyDenied: true}))
+})
