@@ -191,6 +191,23 @@ download. A network-denied verifier opened both actual portal attachments
 with independently pinned issuer trust and confirmed the selected
 originals.
 
+A trusted source can provision discovery metadata with
+`createFirestoreEducationBookletIndex` and supply its paginated `list` as
+the document runtime's collection reader. The repository uses the existing
+encrypted document index and scopes lookup to the verified tenant,
+organization and holder subject. A retry can repeat an exact listing, and
+a conflicting entry cannot replace it. The source still checks disclosure
+and issuer trust for every selected version. The repository stores only
+the version, qualification reference, type and optional label.
+
+Both local portals recovered the collection after the configured Gateway
+and its Firestore client restarted. Removing access to one credential
+blocked its download while the other remained visible. The lab rendered
+one PDF annex from each portal's authorized download, decoded each pair
+from a 300 DPI raster and verified that credential's PDF and structured
+original with networking denied. The annexes were generated in the lab.
+Production issuer provisioning and physical camera scans remain open.
+
 ### Signed agreements without connectivity
 
 The local agreement verifier checks the digital original against the exact
