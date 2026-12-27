@@ -1526,6 +1526,37 @@ supplier, accounting installation and buyer logins were isolated
 fixtures. The packages require cumulative release and registry pinning
 before portal integration into main.
 
+### Document recovery check
+
+Run the recovery test with Firebase CLI and its supported Java runtime.
+The test reserves private loopback ports and uses a new demo project. It
+exports Firestore, stops the original emulator, and imports the snapshot
+into a fresh emulator. The temporary snapshot and local keys are removed
+at exit.
+
+```bash
+npm run build
+NODE_ENV=test node --test test/firestore-document-backup.restore.mjs
+```
+
+The test files two synthetic invoice pairs and records access for an
+accounting installation. It withdraws one pair and revokes a token before
+exporting. After import, the owner still sees both invoice pairs in the
+index. The accounting installation receives only the retained PDF and XML,
+byte for byte. Withdrawn grants, the revoked token and another installation
+remain denied. Opening a protected grant with the wrong key fails with a
+generic error. The test checks the export files for the original contents
+and the synthetic bearer tokens.
+
+Restoration preserves the state captured in the snapshot. If the
+selected backup predates a withdrawal or a token revocation, keep the
+recovered document service private until the current authority and all
+intervening access changes have been reconciled. The deployment recovery
+test must cover that reconciliation, the actual key custody, the backup
+and object stores, and approved linked providers before access resumes.
+The emulator test covers uploaded originals and a snapshot taken after
+the two withdrawals. [Firestore emulator export and import](https://firebase.google.com/docs/emulator-suite/connect_firestore#import_and_export_data)
+
 ### Cumulative clean checkout and local network
 
 The cumulative local candidate built both portals from archived Git
