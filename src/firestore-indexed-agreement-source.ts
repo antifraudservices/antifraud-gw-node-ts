@@ -4,15 +4,16 @@ import type {Firestore} from '@google-cloud/firestore'
 import {buildSha3_384EvidenceContentIdFromDigest} from 'antifraud-data-utils-ts'
 import {AgreementProofError, type AgreementParticipant, type AgreementProofDependencies} from './agreement-proof-manager.js'
 import {createFirestoreProtectedDocumentIndex, type ProtectedDocumentIndexKeys} from './firestore-protected-document-index.js'
-import type {WorkforceActor} from './index.js'
-import {SectionDocumentError, type SectionDocumentIndex} from './section-document-index.js'
+import {
+  filingReference as identifier, matches, projectFiledSectionOriginal, readFiledSectionOriginal, sameFilingOwner,
+  type FiledSectionOriginal, type SectionOriginalAccess,
+} from './governed-section-original.js'
 
 type Owner = Pick<AgreementParticipant, 'tenantId' | 'organizationReference'>
-type Filing = Readonly<Owner & {section: string; entryId: string}>
 type Approval = Readonly<{
   manifestBytes: Uint8Array
   participants: readonly AgreementParticipant[]
-  filing: Filing
+  filing: FiledSectionOriginal
 }>
 type IndexedApproval = Readonly<{
   version: string
@@ -20,23 +21,15 @@ type IndexedApproval = Readonly<{
   documentContentId: string
   agreementReference: string
   participants: readonly AgreementParticipant[]
-  filing: Filing
+  filing: FiledSectionOriginal
 }>
 
-const identifier = /^[^\s\p{Cc}]{1,256}$/u
-const sectionId = /^[a-z][a-z0-9-]{0,63}$/u
-const entryId = /^[0-9a-f]{64}$/u
 const contentId = (bytes: Uint8Array) => buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update(bytes).digest())
-const matches = (pattern: RegExp, value: unknown): value is string => typeof value === 'string' && pattern.test(value)
 
 /** Used by trusted agreement intake and by the approval Gateway, with the same scoped original reader. */
 export function createFirestoreIndexedAgreementSource(
   firestore: Pick<Firestore, 'collection' | 'runTransaction'>, prefix: string, keys: ProtectedDocumentIndexKeys,
-  dependencies: Readonly<{
-    index: Pick<SectionDocumentIndex, 'exactEntry' | 'read'>
-    decodeManifest: AgreementProofDependencies['decodeManifest']
-    resolveFilingActor(owner: Owner): Promise<WorkforceActor | undefined>
-  }>,
+  dependencies: SectionOriginalAccess & Pick<AgreementProofDependencies, 'decodeManifest'>,
 ) {
   const approvals = createFirestoreProtectedDocumentIndex<undefined, IndexedApproval>(firestore, prefix, keys, {
     collection: 'indexed_agreement_approvals',
@@ -49,26 +42,10 @@ export function createFirestoreIndexedAgreementSource(
 
   async function checkFiling(approval: IndexedApproval): Promise<Uint8Array> {
     const {filing, agreementReference, documentContentId} = approval
-    const owner = {tenantId: filing.tenantId, organizationReference: filing.organizationReference}
-    const actor = await dependencies.resolveFilingActor(owner)
-    if (!actor || !sameOwner(actor, owner)) throw new AgreementProofError('unavailable')
-    try {
-      const entry = await dependencies.index.exactEntry(actor, filing.section, filing.entryId)
-      if (entry.documentReference !== agreementReference || entry.artifactId !== documentContentId) {
-        throw new AgreementProofError('unavailable')
-      }
-      const original = await dependencies.index.read(actor, filing.section, filing.entryId)
-      const live = await dependencies.resolveFilingActor(owner)
-      if (!live || !sameOwner(live, owner) || live.employeeReference !== actor.employeeReference
-        || live.assignmentReference !== actor.assignmentReference) {
-        throw new AgreementProofError('unavailable')
-      }
-      await dependencies.index.exactEntry(live, filing.section, filing.entryId)
-      return original.bytes
-    } catch (error) {
-      if (error instanceof SectionDocumentError) throw new AgreementProofError('unavailable')
-      throw error
-    }
+    const bytes = await readFiledSectionOriginal(dependencies, filing,
+      {documentReference: agreementReference, artifactId: documentContentId})
+    if (!bytes) throw new AgreementProofError('unavailable')
+    return bytes
   }
 
   return {
@@ -87,7 +64,7 @@ export function createFirestoreIndexedAgreementSource(
     },
     async readOriginal(owner: Owner, documentContentId: string, version: string): Promise<Uint8Array | undefined> {
       const row = await approvals.get(undefined, version)
-      if (!row || !sameOwner(row.filing, owner) || documentContentId !== row.documentContentId) return undefined
+      if (!row || !sameFilingOwner(row.filing, owner) || documentContentId !== row.documentContentId) return undefined
       try {
         return await checkFiling(row)
       } catch (error) {
@@ -98,15 +75,11 @@ export function createFirestoreIndexedAgreementSource(
   }
 }
 
-function sameOwner(left: Owner, right: Owner): boolean {
-  return left.tenantId === right.tenantId && left.organizationReference === right.organizationReference
-}
-
 function prepareApproval(input: Approval, decode: AgreementProofDependencies['decodeManifest']): IndexedApproval {
-  const {manifestBytes, participants, filing} = input
+  const {manifestBytes, participants} = input
+  const filing = projectFiledSectionOriginal(input.filing)
   if (!(manifestBytes instanceof Uint8Array) || !manifestBytes.byteLength || manifestBytes.byteLength > 16384
-    || !filing || !matches(identifier, filing.tenantId) || !matches(identifier, filing.organizationReference)
-    || !matches(sectionId, filing.section) || !matches(entryId, filing.entryId)
+    || !filing
     || !Array.isArray(participants) || participants.length < 1 || participants.length > 16
     || participants.some(person => !person || ![person.tenantId, person.organizationReference,
       person.employeeReference, person.assignmentReference].every(value => matches(identifier, value)))) {
@@ -124,7 +97,7 @@ function prepareApproval(input: Approval, decode: AgreementProofDependencies['de
   return {
     version: contentId(bytes), manifest: bytes.toString('base64'),
     agreementReference: manifest.agreementReference, documentContentId: manifest.documentContentId,
-    filing: {tenantId: filing.tenantId, organizationReference: filing.organizationReference, section: filing.section, entryId: filing.entryId},
+    filing,
     participants: participants.map(({tenantId, organizationReference, employeeReference, assignmentReference}) =>
       ({tenantId, organizationReference, employeeReference, assignmentReference})),
   }

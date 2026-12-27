@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Bind education booklet exports to the exact uploaded or linked qualification originals in the holder’s protected document sections.
+
 - Recheck signing assignment and original access before releasing agreement reviews, approval receipts and offline packages.
 
 - Add encrypted agreement approval intake tied to the exact filed section original and signing version.
