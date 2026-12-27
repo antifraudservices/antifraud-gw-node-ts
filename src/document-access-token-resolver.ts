@@ -44,6 +44,8 @@ const capabilitiesByScope: ReadonlyMap<string, readonly string[]> = new Map([
   ['document:disclose', ['document-disclosure:manage']],
   ['document:disclose-future', [standingInvoiceCapability]],
 ])
+export const maximumDocumentTokenLifetimeSeconds = 900
+
 const accessTokenShape = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/u
 const referenceShape = /^[^\s\p{Cc}]{1,256}$/u
 
@@ -119,7 +121,7 @@ async function verifyDocumentToken(
     if (!isReference(sub) || !isReference(jti) || !isReference(clientId) || !trust.clients.includes(clientId)
       || !(claims.aud === trust.audience || (Array.isArray(claims.aud) && claims.aud.length === 1 && claims.aud[0] === trust.audience))
       || typeof iat !== 'number' || !Number.isSafeInteger(iat) || iat > now
-      || typeof exp !== 'number' || !Number.isSafeInteger(exp) || exp <= iat || exp - iat > 900
+      || typeof exp !== 'number' || !Number.isSafeInteger(exp) || exp <= iat || exp - iat > maximumDocumentTokenLifetimeSeconds
       || typeof scope !== 'string' || scope.length > 256) return undefined
     const scopes = scope.split(' ')
     const capabilities = scopes.flatMap(value => capabilitiesByScope.get(value) ?? [])

@@ -16,6 +16,7 @@ export function createFirestoreProtectedDocumentIndex<Scope, Entry>(
     entryId(entry: Entry): string
     pageSize: number
     invalidCursor(): Error
+    deleteAfter?(entry: Entry): Date
   }>,
 ) {
   if (!/^[a-z][a-z0-9_]{0,127}$/u.test(collectionPrefix)
@@ -61,7 +62,8 @@ export function createFirestoreProtectedDocumentIndex<Scope, Entry>(
         const existing = await open(await transaction.get(doc), scope)
         if (existing) return existing
         const sealed = await aes.encrypt(JSON.stringify(entry), encryptionKey, context(scope, doc.id))
-        transaction.create(doc, {...sealed, scopeIndex: scope})
+        const deleteAfter = policy.deleteAfter?.(entry)
+        transaction.create(doc, {...sealed, scopeIndex: scope, ...(deleteAfter ? {deleteAfter} : {})})
         return entry
       })
     },

@@ -1,0 +1,110 @@
+// Flow contract: 1. Bind independent source and ERP tokens to their exact assignments. 2. Authenticate them in a replacement Gateway from protected Firestore rows. 3. Deny another binding, a remapped assignment and a revoked token during a pending authority read. 4. Reopen again and check expiry and revocation. Persist neither bearer tokens nor clear workforce claims.
+import assert from 'node:assert/strict'
+import {generateKeyPairSync, randomBytes, randomUUID, sign} from 'node:crypto'
+import test from 'node:test'
+import {Firestore} from '@google-cloud/firestore'
+import * as gateway from '../dist/index.js'
+
+test('durably binds the signed token to current source and accounting authority', {timeout: 15_000}, async t => {
+  assert.match(process.env.FIRESTORE_EMULATOR_HOST || '', /^127\.0\.0\.1:[0-9]+$/u)
+  const prefix = 'antifraud_test_' + randomUUID().replaceAll('-', '') + '_'
+  const keys = {encryptionKey: randomBytes(32), indexKey: randomBytes(32)}
+  const projectId = 'gudi-disclosures-emulator'
+  const first = new Firestore({projectId})
+  const second = new Firestore({projectId})
+  t.after(async () => {await Promise.all([first.terminate(), second.terminate()])})
+  const issuer = 'https://synthetic-document-issuer.example'
+  const binding = {issuer, subject: 'subject:verified-user', clientId: 'client:portal', tokenId: 'token:opaque-source'}
+  const recipientBinding = {...binding, clientId: 'client:accounting', tokenId: 'token:opaque-recipient'}
+  const sourceIdentity = {tenantId:'tenant:owner', organizationReference:'org:owner', employeeReference:'employee:owner', assignmentReference:'assignment:owner'}
+  const recipientIdentity = {tenantId:'tenant:accounting', organizationReference:'org:accounting', employeeReference:'employee:accountant',
+    assignmentReference:'assignment:accountant', roleReference:'role:bookkeeping', installationReference:'installation:approved'}
+  const recipientConnection = 'connection:accounting'
+  let source = {...sourceIdentity, active: true, groupReferences:['group:billing'],
+    capabilities:['confidential-artifact:read','document-disclosure:manage']}
+  let recipient = recipientIdentity
+  let now = 1800000000
+  let pending
+  let entered
+  const dependencies = {
+    now: () => now,
+    async resolveSourceAssignment(expected) {
+      assert.deepEqual(expected, sourceIdentity)
+      return source
+    },
+    async resolveDisclosureRecipient(reference) {
+      assert.equal(reference, recipientConnection)
+      if (pending) {
+        entered()
+        await pending
+      }
+      return recipient
+    },
+  }
+  const writer = gateway.createFirestoreDocumentAccessAdmissions(first, prefix, keys, dependencies)
+  const reader = gateway.createFirestoreDocumentAccessAdmissions(second, prefix, keys, dependencies)
+  const expiry = now + 60
+  const sourceAdmission = {binding, identity: sourceIdentity, expiresAt: expiry}
+  assert.equal(await writer.admitSource(sourceAdmission), true)
+  assert.equal(await writer.admitSource(sourceAdmission), true)
+  assert.equal(await writer.admitSource({...sourceAdmission, identity:{...sourceIdentity, assignmentReference:'assignment:other'}}), false)
+  assert.equal(await writer.admitRecipient({binding: recipientBinding, identity: recipientIdentity,
+    connectionReference: recipientConnection, expiresAt: expiry}), true)
+
+  const {publicKey, privateKey} = generateKeyPairSync('rsa', {modulusLength: 2048})
+  const jwks = {keys: [{...publicKey.export({format: 'jwk'}), kid: 'synthetic-key', alg: 'RS256'}]}
+  const auth = gateway.createDocumentAccessTokenResolvers({
+    source: {issuer, audience:'urn:documents:source', clients:[binding.clientId], jwks},
+    recipient: {issuer, audience:'urn:documents:recipient', clients:[recipientBinding.clientId], jwks},
+    now: () => now, resolveSource: reader.resolveSource, resolveRecipient: reader.resolveRecipient,
+  })
+  const issue = (b, sourceToken) => {
+    const claims = {iss:issuer, aud: sourceToken?'urn:documents:source':'urn:documents:recipient',
+      iat:now, exp:expiry, sub:b.subject, jti:b.tokenId, client_id:b.clientId,
+      scope:sourceToken?'document:read-own':'document:retrieve'}
+    const input = [{alg:'RS256', typ:'at+jwt', kid:'synthetic-key'},claims]
+      .map(value=>Buffer.from(JSON.stringify(value)).toString('base64url')).join('.')
+    return input + '.' + sign('sha256',Buffer.from(input),privateKey).toString('base64url')
+  }
+  const sourceToken = issue(binding,true)
+  const recipientToken = issue(recipientBinding,false)
+  assert.deepEqual((await auth.resolveActor(sourceToken)).capabilities,['confidential-artifact:read'])
+  assert.deepEqual(await auth.authenticateRecipient(recipientToken),recipientIdentity)
+  assert.equal(await auth.resolveActor(issue({...binding, tokenId:'token:unregistered'},true)),undefined)
+  assert.equal(await auth.resolveActor(issue({...binding, subject:'subject:another-user'},true)),undefined)
+  await assert.rejects(writer.admitSource({...sourceAdmission, expiresAt:now+901}), /Invalid document token admission expiry/)
+  source = {...source, employeeReference:'employee:other'}
+  assert.equal(await auth.resolveActor(sourceToken),undefined)
+  source = {...source, employeeReference:sourceIdentity.employeeReference}
+  recipient = {...recipientIdentity, installationReference:'installation:other'}
+  assert.equal(await auth.authenticateRecipient(recipientToken),undefined)
+  recipient = recipientIdentity
+
+  let release
+  pending = new Promise(resolve=>{release=resolve})
+  const started = new Promise(resolve=>{entered=resolve})
+  const inFlight = auth.authenticateRecipient(recipientToken)
+  try {
+    await Promise.race([started, inFlight.then(() => {throw new Error('Recipient lookup did not reach the live authority.')})])
+    await writer.revoke('recipient',recipientBinding)
+  } finally {
+    release()
+    await inFlight
+    pending = undefined
+  }
+  assert.equal(await inFlight,undefined)
+  const replacement = gateway.createFirestoreDocumentAccessAdmissions(second,prefix,keys,dependencies)
+  assert.equal(await replacement.resolveRecipient(recipientBinding),undefined)
+  assert.equal(await writer.admitRecipient({binding:recipientBinding,identity:recipientIdentity,
+    connectionReference:recipientConnection,expiresAt:expiry}),false)
+  now = expiry
+  assert.equal(await replacement.resolveSource(binding),undefined)
+  for (const name of ['document_token_admissions','document_token_revocations']) {
+    const rows = await first.collection(prefix+name).get()
+    assert.ok(rows.size > 0)
+    assert.ok(rows.docs.every(row => Number.isSafeInteger(row.get('deleteAfter')?.seconds)))
+    const raw = JSON.stringify(rows.docs.map(row => [row.id,row.data()]))
+    for (const secret of [binding.tokenId,recipientBinding.tokenId,sourceIdentity.organizationReference,
+      recipientIdentity.installationReference,recipientConnection,sourceToken,recipientToken]) assert.equal(raw.includes(secret),false)
+  }
+})
