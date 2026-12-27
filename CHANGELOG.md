@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Record offline verification of portal agreement downloads in both Expo
+  Web variants and native bundle export coverage.
+
 - Advertise a completed agreement download only to its current authorized participant.
 
 - Export a completed agreement as a private offline package after checking

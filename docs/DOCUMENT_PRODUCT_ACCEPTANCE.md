@@ -269,8 +269,18 @@ A live withdrawal in Professional blocked the same session's copied
 download URL and removed the link on refresh. The desktop verifier also
 checked the Professional browser downloads with network access denied,
 using all four codes from each PDF annex at 300 DPI. One code in this run
-was unreadable at 200 DPI with the lab reader. Native scanning and production
-authority remain open.
+was unreadable at 200 DPI with the lab reader.
+
+Both Expo Web variants opened these portal downloads with browser
+networking disabled. The screen required an independently provisioned
+agreement version and signer policy. It verified both policies using
+the saved signatures and, separately, using the four code values
+recovered from each 300 DPI PDF raster. The UI rejected an unexpected
+agreement version, a changed original, the other agreement's codes and
+stale signer status. The invoice acceptance flow passed after the same
+camera and file controls were reused. Metro exported native bundles for
+both variants on Android and iOS. Installed native acceptance, physical
+camera scanning and governed production trust provisioning remain open.
 
 Production enrollment, legal signing policy and network acceptance
 remain separate release gates.
