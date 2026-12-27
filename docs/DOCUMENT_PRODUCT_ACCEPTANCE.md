@@ -257,9 +257,20 @@ signer status. For each downloaded package, a PDF annex printed four codes
 across two pages. The verifier recovered all four codes from a 200 DPI
 raster while denied network access and checked the exact downloaded
 original using the independently pinned synthetic authority. It rejected an
-altered original and the QR pairs from the other agreement. This evidence
-covers the backend handler and desktop verifier. The portal download
-control, native scanning and production authority remain open.
+altered original and the QR pairs from the other agreement.
+
+Personal and Professional both use the shared agreement panel. The inbox
+shows the offline download only when the agreement is complete and the
+current assignment has the export permission. The browser uses the existing
+same-origin agreement route and its Node SDK attachment reader. Local browser
+acceptance opened and signed both policies, reloaded the persisted
+invitations and downloaded the exact original and signatures in each portal.
+A live withdrawal in Professional blocked the same session's copied
+download URL and removed the link on refresh. The desktop verifier also
+checked the Professional browser downloads with network access denied,
+using all four codes from each PDF annex at 300 DPI. One code in this run
+was unreadable at 200 DPI with the lab reader. Native scanning and production
+authority remain open.
 
 Production enrollment, legal signing policy and network acceptance
 remain separate release gates.
