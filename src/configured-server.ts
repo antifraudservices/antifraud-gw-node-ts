@@ -1,3 +1,4 @@
+import {AddressedInvoiceIntake, type AddressedInvoiceIntakeSource} from './addressed-invoice-intake.js'
 import type {AdmitDocumentUpload, ReserveDocumentUpload} from './document-upload-quota.js'
 import {createClamdDocumentScanner, requireCleanDocument, withDocumentFileScan} from './document-file-scanner.js'
 import {InvoiceIssuingManager, type InvoiceIssuingDependencies} from './invoice-issuing-manager.js'
@@ -61,6 +62,7 @@ export type DocumentServiceSource = Readonly<{
   disclosureRepository: DocumentDisclosureRepository
   reserveDocumentUpload?: ReserveDocumentUpload
   invoiceIndexRepository?: InvoiceDocumentIndexRepository
+  addressableInvoiceIntake?: AddressedInvoiceIntakeSource
   sectionDocuments?: Omit<SectionIndexDependencies, 'linkedDocuments' | 'admitDocumentUpload'>
   invoiceProofs?: InvoiceProofDependencies
   invoiceIssuing?: InvoiceIssuingDependencies
@@ -181,6 +183,14 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
     const invoiceIndex = source.invoiceIndexRepository && new InvoiceDocumentIndex({
       repository: source.invoiceIndexRepository, artifacts, artifactsForTenant, linkedDocuments,
     })
+    const intake = source.addressableInvoiceIntake
+    if (intake && (!invoiceIndex || !artifactsForTenant || typeof intake.authenticate !== 'function'
+      || typeof intake.repository?.reserve !== 'function' || typeof intake.repository?.finish !== 'function')) {
+      throw new Error('Addressed invoice intake requires enrolled senders, protected continuity and scoped invoice storage.')
+    }
+    const addressedInvoiceIntake = intake && invoiceIndex && artifactsForTenant && new AddressedInvoiceIntake({
+      ...intake, index: invoiceIndex, artifactsForTenant, admitUpload: admitDocumentUpload,
+    })
     const scopedInvoiceOriginals = <T extends Pick<InvoiceProofDependencies, 'readOriginal'>>(authority: T): T => ({
       ...authority,
       async readOriginal(scope: Parameters<T['readOriginal']>[0], original: Parameters<T['readOriginal']>[1]) {
@@ -240,7 +250,7 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
       educationBooklets = educationBooklets(sectionIndex)
     }
     const server = createServer(createAntifraudGatewayHttpHandler({
-      artifacts, artifactsForTenant, linkedDocuments, invoiceIndex, invoiceProofVerification, admitDocumentUpload, sectionIndex,
+      artifacts, artifactsForTenant, linkedDocuments, invoiceIndex, addressedInvoiceIntake, invoiceProofVerification, admitDocumentUpload, sectionIndex,
       invoiceIssuing: invoiceIssuing && new InvoiceIssuingManager(invoiceIssuing,
         source.standingInvoiceDisclosures ? manager.applyStandingInvoiceRules.bind(manager) : undefined),
       fulfillmentRequests: requests,

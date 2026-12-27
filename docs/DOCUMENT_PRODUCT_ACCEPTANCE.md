@@ -110,10 +110,34 @@ a protected attachment. The primary JSON:API document describes the
 document, its version and the attachment reference. DIDComm carries the
 file bytes, or a protected reference to them, in `attachments[]`.
 An authorized recipient can file the delivered copy in its own index.
-This is distinct from restoring a backup. The tested invoice pilot uses
-the index and Gateway download path. Addressed delivery needs separate
-acceptance before it is claimed as an end-to-end Antifraud flow.
-[DIDComm attachment format](https://identity.foundation/didcomm-messaging/spec/v2.1/#attachments)
+This is separate from restoring a backup. The invoice intake adapter at
+`POST /v1/didcomm/invoice-intake` receives one inline PDF or UBL XML
+representation from the existing Node SDK transport. The exact group
+and tenant that can file it come from current, server-owned sender
+admission. The recipient named in the message must match that admission.
+The Gateway applies the normal upload and invoice rules, files the
+exact bytes, and returns a delivery receipt after the index write.
+A reattempt of the same message can complete an interrupted write or
+recover the same receipt. A different document in that message is
+rejected. The receipt binds the sender, destination and document
+reference. Issuer signatures still have their own verification path.
+
+The optional configured source supplies `addressableInvoiceIntake` with
+its authentication function and a protected receipt repository. The
+Gateway requires tenant-scoped artifact storage and the invoice index
+before opening the route. The local sender test uses the existing
+DIDComm attachment representation over an authenticated application
+endpoint. Production partner enrollment and end-to-end DIDComm packing
+remain separate gates. This intake profile accepts inline attachments
+only. Existing approved provider links still use the link registration
+flow.
+
+In the local browser acceptance run, the sender delivered a PDF and a UBL
+XML in separate messages to each test buyer. Personal and Professional
+both opened and downloaded the delivered PDF from their own indexes.
+The delivered invoice pair could be verified against its separately
+registered issuer proof. The same local run then exercised the separate
+ERPNext accounting route and withdrawal for a later supplier invoice. [DIDComm attachment format](https://identity.foundation/didcomm-messaging/spec/v2.1/#attachments)
 
 ### Verified invoice payment extension
 

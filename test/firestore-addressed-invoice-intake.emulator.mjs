@@ -1,0 +1,168 @@
+// Flow contract: 1. A previously enrolled supplier sends the canonical invoice graph and an inline attachment through the released Node SDK transport.
+// 2. Reject a caller with the wrong destination, a changed version and a withdrawn assignment.
+// 3. Commit the exact recipient invoice and return one receipt, including on redelivery after restart.
+// 4. Reopen the destination index and recover the exact bytes. A separate organization cannot read the receipt or original.
+// Persistence: confidential originals and encrypted delivery continuity are durable and distinct from issuer signature verification.
+import assert from 'node:assert/strict'
+import {createHash, generateKeyPairSync, randomBytes, randomUUID, sign} from 'node:crypto'
+import {once} from 'node:events'
+import test from 'node:test'
+import {Firestore} from '@google-cloud/firestore'
+import {buildSha3_384EvidenceContentIdFromDigest, SyntheticConfidentialDocumentFixture} from 'antifraud-data-utils-ts'
+import {createTrustedDocumentDeliveryController, NodeManagedWallet} from 'antifraud-sdk-node-ts'
+import * as gateway from '../dist/index.js'
+
+const authority = {senderReference: 'did:example:supplier', recipientReference: 'did:example:buyer',
+  actor: {tenantId: 'tenant:buyer', organizationReference: 'org:buyer', employeeReference: 'service:authorized-intake',
+    assignmentReference: 'assignment:incoming-documents', active: true, groupReferences: ['group:incoming-documents'],
+    capabilities: ['confidential-artifact:write', 'confidential-artifact:read']}}
+
+const bytes = Buffer.from('%PDF-1.4\nDeployed-format synthetic supplier invoice\n%%EOF\n')
+const digest = value => createHash('sha3-384').update(value).digest()
+const invoiceType = 'https://schema.org/Invoice'
+const contentId = value => buildSha3_384EvidenceContentIdFromDigest(digest(value))
+
+function submission(value, operationId = randomUUID()) {
+  const fixture = SyntheticConfidentialDocumentFixture
+  return {operationId, messageId: 'invoice-message-1',
+    manifest: fixture.manifest, document: {...fixture.document, additionalType: invoiceType},
+    attachment: {kind: 'inline', bytes: value, mediaObject: {...fixture.attachment, contentSize: value.length,
+      contentId: contentId(value), digest: digest(value).toString('base64')}}}
+}
+
+test('receives one exact supplier invoice through the SDK transport and recovers it after restarting', {timeout: 30000}, async t => {
+  assert.match(process.env.FIRESTORE_EMULATOR_HOST || '', /^127\.0\.0\.1:[0-9]+$/u)
+  const keys = {encryptionKey: randomBytes(32), indexKey: randomBytes(32)}
+  const wallet = new NodeManagedWallet()
+  await wallet.provision(authority.actor.organizationReference)
+  const prefix = 'antifraud_delivery_' + randomUUID().replaceAll('-', '') + '_'
+  const db = new Firestore({projectId: 'gudi-disclosures-emulator'})
+  t.after(() => db.terminate())
+  let admitted = true
+  let submissionsAdmitted = 0
+  let failBeforeIndex = true
+  let withdrawDuringAdmission = false
+  async function start() {
+    const runtime = await gateway.createConfiguredAntifraudServer({
+      ANTIFRAUD_RUNTIME: 'documents', ANTIFRAUD_NETWORK_KIND: 'local-network',
+      ANTIFRAUD_TEST_NETWORK_ENABLED: 'true', ANTIFRAUD_DOCUMENT_SOURCE_MODULE: '/run/addressed-invoice-fixture.mjs',
+    }, {
+      async openDocuments() {
+        const client = new Firestore({projectId: 'gudi-disclosures-emulator'})
+        const repository = gateway.createFirestoreInvoiceDocumentIndexRepository(client, prefix, keys)
+        const artifacts = new gateway.ConfidentialArtifactStore({
+          objects: new gateway.GatewayDocumentObjectBackend(new gateway.NamespacedGatewayDocumentStore(
+            new gateway.FirestoreGatewayDocumentBackend(client), 'antifraud_demo_')),
+          objectPrefix: prefix,
+          wallet: {protectArtifact: (owner, value) => wallet.protectArtifactBytes(owner, value),
+            unprotectArtifact: (owner, value) => wallet.unprotectArtifactBytes(owner, value)},
+        })
+        return {
+          artifacts, invoiceIndexRepository: {...repository, async record(...args) {
+            if (failBeforeIndex) {failBeforeIndex = false; throw new Error('Synthetic interrupted indexing')}
+            return repository.record(...args)
+          }},
+          linkedDocuments: new gateway.LinkedDocumentManager({repository: new gateway.InMemoryLinkedDocumentRepository(),
+            resolveProvider: async () => undefined}),
+          disclosureRepository: gateway.createFirestoreDocumentDisclosureRepository(client, prefix, keys),
+          resolveDisclosureRecipient: async () => undefined,
+          addressableInvoiceIntake: {
+            authenticate: async token => token === 'supplier-fixture' && admitted ? authority : undefined,
+            repository: gateway.createFirestoreAddressedInvoiceReceiptRepository(client, prefix, keys),
+          },
+          async reserveDocumentUpload() {
+            submissionsAdmitted++
+            if (withdrawDuringAdmission) admitted = false
+          },
+          authentication: login(),
+          close: () => client.terminate(),
+        }
+      },
+    })
+    runtime.server.listen(0, '127.0.0.1')
+    await once(runtime.server, 'listening')
+    t.after(() => runtime.close())
+    const origin = 'http://127.0.0.1:' + runtime.server.address().port
+    return {close: runtime.close, origin}
+  }
+  const fresh = await start()
+  let baseUrl = fresh.origin
+  const endpoint = 'https://partner.example.invalid/v1/didcomm/invoice-intake'
+  let lastWire
+  function sender(recipientReference = authority.recipientReference, credential = 'supplier-fixture') {
+    const receipts = new Map()
+    return createTrustedDocumentDeliveryController({
+      bearerCredential: async () => credential, maxInlineBytes: 1024, allowedMediaTypes: ['application/pdf'],
+      resolveTrustedContext: async () => ({senderReference: authority.senderReference, recipientReference, serviceReference: endpoint}),
+      receipts: {get: async id => receipts.get(id), put: async (id, value) => {receipts.set(id, value)}},
+      fetch: async (target, options) => {
+        assert.equal(String(target), endpoint)
+        lastWire = JSON.parse(options.body)
+        return fetch(baseUrl + new URL(target).pathname, options)
+      },
+    })
+  }
+  await assert.rejects(sender('did:example:other').deliver(submission(bytes)), /HTTP 404/)
+  await assert.rejects(sender(undefined, 'not-enrolled').deliver(submission(bytes)), /HTTP 401/)
+  assert.equal(submissionsAdmitted, 0)
+  await assert.rejects(sender().deliver(submission(bytes)), /HTTP 503/)
+  assert.equal(submissionsAdmitted, 1)
+  const failedIndex = await fetch(baseUrl + '/v1/document-index/invoices', {headers: {authorization: 'Bearer ' + login().token()}})
+  assert.deepEqual((await failedIndex.json()).entries, [])
+  await fresh.close()
+  const reopened = await start()
+  baseUrl = reopened.origin
+  const [one, two] = await Promise.all([sender().deliver(submission(bytes)), sender().deliver(submission(bytes))])
+  assert.equal(one.deliveryReference, two.deliveryReference)
+  assert.equal(one.deliveredAt, two.deliveredAt)
+  assert.equal(/^urn:antifraud:delivery:/.test(one.deliveryReference), true)
+  const repeat = await sender().deliver(submission(bytes))
+  assert.equal(repeat.deliveryReference, one.deliveryReference)
+  const read = await fetch(baseUrl + '/v1/document-index/invoices/' + contentId(bytes) + '/file',
+    {headers: {authorization: 'Bearer ' + login().token()}})
+  assert.equal(read.status, 200)
+  assert.deepEqual(Buffer.from(await read.arrayBuffer()), bytes)
+  const unrelated = await fetch(baseUrl + '/v1/document-index/invoices/' + contentId(bytes) + '/file',
+    {headers: {authorization: 'Bearer ' + login().token('other')}})
+  assert.equal(unrelated.status, 404)
+  const alternate = Buffer.from('%PDF-1.4\nDifferent supplier invoice\n%%EOF\n')
+  await assert.rejects(sender().deliver(submission(alternate)), /HTTP 409/)
+  lastWire.attachments[0].data.base64 = bytes.toString('base64url')
+  const tampered = await fetch(baseUrl + '/v1/didcomm/invoice-intake', {method: 'POST', body: JSON.stringify(lastWire),
+    headers: {authorization: 'Bearer supplier-fixture', 'content-type': 'application/json'}})
+  assert.equal(tampered.status, 400)
+  admitted = false
+  await assert.rejects(sender().deliver(submission(bytes)), /HTTP 401/)
+  const rows = await db.collection(prefix + 'addressed_invoice_receipts').get()
+  assert.equal(rows.size, 1)
+  assert.deepEqual(Object.keys(rows.docs[0].data()).sort(), ['ciphertext', 'iv', 'scopeIndex', 'tag'])
+  admitted = true
+  withdrawDuringAdmission = true
+  await assert.rejects(sender().deliver({...submission(alternate), messageId: 'invoice-message-2'}), /HTTP 401/)
+  const blocked = await fetch(baseUrl + '/v1/document-index/invoices/' + contentId(alternate) + '/file',
+    {headers: {authorization: 'Bearer ' + login().token()}})
+  assert.equal(blocked.status, 404)
+})
+
+const keys = generateKeyPairSync('rsa', {modulusLength: 2048})
+function login() {
+  const issuer = 'https://issuer.example.invalid'
+  const audience = 'urn:example:invoice-reader'
+  const jwks = {keys: [{...keys.publicKey.export({format: 'jwk'}), kid: 'invoice-reader', alg: 'RS256'}]}
+  return {
+    source: {issuer, audience, clients: ['invoice-reader'], jwks},
+    recipient: {issuer, audience: 'urn:example:erp-reader', clients: ['erp-reader'], jwks},
+    async resolveSource(binding) {
+      return binding.subject === 'buyer' ? authority.actor : {...authority.actor, tenantId: 'tenant:other', organizationReference: 'org:other'}
+    },
+    async resolveRecipient() {return undefined},
+    token(subject = 'buyer') {
+      const now = Math.floor(Date.now() / 1000)
+      const message = [{typ: 'at+jwt', alg: 'RS256', kid: 'invoice-reader'},
+        {iss: issuer, aud: audience, sub: subject, client_id: 'invoice-reader', jti: randomUUID(),
+          iat: now, exp: now + 300, scope: 'document:read-own'}]
+        .map(part => Buffer.from(JSON.stringify(part)).toString('base64url')).join('.')
+      return message + '.' + sign('sha256', Buffer.from(message), keys.privateKey).toString('base64url')
+    },
+  }
+}
