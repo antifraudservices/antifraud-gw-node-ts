@@ -1088,6 +1088,33 @@ An unknown, withdrawn or mismatched key does not fall back to the active
 signing key. Existing deployments without the historical resolver keep
 their single-key verification behavior.
 
+A trusted enrollment service can use `createFirestoreInvoiceIssuerTrust`
+to supply both Gateway resolvers. Its authority verifies the exact
+controller decision and buyer's current issuer admission and supplies
+enrolled public keys. The protected record binds the issuer, buyer tenant
+and organization, selected active key, and historical key thumbprints
+and dispositions. Firestore stores encrypted policy with a keyed lookup.
+It has no signing credentials or document contents. Key bytes are read from
+the enrolled issuer directory and matched against the stored thumbprint.
+
+An activation uses the current revision, or null for a new issuer
+binding. It selects a newly enrolled key and retains the previous one for
+historical verification. A revocation uses the current revision and
+permanently withdraws that key in the buyer's scope. If it was the active
+key, the scope has no active issuing key until a new enrollment.
+Concurrent decisions against one revision cannot both commit. An exact
+retry of the latest decision returns its revision. Other stale decisions
+must reconcile with the protected record. A revoked key identifier
+cannot be activated again, and registering the same public key under a
+different identifier does not bypass the withdrawal. The Gateway checks
+current issuer admission, matching enrollment and persisted trust on
+each affected verification request. Both local portal journeys loaded
+this registry through new Gateway instances after rotation and again after
+withdrawal. Each recovered the original in ERPNext after rotation and was
+denied a new offline package after withdrawal, even though the source
+original remained readable. The enrolled keys and controller decisions
+in the external source were synthetic.
+
 The issuance source continues to select the current organization signing
 key through `resolveTrustedIssuer`. It rechecks signer authority after
 the final approval callback, before writing a proof. Before enabling
