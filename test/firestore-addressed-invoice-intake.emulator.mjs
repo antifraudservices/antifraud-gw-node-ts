@@ -2,6 +2,7 @@
 // 2. Reject a caller with the wrong destination, a changed version and a withdrawn assignment.
 // 3. Commit the exact recipient invoice and return one receipt, including on redelivery after restart.
 // 4. Reopen the destination index and recover the exact bytes. A separate organization cannot read the receipt or original.
+// 5. A protected link is bound only to the exact enrolled provider, stores no binary copy, and stops yielding bytes after withdrawal.
 // Persistence: confidential originals and encrypted delivery continuity are durable and distinct from issuer signature verification.
 import assert from 'node:assert/strict'
 import {createHash, generateKeyPairSync, randomBytes, randomUUID, sign} from 'node:crypto'
@@ -19,6 +20,8 @@ const authority = {senderReference: 'did:example:supplier', recipientReference: 
 
 const bytes = Buffer.from('%PDF-1.4\nDeployed-format synthetic supplier invoice\n%%EOF\n')
 const digest = value => createHash('sha3-384').update(value).digest()
+const providerBytes = Buffer.from('%PDF-1.4\nSynthetic invoice held in the provider\n%%EOF\n')
+const locator = 'https://supplier.example.invalid/protected/invoice'
 const invoiceType = 'https://schema.org/Invoice'
 const contentId = value => buildSha3_384EvidenceContentIdFromDigest(digest(value))
 
@@ -30,6 +33,13 @@ function submission(value, operationId = randomUUID()) {
       contentId: contentId(value), digest: digest(value).toString('base64')}}}
 }
 
+function protectedLink(url = locator) {
+  const input = submission(providerBytes)
+  return {...input, messageId: 'invoice-provider-link-1', attachment: {
+    kind: 'linked', mediaObject: {...input.attachment.mediaObject, contentUrl: url},
+  }}
+}
+
 test('receives one exact supplier invoice through the SDK transport and recovers it after restarting', {timeout: 30000}, async t => {
   assert.match(process.env.FIRESTORE_EMULATOR_HOST || '', /^127\.0\.0\.1:[0-9]+$/u)
   const keys = {encryptionKey: randomBytes(32), indexKey: randomBytes(32)}
@@ -39,6 +49,19 @@ test('receives one exact supplier invoice through the SDK transport and recovers
   const db = new Firestore({projectId: 'gudi-disclosures-emulator'})
   t.after(() => db.terminate())
   let admitted = true
+  const providerSelection = {tenantId: authority.actor.tenantId, organizationReference: authority.actor.organizationReference,
+    providerReference: 'provider:approved', documentReference: 'invoice:opaque-17'}
+  const providerAdmissions = gateway.createFirestoreLinkedProviderAdmissions(db, prefix, keys)
+  let providerAdmission = await providerAdmissions.change(providerSelection, null, 'reader:connection')
+  async function setProviderAccess(active) {
+    providerAdmission = await providerAdmissions.change(providerSelection, providerAdmission.revision, active ? 'reader:connection' : null)
+    assert.ok(providerAdmission)
+  }
+  let providerReads = 0
+  let hostedBytes = providerBytes
+  let changeAfterRead = false
+  let withdrawMappingOnRead = 0
+  let mapped = true
   let submissionsAdmitted = 0
   let failBeforeIndex = true
   let withdrawDuringAdmission = false
@@ -62,12 +85,30 @@ test('receives one exact supplier invoice through the SDK transport and recovers
             if (failBeforeIndex) {failBeforeIndex = false; throw new Error('Synthetic interrupted indexing')}
             return repository.record(...args)
           }},
-          linkedDocuments: new gateway.LinkedDocumentManager({repository: new gateway.InMemoryLinkedDocumentRepository(),
-            resolveProvider: async () => undefined}),
+          linkedProviderAuthority: {
+            repository: gateway.createFirestoreLinkedDocumentRepository(client, prefix, keys),
+            admissions: gateway.createFirestoreLinkedProviderAdmissions(client, prefix, keys),
+            async openReader(selection, readerReference) {
+              assert.deepEqual(selection, providerSelection)
+              assert.equal(readerReference, 'reader:connection')
+              return {async read() {
+                providerReads++
+                if (changeAfterRead) await setProviderAccess(false)
+                if (providerReads === withdrawMappingOnRead) mapped = false
+                return {bytes: hostedBytes, mediaType: 'application/pdf', fileName: 'provider-invoice.pdf'}
+              }}
+            },
+          },
           disclosureRepository: gateway.createFirestoreDocumentDisclosureRepository(client, prefix, keys),
           resolveDisclosureRecipient: async () => undefined,
           addressableInvoiceIntake: {
-            authenticate: async token => token === 'supplier-fixture' && admitted ? authority : undefined,
+            authenticate: async token => token === 'supplier-fixture' && admitted
+              ? {...authority, actor: {...authority.actor, capabilities: [...authority.actor.capabilities, 'linked-document:register']}} : undefined,
+            async resolveProviderLink(current, link) {
+              if (!mapped || current.senderReference !== authority.senderReference || link.locator !== locator
+                || link.artifactId !== contentId(providerBytes) || link.documentReference !== SyntheticConfidentialDocumentFixture.document.id) return
+              return {providerReference: 'provider:approved', documentReference: 'invoice:opaque-17'}
+            },
             repository: gateway.createFirestoreAddressedInvoiceReceiptRepository(client, prefix, keys),
           },
           async reserveDocumentUpload() {
@@ -142,6 +183,45 @@ test('receives one exact supplier invoice through the SDK transport and recovers
   const blocked = await fetch(baseUrl + '/v1/document-index/invoices/' + contentId(alternate) + '/file',
     {headers: {authorization: 'Bearer ' + login().token()}})
   assert.equal(blocked.status, 404)
+  admitted = true
+  withdrawDuringAdmission = false
+
+  const readsBefore = providerReads
+  await assert.rejects(sender().deliver(protectedLink('https://unapproved.example.invalid/file')), /HTTP 404/)
+  assert.equal(providerReads, readsBefore)
+  hostedBytes = alternate
+  await assert.rejects(sender().deliver(protectedLink()), /HTTP 404/)
+  hostedBytes = providerBytes
+  changeAfterRead = true
+  await assert.rejects(sender().deliver(protectedLink()), /HTTP 404/)
+  await setProviderAccess(true)
+  changeAfterRead = false
+
+  withdrawMappingOnRead = providerReads + 2
+  await assert.rejects(sender().deliver(protectedLink()), /HTTP 404/)
+  mapped = true
+  withdrawMappingOnRead = 0
+  const afterWithdrawal = await fetch(baseUrl + '/v1/document-index/invoices/' + contentId(providerBytes) + '/file',
+    {headers: {authorization: 'Bearer ' + login().token()}})
+  assert.equal(afterWithdrawal.status, 404)
+
+  const localCount = submissionsAdmitted
+  const acceptedLink = await sender().deliver(protectedLink())
+  assert.equal((await sender().deliver(protectedLink())).deliveryReference, acceptedLink.deliveryReference)
+  assert.equal(submissionsAdmitted, localCount)
+  const download = suffix => fetch(baseUrl + suffix, {headers: {authorization: 'Bearer ' + login().token()}})
+  const linkedId = contentId(providerBytes)
+  const original = '/v1/document-index/invoices/' + linkedId + '/file'
+  assert.equal((await download('/v1/confidential-artifacts/' + linkedId)).status, 404)
+  const index = await (await download('/v1/document-index/invoices')).json()
+  assert.equal(index.entries.find(entry => entry.artifactId === linkedId).origin, 'linked')
+  assert.deepEqual(Buffer.from(await (await download(original)).arrayBuffer()), providerBytes)
+  await setProviderAccess(false)
+  assert.equal((await download(original)).status, 404)
+  await assert.rejects(sender().deliver(protectedLink()), /HTTP 404/)
+  await setProviderAccess(true)
+  mapped = false
+  await assert.rejects(sender().deliver(protectedLink()), /HTTP 404/)
 })
 
 const keys = generateKeyPairSync('rsa', {modulusLength: 2048})

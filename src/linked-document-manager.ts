@@ -82,14 +82,14 @@ export class LinkedDocumentManager {
     return new LinkedDocumentManager({...this.dependencies, scan})
   }
 
-  async register(actor: WorkforceActor, command: RegisterLinkedDocument): Promise<RegisteredLinkedDocument> {
+  async register(actor: WorkforceActor, command: RegisterLinkedDocument, validate?: ValidateLinkedOriginal): Promise<RegisteredLinkedDocument> {
     if (typeof command.artifactId !== 'string' || command.artifactId.length > 80) throw new LinkedDocumentError('invalid')
     try {
       assertSha3_384EvidenceContentId(command.artifactId)
     } catch {
       throw new LinkedDocumentError('invalid')
     }
-    return this.#register(actor, command, command.artifactId)
+    return this.#register(actor, command, command.artifactId, validate)
   }
 
   /** Capture the version currently returned by a governed connection. */

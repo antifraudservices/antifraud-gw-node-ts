@@ -823,7 +823,7 @@ async function handleGatewayRequest(
       const authority = await input.addressedInvoiceIntake.authorize(credential)
       const body = await readJsonObject(request)
       const receipt = await input.addressedInvoiceIntake.receive(credential, authority, body).catch(error => {
-        if (error instanceof AddressedInvoiceIntakeError || error instanceof InvoiceIndexError
+        if (error instanceof AddressedInvoiceIntakeError || error instanceof InvoiceIndexError || error instanceof LinkedDocumentError
           || error instanceof DocumentUploadQuotaError || error instanceof DocumentFileScanError) throw error
         return undefined
       })

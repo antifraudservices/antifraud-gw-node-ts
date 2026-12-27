@@ -189,7 +189,7 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
       throw new Error('Addressed invoice intake requires enrolled senders, protected continuity and scoped invoice storage.')
     }
     const addressedInvoiceIntake = intake && invoiceIndex && artifactsForTenant && new AddressedInvoiceIntake({
-      ...intake, index: invoiceIndex, artifactsForTenant, admitUpload: admitDocumentUpload,
+      ...intake, index: invoiceIndex, linkedDocuments, artifactsForTenant, admitUpload: admitDocumentUpload,
     })
     const scopedInvoiceOriginals = <T extends Pick<InvoiceProofDependencies, 'readOriginal'>>(authority: T): T => ({
       ...authority,

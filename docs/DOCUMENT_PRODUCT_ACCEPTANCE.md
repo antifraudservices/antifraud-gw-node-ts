@@ -111,12 +111,15 @@ document, its version and the attachment reference. DIDComm carries the
 file bytes, or a protected reference to them, in `attachments[]`.
 An authorized recipient can file the delivered copy in its own index.
 This is separate from restoring a backup. The invoice intake adapter at
-`POST /v1/didcomm/invoice-intake` receives one inline PDF or UBL XML
-representation from the existing Node SDK transport. The exact group
+`POST /v1/didcomm/invoice-intake` receives one PDF or UBL XML
+representation from the existing Node SDK transport, either as an inline
+copy or as a protected provider link. The exact group
 and tenant that can file it come from current, server-owned sender
 admission. The recipient named in the message must match that admission.
-The Gateway applies the normal upload and invoice rules, files the
-exact bytes, and returns a delivery receipt after the index write.
+The Gateway applies the normal upload and invoice rules, then returns
+a delivery receipt after writing the index entry. For a delivered copy,
+the exact bytes go into the recipient's protected storage. For a
+delivered link, the original stays with the provider.
 A reattempt of the same message can complete an interrupted write or
 recover the same receipt. A different document in that message is
 rejected. The receipt binds the sender, destination and document
@@ -128,16 +131,28 @@ Gateway requires tenant-scoped artifact storage and the invoice index
 before opening the route. The local sender test uses the existing
 DIDComm attachment representation over an authenticated application
 endpoint. Production partner enrollment and end-to-end DIDComm packing
-remain separate gates. This intake profile accepts inline attachments
-only. Existing approved provider links still use the link registration
-flow.
+remain separate gates. For linked attachments, a trusted source supplies
+`resolveProviderLink` to map the exact protected locator and document
+version to an enrolled provider and opaque document reference. The
+Gateway verifies the Schema.org version and DIDComm hash agree and
+resolves the original through that provider's current admission. The
+message URL serves only as a lookup key for the approved connection.
+Access to the indexed original ends when the provider
+withdraws its admission. An unapproved mapping or a mismatch in the
+provider version prevents the linked intake from completing.
+The manual provider link registration remains available.
 
 In the local browser acceptance run, the sender delivered a PDF and a UBL
 XML in separate messages to each test buyer. Personal and Professional
 both opened and downloaded the delivered PDF from their own indexes.
 The delivered invoice pair could be verified against its separately
 registered issuer proof. The same local run then exercised the separate
-ERPNext accounting route and withdrawal for a later supplier invoice. [DIDComm attachment format](https://identity.foundation/didcomm-messaging/spec/v2.1/#attachments)
+ERPNext accounting route and withdrawal for a later supplier invoice.
+A follow-up local run delivered the ERPNext-hosted supplier PDF by
+protected reference. Both browser portals recovered the PDF from
+the provider. The buyer's confidential file store held no copy. After
+provider withdrawal, a Gateway restart still returned no original, and
+reinstating the exact approval recovered the file. [DIDComm attachment format](https://identity.foundation/didcomm-messaging/spec/v2.1/#attachments)
 
 ### Verified invoice payment extension
 
