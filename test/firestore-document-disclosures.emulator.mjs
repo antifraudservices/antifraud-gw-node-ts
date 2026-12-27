@@ -1,4 +1,4 @@
-// Flow contract: a source creates a protected disclosure; an ERP session reads after a Gateway restart. The wrong tenant fails, concurrent owner withdrawal succeeds, and the same recipient stays denied after a second restart. Firestore reveals neither the source nor recipient claims.
+// Flow contract: a source creates a protected disclosure; an ERP session reads after a Gateway restart. The wrong tenant fails, concurrent owner withdrawal succeeds, and the same recipient stays denied after a second restart. Firestore reveals neither the source nor recipient claims. Paged discovery advances even when roles or withdrawals hide a page, and cursors remain bound to the installation.
 import assert from 'node:assert/strict'
 import {createHash, randomBytes, randomUUID} from 'node:crypto'
 import {once} from 'node:events'
@@ -173,4 +173,57 @@ test('finds invoice grants only under the exact source and removes both indices 
   assert.deepEqual((await repository.listForInstallation(recipient.tenantId, recipient.installationReference)).map(record => record.entry.id),
     [nonInvoice.entry.id])
   assert.deepEqual(Object.keys((await indexed.ref.get()).data()).sort(), ['ciphertext', 'iv', 'tag'])
+})
+
+
+test('pages accounting discovery past other assignments and withdrawals without exposing their grants', async t => {
+  assert.match(process.env.FIRESTORE_EMULATOR_HOST || '', /^127\.0\.0\.1:[0-9]+$/u)
+  const db = new Firestore({projectId: 'gudi-disclosures-emulator'})
+  t.after(() => db.terminate())
+  const prefix = `antifraud_test_${randomUUID().replaceAll('-', '')}_`
+  const repository = createFirestoreDocumentDisclosureRepository(db, prefix, {encryptionKey: randomBytes(32), indexKey: randomBytes(32)})
+  const otherAssignment = {...recipient, assignmentReference: 'assignment:different-bookkeeper'}
+  const otherInstallation = {...recipient, installationReference: 'installation:other-bookkeeper'}
+  const connections = new Map([['own', recipient], ['assignment', otherAssignment], ['installation', otherInstallation]])
+  const records = Array.from({length: 28}, () => ({
+    entry: {id: randomUUID(), artifactId, sourceOrganizationReference: source.organizationReference, expiresAt: Date.now() + 120_000},
+    source, recipientReference: 'assignment', recipient: otherAssignment, revoked: false, indexedInvoice: true,
+  }))
+  await Promise.all(records.map(record => repository.create(record)))
+  const stored = await repository.listForInstallation(recipient.tenantId, recipient.installationReference)
+  assert.equal(stored.length, 28)
+  const eligible = stored.at(-1)
+
+  const manager = new DocumentDisclosureManager({
+    repository, artifacts: {async get() {assert.fail('Discovery must not read a direct disclosure original.')}},
+    resolveRecipient: async reference => connections.get(reference),
+  })
+  const server = createServer(createAntifraudGatewayHttpHandler({
+    resolveActor: async () => source,
+    disclosures: {manager, authenticateRecipient: async token => connections.get(token)},
+  }))
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => new Promise(done => server.close(done)))
+  const request = (who, suffix = '') => fetch(`http://127.0.0.1:${server.address().port}${base}?page=1${suffix}`, {
+    headers: {authorization: 'Bearer ' + who},
+  })
+  const first = await request('assignment')
+  assert.equal(first.status, 200)
+  const page = await first.json()
+  assert.equal(page.items.length, 25)
+  assert.ok(page.nextCursor)
+  assert.equal((await request('installation', '&cursor=' + page.nextCursor)).status, 400)
+  assert.equal((await request('assignment', '&cursor=' + page.nextCursor + '&cursor=' + page.nextCursor)).status, 400)
+  const empty = await (await request('own')).json()
+  assert.deepEqual(empty.items, [])
+  assert.ok(empty.nextCursor)
+  const withdrawn = await repository.revoke(eligible.entry.id, source)
+  assert.equal(withdrawn, true)
+  const second = await request('assignment', '&cursor=' + page.nextCursor)
+  assert.equal(second.status, 200)
+  const tail = await second.json()
+  assert.equal(tail.nextCursor, undefined)
+  assert.ok(tail.items.every(entry => entry.id !== eligible.entry.id))
+  assert.equal(new Set([...page.items, ...tail.items].map(item => item.id)).size, 27)
 })

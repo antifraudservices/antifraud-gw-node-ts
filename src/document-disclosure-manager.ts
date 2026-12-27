@@ -1,6 +1,6 @@
 import {isDeepStrictEqual} from 'node:util'
 import type {InvoiceProofReceipt, InvoiceProofVerification} from './invoice-proof-verification.js'
-import {createHash, randomUUID} from 'node:crypto'
+import {createHash, createHmac, randomBytes, randomUUID, timingSafeEqual} from 'node:crypto'
 import {
   assertSha3_384EvidenceContentId,
   buildSha3_384EvidenceContentIdFromDigest,
@@ -50,13 +50,14 @@ export const standingInvoiceRuleLimit = 25
 const invoiceDisclosureMaxLifetimeMs = 30 * 24 * 60 * 60 * 1000
 
 export type ManagedInvoiceDisclosure = DocumentDisclosureEntry & Readonly<{recipientReference: string}>
-type InvoiceDisclosurePage = Readonly<{records: readonly DocumentDisclosureRecord[]; nextCursor?: string}>
+export type InvoiceDisclosurePage = Readonly<{records: readonly DocumentDisclosureRecord[]; nextCursor?: string}>
 
 export interface DocumentDisclosureRepository {
   create(record: DocumentDisclosureRecord): Promise<void>
   get(id: string): Promise<DocumentDisclosureRecord | undefined>
   getMany?(ids: readonly string[]): Promise<readonly (DocumentDisclosureRecord | undefined)[]>
   listForInstallation(tenantId: string, installationReference: string): Promise<readonly DocumentDisclosureRecord[]>
+  listInstallationPage?(tenantId: string, installationReference: string, cursor?: string): Promise<InvoiceDisclosurePage>
   listForInvoice(source: OrganizationScope, artifactId: string, after?: string): Promise<InvoiceDisclosurePage>
   /** Reserve one rule under the source and issuer capacity in the same transaction. */
   createStandingInvoiceRule?(record: DocumentDisclosureRecord): Promise<boolean>
@@ -67,7 +68,16 @@ export interface DocumentDisclosureRepository {
   revoke(id: string, source: OrganizationScope): Promise<boolean>
 }
 
+export function readInstallationCursor(cursor: string | undefined, signature: (after: string) => string) {
+  if (cursor === undefined) return undefined
+  if (!/^[0-9a-f]{64}\.[0-9a-f]{64}$/u.test(cursor)) throw new DocumentDisclosureError('invalid')
+  const [after, tag] = cursor.split('.')
+  if (!timingSafeEqual(Buffer.from(tag, 'hex'), Buffer.from(signature(after), 'hex'))) throw new DocumentDisclosureError('invalid')
+  return after
+}
+
 export class InMemoryDocumentDisclosureRepository implements DocumentDisclosureRepository {
+  readonly #cursorKey = randomBytes(32)
   readonly #records = new Map<string, DocumentDisclosureRecord>()
 
   async create(record: DocumentDisclosureRecord): Promise<void> {
@@ -88,6 +98,19 @@ export class InMemoryDocumentDisclosureRepository implements DocumentDisclosureR
       !record.revoked && !record.standingRule && record.recipient.tenantId === tenantId &&
       record.recipient.installationReference === installationReference,
     )
+  }
+
+  async listInstallationPage(tenantId: string, installationReference: string, cursor?: string): Promise<InvoiceDisclosurePage> {
+    const signature = (after: string) => createHmac('sha256', this.#cursorKey)
+      .update(JSON.stringify([tenantId, installationReference, after])).digest('hex')
+    const after = readInstallationCursor(cursor, signature) ?? ''
+    const ordered = (await this.listForInstallation(tenantId, installationReference))
+      .map(record => ({record, order: createHash('sha256').update(record.entry.id).digest('hex')}))
+      .filter(row => row.order > after).sort((left, right) => left.order.localeCompare(right.order))
+    const page = ordered.slice(0, invoiceDisclosurePageSize)
+    const last = page.at(-1)?.order
+    return {records: page.map(row => row.record),
+      ...(ordered.length > page.length && last ? {nextCursor: last + '.' + signature(last)} : {})}
   }
 
   async listForInvoice(source: OrganizationScope, artifactId: string, after = ''): Promise<InvoiceDisclosurePage> {
@@ -364,6 +387,21 @@ export class DocumentDisclosureManager {
     if (!canPerformInvoiceOperation(principal, 'discover')) throw new DocumentDisclosureError('unavailable')
     const repository = this.#dependencies.repository
     const records = await repository.listForInstallation(principal.tenantId, principal.installationReference)
+    return this.#discover(records, principal, reauthenticate)
+  }
+
+  async listPage(principal: DocumentDisclosureRecipient, cursor?: string, reauthenticate?: ReauthenticateRecipient) {
+    if (!canPerformInvoiceOperation(principal, 'discover')) throw new DocumentDisclosureError('unavailable')
+    const repository = this.#dependencies.repository
+    if (!repository.listInstallationPage) throw new DocumentDisclosureError('unavailable')
+    const page = await repository.listInstallationPage(principal.tenantId, principal.installationReference, cursor)
+    const items = await this.#discover(page.records, principal, reauthenticate)
+    return {items, ...(page.nextCursor ? {nextCursor: page.nextCursor} : {})}
+  }
+
+  async #discover(records: readonly DocumentDisclosureRecord[], principal: DocumentDisclosureRecipient,
+    reauthenticate: ReauthenticateRecipient | undefined,
+  ): Promise<readonly DocumentDisclosureEntry[]> {
     const eligible: DocumentDisclosureRecord[] = []
     for (const record of records) {
       const current = await this.#activeRecord(record.entry.id, principal, 'discover', record)
