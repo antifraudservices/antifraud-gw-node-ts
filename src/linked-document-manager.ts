@@ -54,15 +54,17 @@ export class LinkedDocumentError extends Error {
   }
 }
 
+export type LinkedDocumentProvider = Readonly<{
+  /** Governed deployments supply a fresh opaque value whenever this authorization is replaced. */
+  authorizationRevision?: string
+  read(documentReference: string): Promise<Original>
+}>
+
 type LinkedDocumentDependencies = Readonly<{
   repository: LinkedDocumentRepository
   /** Resolve current authority for this source, section and exact provider document reference. */
   resolveProvider(source: LinkedDocumentSource, providerReference: string, section: string | undefined,
-    documentReference: string): Promise<Readonly<{
-      /** Governed deployments supply a fresh opaque value whenever this authorization is replaced. */
-      authorizationRevision?: string
-      read(documentReference: string): Promise<Original>
-    }> | undefined>
+    documentReference: string): Promise<LinkedDocumentProvider | undefined>
 }>
 
 const providerReferenceShape = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/u

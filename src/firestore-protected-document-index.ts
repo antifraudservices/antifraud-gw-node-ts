@@ -54,6 +54,12 @@ export function createFirestoreProtectedDocumentIndex<Scope, Entry>(
     return entry
   }
 
+  async function seal(entry: Entry, scope: string, id: string) {
+    const payload = await aes.encrypt(JSON.stringify(entry), encryptionKey, context(scope, id))
+    const deleteAfter = policy.deleteAfter?.(entry)
+    return {...payload, scopeIndex: scope, ...(deleteAfter ? {deleteAfter} : {})}
+  }
+
   return {
     async record(source: Scope, entry: Entry) {
       const scope = scopeIndex(source)
@@ -61,9 +67,17 @@ export function createFirestoreProtectedDocumentIndex<Scope, Entry>(
       return firestore.runTransaction(async transaction => {
         const existing = await open(await transaction.get(doc), scope)
         if (existing) return existing
-        const sealed = await aes.encrypt(JSON.stringify(entry), encryptionKey, context(scope, doc.id))
-        const deleteAfter = policy.deleteAfter?.(entry)
-        transaction.create(doc, {...sealed, scopeIndex: scope, ...(deleteAfter ? {deleteAfter} : {})})
+        transaction.create(doc, await seal(entry, scope, doc.id))
+        return entry
+      })
+    },
+    async replaceIf(source: Scope, entry: Entry, matches: (current: Entry | undefined) => boolean) {
+      const scope = scopeIndex(source)
+      const doc = collection.doc(entryIndex(scope, policy.entryId(entry)))
+      return firestore.runTransaction(async transaction => {
+        const current = await open(await transaction.get(doc), scope)
+        if (!matches(current)) return undefined
+        transaction.set(doc, await seal(entry, scope, doc.id))
         return entry
       })
     },

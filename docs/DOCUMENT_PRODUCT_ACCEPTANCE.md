@@ -1052,6 +1052,20 @@ connection is still enrolled on both lookups.
 Changed bytes, a disconnected provider or a revoked disclosure fail closed.
 The receiver learns neither the source provider credentials nor its address.
 
+The Firestore provider admissions adapter is available to a trusted
+enrollment writer. It stores the current assignment encrypted under the
+tenant, organization, optional section, provider and exact document
+reference. The stored value contains an opaque reader reference. ERP
+credentials stay with the approved installation credential provider.
+Each update checks the current revision transactionally. Withdrawal leaves
+a recorded revision so a stale enrollment retry cannot restore access after
+withdrawal. The actor-facing API has no enrollment write operation. In
+both local portals, a new Gateway runtime and a fresh Firestore client saw
+the withdrawal and refused release of the upstream PDF without contacting
+ERPNext. A newer deliberate authorization restored access to the same
+original. The emulator also checked concurrent enrollment and isolation
+by tenant, organization, section, connection and document.
+
 A local browser run linked the private PDF of a submitted ERPNext
 Sales Invoice from each portal through a tenant and buyer scoped provider
 resolver. The ERPNext source rendered and stored the PDFs. Both browsers

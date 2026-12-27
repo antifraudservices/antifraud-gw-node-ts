@@ -84,6 +84,7 @@ export * from './firestore-section-document-index.js'
 export * from './firestore-document-section-catalog.js'
 
 export * from './firestore-linked-document-repository.js'
+export * from './firestore-linked-provider-admissions.js'
 export * from './firestore-document-disclosure-repository.js'
 export * from './demo-runtime.js'
 export * from './demo-server.js'
