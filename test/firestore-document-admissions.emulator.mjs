@@ -23,11 +23,13 @@ test('durably binds the signed token to current source and accounting authority'
   const workloadConnection = 'connection:accounting-workload'
   const workloadIdentity = {principalType:'workload', tenantId:recipientIdentity.tenantId, organizationReference:recipientIdentity.organizationReference,
     installationReference:recipientIdentity.installationReference, assignmentReference:'assignment:service', serviceReference:'service:erp-workload',
-    sourceTenantId:sourceIdentity.tenantId, sourceOrganizationReference:sourceIdentity.organizationReference, purpose:'invoice-accounting'}
+    sourceTenantId:sourceIdentity.tenantId, sourceOrganizationReference:sourceIdentity.organizationReference, purpose:'invoice-accounting',
+    operations:['discover','verify','download']}
 
   let source = {...sourceIdentity, active: true, groupReferences:['group:billing'],
     capabilities:['confidential-artifact:read','document-disclosure:manage']}
   let recipient = recipientIdentity
+  let workload = workloadIdentity
   let now = 1800000000
   let pending
   let entered
@@ -38,7 +40,7 @@ test('durably binds the signed token to current source and accounting authority'
       return source
     },
     async resolveDisclosureRecipient(reference) {
-      if (reference === workloadConnection) return workloadIdentity
+      if (reference === workloadConnection) return workload
       assert.equal(reference, recipientConnection)
       if (pending) {
         entered()
@@ -59,6 +61,10 @@ test('durably binds the signed token to current source and accounting authority'
   assert.equal(await writer.admitWorkload({binding:recipientBinding,identity:workloadIdentity,
     connectionReference:workloadConnection,expiresAt:expiry}),true)
   assert.deepEqual(await reader.resolveWorkload(recipientBinding),workloadIdentity)
+  workload = {...workloadIdentity,operations:['discover']}
+  assert.deepEqual(await reader.resolveWorkload(recipientBinding),workload)
+  workload = workloadIdentity
+
   await assert.rejects(async () => writer.admitWorkload({binding,identity:recipientIdentity,
     connectionReference:workloadConnection,expiresAt:expiry}), /Invalid recipient connection binding/)
 

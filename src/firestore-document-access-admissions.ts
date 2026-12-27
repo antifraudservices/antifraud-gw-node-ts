@@ -1,7 +1,7 @@
 import {isDeepStrictEqual} from 'node:util'
 import type {Firestore} from '@google-cloud/firestore'
 import {maximumDocumentTokenLifetimeSeconds, type DocumentAccessTokenBinding} from './document-access-token-resolver.js'
-import {normalizeDocumentRecipient, type DocumentDisclosureRecipient} from './document-disclosure-principal.js'
+import {normalizeDocumentRecipient, sameDocumentRecipient, type DocumentDisclosureRecipient} from './document-disclosure-principal.js'
 import {createFirestoreProtectedDocumentIndex, type ProtectedDocumentIndexKeys} from './firestore-protected-document-index.js'
 import type {WorkforceActor} from './index.js'
 
@@ -113,7 +113,11 @@ export function createFirestoreDocumentAccessAdmissions(
     const live = await authority.resolveDisclosureRecipient(entry.connectionReference)
     if (!live || await isRevoked(scope) || entry.expiresAt <= now()) return undefined
     const current = normalizeDocumentRecipient(live)
-    return isDeepStrictEqual(current, entry.identity) ? current : undefined
+    if (!current || !sameDocumentRecipient(current, entry.identity)) return undefined
+    if (current.principalType !== 'workload' || entry.identity.principalType !== 'workload') return current
+    const admittedOperations = entry.identity.operations
+    const operations = current.operations.filter(action => admittedOperations.includes(action))
+    return operations.length ? {...current, operations} : undefined
   }
 
   return {

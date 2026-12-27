@@ -427,7 +427,9 @@ establish organization authority.
 | `document:disclose` | Create or withdraw exact disclosures as allowed by the source enrollment. |
 | `document:disclose-future` | Authorize future invoices for a verified supplier and an approved accounting connection. The source also needs read and disclosure management authority. |
 | `document:retrieve` | Request existing disclosures for the registered ERP installation and employee. |
-| `document:retrieve-invoices` | Retrieve verified invoices for an independently enrolled accounting workload and its exact approved source index. |
+| `document:discover-invoices` | List permitted verified invoice entries for the authorized accounting workload and source index. |
+| `document:verify-invoices` | Read the verification receipt for an exact permitted invoice representation. |
+| `document:retrieve-invoices` | Download the exact original of a verified invoice for the authorized workload and source index. |
 
 To start this runtime, set `ANTIFRAUD_RUNTIME=documents`, the governed
 network and the corresponding persistence enablement. Set
@@ -454,7 +456,12 @@ authorities continue to govern credential issuance and participant verification.
 Automated invoice discovery uses a separate token audience, a registered
 service assignment and its approved ERP installation. That assignment
 identifies the source tenant and organization and the invoice accounting
-purpose. The index owner grants access to that specific workload connection
+purpose. Workload enrollment declares the approved discovery, verification
+and download operations. Each request requires the corresponding issuer
+scope, current enrollment permission and owner grant permission. New
+invoices inherit the operations that were authorized on the standing rule.
+An expanded workload permission requires a new owner authorization to
+expand that rule. The index owner grants access to that specific workload connection
 as an exact indexed invoice grant or a standing supplier rule. The Gateway
 rechecks the issued original and any required receipt or service acceptance
 before the workload can read. The configured document runtime requires a

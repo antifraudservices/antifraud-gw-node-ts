@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Separate ERP workload discovery, proof verification and original download permissions across the token, current enrollment and source grant.
+
 - Authorize automatic invoice reads through a separate ERP workload admission, an exact source index grant and protected service audit.
 
 - Persist protected source and accounting token admissions and recheck live assignment, installation, expiry and revocation.

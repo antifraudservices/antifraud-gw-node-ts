@@ -100,16 +100,19 @@ test('applies and withdraws standing access without granting unrelated or alread
 
 test('limits an automated accounting workload to verified invoices from its approved source', async () => {
   const invoice = makeOriginal('workload invoice', fixedNow - 1000)
+  const newPDF = makeOriginal('new workload PDF', fixedNow + 1000)
+  const newXML = makeOriginal('new workload XML', fixedNow + 1000)
+  let workloadNow = fixedNow
   const workload = {principalType:'workload', tenantId:recipient.tenantId,
     organizationReference:recipient.organizationReference, serviceReference:'service:accountant',
     installationReference:recipient.installationReference, assignmentReference:'assignment:automatic-bookkeeping',
-    purpose:'invoice-accounting', sourceTenantId:scope.tenantId, sourceOrganizationReference:scope.organizationReference}
+    purpose:'invoice-accounting', operations: ['discover', 'verify', 'download'], sourceTenantId:scope.tenantId, sourceOrganizationReference:scope.organizationReference}
   let live = workload
   let accepted = true
   let auditAvailable = true
   const audited = []
   const manager = new DocumentDisclosureManager({
-    now: () => fixedNow, repository: new InMemoryDocumentDisclosureRepository(),
+    now: () => workloadNow, repository: new InMemoryDocumentDisclosureRepository(),
     resolveRecipient: async id => id === 'connection:workload' ? live : recipient,
     async recordWorkloadAccess(event) {
       if (!auditAvailable) throw new Error('Audit unavailable.')
@@ -118,7 +121,7 @@ test('limits an automated accounting workload to verified invoices from its appr
     artifacts: {async get(id) {return {bytes:funding.get(id), mediaType:'application/pdf', fileName:'invoice.pdf'}}},
     standingInvoices: {
       async getRegisteredIssuer() {return approvedIssuer},
-      async getIndexedInvoice() {return invoice},
+      async getIndexedInvoice(_scope, id) {return [invoice, newPDF, newXML].find(row => row.artifactId === id)},
       async verifyForGrant(_scope, artifactId) {return {status:'verified', artifactId, manifestVersion:version,
         issuerReference:approvedIssuer, ...(accepted ? {acceptedFulfillmentOriginals:1} : {})}},
     },
@@ -129,6 +132,11 @@ test('limits an automated accounting workload to verified invoices from its appr
   const manual = await manager.createForInvoice(owner,{...command,recipientReference:'connection:employee'},'uploaded')
   const automated = await manager.createForInvoice(owner,command,'uploaded')
   assert.deepEqual(await manager.list(workload),[automated])
+  live = {...workload, operations: ['discover']}
+  assert.deepEqual(await manager.list(workload),[automated])
+  await assert.rejects(manager.read(workload,automated.id),{code:'unavailable'})
+  live = workload
+
   assert.deepEqual(await manager.list(recipient),[manual])
   await assert.rejects(manager.read(workload,manual.id),{code:'unavailable'})
   await assert.rejects(manager.read(recipient,automated.id),{code:'unavailable'})
@@ -144,4 +152,13 @@ test('limits an automated accounting workload to verified invoices from its appr
   accepted = true
   live = {...workload, serviceReference:'service:other'}
   assert.deepEqual(await manager.list(workload),[])
+
+  live = {...workload, operations:['discover', 'verify']}
+  await manager.createStandingInvoiceRule(owner,command)
+  live = workload
+  workloadNow += 1000
+  assert.equal(await manager.applyStandingInvoiceRules(scope,approvedIssuer,version,[newPDF,newXML]),1)
+  const standing = (await manager.list(workload)).find(entry => entry.artifactId === newPDF.artifactId)
+  assert.ok(standing)
+  await assert.rejects(manager.read(workload,standing.id),{code:'unavailable'})
 })
