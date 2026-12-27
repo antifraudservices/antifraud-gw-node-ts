@@ -1,4 +1,5 @@
-import {createClamdDocumentScanner, withDocumentFileScan} from './document-file-scanner.js'
+import type {AdmitDocumentUpload, ReserveDocumentUpload} from './document-upload-quota.js'
+import {createClamdDocumentScanner, requireCleanDocument, withDocumentFileScan} from './document-file-scanner.js'
 import {InvoiceIssuingManager, type InvoiceIssuingDependencies} from './invoice-issuing-manager.js'
 import {FulfillmentRequestManager, type FulfillmentRequestDependencies} from './fulfillment-request-manager.js'
 import {FulfillmentSigningManager, type FulfillmentSigningDependencies} from './fulfillment-signing-manager.js'
@@ -55,8 +56,9 @@ export type DocumentServiceSource = Readonly<{
   authentication: Parameters<typeof createDocumentAccessTokenResolvers>[0]
   artifacts: ConfidentialArtifactRepository
   disclosureRepository: DocumentDisclosureRepository
+  reserveDocumentUpload?: ReserveDocumentUpload
   invoiceIndexRepository?: InvoiceDocumentIndexRepository
-  sectionDocuments?: Omit<SectionIndexDependencies, 'linkedDocuments'>
+  sectionDocuments?: Omit<SectionIndexDependencies, 'linkedDocuments' | 'admitDocumentUpload'>
   invoiceProofs?: InvoiceProofDependencies
   invoiceIssuing?: InvoiceIssuingDependencies
   standingInvoiceDisclosures?: true
@@ -126,7 +128,17 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
     const scan = socketPath === undefined ? undefined : createClamdDocumentScanner({socketPath})
     const linkManager = configureLinkedDocuments(source)
     const linkedDocuments = scan ? linkManager.withFileScan(scan) : linkManager
-    const artifacts = scan ? withDocumentFileScan(source.artifacts, scan) : source.artifacts
+    const reserveUpload = source.reserveDocumentUpload
+    if (reserveUpload !== undefined && typeof reserveUpload !== 'function') {
+      throw new Error('Configured document upload quota is invalid.')
+    }
+    const admitDocumentUpload: AdmitDocumentUpload | undefined = scan || reserveUpload
+      ? async (actor, placement, file) => {
+        if (scan) await requireCleanDocument(scan, file.bytes)
+        if (reserveUpload) await reserveUpload(actor, {placement, artifactId: file.artifactId, byteCount: file.bytes.byteLength})
+      }
+      : undefined
+    const artifacts = scan ? withDocumentFileScan(source.artifacts, scan, false) : source.artifacts
     const sections = source.sectionDocuments
     if (sections && (typeof linkedDocuments.registerInSection !== 'function'
       || typeof sections.artifactsForTenant !== 'function'
@@ -178,11 +190,11 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
     const resolveRequest = requests ? requests.resolveRequest.bind(requests) : signing?.resolveRequest
     if (signing && !resolveRequest) throw new Error('Fulfillment signing requires an authoritative request source.')
     const server = createServer(createAntifraudGatewayHttpHandler({
-      artifacts, linkedDocuments, invoiceIndex, invoiceProofVerification,
-      sectionIndex: sections && new SectionDocumentIndex({...sections, linkedDocuments,
+      artifacts, linkedDocuments, invoiceIndex, invoiceProofVerification, admitDocumentUpload,
+      sectionIndex: sections && new SectionDocumentIndex({...sections, linkedDocuments, admitDocumentUpload,
         artifactsForTenant: tenantId => {
           const scoped = sections.artifactsForTenant(tenantId)
-          return scan ? withDocumentFileScan(scoped, scan) : scoped
+          return scan ? withDocumentFileScan(scoped, scan, false) : scoped
         },
       }),
       invoiceIssuing: source.invoiceIssuing && new InvoiceIssuingManager(source.invoiceIssuing,

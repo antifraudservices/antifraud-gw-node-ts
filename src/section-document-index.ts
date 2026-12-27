@@ -1,3 +1,4 @@
+import type {AdmitDocumentUpload} from './document-upload-quota.js'
 import {createHash} from 'node:crypto'
 import {buildSha3_384EvidenceContentIdFromDigest} from 'antifraud-data-utils-ts'
 import type {ConfidentialArtifactRepository, WorkforceActor} from './index.js'
@@ -46,6 +47,7 @@ export type SectionIndexDependencies = Readonly<{
   repository: SectionDocumentIndexRepository
   linkedDocuments: Pick<LinkedDocumentManager, 'read' | 'registerInSection'>
   artifactsForTenant(tenantId: string): ConfidentialArtifactRepository
+  admitDocumentUpload?: AdmitDocumentUpload
   resolvePolicy(actor: WorkforceActor): Promise<readonly DocumentSection[]>
   now?: () => Date
 }>
@@ -80,6 +82,7 @@ export class SectionDocumentIndex {
       || !(request.bytes instanceof Uint8Array) || !request.bytes.byteLength || contentId(request.bytes) !== request.artifactId) {
       throw new SectionDocumentError('invalid')
     }
+    await this.deps.admitDocumentUpload?.(actor, 'section', request)
     await this.deps.artifactsForTenant(actor.tenantId).put({
       artifactId: request.artifactId, organizationReference: actor.organizationReference,
       fileName: request.fileName, mediaType: request.mediaType, bytes: request.bytes, retryExact: true,

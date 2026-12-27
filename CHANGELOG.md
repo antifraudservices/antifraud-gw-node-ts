@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add protected per-account quotas shared across original uploads and scoped document sections, with concurrent admission and retry-safe reservations.
+
 - Add a local scanner option for document intake and exact original delivery. Withhold files when the scanner rejects them or is unavailable.
 
 - Record ASVS 5.0.0 requirement coverage for the document release, with the evidence scope and Test Network acceptance tracked separately.

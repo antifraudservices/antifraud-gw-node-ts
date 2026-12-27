@@ -77,11 +77,13 @@ export async function requireCleanDocument(scan: DocumentFileScanner, bytes: Uin
   if (result !== 'clean') throw new DocumentFileScanError(result === 'infected' ? 'rejected' : 'unavailable')
 }
 
-export function withDocumentFileScan(repository: ConfidentialArtifactRepository, scan: DocumentFileScanner): ConfidentialArtifactRepository {
+export function withDocumentFileScan(
+  repository: ConfidentialArtifactRepository, scan: DocumentFileScanner, scanWrites = true,
+): ConfidentialArtifactRepository {
   return {
     async put(input) {
       const bytes = new Uint8Array(input.bytes)
-      await requireCleanDocument(scan, bytes)
+      if (scanWrites) await requireCleanDocument(scan, bytes)
       return repository.put({...input, bytes})
     },
     async get(artifactId, organizationReference) {
