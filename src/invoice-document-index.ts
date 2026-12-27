@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto'
+import {SaxesParser} from 'saxes'
 import {assertSha3_384EvidenceContentId, buildSha3_384EvidenceContentIdFromDigest} from 'antifraud-data-utils-ts'
 import type {ConfidentialArtifactRepository, WorkforceActor} from './index.js'
 import type {LinkedDocumentManager, LinkedDocumentSource} from './linked-document-manager.js'
@@ -78,9 +79,9 @@ type InvoiceIndexDependencies = Readonly<{
 export class InvoiceDocumentIndex {
   constructor(private readonly deps: InvoiceIndexDependencies) {}
 
-  validateUpload(actor: WorkforceActor, mediaType: string): void {
+  validateUpload(actor: WorkforceActor, original: Original): void {
     requireScope(actor, 'confidential-artifact:write')
-    requireInvoiceMediaType(mediaType)
+    validateInvoiceOriginal(original)
   }
 
   /** The upload route calls this only after the exact bytes have been committed. */
@@ -94,7 +95,7 @@ export class InvoiceDocumentIndex {
     const source = requireScope(actor, 'linked-document:register')
     requireInvoiceId(artifactId)
     const original = await this.#original(source, artifactId, 'linked')
-    return this.#record(source, artifactId, 'linked', requireInvoiceMediaType(original.mediaType))
+    return this.#record(source, artifactId, 'linked', validateInvoiceOriginal(original))
   }
 
   async list(actor: WorkforceActor, after?: string, refreshActor: () => Promise<WorkforceActor> = async () => actor): Promise<IndexedInvoicePage> {
@@ -165,6 +166,37 @@ function requireInvoiceId(artifactId: string): void {
 
 function requireInvoiceMediaType(mediaType: string): IndexedInvoice['mediaType'] {
   if (mediaType !== 'application/pdf' && mediaType !== 'application/xml' && mediaType !== 'text/xml') {
+    throw new InvoiceIndexError('invalid')
+  }
+  return mediaType
+}
+
+export function validateInvoiceOriginal(original: Original): IndexedInvoice['mediaType'] {
+  const mediaType = requireInvoiceMediaType(original.mediaType)
+  const isPdf = mediaType === 'application/pdf'
+  const extension = isPdf ? '.pdf' : '.xml'
+  if (!original.fileName.toLowerCase().endsWith(extension)) throw new InvoiceIndexError('invalid')
+  if (isPdf) {
+    if (!Buffer.from(original.bytes.subarray(0, 5)).equals(Buffer.from('%PDF-'))) {
+      throw new InvoiceIndexError('invalid')
+    }
+    return mediaType
+  }
+  try {
+    const parser = new SaxesParser({xmlns: true})
+    let depth = 0
+    parser.on('doctype', () => { throw new InvoiceIndexError('invalid') })
+    parser.on('xmldecl', declaration => {
+      if (declaration.version !== '1.0' || (declaration.encoding && declaration.encoding.toUpperCase() !== 'UTF-8')) {
+        throw new InvoiceIndexError('invalid')
+      }
+    })
+    parser.on('opentag', () => {
+      if (++depth > 48) throw new InvoiceIndexError('invalid')
+    })
+    parser.on('closetag', () => { depth-- })
+    parser.write(new TextDecoder('utf-8', {fatal: true}).decode(original.bytes)).close()
+  } catch {
     throw new InvoiceIndexError('invalid')
   }
   return mediaType

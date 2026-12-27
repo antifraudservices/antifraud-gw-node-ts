@@ -371,6 +371,22 @@ through an approved provider connection and opaque reference.
 The source is fixed at registration. Lookup and download require current
 owner read authority and match the complete scope and content identifier.
 
+When the invoice index is enabled, the Gateway checks filenames and bytes
+before admitting a new invoice. PDFs require the `.pdf` extension and PDF
+header. XML requires `.xml` and well-formed UTF-8 XML 1.0 without a
+document type declaration, limited to 48 nesting levels.
+`application/xml` and `text/xml` are supported. Direct uploads retain the
+one-mebibyte JSON body limit, including encoding overhead. Governed links
+retain the maximum of eight mebibytes of original content. The link adapter
+checks the new invoice before writing its binding. File-type admission
+provides evidence for part of OWASP ASVS 5.0.0 V5.2.2. Full PDF validation,
+malware policy and business XML profile validation remain separate.
+The local Personal and Professional browser runs rejected a malformed
+provider XML before it appeared in the index, then completed the signed
+invoice and accepted fulfillment journey with the corrected provider
+original. ERPNext read back one private PDF and one draft after parallel
+destination requests.
+
 | Route | Purpose |
 | --- | --- |
 | `GET /v1/document-index/invoices` | List the current tenant and organization's indexed invoices in bounded pages. Recheck source access after reading the page. |

@@ -8,6 +8,7 @@ type Original = Awaited<ReturnType<ConfidentialArtifactRepository['get']>>
 type ProviderDocumentReference = Readonly<{providerReference: string; documentReference: string}>
 type RegisterLinkedDocument = ProviderDocumentReference & Readonly<{artifactId: string}>
 type RegisteredLinkedDocument = Readonly<Omit<Original, 'bytes'> & {artifactId: string}>
+type ValidateLinkedOriginal = (original: Readonly<Original & {artifactId: string}>) => void
 export type LinkedDocumentBinding = Readonly<RegisterLinkedDocument & RegisteredLinkedDocument>
 
 export interface LinkedDocumentRepository {
@@ -81,19 +82,20 @@ export class LinkedDocumentManager {
   }
 
   /** Capture the version currently returned by a governed connection. */
-  registerFromProvider(actor: WorkforceActor, reference: ProviderDocumentReference): Promise<RegisteredLinkedDocument> {
-    return this.#register(actor, reference)
+  registerFromProvider(actor: WorkforceActor, reference: ProviderDocumentReference,
+    validate?: ValidateLinkedOriginal): Promise<RegisteredLinkedDocument> {
+    return this.#register(actor, reference, undefined, validate)
   }
 
   registerInSection(actor: WorkforceActor, reference: ProviderDocumentReference, section: string,
     validate: (receipt: RegisteredLinkedDocument) => void,
   ): Promise<RegisteredLinkedDocument> {
-    return this.#register(actor, reference, undefined, {section, validate})
+    return this.#register(actor, reference, undefined, validate, section)
   }
 
   async #register(
     actor: WorkforceActor, reference: ProviderDocumentReference, expectedId?: string,
-    sectionBinding?: Readonly<{section: string; validate(receipt: RegisteredLinkedDocument): void}>,
+    validate?: ValidateLinkedOriginal, section?: string,
   ): Promise<RegisteredLinkedDocument> {
     if (!actor.active || !actor.groupReferences.length || !actor.capabilities.includes('linked-document:register')
       || typeof actor.tenantId !== 'string' || !scopeReferenceShape.test(actor.tenantId)
@@ -108,10 +110,11 @@ export class LinkedDocumentManager {
 
     const source = {tenantId: actor.tenantId, organizationReference: actor.organizationReference}
     const candidate = {providerReference, documentReference}
-    const {artifactId, mediaType, fileName} = await this.#recover(source, candidate, expectedId, sectionBinding?.section)
+    const original = await this.#recover(source, candidate, expectedId, section)
+    validate?.(original)
+    const {artifactId, mediaType, fileName} = original
     const receipt = Object.freeze({artifactId, mediaType, fileName})
-    sectionBinding?.validate(receipt)
-    const bindingScope = sectionBinding ? {...source, section: sectionBinding.section} : source
+    const bindingScope = section ? {...source, section} : source
     if (!await this.dependencies.repository.bind(bindingScope, {...candidate, ...receipt})) {
       throw new LinkedDocumentError('conflict')
     }

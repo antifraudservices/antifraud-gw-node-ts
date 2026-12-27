@@ -5,7 +5,7 @@ import {SectionDocumentError, type SectionDocumentIndex} from './section-documen
 import {EducationBookletExportError, educationBookletMediaType, type EducationBookletExportManager} from './education-booklet-export.js'
 import {AgreementProofError, agreementOfflineMediaType, type AgreementProofManager} from './agreement-proof-manager.js'
 import {invoiceOfflineCapability, invoiceOfflineMediaType, type InvoiceProofVerification} from './invoice-proof-verification.js'
-import {InvoiceIndexError, invoiceClassification, type InvoiceDocumentIndex} from './invoice-document-index.js'
+import {InvoiceIndexError, invoiceClassification, validateInvoiceOriginal, type InvoiceDocumentIndex} from './invoice-document-index.js'
 import {LinkedDocumentError, type LinkedDocumentManager} from './linked-document-manager.js'
 import {
   DocumentDisclosureError, type DocumentDisclosureManager, type DocumentDisclosureRecipient, type InvoiceWorkloadOperation,
@@ -1073,7 +1073,8 @@ async function handleGatewayRequest(
         const {providerReference, documentReference} = body
         if (input.linkedDocuments && Object.keys(body).length === 2
           && typeof providerReference === 'string' && typeof documentReference === 'string') {
-          const original = await input.linkedDocuments.registerFromProvider(actor, {providerReference, documentReference})
+          const original = await input.linkedDocuments.registerFromProvider(actor, {providerReference, documentReference},
+            validateInvoiceOriginal)
           writeJson(response, 201, await input.invoiceIndex.recordLinked(actor, original.artifactId))
           return
         }
@@ -1348,7 +1349,7 @@ async function handleGatewayRequest(
       }
       const parsed = parseConfidentialArtifactInput(body)
       const invoiceIndex = parsed.classification === invoiceClassification ? input.invoiceIndex : undefined
-      invoiceIndex?.validateUpload(actor, parsed.mediaType)
+      invoiceIndex?.validateUpload(actor, parsed)
       const pdfVerification = parsed.mediaType === 'application/pdf' && input.pdfSignatureTrust
         ? await verifyPdfDocumentSignatures(parsed.bytes, input.pdfSignatureTrust)
         : undefined
