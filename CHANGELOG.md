@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Reconcile ERPNext draft lines, mapped taxes and the verified payable amount before associating a private invoice original.
+
 - Add a reproducible isolated Fabric gate that checks full ledger readback and matches the Gateway’s transaction IDs to committed blocks.
 
 - Bind education booklet exports to the exact uploaded or linked qualification originals in the holder’s protected document sections.

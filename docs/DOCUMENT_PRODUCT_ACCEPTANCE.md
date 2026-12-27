@@ -1104,6 +1104,13 @@ creating the draft and before creating the attachment. The site returned
 one draft and one private PDF with exact byte readback. A new attempt after
 withdrawal could no longer read the two source representations.
 
+The destination adapter also compares the ERPNext draft's mapped lines,
+defined tax rows and calculated payable amount before accepting an import.
+A concurrent edit in ERPNext can make a draft ineligible for completion.
+It stays available for reconciliation. In the local ERPNext sandbox, a line
+edited to preserve the same total blocked attachment. Restoring the approved
+line let the next attempt complete the same draft and read back the exact PDF.
+
 The local browser journey granted the PDF and UBL separately in each portal,
 then used the discovery API without fixture document identifiers. The
 installation saw no pair with one grant, without required receiver acceptance,
