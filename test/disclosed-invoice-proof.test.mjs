@@ -1,4 +1,4 @@
-// Flow contract: an active grant from the invoice index permits an accounting installation to check the exact invoice proof. General file grants, different installations and withdrawn grants cannot obtain proof status. A withdrawal during verification suppresses an otherwise valid result. The response includes no other original identifiers or issuer details.
+// Flow contract: an active grant from the invoice index permits an accounting installation to check the exact invoice proof. General file grants, different installations and withdrawn grants cannot obtain proof status. A withdrawal during verification suppresses an otherwise valid result. The legacy response includes no other original identifiers or issuer details. An explicit request for the signed representation authorizes the same exact proof and respects withdrawal.
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
 import {once} from 'node:events'
@@ -42,7 +42,7 @@ test('a scoped disclosure gives accounting a minimal proof receipt until withdra
         entered.resolve()
         await resume.promise
       }
-      return {status: 'verified', artifactId, manifestVersion, issuerReference: 'org:supplier', invoiceReference: 'private-bill', ...(fulfillmentVerified ? {acceptedFulfillmentOriginals: 1} : {})}
+      return {status: 'verified', artifactId, manifestVersion, representation: 'invoice-pdf', issuerReference: 'org:supplier', invoiceReference: 'private-bill', ...(fulfillmentVerified ? {acceptedFulfillmentOriginals: 1} : {})}
     }},
     disclosures: {manager, authenticateRecipient: async token => token === 'erp' ? recipient
       : token === 'wrong' ? {...recipient, installationReference: 'installation:other'} : undefined},
@@ -66,12 +66,19 @@ test('a scoped disclosure gives accounting a minimal proof receipt until withdra
   assert.deepEqual(await result.json(), {status: 'verified', artifactId, manifestVersion})
   fulfillmentVerified = true
   assert.deepEqual(await (await request(invoice.id)).json(), {status: 'verified', artifactId, manifestVersion, acceptedFulfillmentOriginals: 1})
+  assert.equal((await request(general.id, {suffix: '?representation=1'})).status, 404)
+  assert.equal((await request(invoice.id, {token: 'wrong', suffix: '?representation=1'})).status, 404)
+  assert.equal((await request(invoice.id, {suffix: '?representation=1&representation=1'})).status, 400)
+  const detailed = await request(invoice.id, {suffix: '?representation=1'})
+  assert.equal(detailed.status, 200)
+  assert.deepEqual(await detailed.json(), {status: 'verified', artifactId, manifestVersion,
+    representation: 'invoice-pdf', acceptedFulfillmentOriginals: 1})
   hold = true
-  const pending = request(invoice.id)
+  const pending = request(invoice.id, {suffix: '?representation=1'})
   await entered.promise
   await manager.revoke(source, invoice.id)
   resume.resolve()
   assert.equal((await pending).status, 404)
   assert.equal((await request(invoice.id)).status, 404)
-  assert.equal(checks, 3)
+  assert.equal(checks, 4)
 })

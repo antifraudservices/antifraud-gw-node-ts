@@ -87,7 +87,10 @@ test('enforces trusted receiving authority without changing registration of supp
   const receipt = await verification.checkForGrant(scope, cid('pdf'), 'uploaded')
   assert.equal(receipt.status, 'verified')
   assert.equal(receipt.acceptedFulfillmentOriginals, 2)
-  assert.equal(verifiedReceiverProofs, 2)
+  assert.equal(receipt.representation, 'invoice-pdf')
+  assert.equal((await verification.checkForGrant(scope, cid('ubl'), 'uploaded')).representation, 'invoice-ubl')
+  assert.equal((await verification.checkForGrant(scope, cid('receipt'), 'uploaded')).status, 'verification-failed')
+  assert.equal(verifiedReceiverProofs, 4)
   assert.equal(JSON.stringify(receipt).includes('signed-receipt'), false)
 })
 

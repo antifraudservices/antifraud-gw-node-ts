@@ -1511,7 +1511,8 @@ async function handleDocumentDisclosure(
   response.setHeader('cache-control', 'no-store')
   const [, id, action] = path
   try {
-    if (url.search) throw new DocumentDisclosureError('invalid')
+    const includeRepresentation = request.method === 'GET' && action === '/verification' && url.search === '?representation=1'
+    if (url.search && !includeRepresentation) throw new DocumentDisclosureError('invalid')
     const bearer = readBearerCredential(request)
     const {manager} = disclosures
 
@@ -1526,7 +1527,8 @@ async function handleDocumentDisclosure(
         const proof = await manager.checkInvoiceProof(recipient, id, reauthenticate, gateway.invoiceProofVerification)
         const {status, artifactId} = proof
         writeJson(response, 200, {status, artifactId, ...(status === 'verified' ? {
-          manifestVersion: proof.manifestVersion, ...(proof.acceptedFulfillmentOriginals === undefined ? {}
+          manifestVersion: proof.manifestVersion, ...(includeRepresentation ? {representation: proof.representation} : {}),
+          ...(proof.acceptedFulfillmentOriginals === undefined ? {}
             : {acceptedFulfillmentOriginals: proof.acceptedFulfillmentOriginals}),
         } : {})})
         return

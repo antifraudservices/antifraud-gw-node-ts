@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Expose the exact signed invoice representation to authorized accounting clients on opt-in verification receipts.
+
 - Record offline agreement verification on the installed Professional
   Android emulator candidate.
 
