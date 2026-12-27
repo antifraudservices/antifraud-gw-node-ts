@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Export a completed agreement as a private offline package after checking
+  exact participant scope, agreement integrity and current signing evidence.
+
 - Record the disconnected Expo Web verification of both ERPNext-issued
   invoice packages and their delivery and service acceptance QR annexes.
 

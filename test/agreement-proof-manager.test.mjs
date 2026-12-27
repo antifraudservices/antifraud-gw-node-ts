@@ -1,4 +1,4 @@
-// Flow contract: an enrolled signer reviews immutable original bytes, signs the server-derived payload outside the Gateway and submits the detached proof. Ordered signing blocks the next signer until the predecessor has been preserved. Changed originals, stale authority and incorrect proofs never advance the agreement. The exact receipt survives retry and audit data names its actor. The invitation index discloses only active addresses and shows current signing progress.
+// Flow contract: an enrolled signer reviews immutable original bytes, signs the server-derived payload outside the Gateway and submits the detached proof. Ordered signing blocks the next signer until the predecessor has been preserved. Changed originals, stale authority and incorrect proofs never advance the agreement. The exact receipt survives retry and audit data names its actor. The invitation index discloses only active addresses and shows current signing progress. A separate export grant allows a completed participant to download verified evidence while their exact assignment is still active.
 import assert from 'node:assert/strict'
 import {createHash, randomBytes, randomUUID} from 'node:crypto'
 import test from 'node:test'
@@ -40,6 +40,11 @@ test('authorizes the proper worker, verifies detached receipts and advances once
   let originalReads = 0
   let content = original
   let removed = false
+  let allowExport = true
+  let withdrawBeforeDownload = false
+  let exportAvailable = true
+  let exportRequests = 0
+  const packageBytes = Buffer.from('{"profile":"synthetic-offline-agreement"}')
   let withdrawAfterSignature = false
   const manifest = {agreementReference: 'agreement:014', documentContentId: cid(original),
     signing: 'ordered', requiredSigners: [seller.organizationReference, buyer.organizationReference]}
@@ -64,6 +69,17 @@ test('authorizes the proper worker, verifies detached receipts and advances once
       if (withdrawAfterSignature) removed = true
       return valid
     }},
+    buildVerifiedOfflinePackage: async evidence => {
+      exportRequests++
+      assert.equal(evidence.manifestVersion, version)
+      assert.equal(evidence.agreementReference, manifest.agreementReference)
+      assert.deepEqual(evidence.requiredSigners, manifest.requiredSigners)
+      assert.deepEqual(Buffer.from(evidence.original), original)
+      assert.deepEqual(Buffer.from(evidence.manifestBytes), manifestBytes)
+      assert.equal(evidence.qrSets.length, 2)
+      if (withdrawBeforeDownload) allowExport = false
+      return exportAvailable ? packageBytes : undefined
+    },
     invitations: {
       async address(manifestVersion, recipients) {
         for (const recipient of recipients) invites.set(recipient.assignmentReference, manifestVersion)
@@ -87,7 +103,9 @@ test('authorizes the proper worker, verifies detached receipts and advances once
   await assert.rejects(manager.prepare(reviewActor(buyer), version), {code: 'conflict'})
   const server = createServer(gateway.createAntifraudGatewayHttpHandler({
     agreementProofs: manager,
-    resolveActor: async token => token === 'supplier' ? reviewActor(seller) : token === 'farm' ? reviewActor(buyer)
+    resolveActor: async token => token === 'supplier' ? reviewActor(seller) : token === 'farm' ? {
+      ...reviewActor(buyer), capabilities: ['agreement:sign', ...(allowExport ? ['agreement:export-offline'] : [])],
+    }
       : token === 'other' ? reviewActor({...buyer, tenantId: seller.tenantId}) : undefined,
   }))
   server.listen(0, '127.0.0.1')
@@ -101,6 +119,10 @@ test('authorizes the proper worker, verifies detached receipts and advances once
   })
   const inbox = (token, query = '') => fetch(endpoint.slice(0, -version.length) + 'invitations' + query,
     {headers: {authorization: 'Bearer ' + token}})
+  const download = (token, query = '') => fetch(endpoint + '/offline-package' + query,
+    {headers: {authorization: 'Bearer ' + token}})
+  assert.equal((await download('farm')).status, 409)
+  assert.equal(exportRequests, 0)
   await manager.publishInvitations(version)
   assert.equal(invites.size, 2)
   const beforeList = originalReads
@@ -156,7 +178,23 @@ test('authorizes the proper worker, verifies detached receipts and advances once
   assert.equal(complete.status, 'complete')
   assert.equal(complete.signedCount, 2)
   assert.equal((await (await inbox('farm')).json()).entries[0].status, 'complete')
+  assert.equal((await download('supplier')).status, 403)
+  assert.equal((await download('other')).status, 403)
+  assert.equal((await download('farm', '?organization=other')).status, 400)
+  assert.equal(exportRequests, 0)
+  exportAvailable = false
+  assert.equal((await download('farm')).status, 404)
+  exportAvailable = true
+  const exported = await download('farm')
+  assert.equal(exported.status, 200)
+  assert.equal(exported.headers.get('cache-control'), 'no-store')
+  assert.equal(exported.headers.get('content-disposition'), 'attachment; filename="agreement-offline.json"')
+  assert.deepEqual(Buffer.from(await exported.arrayBuffer()), packageBytes)
+  withdrawBeforeDownload = true
+  assert.equal((await download('farm')).status, 404)
+  allowExport = true
   removed = true
+  assert.equal((await download('farm')).status, 404)
   assert.deepEqual(await (await inbox('farm')).json(), {entries: []})
   assert.deepEqual(states[1].participant, buyer)
   assert.equal(JSON.stringify(complete).includes(buyerProof), false)

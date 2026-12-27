@@ -1,7 +1,7 @@
 import {createHash} from 'node:crypto'
 import {assertSha3_384EvidenceContentId, buildSha3_384EvidenceContentIdFromDigest} from 'antifraud-data-utils-ts'
 import {verifyPinnedDetachedJws, type PinnedVerificationKey} from 'antifraud-data-utils-ts/clearing-house'
-import {Content, type ICryptography} from 'antifraud-data-utils-ts/cryptography'
+import {Content, encodePostQuantumDetachedProofQr, type ICryptography} from 'antifraud-data-utils-ts/cryptography'
 import {computeRfc7638JwkThumbprint} from 'antifraud-data-utils-ts/jwk-thumbprints'
 import type {WorkforceActor} from './index.js'
 
@@ -35,6 +35,16 @@ export interface AgreementInvitationRepository {
 
 export const agreementInvitationPageSize = 25
 
+export type AgreementOfflineEvidence = Readonly<{
+  agreementReference: string
+  manifestVersion: string
+  signing: AgreementManifest['signing']
+  requiredSigners: readonly string[]
+  manifestBytes: Uint8Array
+  original: Uint8Array
+  qrSets: readonly (readonly string[])[]
+}>
+
 export type AgreementProofDependencies = Readonly<{
   /** The trusted approval workflow resolves one immutable version and enrolled participant bindings. */
   resolveAgreement(version: string): Promise<Readonly<{
@@ -50,6 +60,8 @@ export type AgreementProofDependencies = Readonly<{
   cryptography: ICryptography
   repository: AgreementProofRepository
   invitations?: AgreementInvitationRepository
+  /** Supply current, independently governed signer status and verify the exact evidence before encoding the package. */
+  buildVerifiedOfflinePackage?(evidence: AgreementOfflineEvidence): Promise<Uint8Array | undefined>
 }>
 
 type SigningMetadata = Readonly<{
@@ -78,6 +90,8 @@ const identifier = /^[^\s\p{Cc}]{1,256}$/u
 const allowedAlgorithms = ['ML-DSA-44', 'ML-DSA-65', 'ML-DSA-87']
 const maximumBytes = 8 * 1024 * 1024
 export const agreementSignCapability = 'agreement:sign'
+export const agreementOfflineExportCapability = 'agreement:export-offline'
+export const agreementOfflineMediaType = 'application/vnd.antifraud.agreement-offline+json'
 
 export class AgreementProofManager {
   constructor(private readonly deps: AgreementProofDependencies) {}
@@ -172,6 +186,37 @@ export class AgreementProofManager {
     if (!saved.some(row => sameParticipant(row.participant, current.participant) && row.proof === proof
       && row.keyThumbprint === fingerprint)) throw new AgreementProofError('unavailable')
     return this.#receipt(current, version, saved.length)
+  }
+
+  async exportOffline(actor: WorkforceActor, version: string, reauthenticate?: () => Promise<WorkforceActor | undefined>) {
+    if (!actor.capabilities.includes(agreementOfflineExportCapability)) throw new AgreementProofError('forbidden')
+    const build = this.deps.buildVerifiedOfflinePackage
+    if (!build) throw new AgreementProofError('unavailable')
+    const state = await this.#metadata(actor, version)
+    const {manifest, manifestBytes, records, participant, original} = state
+    if (records.length !== manifest.requiredSigners.length) throw new AgreementProofError('conflict')
+    const originalBytes = await this.#readOriginal(original, manifest.documentContentId)
+    const savedProofs = records.map(({proof}) => proof)
+    const bytes = await build({
+      agreementReference: manifest.agreementReference, manifestVersion: version, signing: manifest.signing,
+      requiredSigners: [...manifest.requiredSigners], manifestBytes,
+      original: originalBytes, qrSets: savedProofs.map(proof => encodePostQuantumDetachedProofQr(proof)),
+    })
+    if (!(bytes instanceof Uint8Array) || !bytes.length || bytes.length > 12 * 1024 * 1024) {
+      throw new AgreementProofError('unavailable')
+    }
+    const attachment = new Uint8Array(bytes)
+    const live = reauthenticate ? await reauthenticate() : actor
+    if (!live?.active || !live.groupReferences.length || !live.capabilities.includes(agreementSignCapability)
+      || !live.capabilities.includes(agreementOfflineExportCapability) || !sameParticipant(live, participant)) {
+      throw new AgreementProofError('unavailable')
+    }
+    const current = await this.#metadata(live, version)
+    if (current.records.length !== savedProofs.length || current.records.some((record, index) => record.proof !== savedProofs[index])
+      || current.original.tenantId !== original.tenantId || current.original.organizationReference !== original.organizationReference) {
+      throw new AgreementProofError('unavailable')
+    }
+    return attachment
   }
 
   async #context(actor: WorkforceActor, version: string): Promise<SigningContext> {

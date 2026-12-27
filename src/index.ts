@@ -3,7 +3,7 @@ import type {FulfillmentRequestManager} from './fulfillment-request-manager.js'
 import {FulfillmentSigningError, type FulfillmentSigningManager} from './fulfillment-signing-manager.js'
 import {SectionDocumentError, type SectionDocumentIndex} from './section-document-index.js'
 import {EducationBookletExportError, educationBookletMediaType, type EducationBookletExportManager} from './education-booklet-export.js'
-import {AgreementProofError, type AgreementProofManager} from './agreement-proof-manager.js'
+import {AgreementProofError, agreementOfflineMediaType, type AgreementProofManager} from './agreement-proof-manager.js'
 import {invoiceOfflineCapability, invoiceOfflineMediaType, type InvoiceProofVerification} from './invoice-proof-verification.js'
 import {InvoiceIndexError, invoiceClassification, type InvoiceDocumentIndex} from './invoice-document-index.js'
 import {LinkedDocumentError, type LinkedDocumentManager} from './linked-document-manager.js'
@@ -1260,12 +1260,19 @@ async function handleGatewayRequest(
       return
     }
 
-    const agreementAction = url.pathname.match(/^\/v1\/document-index\/agreements\/([^/]+)\/(signing-request|proofs)$/u)
+    const agreementAction = url.pathname.match(/^\/v1\/document-index\/agreements\/([^/]+)\/(signing-request|proofs|offline-package)$/u)
     if (agreementAction && input.agreementProofs) {
       const [, version, action] = agreementAction
       response.setHeader('cache-control', 'no-store')
       if (url.search) throw new AgreementProofError('invalid')
       const reauthenticate = () => bearerCredential ? input.resolveActor(bearerCredential) : Promise.resolve(undefined)
+      if (request.method === 'GET' && action === 'offline-package') {
+        const bytes = await input.agreementProofs.exportOffline(actor, version, reauthenticate)
+        response.writeHead(200, {'content-type': agreementOfflineMediaType, 'content-length': bytes.byteLength,
+          'content-disposition': 'attachment; filename="agreement-offline.json"', 'x-content-type-options': 'nosniff'})
+        response.end(bytes)
+        return
+      }
       if (request.method === 'GET' && action === 'signing-request') {
         const {originalBytes, signingPayload, ...summary} = await input.agreementProofs.prepare(actor, version, reauthenticate)
         writeJson(response, 200, {...summary, original: Buffer.from(originalBytes).toString('base64'),

@@ -1,4 +1,5 @@
 import {verifyPinnedJwt, type PinnedVerificationKeySet} from 'antifraud-data-utils-ts/clearing-house'
+import {agreementOfflineExportCapability} from './agreement-proof-manager.js'
 import type {DocumentDisclosureRecipient} from './document-disclosure-manager.js'
 import type {WorkforceActor} from './index.js'
 
@@ -31,6 +32,7 @@ type AccessTokenDependencies = Readonly<{
 const capabilitiesByScope: ReadonlyMap<string, readonly string[]> = new Map([
   ['education:export-booklet', ['education:export-booklet']],
   ['agreement:sign', ['agreement:sign']],
+  [agreementOfflineExportCapability, [agreementOfflineExportCapability]],
   ['invoice:issue-proof', ['invoice:issue-proof']],
   ['fulfillment:request', ['fulfillment:request']],
   ['fulfillment:accept', ['fulfillment:accept']],
