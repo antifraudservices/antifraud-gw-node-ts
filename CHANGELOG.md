@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Specify acceptance for the proposed verified supplier payment flow and distinguish it from the tested ERP invoice handoff.
+
 - Separate ERP workload discovery, proof verification and original download permissions across the token, current enrollment and source grant.
 
 - Authorize automatic invoice reads through a separate ERP workload admission, an exact source index grant and protected service audit.

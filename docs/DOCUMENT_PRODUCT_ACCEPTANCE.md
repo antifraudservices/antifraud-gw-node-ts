@@ -95,6 +95,46 @@ issuer identity.
 | Education and international booklets | A training provider or educational institution signs a completion or qualification credential. The recipient can verify the original PDF and any structured credential, with exact versions and issuer provenance. A booklet assembles selected verified records under the owner's disclosure rules. It does not replace source records or their signatures. |
 | Reconstruct and promote | Read the same state after service restart. For a Fabric-backed release, record the real transaction reference and authoritative readback. Repeat the applicable positive and denial paths on the exact Test Network candidate before production promotion. |
 
+### Verified invoice payment extension
+
+The ERPNext demonstration ends with the verified invoice and the buyer's
+draft accounting record. A payment is a separate event against the existing
+invoice. The buyer can use its existing payment system today. The proposed
+Antifraud experience starts in the buyer's Billing chapter and returns the
+receipt to the same invoice after confirmation. The buyer can open Antifraud
+directly and avoid following a payment link sent by email or text.
+
+For Antifraud's own professional licences, Antifraud would collect its own
+sales through its merchant checkout. A separate integration is needed for
+third-party invoices. First evaluate an online sandbox flow using Stripe
+Connect direct charges on an onboarded supplier account. Map that account
+to the verified issuing organization using a trusted server-side process.
+Treat changes to the payout destination as separately authorized events.
+The processor can collect an application fee where supported. The 0.3% and
+0.7% scenarios are pricing hypotheses to evaluate against processing costs,
+refunds and disputes. Neither rate is committed.
+
+Before starting a payment, check current buyer authority, invoice version,
+issuer, outstanding amount, currency and the approved payee account. Require
+an explicit approval to pay. Reading or importing an invoice gives no
+authority to move funds. Keep an idempotent payment reference and reconcile
+the processor's verified event against the exact invoice version, amount,
+currency and payee. A browser return alone cannot mark an invoice paid.
+Record pending, confirmed, failed, refunded and disputed outcomes separately
+from the original signed invoice. Link the receipt to the confirmed payment.
+
+Accept the extension when an authorized buyer pays a verified supplier in a
+real processor sandbox and reads the resulting receipt from the index. Prove
+duplicate prevention, denial after access withdrawal before payment, payee or
+amount mismatch, pending confirmation, and refund handling. Offline document
+verification remains available with retained evidence. Payment authorization
+and confirmation require the connected service. Ethereum is a candidate for
+an optional payment adapter, subject to separate end-to-end validation and
+its own readiness decision.
+
+[Stripe Connect direct charges](https://docs.stripe.com/connect/direct-charges) ·
+[Stripe Checkout payment confirmation](https://docs.stripe.com/checkout/fulfillment)
+
 ### Education booklet verification
 
 The reusable verifier preserves the existing qualification type,
