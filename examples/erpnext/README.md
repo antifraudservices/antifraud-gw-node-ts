@@ -1,4 +1,33 @@
-# ERPNext verified invoice destination
+# ERPNext as an invoice source and accounting destination
+
+## Supplier source
+
+A buyer may index the supplier's ERPNext PDF by selecting an approved
+connection and entering the invoice reference. The supplier's copy stays
+attached privately to the submitted Sales Invoice in ERPNext. The Gateway
+stores the exact-version reference and uses the linked-document read path
+whenever an authorized buyer or accounting installation requests the PDF.
+
+The Gateway's provider resolver looks up the connection for the current
+tenant and buyer organization. Configure it to resolve only the invoice
+references assigned to that buyer, with the supplier's ERPNext Company,
+customer, Sales Order, Delivery Note, submitted Sales Invoice, private File
+and expected PDF content identifier. Resolve those bindings and the
+read-only ERPNext credential on the server. The invoice reference alone
+does not authorize an ERPNext lookup. Reuse the Node SDK's
+`createErpNextDeliveryEvidenceReader` and `readSalesInvoice` to read and
+check those records. Return the verified PDF as a linked original. Return
+an unavailable result when the connection or assignment is withdrawn,
+the invoice is cancelled or the exact PDF can no longer be read.
+
+The source credential reads supplier records. A separately authorized
+installation reads the disclosed invoice from Antifraud and uses its
+own ERPNext credential at the accounting destination. Withdrawing the
+disclosure prevents another retrieval from the source. A completed
+destination draft and its private attachment follow the destination's
+retention rules.
+
+## Accounting destination
 
 Run this adapter after the accounting client has used the Gateway and the
 Antifraud Node SDK to discover both authorized invoice representations,

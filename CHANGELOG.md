@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Document and verify ERPNext hosted invoice PDFs through both portals, including original readback, cancellation denial and scoped draft imports.
+
 - Include approved document section and classification labels in the authorized catalog response.
 
 - Add immutable encrypted organization section catalogs with source provenance and live group permissions.
