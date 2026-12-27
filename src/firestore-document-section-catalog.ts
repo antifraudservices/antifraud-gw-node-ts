@@ -6,7 +6,7 @@ import {invoiceClassification} from './invoice-document-index.js'
 import {SectionDocumentError, type DocumentSection} from './section-document-index.js'
 
 type CatalogScope = Readonly<Pick<WorkforceActor, 'tenantId' | 'organizationReference'>>
-type CatalogClassification = DocumentSection['classifications'][number] & Readonly<{label?: string}>
+type CatalogClassification = DocumentSection['classifications'][number]
 type CatalogSection = Readonly<{
   id: string
   label: string
@@ -72,7 +72,8 @@ export function createDocumentSectionPolicyResolver(
     const groups = new Set(actor.groupReferences)
     return approved.sections.map(section => ({
       id: section.id,
-      classifications: section.classifications.map(({id, mediaTypes}) => ({id, mediaTypes})),
+      label: section.label,
+      classifications: section.classifications,
       read: section.readGroups.some(group => groups.has(group)),
       write: section.writeGroups.some(group => groups.has(group)),
     })).filter(section => section.read || section.write)
