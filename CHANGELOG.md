@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Advertise a completed agreement download only to its current authorized participant.
+
 - Export a completed agreement as a private offline package after checking
   exact participant scope, agreement integrity and current signing evidence.
 

@@ -133,7 +133,11 @@ export class AgreementProofManager {
     const live = reauthenticate ? await reauthenticate() : actor
     if (!live?.active || !live.groupReferences.length || !live.capabilities.includes(agreementSignCapability)
       || !sameParticipant(live, participant)) throw new AgreementProofError('unavailable')
-    return {entries, ...(page.nextCursor ? {nextCursor: page.nextCursor} : {})}
+    const canExportOffline = !!this.deps.buildVerifiedOfflinePackage && live.capabilities.includes(agreementOfflineExportCapability)
+    return {
+      entries: entries.map(entry => canExportOffline && entry.status === 'complete' ? {...entry, canExportOffline: true as const} : entry),
+      ...(page.nextCursor ? {nextCursor: page.nextCursor} : {}),
+    }
   }
 
   async prepare(actor: WorkforceActor, version: string, reauthenticate?: () => Promise<WorkforceActor | undefined>) {
