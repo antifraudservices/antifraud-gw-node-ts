@@ -1,4 +1,4 @@
-// Flow contract: an authorized source files the exact uploaded or provider-hosted invoice in its own private index. A new Gateway process can list and recover the same invoice. Another tenant using the same organization string cannot see the entry, and changing bytes or repeating the upload cannot replace a version. A withdrawal during a page or original read blocks the in-flight disclosure.
+// Flow contract: an authorized source files the exact uploaded or provider-hosted invoice in its own private index. A new Gateway process can list and recover the same invoice. Another tenant using the same organization string cannot see the entry, and changing bytes or repeating the upload cannot replace a version. A withdrawal during a page or original read blocks the in-flight disclosure. A mislabeled or malformed invoice cannot create an artifact or a provider binding.
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
 import {once} from 'node:events'
@@ -32,7 +32,7 @@ const id = value => buildSha3_384EvidenceContentIdFromDigest(hash(value))
 const pdfId = id(bytes)
 const hostedId = id(hosted)
 
-function uploadBody() {
+function uploadBody(value = bytes, mediaType = 'application/pdf', fileName = 'invoice.pdf') {
   const attachmentId = 'urn:attachment:index-original'
   const doc = (reference, name) => ({id: reference, name, additionalType: invoiceType, version: '1'})
   return {
@@ -40,13 +40,13 @@ function uploadBody() {
       manifest: doc('urn:manifest:index-original', 'Invoice original'),
       documents: [{
         ...doc('urn:document:index-original', 'Original PDF'),
-        attachment: {id: attachmentId, mediaType: 'application/pdf', contentSize: bytes.length,
-          contentUrl: '/v1/confidential-artifacts/' + pdfId, digestAlgorithm: 'sha3-384',
-          digest: hash(bytes).toString('base64'), contentId: pdfId},
+        attachment: {id: attachmentId, mediaType, contentSize: value.length,
+          contentUrl: '/v1/confidential-artifacts/' + id(value), digestAlgorithm: 'sha3-384',
+          digest: hash(value).toString('base64'), contentId: id(value)},
       }],
     },
-    attachment: buildDidCommInlineBinaryAttachment({id: attachmentId, mediaType: 'application/pdf', bytes}),
-    fileName: 'invoice.pdf',
+    attachment: buildDidCommInlineBinaryAttachment({id: attachmentId, mediaType, bytes: value}),
+    fileName,
   }
 }
 
@@ -75,8 +75,9 @@ test('persists indexed originals independently of the request and keeps them pri
   })
   const disclosureRepository = new InMemoryDocumentDisclosureRepository()
   let providerBytes = hosted
+  const bindings = new InMemoryLinkedDocumentRepository()
   const linkedDocuments = new LinkedDocumentManager({
-    repository: new InMemoryLinkedDocumentRepository(),
+    repository: bindings,
     async resolveProvider(scope, providerReference) {
       if (scope.tenantId === source.tenantId && providerReference === 'connection:billing') {
         return {async read(documentReference) {
@@ -110,6 +111,18 @@ test('persists indexed originals independently of the request and keeps them pri
   }
 
   const created = await start()
+  const malformedPdf = Buffer.from('An invoice description without PDF content.')
+  const malformedXml = Buffer.from('<?xml version="1.0"?><Invoice><ID>1</Invoice>')
+  for (const invalid of [
+    uploadBody(malformedPdf),
+    uploadBody(bytes, 'application/pdf', 'invoice.txt'),
+    uploadBody(malformedXml, 'application/xml', 'invoice.xml'),
+  ]) {
+    assert.equal((await created.request('/v1/confidential-artifacts', 'owner', 'POST', invalid)).status, 400)
+  }
+  await assert.rejects(artifacts.get(id(malformedPdf), source.organizationReference))
+  await assert.rejects(artifacts.get(id(malformedXml), source.organizationReference))
+  assert.deepEqual((await (await created.request(base)).json()).entries, [])
   for (let attempt = 0; attempt < 2; attempt++) {
     const put = await created.request('/v1/confidential-artifacts', 'owner', 'POST', uploadBody())
     assert.equal(put.status, 201)
@@ -118,6 +131,10 @@ test('persists indexed originals independently of the request and keeps them pri
     assert.equal(receipt.indexEntry.artifactId, pdfId)
   }
   const providerRequest = {providerReference: 'connection:billing', documentReference: 'invoice:014'}
+  providerBytes = malformedPdf
+  assert.equal((await created.request(base, 'owner', 'POST', providerRequest)).status, 400)
+  assert.equal(await bindings.get(source, id(malformedPdf)), undefined)
+  providerBytes = hosted
   const linked = await created.request(base, 'owner', 'POST', providerRequest)
   assert.equal(linked.status, 201)
   assert.equal((await linked.json()).artifactId, hostedId)
@@ -176,4 +193,12 @@ test('persists indexed originals independently of the request and keeps them pri
   providerBytes = Buffer.concat([hosted, Buffer.from(' ')])
   assert.equal((await reopened.request(linkedPath)).status, 404)
   assert.equal((await reopened.request(base + '?cursor=invalid/cursor')).status, 400)
+  const validXml = Buffer.from('<?xml version="1.0" encoding="UTF-8"?><Invoice><Reference>1</Reference></Invoice>')
+  const xmlEntry = await reopened.request('/v1/confidential-artifacts', 'owner', 'POST',
+    uploadBody(validXml, 'text/xml', 'INVOICE.XML'))
+  assert.equal(xmlEntry.status, 201)
+  const xmlDownload = await reopened.request(base + '/' + id(validXml) + '/file')
+  assert.equal(xmlDownload.status, 200)
+  assert.equal(xmlDownload.headers.get('x-content-type-options'), 'nosniff')
+  assert.deepEqual(Buffer.from(await xmlDownload.arrayBuffer()), validXml)
 })
