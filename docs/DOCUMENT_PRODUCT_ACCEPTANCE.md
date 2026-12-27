@@ -939,6 +939,19 @@ evaluated. The connector can use that discovery on every accounting cycle.
 It checks both live grants before and after retrieving the bounded originals
 and parsing the UBL. This uses exact grants already authorized by the owner.
 
+The [ERPNext destination example](../examples/erpnext/README.md) uses unique
+destination fields to converge simultaneous deliveries on one draft and one
+private PDF. It binds the first approved manifest version to the supplier
+invoice identity in the destination Company. It reports a conflicting
+version or an existing unbound supplier bill for reconciliation. A retry
+after a draft succeeds and the attachment fails can complete the existing
+draft. It cannot silently change the approved invoice or PDF. The local
+browser runs used real ERPNext supplier invoices in both portals. For each
+invoice, two independent destination requests waited for each other before
+creating the draft and before creating the attachment. The site returned
+one draft and one private PDF with exact byte readback. A new attempt after
+withdrawal could no longer read the two source representations.
+
 The local browser journey granted the PDF and UBL separately in each portal,
 then used the discovery API without fixture document identifiers. The
 installation saw no pair with one grant, without required receiver acceptance,

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add a verified ERPNext destination example with database-backed protection against concurrent duplicate drafts and PDF attachments.
+
 - Recheck the source assignment before disclosing an invoice issuer verification receipt and use the current offline export privilege for the receipt hint.
 
 - Recheck the source assignment and read capability before returning an invoice page or original.
