@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Resolve the Firestore client runtime dependency advisories through compatible lockfile pins.
+
 - Record browser evidence for authorizing and withdrawing standing accounting access from both portal candidates.
 
 - Recover and revoke an active future invoice rule by its exact seed invoice and source organization.
