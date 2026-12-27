@@ -304,9 +304,15 @@ The HTTP adapter is opt-in. The artifact manager checks an already uploaded orig
 | `GET /v1/document-disclosures/{id}/file` | Same bound accounting connection | Exact original attachment, with private cache behavior. |
 | `DELETE /v1/document-disclosures/{id}` | Authorized source organization | Idempotent withdrawal. The connection loses future reads. Copies already retrieved remain subject to the recipient's handling obligations. |
 
-The ERPNext lab uses in-memory grants and synthetic identity resolution. A separate adapter test uses Firestore with encrypted grant claims, a protected installation index and atomic withdrawal. The hosted composition still requires deployment key custody, an authoritative source organization and workforce resolver, verified recipient and client enrollment, and attributable decision auditing. The private invoice index supports both uploaded originals and governed provider links. Standing grants for future invoices and separate metadata and file permissions remain open.
+The ERPNext lab uses in-memory grants and synthetic identity resolution. A separate adapter test uses Firestore with encrypted grant claims, a protected installation index and atomic withdrawal. The hosted composition still requires deployment key custody, an authoritative source organization and workforce resolver, verified recipient and client enrollment, and attributable decision auditing. The private invoice index supports both uploaded originals and governed provider links. Separate metadata and file permissions remain open.
 
 [Firestore transactions](https://firebase.google.com/docs/firestore/manage-data/transactions)
+
+### Authorize future invoices from a verified supplier
+
+The opt-in document Gateway can authorize one accounting installation to retrieve new invoices from the issuer of a verified invoice already in the source organization's index. The source requires a current workforce assignment, original read and disclosure management permissions, and the separate `document:disclose-future` scope. Send the registered accounting connection and expiration in Unix milliseconds to `POST /v1/document-index/invoices/{artifactId}/standing-disclosures`. The server derives the issuer from the checked invoice, limits the rule to 30 days and returns the rule ID.
+
+After authorized supplier issuance, the Gateway binds the signed PDF and XML together if both versions joined the recipient's invoice index after authorization. Accounting discovery shows the pair only after current verification confirms both originals and any required recipient acceptance. Existing invoices and other suppliers require separate authorization. Withdrawing the rule at `DELETE /v1/document-disclosures/{id}` closes future reads on both originals even for the previously authorized connection. The portal management experience and live production enrollment require independent evidence.
 
 ## Private invoice index
 
@@ -1099,3 +1105,14 @@ still requires configured identity and ERP enrollment evidence.
   and accounting identities, an authenticated provider fixture,
   Firestore emulation and a real local ERPNext instance. Deployment
   enrollment and Test Network remain separate release gates.
+- Personal and Professional each exercised a separate standing invoice rule
+  in an isolated local browser run. The source authorized the issuer of an
+  already verified invoice for the enrolled accounting installation. The
+  reference invoice stayed private. The same installation discovered only
+  the new PDF and provider-hosted UBL after supplier issuance and independent
+  receipt or service acceptance. ERPNext read back a CAD 129.00 purchase
+  draft and its private PDF for each buyer. Repeated import kept the same
+  draft. Revoking the standing rule removed discovery, proof status and file
+  access for both originals from that same connection. The run used
+  synthetic identities and ended at draft accounting. The rule reused
+  the indexed original, document disclosure and issuer-proof contracts.

@@ -48,6 +48,7 @@ export type DocumentServiceSource = Readonly<{
   sectionDocuments?: Omit<SectionIndexDependencies, 'linkedDocuments'>
   invoiceProofs?: InvoiceProofDependencies
   invoiceIssuing?: InvoiceIssuingDependencies
+  standingInvoiceDisclosures?: true
   agreementProofs?: AgreementProofDependencies
   fulfillmentSigning?: Omit<FulfillmentSigningDependencies, 'resolveRequest'> & Partial<Pick<FulfillmentSigningDependencies, 'resolveRequest'>>
   fulfillmentRequests?: Omit<FulfillmentRequestDependencies, 'readOriginal'>
@@ -101,16 +102,27 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
       throw new Error('Document sections require scoped storage, links and an authoritative policy.')
     }
     const auth = createDocumentAccessTokenResolvers(source.authentication)
-    const manager = new DocumentDisclosureManager({
-      artifacts: source.artifacts, linkedDocuments: source.linkedDocuments, repository: source.disclosureRepository,
-      resolveRecipient: reference => source.resolveDisclosureRecipient(reference),
-    })
     const invoiceIndex = source.invoiceIndexRepository && new InvoiceDocumentIndex({
       repository: source.invoiceIndexRepository, artifacts: source.artifacts, linkedDocuments: source.linkedDocuments,
     })
     const invoiceProofVerification = invoiceIndex && source.invoiceProofs
       ? new InvoiceProofVerification({...source.invoiceProofs, index: invoiceIndex})
       : undefined
+    if (source.standingInvoiceDisclosures && (!source.invoiceIndexRepository || !invoiceProofVerification
+      || !source.invoiceIssuing || !source.disclosureRepository.createStandingInvoiceRule || !source.disclosureRepository.listStandingInvoiceRules
+      || !source.disclosureRepository.createStandingInvoicePair)) {
+      throw new Error('Standing invoice access requires proof, protected rule storage and trusted issuance.')
+    }
+    const manager = new DocumentDisclosureManager({
+      artifacts: source.artifacts, linkedDocuments: source.linkedDocuments, repository: source.disclosureRepository,
+      resolveRecipient: reference => source.resolveDisclosureRecipient(reference),
+      ...(source.standingInvoiceDisclosures && source.invoiceIndexRepository && invoiceProofVerification ? {
+        standingInvoices: {
+          getIndexedInvoice: source.invoiceIndexRepository.get.bind(source.invoiceIndexRepository),
+          verifyForGrant: invoiceProofVerification.checkForGrant.bind(invoiceProofVerification),
+        },
+      } : {}),
+    })
     const signing = source.fulfillmentSigning
     const orderSource = source.fulfillmentRequests
     if (orderSource && (!signing || typeof signing.readOriginal !== 'function' || typeof orderSource.resolveOrder !== 'function'
@@ -126,7 +138,8 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
     const server = createServer(createAntifraudGatewayHttpHandler({
       artifacts: source.artifacts, linkedDocuments: source.linkedDocuments, invoiceIndex, invoiceProofVerification,
       sectionIndex: sections && new SectionDocumentIndex({...sections, linkedDocuments: source.linkedDocuments}),
-      invoiceIssuing: source.invoiceIssuing && new InvoiceIssuingManager(source.invoiceIssuing),
+      invoiceIssuing: source.invoiceIssuing && new InvoiceIssuingManager(source.invoiceIssuing,
+        source.standingInvoiceDisclosures ? manager.applyStandingInvoiceRules.bind(manager) : undefined),
       fulfillmentRequests: requests,
       fulfillmentSigning: signing && resolveRequest && new FulfillmentSigningManager({...signing, resolveRequest}),
       agreementProofs: source.agreementProofs && new AgreementProofManager(source.agreementProofs),

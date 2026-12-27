@@ -1074,6 +1074,23 @@ async function handleGatewayRequest(
       }
     }
 
+    const standingDisclosure = request.method === 'POST'
+      ? url.pathname.match(/^\/v1\/document-index\/invoices\/([^/]+)\/standing-disclosures$/u) : undefined
+    if (input.invoiceIndex && input.disclosures && standingDisclosure) {
+      response.setHeader('cache-control', 'no-store')
+      if (url.search) throw new DocumentDisclosureError('invalid')
+      const body = await readJsonObject(request, 4096)
+      const {recipientReference, expiresAt} = body
+      if (Object.keys(body).length !== 2 || typeof recipientReference !== 'string' || typeof expiresAt !== 'number') {
+        throw new DocumentDisclosureError('invalid')
+      }
+      const artifactId = decodeURIComponent(standingDisclosure[1])
+      const manager = input.disclosures.manager
+      writeJson(response, 201, await manager.createStandingInvoiceRule(actor, {artifactId, recipientReference, expiresAt},
+        () => bearerCredential ? input.resolveActor(bearerCredential) : Promise.resolve(undefined)))
+      return
+    }
+
     const indexedDisclosure = url.pathname.match(/^\/v1\/document-index\/invoices\/([^/]+)\/disclosures(?:\/([a-f0-9-]{36}))?$/u)
     if (input.invoiceIndex && input.disclosures && indexedDisclosure) {
       response.setHeader('cache-control', 'no-store')
