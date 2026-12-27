@@ -373,14 +373,17 @@ owner read authority and match the complete scope and content identifier.
 
 | Route | Purpose |
 | --- | --- |
-| `GET /v1/document-index/invoices` | List the current tenant and organization's indexed invoices in bounded pages. |
+| `GET /v1/document-index/invoices` | List the current tenant and organization's indexed invoices in bounded pages. Recheck source access after reading the page. |
 | `POST /v1/document-index/invoices` | Index a governed linked original by exact artifact ID, or register and index the exact version returned for an approved provider and opaque document reference. |
-| `GET /v1/document-index/invoices/{artifactId}/file` | Check the scope and return the exact stored or linked original. |
+| `GET /v1/document-index/invoices/{artifactId}/file` | Return the exact stored or linked original after rechecking source access. |
 
 The Firestore adapter encrypts metadata, indexes only a protected scope
 identifier and returns an opaque pagination cursor. The emulator exercised
 concurrent writes, storage readback with a new database client, pagination
-and cross-tenant denial. The pilot uses the invoice class while the
+and cross-tenant denial. Both local portals exercised a source assignment
+withdrawn during the Firestore page read and during linked original retrieval.
+The in-flight requests disclosed neither invoice metadata nor provider bytes.
+A subsequent request using the withdrawn assignment was also denied. The pilot uses the invoice class while the
 approved investor and other sector taxonomies are resolved separately.
 
 ## Private document sections

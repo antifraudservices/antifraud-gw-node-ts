@@ -97,10 +97,12 @@ export class InvoiceDocumentIndex {
     return this.#record(source, artifactId, 'linked', requireInvoiceMediaType(original.mediaType))
   }
 
-  list(actor: WorkforceActor, after?: string): Promise<IndexedInvoicePage> {
+  async list(actor: WorkforceActor, after?: string, refreshActor: () => Promise<WorkforceActor> = async () => actor): Promise<IndexedInvoicePage> {
     const source = requireScope(actor, 'confidential-artifact:read')
     if (after !== undefined && !cursorReference.test(after)) throw new InvoiceIndexError('invalid')
-    return this.deps.repository.list(source, after)
+    const page = await this.deps.repository.list(source, after)
+    requireScope(await refreshActor(), 'confidential-artifact:read')
+    return page
   }
 
   async exactEntry(actor: WorkforceActor, artifactId: string): Promise<IndexedInvoice> {
@@ -111,11 +113,12 @@ export class InvoiceDocumentIndex {
     return entry
   }
 
-  async read(actor: WorkforceActor, artifactId: string): Promise<Original> {
+  async read(actor: WorkforceActor, artifactId: string, refreshActor: () => Promise<WorkforceActor> = async () => actor): Promise<Original> {
     const entry = await this.exactEntry(actor, artifactId)
     const source: IndexSource = {tenantId: actor.tenantId, organizationReference: actor.organizationReference}
     const original = await this.#original(source, artifactId, entry.origin)
     if (original.mediaType !== entry.mediaType) throw new InvoiceIndexError('unavailable')
+    requireScope(await refreshActor(), 'confidential-artifact:read')
     return original
   }
 
