@@ -1538,3 +1538,28 @@ identifiers. This evidence is for the ledger paths in that lab. The
 invoice path uses the configured confidential document adapter and
 was verified independently. Registry publication, consumer pins and
 Test Network acceptance remain open.
+
+#### Repeat the isolated Fabric gate
+
+Use Node.js 26, Python 3 with PyYAML, and a local Fabric samples checkout
+with Fabric 2.5 binaries in `bin` and the sample CCAAS builder. Install the
+Gateway dependencies and the dependencies in both Antifraud Fabric
+chaincode packages before running this command from the Gateway checkout.
+
+```bash
+python3 scripts/prove-isolated-fabric.py \
+  --fabric-samples /path/to/fabric-samples \
+  --fabric-source ../antifraud-fabric \
+  --evidence /path/to/new-local-fabric-evidence.json
+```
+
+This creates a disposable one-peer, one-orderer network with synthetic
+MSPs and loopback-only listeners. The normal local-network test records the
+qualification, its issuer decision and an identity anchor through the
+Gateway adapters, then reads the committed state from the peer. The
+launcher matches all three transaction IDs against the orderer blocks in
+their respective channels. The optional evidence file contains the IDs
+and block numbers. The processes, enrollment keys and ledger files are
+removed at exit. The result covers the local ledger adapters. Deployed
+Test Network acceptance and commercial invoice verification have separate
+gates.
