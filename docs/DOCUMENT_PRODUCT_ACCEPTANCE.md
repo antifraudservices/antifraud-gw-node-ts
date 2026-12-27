@@ -1045,6 +1045,27 @@ bytes from the approved provider and verifies the same content identifier.
 Changed bytes, a disconnected provider or a revoked disclosure fail closed.
 The receiver learns neither the source provider credentials nor its address.
 
+A local browser run linked the private PDF of a submitted ERPNext
+Sales Invoice from each portal through a tenant and buyer scoped provider
+resolver. The ERPNext source rendered and stored the PDFs. Both browsers
+reloaded the index and read the exact PDF again, and a storage lookup
+confirmed that the Gateway had no uploaded copy. The wrong buyer's invoice
+reference and another tenant's download were denied before an ERP read.
+The same buyer could retrieve the linked PDF immediately before cancellation
+and received an unavailable response after the supplier cancelled the source
+Sales Invoice and Delivery Note.
+
+The supplier signed the linked PDF and UBL versions after selecting the exact
+originals. Personal exercised receipt acceptance and Professional exercised
+service acceptance. Each accounting installation read back one CAD 129
+purchase draft and a byte-identical private PDF, even with two concurrent
+import attempts. Withdrawal of the standing rule stopped discovery and
+retrieval from the same connection. The UBL was generated from the supported
+ERPNext projection in the lab. This result used synthetic enrollment,
+Firestore emulation and a real local ERPNext source and destination. The
+[ERPNext example](../examples/erpnext/README.md#supplier-source) describes
+the deployment bindings required for a supplier connection.
+
 The Firestore emulator preserved the encrypted binding across independent
 clients and rejected replacement during concurrent registration. The
 production gate includes connection enrollment, managed keys, egress
