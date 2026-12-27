@@ -48,11 +48,12 @@ test('section indexes keep exact uploaded and linked versions under live holder 
   let enabled = true
   const setup = () => new gateway.SectionDocumentIndex({repository, linkedDocuments,
     artifactsForTenant: scope => artifacts.forTenant(scope),
-    resolvePolicy: async () => enabled ? [{id: section, classifications: [{id: classification, mediaTypes: ['application/pdf']}],
+    resolvePolicy: async () => enabled ? [{id: section, label: 'Signed agreements', classifications: [{id: classification, label: 'Signed business record', mediaTypes: ['application/pdf']}],
       read: true, write: true}] : [],
   })
   const index = setup()
-  assert.deepEqual((await index.catalog(holder)).map(entry => entry.id), [section])
+  assert.deepEqual(await index.catalog(holder), [{id: section, label: 'Signed agreements',
+    classifications: [{id: classification, label: 'Signed business record', mediaTypes: ['application/pdf']}], read: true, write: true}])
   await assert.rejects(index.upload(holder, section, upload(original, {classification: 'https://schema.org/Invoice'})), hasCode('invalid'))
   await assert.rejects(index.upload(holder, section, upload(changed, {artifactId: artifactId(original)})), hasCode('invalid'))
   const entry = await index.upload(holder, section, upload(original))
@@ -125,7 +126,7 @@ test('HTTP sections enforce their own scopes and publish only a governed origina
       }
     },
     linkedDocuments: {},
-    resolvePolicy: async () => [{id: section, classifications: [{id: classification, mediaTypes: ['application/pdf']}],
+    resolvePolicy: async () => [{id: section, label: 'Signed agreements', classifications: [{id: classification, label: 'Signed business record', mediaTypes: ['application/pdf']}],
       read: canReadSection, write: true}],
   })
   let actor = holder

@@ -1,4 +1,4 @@
-// Flow contract: a trusted deployment records immutable organization catalog revisions. A verified actor receives only sections allowed by their current groups and approved revision. Conflicts, unknown revisions and another tenant or organization never widen access.
+// Flow contract: a trusted deployment records immutable organization catalog revisions. A verified actor receives approved display labels and only sections allowed by their current groups and approved revision. Conflicts, unknown revisions and another tenant or organization never widen access.
 import assert from 'node:assert/strict'
 import {randomBytes, randomUUID} from 'node:crypto'
 import test from 'node:test'
@@ -8,7 +8,7 @@ import * as gateway from '../dist/index.js'
 const owner = {tenantId: 'tenant:catalog', organizationReference: 'org:catalog'}
 const actor = {...owner, active: true, employeeReference: 'employee:editor', assignmentReference: 'assignment:editor',
   groupReferences: ['group:editors'], capabilities: ['document-section:read', 'document-section:write']}
-const matching = {id: 'https://schema.org/DigitalDocument', mediaTypes: ['application/pdf']}
+const matching = {label: 'Signed business record', id: 'https://schema.org/DigitalDocument', mediaTypes: ['application/pdf']}
 const activeSection = {id: 'agreements', label: 'Agreements', classifications: [matching],
   readGroups: ['group:editors', 'group:readers'], writeGroups: ['group:editors']}
 const anotherSection = {...activeSection, id: 'restricted', readGroups: ['group:other'], writeGroups: ['group:other']}
@@ -53,7 +53,7 @@ test('resolves the exact approved organization catalog after Firestore reconnect
     assert.match(scope.tenantId, /^tenant:/)
     return approved
   })
-  const projection = {id: 'agreements', classifications: [matching], read: true, write: true}
+  const projection = {id: 'agreements', label: 'Agreements', classifications: [matching], read: true, write: true}
   assert.deepEqual(await resolve(actor), [projection])
   assert.deepEqual(await resolve({...actor, groupReferences: ['group:readers']}), [{...projection, write: false}])
   assert.deepEqual(await resolve({...actor, groupReferences: ['group:retired']}), [])

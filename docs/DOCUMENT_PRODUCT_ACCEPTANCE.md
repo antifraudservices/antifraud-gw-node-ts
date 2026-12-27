@@ -448,8 +448,8 @@ existing section manager also checks the actor's token capability. A
 missing or changed approval returns no sections. A stored new revision
 takes effect when the deployment selects it.
 The current portal contract exposes section and classification IDs, media
-types and effective read or write rights. The protected catalog retains
-the original display labels and source reference for review.
+types, approved display labels and effective read or write rights. The
+protected catalog retains the source reference for review.
 
 The synthetic agreements catalog tests this mechanism. Both real portals
 loaded catalog revisions from Firestore through a fresh reader. Each

@@ -6,7 +6,8 @@ import {invoiceClassification} from './invoice-document-index.js'
 
 export type DocumentSection = Readonly<{
   id: string
-  classifications: readonly Readonly<{id: string; mediaTypes: readonly string[]}>[]
+  label?: string
+  classifications: readonly Readonly<{id: string; label?: string; mediaTypes: readonly string[]}>[]
   read: boolean
   write: boolean
 }>
@@ -65,7 +66,9 @@ export class SectionDocumentIndex {
     if (!read && !write) throw new SectionDocumentError('forbidden')
     const sections = await this.deps.resolvePolicy(actor)
     return sections.map(section => ({
-      id: section.id, classifications: section.classifications.filter(type => type.id !== invoiceClassification),
+      id: section.id,
+      ...(section.label === undefined ? {} : {label: section.label}),
+      classifications: section.classifications.filter(type => type.id !== invoiceClassification),
       read: read && section.read, write: write && section.write,
     })).filter(section => sectionShape.test(section.id) && section.classifications.length && (section.read || section.write))
   }

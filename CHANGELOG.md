@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Include approved document section and classification labels in the authorized catalog response.
+
 - Add immutable encrypted organization section catalogs with source provenance and live group permissions.
 
 - Reject unusable, ambiguous or non-public issuer verification keys at document Gateway startup.
