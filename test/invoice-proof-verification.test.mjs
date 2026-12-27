@@ -1,4 +1,4 @@
-// Flow contract: the owner requests verification for the exact indexed original. An issuer key comes only from the current authority directory, and the proof must cover the selected invoice and all declared originals. Trusted registration writes both representations only after verification. Untrusted, revoked, missing or unrelated proofs never produce a verified receipt or registration. Offline export has a separate current privilege, includes only verified source material and stops on withdrawal.
+// Flow contract: the owner requests verification for the exact indexed original. An issuer key comes only from the current authority directory, and the proof must cover the selected invoice and all declared originals. Trusted registration writes both representations only after verification. Untrusted, revoked, missing or unrelated proofs never produce a verified receipt or registration. Live verification suppresses the receipt after an in-flight withdrawal and uses current rights for the export hint. Offline export has a separate current privilege, includes only verified source material and stops on withdrawal.
 import assert from 'node:assert/strict'
 import {createHash, generateKeyPairSync} from 'node:crypto'
 import {once} from 'node:events'
@@ -39,6 +39,8 @@ test('reports proof status for the scoped invoice without leaking signer keys or
   let trusted = true
   let exportAllowed = true
   let exportState = 'active'
+  let verifier = actor
+  let afterVerification
   const exporter = {...actor, capabilities: [...actor.capabilities, 'document:export-offline']}
   const verification = new InvoiceProofVerification({
     index: invoiceIndex,
@@ -74,12 +76,13 @@ test('reports proof status for the scoped invoice without leaking signer keys or
       assert.deepEqual(input.originals.map(original => original.contentId), docs.map(document => document.contentId))
       if (proofState === 'bad-signature') throw new Error('signature details')
       if (proofState === 'withdrawn') trusted = false
+      afterVerification?.()
       return {versionId: cid('manifest'), manifest: {issuerReference: issuer, invoiceReference: 'inv:014', documents: docs}}
     },
   })
   const server = createServer(createAntifraudGatewayHttpHandler({
     invoiceIndex, invoiceProofVerification: verification,
-    resolveActor: async token => token === 'owner' ? actor : token === 'exporter' ? exportAllowed ? exporter : actor
+    resolveActor: async token => token === 'owner' ? verifier : token === 'exporter' ? exportAllowed ? exporter : actor
       : token === 'other' ? {...exporter, tenantId: 'tenant:unrelated'} : undefined,
   }))
   server.listen(0, '127.0.0.1')
@@ -97,6 +100,19 @@ test('reports proof status for the scoped invoice without leaking signer keys or
     status: 'verified', artifactId: selected, issuerReference: issuer, invoiceReference: 'inv:014',
     manifestVersion: cid('manifest'), verifiedOriginals: 3, fulfillmentOriginals: 1,
   })
+  afterVerification = () => { verifier = undefined }
+  const withdrawn = await get()
+  assert.equal(withdrawn.status, 404)
+  assert.ok(!(await withdrawn.text()).includes(issuer))
+  verifier = {...exporter, assignmentReference: 'assignment:billing'}
+  afterVerification = () => { verifier = {...actor, assignmentReference: 'assignment:billing'} }
+  const downgraded = await get()
+  assert.equal(downgraded.status, 200)
+  const downgradedReceipt = await downgraded.json()
+  assert.equal(downgradedReceipt.status, 'verified')
+  assert.equal(Object.hasOwn(downgradedReceipt, 'offlineExportAvailable'), false)
+  afterVerification = undefined
+  verifier = actor
   assert.equal((await (await get(other)).json()).status, 'verification-failed')
   const download = (token = 'exporter', suffix = '') => fetch(
     `http://127.0.0.1:${server.address().port}/v1/document-index/invoices/${selected}/offline-package${suffix}`,

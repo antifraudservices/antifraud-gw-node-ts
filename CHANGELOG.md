@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Recheck the source assignment before disclosing an invoice issuer verification receipt and use the current offline export privilege for the receipt hint.
+
 - Recheck the source assignment and read capability before returning an invoice page or original.
 
 - Recheck the current assignment and classification policy before disclosing a private document section page.

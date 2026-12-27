@@ -1150,10 +1150,11 @@ async function handleGatewayRequest(
       const artifactId = decodeURIComponent(invoiceVerification[1])
       if (!input.invoiceProofVerification) {
         await input.invoiceIndex.exactEntry(actor, artifactId)
+        await input.invoiceIndex.exactEntry(await refreshInvoiceActor(), artifactId)
         writeJson(response, 200, {status: 'unavailable', artifactId})
         return
       }
-      writeJson(response, 200, await input.invoiceProofVerification.check(actor, artifactId))
+      writeJson(response, 200, await input.invoiceProofVerification.check(actor, artifactId, refreshInvoiceActor))
       return
     }
 
