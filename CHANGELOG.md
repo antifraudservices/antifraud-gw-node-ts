@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Persist protected accounting installation approvals and block previously issued access when the connection is withdrawn.
+
 - Receive addressed invoice links through exact provider admissions and verify their versions without retaining the hosted file.
 
 - File authenticated addressed invoice copies in the recipient’s tenant index and return a durable retry-safe receipt.

@@ -665,6 +665,29 @@ module supplies the individual or employee assignment and the ERP
 installation assignment. Browser and token authorization claims do not
 establish organization authority.
 
+The source can use `createFirestoreAccountingConnections` as the
+protected accounting connection registry. Use its `resolve` for
+both `resolveDisclosureRecipient` and the token admission adapter.
+A trusted enrollment service approves the opaque connection reference
+for an exact employee role and installation, or for a workload with an
+explicit invoice source and operation set. The source supplies the
+current controller decision, organization verification and assignment.
+The Gateway checks the connection again after resolving that authority.
+Workload permissions apply only where current assignment and approval
+agree.
+
+Withdrawal leaves an encrypted tombstone. A previously issued token for
+that connection can no longer authenticate the recipient, even before
+the token expires. A new enrollment requires a new connection reference
+and separate grants. The registry stores neither the bearer credential
+nor accounting records. In the local acceptance, both browser portals
+completed the original invoice journey with ERPNext. The test used
+synthetic organization verification and controller decisions, and held
+valid access tokens across organization verification loss and permanent
+connection withdrawal. Both events blocked further listing and downloads.
+Test Network still needs the actual identity, controller and ERP
+enrollment sources.
+
 | Scope | Gateway capability |
 | --- | --- |
 | `document:register` | Register linked originals or upload an original when the enrollment also allows that action. |
