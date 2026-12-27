@@ -1,4 +1,4 @@
-// Flow contract: the normal Gateway HTTP entry points accept short-lived, correctly purposed OAuth access tokens for an individual controller, a workforce member and an ERP connection. Registered live assignments supply all authority. Stale assignments, wrong audiences, clients, keys and scopes fail before reading a provider. Agreement export requires its own scope and a live grant. An automated invoice workload uses its own audience, exact operation scopes and live service admission.
+// Flow contract: the normal Gateway HTTP entry points accept short-lived, correctly purposed OAuth access tokens for an individual controller, a workforce member and an ERP connection. Registered live assignments supply all authority. Stale assignments, wrong audiences, clients, keys and scopes fail before reading a provider. Agreement export requires its own scope and a live grant. An automated invoice workload uses its own audience, exact operation scopes and live service admission. Invalid configured verification keys prevent the document Gateway from opening.
 import assert from 'node:assert/strict'
 import {createHash, generateKeyPairSync, sign} from 'node:crypto'
 import {once} from 'node:events'
@@ -32,11 +32,12 @@ const bytes = Buffer.from('exact original linked file')
 const artifactId = buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update(bytes).digest())
 
 function token(overrides = {}, options = {}) {
-  const header = {typ: options.typ ?? 'at+jwt', alg: 'RS256', kid: 'auth-1'}
+  const header = {typ: options.typ ?? 'at+jwt', alg: options.alg ?? 'RS256', kid: options.kid ?? 'auth-1'}
   const payload = {iss: issuer, aud: portal, sub: 'user:individual', client_id: 'portal-personal',
     iat: now - 5, exp: now + 60, jti: 'token:personal', scope: sourceScope, ...overrides}
   const parts = [header, payload].map(value => Buffer.from(JSON.stringify(value)).toString('base64url'))
-  const signature = sign('sha256', Buffer.from(parts.join('.')), options.key ?? privateKey)
+  const key = options.alg === 'ES256' ? {key: options.key, dsaEncoding: 'ieee-p1363'} : options.key ?? privateKey
+  const signature = sign('sha256', Buffer.from(parts.join('.')), key)
   return [...parts, signature.toString('base64url')].join('.')
 }
 
@@ -188,6 +189,55 @@ test('a document runtime requires explicitly enabled persistence and a trusted a
     {ANTIFRAUD_TEST_NETWORK_ENABLED: 'false'}, {ANTIFRAUD_NETWORK_KIND: 'test'},
     {ANTIFRAUD_DOCUMENT_SOURCE_MODULE: './relative.mjs'}, {ANTIFRAUD_DEMO_MODE: 'true'},
   ]) await assert.rejects(createConfiguredAntifraudServer({...environment, ...invalid}, never), /governed network/u)
+})
+
+test('rejects malformed, ambiguous and non-public issuer keys during document Gateway startup', async () => {
+  const {config} = fixture()
+  const ecPair = generateKeyPairSync('ec', {namedCurve: 'prime256v1'})
+  const ec = ecPair.publicKey.export({format: 'jwk'})
+  const tooShort = generateKeyPairSync('rsa', {modulusLength: 1024}).publicKey.export({format: 'jwk'})
+  const environment = {
+    ANTIFRAUD_RUNTIME: 'documents', ANTIFRAUD_NETWORK_KIND: 'local-network',
+    ANTIFRAUD_TEST_NETWORK_ENABLED: 'true', ANTIFRAUD_DOCUMENT_SOURCE_MODULE: '/trusted/documents.mjs',
+  }
+  const currentKey = jwks.keys[0]
+  let closed = 0
+  for (const keys of [
+    [{...currentKey, n: ''}],
+    [{...tooShort, kid: currentKey.kid, alg: 'RS256'}],
+    [currentKey, {...currentKey}],
+    [{...privateKey.export({format: 'jwk'}), kid: currentKey.kid}],
+    [{...ec, kid: 'ec-only', alg: 'ES256'}],
+    [{...currentKey, kid: ''}],
+    [{...currentKey, use: 'enc'}],
+    [{...currentKey, key_ops: ['sign']}],
+  ]) {
+    await assert.rejects(createConfiguredAntifraudServer(environment, {
+      async openDocuments() {
+        return {
+          authentication: {...config, source: {...config.source, jwks: {keys}}},
+          linkedDocuments: new LinkedDocumentManager({
+            repository: new InMemoryLinkedDocumentRepository(), resolveProvider: async () => undefined,
+          }),
+          disclosureRepository: new InMemoryDocumentDisclosureRepository(),
+          artifacts: {async get() {}, async put() {}},
+          resolveDisclosureRecipient: async () => undefined,
+          async close() { closed++ },
+        }
+      },
+    }), /^TypeError: Invalid document access token verification keys\.$/u)
+  }
+  assert.equal(closed, 8)
+  const signingKeys = {keys: [
+    currentKey, {...ec, kid: 'rotation-ec'},
+    {...publicKey.export({format: 'jwk'}), kid: 'encryption', use: 'enc'},
+  ]}
+  const auth = createDocumentAccessTokenResolvers({...config, source: {...config.source, jwks: signingKeys}})
+  assert.equal((await auth.resolveActor(token())).organizationReference, person.organizationReference)
+  const ecAuth = createDocumentAccessTokenResolvers({...config, source: {...config.source, jwks: signingKeys, algorithm: 'ES256'}})
+  const ecToken = token({}, {alg: 'ES256', kid: 'rotation-ec', key: ecPair.privateKey})
+  assert.equal((await ecAuth.resolveActor(ecToken)).organizationReference, person.organizationReference)
+  assert.equal(await ecAuth.resolveActor(token()), undefined)
 })
 
 test('requires separate trust and scope for an invoice workload token', async () => {

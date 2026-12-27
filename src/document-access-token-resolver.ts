@@ -1,3 +1,4 @@
+import {createPublicKey, type JsonWebKey} from 'node:crypto'
 import {verifyPinnedJwt, type PinnedVerificationKeySet} from 'antifraud-data-utils-ts/clearing-house'
 import {agreementOfflineExportCapability} from './agreement-proof-manager.js'
 import {standingInvoiceCapability} from './document-disclosure-manager.js'
@@ -166,5 +167,33 @@ function pinTrust(profile: DocumentTokenTrust): DocumentTokenTrust {
     || !profile.jwks.keys.length || (profile.algorithm !== undefined && !['RS256', 'ES256'].includes(profile.algorithm))) {
     throw new TypeError('Invalid document access token trust configuration.')
   }
-  return Object.freeze({...profile, clients: Object.freeze([...profile.clients]), jwks: structuredClone(profile.jwks)})
+  const algorithm = profile.algorithm ?? 'RS256'
+  const jwks = pinDocumentVerificationKeys(profile.jwks, algorithm)
+  return Object.freeze({...profile, algorithm, clients: Object.freeze([...profile.clients]), jwks})
+}
+
+function pinDocumentVerificationKeys(jwks: PinnedVerificationKeySet, algorithm: 'RS256' | 'ES256'): PinnedVerificationKeySet {
+  const invalid = () => new TypeError('Invalid document access token verification keys.')
+  const privateFields = ['d', 'k', 'priv', 'dBytes', 'p', 'q', 'dp', 'dq', 'qi', 'oth']
+  if (!Array.isArray(jwks.keys) || jwks.keys.some(key => !key || typeof key !== 'object' || key.kty === 'oct'
+    || privateFields.some(field => Object.hasOwn(key, field)))) throw invalid()
+
+  const keyType = algorithm === 'RS256' ? 'RSA' : 'EC'
+  const keys = jwks.keys.filter(key => (key.use === undefined || key.use === 'sig')
+    && (key.alg === algorithm || (key.alg === undefined && key.kty === keyType))
+    && (key.key_ops === undefined || (Array.isArray(key.key_ops) && key.key_ops.includes('verify'))))
+  const identifiers = new Set(keys.map(key => key.kid))
+  if (!keys.length || identifiers.size !== keys.length || !keys.every(key => isReference(key.kid))) throw invalid()
+  try {
+    for (const key of keys) {
+      const parsed = createPublicKey({key: key as JsonWebKey, format: 'jwk'})
+      const matches = algorithm === 'RS256'
+        ? parsed.asymmetricKeyType === 'rsa' && (parsed.asymmetricKeyDetails?.modulusLength ?? 0) >= 2048
+        : parsed.asymmetricKeyType === 'ec' && key.kty === 'EC' && key.crv === 'P-256'
+      if (!matches) throw invalid()
+    }
+  } catch {
+    throw invalid()
+  }
+  return {keys: structuredClone(keys)}
 }
