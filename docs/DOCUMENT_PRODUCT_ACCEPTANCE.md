@@ -234,6 +234,30 @@ bindings. Each binding identifies the organization, employee and
 assignment entitled to sign for that party. The authenticated source
 token and live assignment both need `agreement:sign`.
 
+Trusted intake can use `createFirestoreIndexedAgreementSource` to bind
+the signing version to an approved section entry. It accepts the
+canonical manifest, the reviewed signer roster and a private filing
+locator. Before recording approval it checks the reference and original
+content identifier against that entry. The encrypted record is immutable.
+A repeated identical approval is accepted and a different roster cannot
+overwrite it. The trusted deployment supplies the current filing actor
+authorized to read the owner's section. A withdrawn filing assignment
+or unavailable provider original prevents review and export.
+
+The agreement manager asks for the original using both the document content
+identifier and the signing manifest version. This selects the actual
+approved filing even if the same bytes were filed under another reference.
+The participant-facing API still opens the agreement through its addressed
+invitation. The original remains in confidential storage or the enrolled
+provider's system, according to how the owner filed it. The local browser
+run used an uploaded original for ordered signing and a linked original
+for independent signing. Each survived a Gateway restart between
+approvals. Both editions downloaded the completed packages. The desktop
+verifier recovered all four QR codes from each Professional annex
+rasterized at 300 DPI and verified them with networking denied. It rejected
+changed originals and the other agreement's proofs.
+
+
 `GET /v1/document-index/agreements/{version}/signing-request` returns
 the exact original and the payload to approve, encoded as standard Base64.
 It includes the expected key identifier, the manifest version, the
