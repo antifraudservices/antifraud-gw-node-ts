@@ -1,3 +1,4 @@
+import {requireCleanDocument, type DocumentFileScanner} from './document-file-scanner.js'
 import {createHash} from 'node:crypto'
 import {assertSha3_384EvidenceContentId, buildSha3_384EvidenceContentIdFromDigest} from 'antifraud-data-utils-ts'
 import type {ConfidentialArtifactRepository, WorkforceActor} from './index.js'
@@ -62,6 +63,7 @@ export type LinkedDocumentProvider = Readonly<{
 
 type LinkedDocumentDependencies = Readonly<{
   repository: LinkedDocumentRepository
+  scan?: DocumentFileScanner
   /** Resolve current authority for this source, section and exact provider document reference. */
   resolveProvider(source: LinkedDocumentSource, providerReference: string, section: string | undefined,
     documentReference: string): Promise<LinkedDocumentProvider | undefined>
@@ -75,6 +77,10 @@ const maxDocumentByteCount = 8 * 1024 * 1024
 
 export class LinkedDocumentManager {
   constructor(private readonly dependencies: LinkedDocumentDependencies) {}
+
+  withFileScan(scan: DocumentFileScanner): LinkedDocumentManager {
+    return new LinkedDocumentManager({...this.dependencies, scan})
+  }
 
   async register(actor: WorkforceActor, command: RegisterLinkedDocument): Promise<RegisteredLinkedDocument> {
     if (typeof command.artifactId !== 'string' || command.artifactId.length > 80) throw new LinkedDocumentError('invalid')
@@ -155,6 +161,7 @@ export class LinkedDocumentManager {
       const bytes = new Uint8Array(original.bytes)
       const computed = buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update(bytes).digest())
       if (expectedId !== undefined && computed !== expectedId) throw new LinkedDocumentError('unavailable')
+      if (this.dependencies.scan) await requireCleanDocument(this.dependencies.scan, bytes)
       const current = await resolveProvider()
       if (!current || current.authorizationRevision !== revision) throw new LinkedDocumentError('unavailable')
       return Object.freeze({artifactId: computed, bytes, mediaType: original.mediaType, fileName: original.fileName})

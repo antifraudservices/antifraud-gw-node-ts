@@ -1,3 +1,4 @@
+import {createClamdDocumentScanner, withDocumentFileScan} from './document-file-scanner.js'
 import {InvoiceIssuingManager, type InvoiceIssuingDependencies} from './invoice-issuing-manager.js'
 import {FulfillmentRequestManager, type FulfillmentRequestDependencies} from './fulfillment-request-manager.js'
 import {FulfillmentSigningManager, type FulfillmentSigningDependencies} from './fulfillment-signing-manager.js'
@@ -121,7 +122,11 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
       || (source.invoiceIndexRepository && typeof source.disclosureRepository?.listForInvoice !== 'function')) {
       throw new Error('Configured document source does not supply authoritative enrollment and document adapters.')
     }
-    const linkedDocuments = configureLinkedDocuments(source)
+    const socketPath = environment.ANTIFRAUD_DOCUMENT_SCAN_SOCKET
+    const scan = socketPath === undefined ? undefined : createClamdDocumentScanner({socketPath})
+    const linkManager = configureLinkedDocuments(source)
+    const linkedDocuments = scan ? linkManager.withFileScan(scan) : linkManager
+    const artifacts = scan ? withDocumentFileScan(source.artifacts, scan) : source.artifacts
     const sections = source.sectionDocuments
     if (sections && (typeof linkedDocuments.registerInSection !== 'function'
       || typeof sections.artifactsForTenant !== 'function'
@@ -131,7 +136,7 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
     }
     const auth = createDocumentAccessTokenResolvers(source.authentication)
     const invoiceIndex = source.invoiceIndexRepository && new InvoiceDocumentIndex({
-      repository: source.invoiceIndexRepository, artifacts: source.artifacts, linkedDocuments,
+      repository: source.invoiceIndexRepository, artifacts, linkedDocuments,
     })
     const invoiceProofs = source.invoiceProofs
     const invoiceProofVerification = invoiceIndex && invoiceProofs
@@ -146,7 +151,7 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
       throw new Error('Invoice workload access requires current proof verification and protected audit.')
     }
     const manager = new DocumentDisclosureManager({
-      artifacts: source.artifacts, linkedDocuments, repository: source.disclosureRepository,
+      artifacts, linkedDocuments, repository: source.disclosureRepository,
       resolveRecipient: reference => source.resolveDisclosureRecipient(reference),
       ...(source.authentication.workload && invoiceProofVerification && source.recordWorkloadAccess ? {
         verifyWorkloadInvoice: invoiceProofVerification.checkForGrant.bind(invoiceProofVerification),
@@ -173,8 +178,13 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
     const resolveRequest = requests ? requests.resolveRequest.bind(requests) : signing?.resolveRequest
     if (signing && !resolveRequest) throw new Error('Fulfillment signing requires an authoritative request source.')
     const server = createServer(createAntifraudGatewayHttpHandler({
-      artifacts: source.artifacts, linkedDocuments, invoiceIndex, invoiceProofVerification,
-      sectionIndex: sections && new SectionDocumentIndex({...sections, linkedDocuments}),
+      artifacts, linkedDocuments, invoiceIndex, invoiceProofVerification,
+      sectionIndex: sections && new SectionDocumentIndex({...sections, linkedDocuments,
+        artifactsForTenant: tenantId => {
+          const scoped = sections.artifactsForTenant(tenantId)
+          return scan ? withDocumentFileScan(scoped, scan) : scoped
+        },
+      }),
       invoiceIssuing: source.invoiceIssuing && new InvoiceIssuingManager(source.invoiceIssuing,
         source.standingInvoiceDisclosures ? manager.applyStandingInvoiceRules.bind(manager) : undefined),
       fulfillmentRequests: requests,
