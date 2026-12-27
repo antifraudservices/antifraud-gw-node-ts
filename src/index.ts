@@ -1,3 +1,4 @@
+import {DocumentUploadQuotaError, type AdmitDocumentUpload} from './document-upload-quota.js'
 import {DocumentFileScanError} from './document-file-scanner.js'
 import {InvoiceIssuingError, type InvoiceIssuingManager} from './invoice-issuing-manager.js'
 import type {FulfillmentRequestManager} from './fulfillment-request-manager.js'
@@ -87,6 +88,7 @@ export * from './firestore-document-section-catalog.js'
 export * from './firestore-linked-document-repository.js'
 export * from './firestore-linked-provider-admissions.js'
 export * from './document-file-scanner.js'
+export * from './document-upload-quota.js'
 export * from './firestore-document-disclosure-repository.js'
 export * from './demo-runtime.js'
 export * from './demo-server.js'
@@ -743,6 +745,7 @@ type AntifraudGatewayHttpDependencies = {
   gateway?: EducationQualificationGateway
   controller?: OrganizationControllerGateway
   artifacts?: ConfidentialArtifactRepository
+  admitDocumentUpload?: AdmitDocumentUpload
   pdfSignatureTrust?: PdfSignatureTrust
   publications?: SocialPublicationDemoGateway
   presentationVerifier?: CredentialPresentationVerifier
@@ -1355,6 +1358,7 @@ async function handleGatewayRequest(
       const parsed = parseConfidentialArtifactInput(body)
       const invoiceIndex = parsed.classification === invoiceClassification ? input.invoiceIndex : undefined
       invoiceIndex?.validateUpload(actor, parsed)
+      await input.admitDocumentUpload?.(actor, 'organization', parsed)
       const pdfVerification = parsed.mediaType === 'application/pdf' && input.pdfSignatureTrust
         ? await verifyPdfDocumentSignatures(parsed.bytes, input.pdfSignatureTrust)
         : undefined
@@ -1467,6 +1471,10 @@ async function handleGatewayRequest(
 
     writeJson(response, 404, { error: 'Route not found.' })
   } catch (error) {
+    if (error instanceof DocumentUploadQuotaError) {
+      writeJson(response, {invalid: 400, limit: 409, unavailable: 503}[error.code], {error: error.message})
+      return
+    }
     if (error instanceof DocumentFileScanError) {
       writeJson(response, error.code === 'rejected' ? 422 : 503, {error: error.message})
       return

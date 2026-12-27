@@ -93,7 +93,7 @@ v5.0.0-5.1.1,2,File Handling,File Handling Documentation,APPLICABLE,OPEN,PENDING
 v5.0.0-5.2.1,1,File Handling,File Upload and Content,APPLICABLE,PARTIAL_EVIDENCE,PENDING,files;provider,
 v5.0.0-5.2.2,1,File Handling,File Upload and Content,APPLICABLE,PARTIAL_EVIDENCE,PENDING,files,
 v5.0.0-5.2.3,2,File Handling,File Upload and Content,REVIEW_REQUIRED,OPEN,PENDING,,Check which candidate paths accept or unpack archives and prove expansion limits.
-v5.0.0-5.2.4,3,File Handling,File Upload and Content,APPLICABLE,OPEN,PENDING,,Verify persistent per-account storage and file-count limits in the enabled deployment.
+v5.0.0-5.2.4,3,File Handling,File Upload and Content,APPLICABLE,PARTIAL_EVIDENCE,PENDING,quota,"Verify deployed per-account limits, existing originals, reservation reconciliation and retention."
 v5.0.0-5.2.5,3,File Handling,File Upload and Content,REVIEW_REQUIRED,OPEN,PENDING,,
 v5.0.0-5.2.6,3,File Handling,File Upload and Content,REVIEW_REQUIRED,OPEN,PENDING,,
 v5.0.0-5.3.1,1,File Handling,File Storage,REVIEW_REQUIRED,OPEN,PENDING,,

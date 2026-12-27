@@ -1134,6 +1134,30 @@ scanner uptime, signature updates and alerting in Test Network before
 release. Ordinary provider admission, byte verification and authorizations
 remain independent checks. [ClamAV daemon protocol](https://docs.clamav.net/manual/Usage/ClamdProtocol.html)
 
+### Upload capacity
+
+A configured document source can supply `reserveDocumentUpload` using
+`createFirestoreDocumentUploadQuota`. Resolve byte and file-count limits
+for the authenticated tenant, organization and uploading account in the
+trusted deployment. The same quota applies to uploads in the invoice
+index and general confidential document route, and to uploaded originals
+in governed document sections. Linked originals stay with their provider
+and use a separate admission policy.
+
+The Gateway validates the request, runs the configured scanner, and
+reserves capacity before writing the original. The Firestore transaction
+updates encrypted usage and records the original's reservation together.
+Retries of the same exact version for the same storage placement reuse
+their reservation. Concurrent new uploads share the same account counter.
+A rejected reservation leaves the original and its index untouched.
+
+The counter starts with the new profile. Existing originals and their
+retention need a deployment inventory. Reservations remain allocated if a
+storage write has an uncertain result, so a retry cannot exceed the limit.
+Reclamation requires authoritative storage reconciliation. The Gateway
+returns a capacity error without exposing the configured limit or another
+account's usage.
+
 ## Mobile and outage acceptance
 
 Use one shared Expo codebase for the Antifraud mobile experience. Start from

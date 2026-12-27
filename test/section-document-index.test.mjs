@@ -1,4 +1,4 @@
-// Flow contract: active holders file and reopen exact versions in sections supplied by trusted policy. Unknown classifications, cross-tenant requests and revoked access disclose no original. Provider links preserve the selected bytes. A page discloses no references when its assignment or section permission is withdrawn while storage is being read.
+// Flow contract: active holders file and reopen exact versions in sections supplied by trusted policy. Unknown classifications, cross-tenant requests and revoked access disclose no original. Provider links preserve the selected bytes. A page discloses no references when its assignment or section permission is withdrawn while storage is being read. Upload admission runs before a section file can be stored.
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
 import test from 'node:test'
@@ -108,6 +108,7 @@ test('HTTP sections enforce their own scopes and publish only a governed origina
   const repository = new gateway.InMemorySectionDocumentIndexRepository()
   let onList
   let canReadSection = true
+  let quotaAvailable = true
   const index = new gateway.SectionDocumentIndex({
     repository: {
       record: (...args) => repository.record(...args),
@@ -126,6 +127,12 @@ test('HTTP sections enforce their own scopes and publish only a governed origina
       }
     },
     linkedDocuments: {},
+    async admitDocumentUpload(source, placement, original) {
+      assert.equal(source.employeeReference, holder.employeeReference)
+      assert.equal(placement, 'section')
+      assert.equal(original.artifactId, artifactId(original.bytes))
+      if (!quotaAvailable) throw new gateway.DocumentUploadQuotaError('limit')
+    },
     resolvePolicy: async () => [{id: section, label: 'Signed agreements', classifications: [{id: classification, label: 'Signed business record', mediaTypes: ['application/pdf']}],
       read: canReadSection, write: true}],
   })
@@ -155,6 +162,12 @@ test('HTTP sections enforce their own scopes and publish only a governed origina
     attachment: buildDidCommInlineBinaryAttachment({id: attachmentId, mediaType: file.mediaType, bytes: original}),
     fileName: file.fileName,
   }
+  quotaAvailable = false
+  const deniedUpload = await request('/agreements/uploads', 'POST', body)
+  assert.equal(deniedUpload.status, 409)
+  assert.deepEqual(await deniedUpload.json(), {error: 'The document storage limit has been reached.'})
+  assert.equal(storage.size, 0)
+  quotaAvailable = true
   const response = await request('/agreements/uploads', 'POST', body)
   assert.equal(response.status, 201, await response.clone().text())
   const entry = await response.json()
