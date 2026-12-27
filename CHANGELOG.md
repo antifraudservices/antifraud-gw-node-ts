@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add a reproducible isolated Fabric gate that checks full ledger readback and matches the Gateway’s transaction IDs to committed blocks.
+
 - Bind education booklet exports to the exact uploaded or linked qualification originals in the holder’s protected document sections.
 
 - Recheck signing assignment and original access before releasing agreement reviews, approval receipts and offline packages.
