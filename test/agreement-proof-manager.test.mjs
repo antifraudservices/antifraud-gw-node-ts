@@ -1,4 +1,4 @@
-// Flow contract: an enrolled signer reviews immutable original bytes, signs the server-derived payload outside the Gateway and submits the detached proof. Ordered signing blocks the next signer until the predecessor has been preserved. Changed originals, stale authority and incorrect proofs never advance the agreement. The exact receipt survives retry and audit data names its actor. The invitation index discloses only active addresses and shows current signing progress. A separate export grant allows a completed participant to download verified evidence while their exact assignment is still active. The inbox advertises the action only for a completed agreement and a current export grant.
+// Flow contract: an enrolled signer reviews immutable original bytes, signs the server-derived payload outside the Gateway and submits the detached proof. Ordered signing blocks the next signer until the predecessor has been preserved. Changed originals, stale authority and incorrect proofs never advance the agreement. The exact receipt survives authorized retry and audit data names its actor. Revocation during final storage or key checks withholds the result. The invitation index discloses only active addresses and shows current signing progress. A separate export grant allows a completed participant to download verified evidence while their exact assignment is still active. The inbox advertises the action only for a completed agreement and a current export grant.
 import assert from 'node:assert/strict'
 import {createHash, randomBytes, randomUUID} from 'node:crypto'
 import test from 'node:test'
@@ -38,8 +38,12 @@ test('authorizes the proper worker, verifies detached receipts and advances once
   const states = []
   const invites = new Map()
   let originalReads = 0
+  let duringOriginal
+  let duringMetadata
   let content = original
   let removed = false
+  let removedSeller = false
+  let replaceOriginalDuringBuild = false
   let allowExport = true
   let withdrawBeforeDownload = false
   let exportAvailable = true
@@ -49,20 +53,23 @@ test('authorizes the proper worker, verifies detached receipts and advances once
   const manifest = {agreementReference: 'agreement:014', documentContentId: cid(original),
     signing: 'ordered', requiredSigners: [seller.organizationReference, buyer.organizationReference]}
   const manager = new gateway.AgreementProofManager({
-    resolveAgreement: async id => id === version ? {
-      manifestBytes, participants: [seller, buyer], original: {tenantId: seller.tenantId, organizationReference: seller.organizationReference},
-    } : undefined,
+    async resolveAgreement(id) {
+      await duringMetadata?.()
+      return id === version ? {manifestBytes, participants: [seller, buyer],
+        original: {tenantId: seller.tenantId, organizationReference: seller.organizationReference}} : undefined
+    },
     decodeManifest: provided => {assert.deepEqual(Buffer.from(provided), manifestBytes); return manifest},
     buildCountersignaturePayload: (manifest, predecessor) => Buffer.from(JSON.stringify([cid(manifest), cid(predecessor)])),
     readOriginal: async (owner, id) => {
       originalReads++
+      await duringOriginal?.()
       assert.equal(owner.tenantId, seller.tenantId)
       assert.equal(id, manifest.documentContentId)
       return content
     },
     resolveSignerKey: async (_version, identity) => {
       if (identity.employeeReference === buyer.employeeReference) return removed ? undefined : farmWallet.key
-      return supplierWallet.key
+      return removedSeller ? undefined : supplierWallet.key
     },
     cryptography: {...crypto, verifyDetachedJws: async (...args) => {
       const valid = await crypto.verifyDetachedJws(...args)
@@ -78,6 +85,7 @@ test('authorizes the proper worker, verifies detached receipts and advances once
       assert.deepEqual(Buffer.from(evidence.manifestBytes), manifestBytes)
       assert.equal(evidence.qrSets.length, 2)
       if (withdrawBeforeDownload) allowExport = false
+      if (replaceOriginalDuringBuild) content = Buffer.from('Changed during export')
       return exportAvailable ? packageBytes : undefined
     },
     invitations: {
@@ -146,6 +154,10 @@ test('authorizes the proper worker, verifies detached receipts and advances once
   assert.equal(payload.keyId, supplierWallet.key.kid)
   assert.deepEqual(Buffer.from(source.originalBytes), original)
   assert.deepEqual(Buffer.from(source.signingPayload), manifestBytes)
+  duringOriginal = async () => { removedSeller = true }
+  await assert.rejects(manager.prepare(reviewActor(seller), version), {code: 'unavailable'})
+  duringOriginal = undefined
+  removedSeller = false
   const supplierProof = await supplierWallet.sign(source.signingPayload)
   await assert.rejects(manager.submit(reviewActor(seller), version, await farmWallet.sign(source.signingPayload)), {code: 'invalid'})
   assert.equal((await submit('supplier', supplierProof, {participant: seller})).status, 400)
@@ -159,6 +171,7 @@ test('authorizes the proper worker, verifies detached receipts and advances once
   assert.deepEqual(await manager.submit(reviewActor(seller), version, supplierProof), first)
   assert.equal(states.length, 1)
   assert.deepEqual(states[0].participant, seller)
+  await assert.rejects(manager.submit(reviewActor(seller), version, supplierProof, async () => undefined), {code: 'unavailable'})
 
   const next = await manager.prepare(reviewActor(buyer), version)
   assert.deepEqual(JSON.parse(Buffer.from(next.signingPayload)), [version, cid(supplierProof)])
@@ -172,6 +185,15 @@ test('authorizes the proper worker, verifies detached receipts and advances once
   assert.equal(states.length, 1)
   removed = false
   withdrawAfterSignature = false
+  let activeSession = true
+  const stopAfter = originalReads + 2
+  duringOriginal = async () => {
+    if (originalReads === stopAfter) activeSession = false
+  }
+  await assert.rejects(manager.submit(reviewActor(buyer), version, buyerProof, async () => activeSession ? reviewActor(buyer) : undefined),
+    {code: 'unavailable'})
+  assert.equal(states.length, 1)
+  duringOriginal = undefined
   const response = await submit('farm', buyerProof)
   assert.equal(response.status, 200)
   const complete = await response.json()
@@ -188,6 +210,18 @@ test('authorizes the proper worker, verifies detached receipts and advances once
   exportAvailable = false
   assert.equal((await download('farm')).status, 404)
   exportAvailable = true
+  const exportActor = {...reviewActor(buyer), capabilities: ['agreement:sign', 'agreement:export-offline']}
+  let metadataReads = 0
+  let canDownload = true
+  duringMetadata = async () => {
+    if (++metadataReads === 2) canDownload = false
+  }
+  await assert.rejects(manager.exportOffline(exportActor, version, async () => canDownload ? exportActor : undefined), {code: 'unavailable'})
+  duringMetadata = undefined
+  replaceOriginalDuringBuild = true
+  assert.equal((await download('farm')).status, 404)
+  replaceOriginalDuringBuild = false
+  content = original
   const exported = await download('farm')
   assert.equal(exported.status, 200)
   assert.equal(exported.headers.get('cache-control'), 'no-store')

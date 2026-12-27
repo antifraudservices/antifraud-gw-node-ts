@@ -142,15 +142,15 @@ export class AgreementProofManager {
 
   async prepare(actor: WorkforceActor, version: string, reauthenticate?: () => Promise<WorkforceActor | undefined>) {
     const context = await this.#context(actor, version)
-    if (context.records.some(record => sameParticipant(record.participant, context.participant))) {
+    const current = await this.#metadata(actor, version)
+    requireSameSigningAuthority(context, current)
+    if (current.records.some(record => sameParticipant(record.participant, current.participant))) {
       throw new AgreementProofError('conflict')
     }
-    const live = reauthenticate ? await reauthenticate() : actor
-    if (!live?.active || !live.groupReferences.length || !live.capabilities.includes(agreementSignCapability)
-      || !sameParticipant(live, context.participant)) throw new AgreementProofError('unavailable')
-    return {manifestVersion: version, documentContentId: context.manifest.documentContentId,
-      originalBytes: context.originalBytes, signingPayload: this.#signingPayload(context),
-      keyId: context.key.kid!, signing: context.manifest.signing}
+    const signingPayload = this.#signingPayload(current)
+    await requireCurrentAgreementSession(actor, current.participant, reauthenticate)
+    return {manifestVersion: version, documentContentId: current.manifest.documentContentId,
+      originalBytes: context.originalBytes, signingPayload, keyId: current.key.kid!, signing: current.manifest.signing}
   }
 
   async submit(
@@ -161,8 +161,12 @@ export class AgreementProofManager {
     const context = await this.#context(actor, version)
     const previous = context.records.find(record => sameParticipant(record.participant, context.participant))
     if (previous) {
-      if (previous.proof !== proof) throw new AgreementProofError('conflict')
-      return this.#receipt(context, version, context.records.length)
+      const current = await this.#metadata(actor, version)
+      requireSameSigningAuthority(context, current)
+      const recorded = current.records.find(record => sameParticipant(record.participant, current.participant))
+      await requireCurrentAgreementSession(actor, current.participant, reauthenticate)
+      if (recorded?.proof !== proof) throw new AgreementProofError('conflict')
+      return this.#receipt(current, version, current.records.length)
     }
 
     try {
@@ -174,13 +178,11 @@ export class AgreementProofManager {
       throw new AgreementProofError('invalid')
     }
 
-    const live = reauthenticate ? await reauthenticate() : actor
-    if (!live || !sameParticipant(live, context.participant)) throw new AgreementProofError('unavailable')
+    const live = await requireCurrentAgreementSession(actor, context.participant, reauthenticate)
     const current = await this.#context(live, version)
-    const fingerprint = computeRfc7638JwkThumbprint(context.key)
-    if (current.key.kid !== context.key.kid || computeRfc7638JwkThumbprint(current.key) !== fingerprint) {
-      throw new AgreementProofError('unavailable')
-    }
+    requireSameSigningAuthority(context, current)
+    const fingerprint = computeRfc7638JwkThumbprint(current.key)
+    await requireCurrentAgreementSession(actor, current.participant, reauthenticate)
     const received = current.records.find(record => sameParticipant(record.participant, current.participant))
     if (received?.proof === proof) return this.#receipt(current, version, current.records.length)
     if (current.records.length !== context.records.length) throw new AgreementProofError('conflict')
@@ -189,6 +191,7 @@ export class AgreementProofManager {
     const saved = await this.deps.repository.read(version)
     if (!saved.some(row => sameParticipant(row.participant, current.participant) && row.proof === proof
       && row.keyThumbprint === fingerprint)) throw new AgreementProofError('unavailable')
+    await requireCurrentAgreementSession(actor, current.participant, reauthenticate)
     return this.#receipt(current, version, saved.length)
   }
 
@@ -210,16 +213,14 @@ export class AgreementProofManager {
       throw new AgreementProofError('unavailable')
     }
     const attachment = new Uint8Array(bytes)
-    const live = reauthenticate ? await reauthenticate() : actor
-    if (!live?.active || !live.groupReferences.length || !live.capabilities.includes(agreementSignCapability)
-      || !live.capabilities.includes(agreementOfflineExportCapability) || !sameParticipant(live, participant)) {
-      throw new AgreementProofError('unavailable')
-    }
+    const live = await requireCurrentAgreementSession(actor, participant, reauthenticate, agreementOfflineExportCapability)
+    await this.#readOriginal(original, manifest.documentContentId, version)
     const current = await this.#metadata(live, version)
-    if (current.records.length !== savedProofs.length || current.records.some((record, index) => record.proof !== savedProofs[index])
-      || current.original.tenantId !== original.tenantId || current.original.organizationReference !== original.organizationReference) {
+    requireSameSigningAuthority(state, current)
+    if (current.records.length !== savedProofs.length || current.records.some((record, index) => record.proof !== savedProofs[index])) {
       throw new AgreementProofError('unavailable')
     }
+    await requireCurrentAgreementSession(actor, participant, reauthenticate, agreementOfflineExportCapability)
     return attachment
   }
 
@@ -299,6 +300,27 @@ export class AgreementProofManager {
     const requiredCount = context.manifest.requiredSigners.length
     return {manifestVersion, status: signedCount === requiredCount ? 'complete' : 'awaiting-signatures',
       signedCount, requiredCount}
+  }
+}
+
+async function requireCurrentAgreementSession(
+  actor: WorkforceActor, participant: AgreementParticipant, reauthenticate: (() => Promise<WorkforceActor | undefined>) | undefined,
+  extraCapability?: string,
+): Promise<WorkforceActor> {
+  const live = reauthenticate ? await reauthenticate() : actor
+  if (!live?.active || !live.groupReferences.length || !live.capabilities.includes(agreementSignCapability)
+    || (extraCapability && !live.capabilities.includes(extraCapability)) || !sameParticipant(live, participant)) {
+    throw new AgreementProofError('unavailable')
+  }
+  return live
+}
+
+function requireSameSigningAuthority(initial: SigningMetadata, current: SigningMetadata): void {
+  if (current.original.tenantId !== initial.original.tenantId
+    || current.original.organizationReference !== initial.original.organizationReference
+    || current.key.kid !== initial.key.kid
+    || computeRfc7638JwkThumbprint(current.key) !== computeRfc7638JwkThumbprint(initial.key)) {
+    throw new AgreementProofError('unavailable')
   }
 }
 

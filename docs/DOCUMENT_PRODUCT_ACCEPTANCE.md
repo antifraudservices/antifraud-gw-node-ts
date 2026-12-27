@@ -263,8 +263,8 @@ the exact original and the payload to approve, encoded as standard Base64.
 It includes the expected key identifier, the manifest version, the
 document content identifier and the signing policy. It checks the
 requester's enrollment before reading the original, recomputes the
-original identifier and rechecks the requester's session before returning
-the bytes. In an ordered agreement the next signer can obtain a signing
+original identifier and rechecks the signer binding and requester's
+session before returning the bytes. In an ordered agreement the next signer can obtain a signing
 payload after the preceding proof is committed.
 
 `POST /v1/document-index/agreements/{version}/proofs` accepts only the
@@ -275,8 +275,11 @@ signing keys remain with the signing wallet. The response gives the
 version and aggregate progress. The repository encrypts the proof and
 actor with the version as context, uses a protected lookup and appends
 at the expected position inside a transaction. Retrying the same proof
-returns progress without appending another signature. Stored proof
-records remain available to the trusted source for verification.
+returns progress without appending another signature, provided the
+signing assignment still allows access. A withdrawal during the final
+source check blocks a new approval before it is appended. The response
+also checks the session after reading back the persisted proof. Stored
+proof records remain available to the trusted source for verification.
 
 The loopback configured Gateway used separate synthetic OAuth tokens for
 two participating organizations, wallet-protected original storage and
@@ -320,9 +323,17 @@ needs both `agreement:sign` and `agreement:export-offline` in the source
 token and active assignment. An incomplete agreement returns a conflict.
 The Gateway reads the exact original and persisted signature pairs. The
 trusted builder loads current signer status and validates the evidence
-against the expected policy before encoding it. The Gateway checks the
-export permission and current agreement binding again before serving the
-bytes.
+against the expected policy before encoding it. Before serving the bytes,
+the Gateway reads the original again and checks the latest signing
+binding and export permission. If the provider changes the file or the
+assignment loses access during preparation, the request is refused.
+A local run suspended the signing assignment during the final original
+read for each signing policy and confirmed that no proof was saved. It
+also withdrew export permission during the final original read and
+confirmed that the same browser received no offline package. Both
+agreements completed after restoring access, and their PDF annexes
+verified again in the network-denied desktop lab.
+
 
 The package carries the original, manifest, signed status snapshots and
 two QR code values per proof. The verifier must know the expected agreement
