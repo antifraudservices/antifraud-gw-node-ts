@@ -1185,9 +1185,12 @@ grants when preparing the draft. Start the next accounting scan from the
 first page to include grants filed during an earlier scan. Existing clients
 can still request the original unpaged list.
 
-The [ERPNext destination example](../examples/erpnext/README.md) uses unique
-destination fields to converge simultaneous deliveries on one draft and one
-private PDF. It binds the first approved manifest version to the supplier
+The [ERPNext destination example](../examples/erpnext/README.md) includes
+an HTTP transport for the configured installation and its own accounting
+credential. The transport denies redirects, restricts calls to the draft
+and attachment resources, and bounds response reads. The example uses
+unique destination fields to converge simultaneous deliveries on one
+draft and one private PDF. It binds the first approved manifest version to the supplier
 invoice identity in the destination Company. It reports a conflicting
 version or an existing unbound supplier bill for reconciliation. A retry
 after a draft succeeds and the attachment fails can complete the existing

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Provide an origin-bound ERPNext accounting transport for draft imports and exact private PDF readback.
+
 - Persist protected accounting installation approvals and block previously issued access when the connection is withdrawn.
 
 - Receive addressed invoice links through exact provider admissions and verify their versions without retaining the hosted file.
