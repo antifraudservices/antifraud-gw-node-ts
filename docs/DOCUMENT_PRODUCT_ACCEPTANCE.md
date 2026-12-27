@@ -1141,3 +1141,23 @@ The same ERP installation then lost access to both originals. The
 supplier, accounting installation and buyer logins were isolated
 fixtures. The packages require cumulative release and registry pinning
 before portal integration into main.
+
+### Cumulative clean checkout and local network
+
+The cumulative local candidate built both portals from archived Git
+checkouts with clean installs and immutable package candidates. The
+package bytes were checked in each consumer. The document Gateway
+repeated the ERPNext browser flow with an audited Firestore runtime
+lockfile. The accounting connection discovered the exact invoice pair,
+and the same connection lost access after the buyer withdrew the rule.
+
+A separate local-network run brought up an isolated Fabric 2.5.7 peer
+and orderer with synthetic enrollment and the Antifraud identity and
+qualification chaincodes. The Gateway committed the qualification
+record and issuer decision to `qualification-education-na` and the
+identity evidence to `identity-global`. The test read back all three
+states from Fabric, and the orderer blocks supplied the transaction
+identifiers. This evidence is for the ledger paths in that lab. The
+invoice path uses the configured confidential document adapter and
+was verified independently. Registry publication, consumer pins and
+Test Network acceptance remain open.
