@@ -165,6 +165,7 @@ test('HTTP sections enforce their own scopes and publish only a governed origina
   quotaAvailable = false
   const deniedUpload = await request('/agreements/uploads', 'POST', body)
   assert.equal(deniedUpload.status, 409)
+  assert.equal(deniedUpload.headers.get('x-antifraud-upload-reason'), 'quota-limit')
   assert.deepEqual(await deniedUpload.json(), {error: 'The document storage limit has been reached.'})
   assert.equal(storage.size, 0)
   quotaAvailable = true

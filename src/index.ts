@@ -1472,11 +1472,16 @@ async function handleGatewayRequest(
     writeJson(response, 404, { error: 'Route not found.' })
   } catch (error) {
     if (error instanceof DocumentUploadQuotaError) {
+      if (error.code !== 'invalid') response.setHeader('x-antifraud-upload-reason', 'quota-' + error.code)
       writeJson(response, {invalid: 400, limit: 409, unavailable: 503}[error.code], {error: error.message})
       return
     }
     if (error instanceof DocumentFileScanError) {
-      writeJson(response, error.code === 'rejected' ? 422 : 503, {error: error.message})
+      const rejected = error.code === 'rejected'
+      if (request.method === 'POST') {
+        response.setHeader('x-antifraud-upload-reason', rejected ? 'file-rejected' : 'file-check-unavailable')
+      }
+      writeJson(response, rejected ? 422 : 503, {error: error.message})
       return
     }
     if (error instanceof DocumentDisclosureError) {
