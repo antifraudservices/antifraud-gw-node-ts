@@ -89,11 +89,14 @@ const maximumEvidenceBytes = 32 * 1024 * 1024
 export class InvoiceProofVerification {
   constructor(private readonly deps: InvoiceProofDependencies & {index: Pick<InvoiceDocumentIndex, 'exactEntry'>}) {}
 
-  async check(actor: WorkforceActor, artifactId: string): Promise<InvoiceProofReceipt> {
+  async check(actor: WorkforceActor, artifactId: string,
+    refreshActor: () => Promise<WorkforceActor> = async () => actor): Promise<InvoiceProofReceipt> {
     const invoice = await this.deps.index.exactEntry(actor, artifactId)
     const scope = {tenantId: actor.tenantId, organizationReference: actor.organizationReference}
     const receipt = await this.#checkOriginal(scope, artifactId, invoice.origin, invoice.mediaType)
-    return receipt.status === 'verified' && this.deps.readOfflineStatus && actor.capabilities.includes(invoiceOfflineCapability)
+    const current = await refreshActor()
+    await this.deps.index.exactEntry(current, artifactId)
+    return receipt.status === 'verified' && this.deps.readOfflineStatus && current.capabilities.includes(invoiceOfflineCapability)
       ? {...receipt, offlineExportAvailable: true}
       : receipt
   }

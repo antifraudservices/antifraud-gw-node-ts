@@ -573,10 +573,14 @@ trust again before returning a verification receipt.
 
 The receipt records the issuer, invoice reference, manifest version and
 counts of verified originals. Missing proof, unavailable trust or originals,
-and failed verification have distinct statuses. Authorization takes place
-before proof lookup. A successful supplier signature binds the original
+and failed verification have distinct statuses. The Gateway checks the enrolled
+assignment and exact index access again before disclosing any receipt. It
+advertises offline export only with the current export privilege. A
+successful supplier signature binds the original
 invoice representations and the listed fulfillment records. Independent
-acceptance by the receiving party requires its own proof.
+acceptance by the receiving party requires its own proof. In the local
+Personal and Professional browser journeys, withdrawal while the Gateway
+recovered the saved evidence suppressed the receipt and its invoice metadata.
 
 Trusted document intake can invoke `registerInvoiceProof` once the
 receiving tenant and organization have been resolved, and the exact original
