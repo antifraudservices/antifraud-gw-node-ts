@@ -56,10 +56,13 @@ export class LinkedDocumentError extends Error {
 
 type LinkedDocumentDependencies = Readonly<{
   repository: LinkedDocumentRepository
-  /** Resolve the approved connection and credentials for the source and optional section. */
-  resolveProvider(source: LinkedDocumentSource, providerReference: string, section?: string): Promise<Readonly<{
-    read(documentReference: string): Promise<Original>
-  }> | undefined>
+  /** Resolve current authority for this source, section and exact provider document reference. */
+  resolveProvider(source: LinkedDocumentSource, providerReference: string, section: string | undefined,
+    documentReference: string): Promise<Readonly<{
+      /** Governed deployments supply a fresh opaque value whenever this authorization is replaced. */
+      authorizationRevision?: string
+      read(documentReference: string): Promise<Original>
+    }> | undefined>
 }>
 
 const providerReferenceShape = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/u
@@ -134,17 +137,24 @@ export class LinkedDocumentManager {
     source: LinkedDocumentSource, candidate: ProviderDocumentReference, expectedId?: string, section?: string,
   ): Promise<Original & {artifactId: string}> {
     try {
-      const provider = await this.dependencies.resolveProvider(source, candidate.providerReference, section)
+      const resolveProvider = () => this.dependencies.resolveProvider(
+        source, candidate.providerReference, section, candidate.documentReference,
+      )
+      const provider = await resolveProvider()
       if (!provider) throw new LinkedDocumentError('unavailable')
+      const revision = provider.authorizationRevision
+      if (revision !== undefined && (typeof revision !== 'string' || !scopeReferenceShape.test(revision))) {
+        throw new LinkedDocumentError('unavailable')
+      }
       const original = await provider.read(candidate.documentReference)
       if (!(original.bytes instanceof Uint8Array) || !original.bytes.byteLength
         || original.bytes.byteLength > maxDocumentByteCount || !mediaTypeShape.test(original.mediaType)
         || !safeFileName.test(original.fileName) || !original.fileName.trim()) throw new LinkedDocumentError('unavailable')
       const bytes = new Uint8Array(original.bytes)
       const computed = buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update(bytes).digest())
-      if ((expectedId !== undefined && computed !== expectedId) || !await this.dependencies.resolveProvider(source, candidate.providerReference, section)) {
-        throw new LinkedDocumentError('unavailable')
-      }
+      if (expectedId !== undefined && computed !== expectedId) throw new LinkedDocumentError('unavailable')
+      const current = await resolveProvider()
+      if (!current || current.authorizationRevision !== revision) throw new LinkedDocumentError('unavailable')
       return Object.freeze({artifactId: computed, bytes, mediaType: original.mediaType, fileName: original.fileName})
     } catch {
       // Provider failures and mismatched versions share one safe response.

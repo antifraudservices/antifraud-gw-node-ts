@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Recheck linked original access for the exact provider document before and after retrieval, including a changed provider authorization revision.
+
 - Document and verify ERPNext hosted invoice PDFs through both portals, including original readback, cancellation denial and scoped draft imports.
 
 - Include approved document section and classification labels in the authorized catalog response.

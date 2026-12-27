@@ -1,4 +1,4 @@
-// Flow contract: an authorized source binds an exact original in its own approved provider connection. Only the granted ERP connection can read it. Changed provider bytes, disconnection, cross-tenant registration and revocation fail closed, with separate previously issued upload grants still reading their original. The approved HTTP provider receives only its configured credential and exact opaque path, including when a provider attempts a redirect.
+// Flow contract: an authorized source binds an exact original in its own approved provider connection. Only the granted ERP connection can read it. Changed provider bytes, disconnection, cross-tenant registration revocation and stale in-flight provider assignments fail closed, with separate previously issued upload grants still reading their original. The approved HTTP provider receives only its configured credential and exact opaque path, including when a provider attempts a redirect.
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
 import {once} from 'node:events'
@@ -24,19 +24,35 @@ const cid = buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').upda
 const command = {artifactId: cid, providerReference: 'provider:billing', documentReference: 'file:invoice-014'}
 const share = {artifactId: cid, recipientReference: 'recipient:accountant', expiresAt: 1000}
 
-test('validates the authorized provider binding and preserves exact source selection', async t => {
+test('validates the authorized provider binding and preserves exact source selection', {timeout: 10_000}, async t => {
   let providerBytes = bytes
   let enabled = true
+  let invoiceAssignment = 'invoice-assignment:1'
+  let pause
+  const pauseProviderRead = () => {
+    const entered = Promise.withResolvers()
+    const resume = Promise.withResolvers()
+    pause = {entered, resume}
+    return pause
+  }
   let providerReads = 0
   const artifact = input => ({bytes: input, mediaType: 'application/pdf', fileName: 'invoice.pdf'})
+  const repository = new InMemoryLinkedDocumentRepository()
   const linkedDocuments = new LinkedDocumentManager({
-    repository: new InMemoryLinkedDocumentRepository(),
-    async resolveProvider(source, provider) {
+    repository,
+    async resolveProvider(source, provider, _section, documentReference) {
       if (!enabled || source.tenantId !== owner.tenantId || source.organizationReference !== owner.organizationReference
         || provider !== command.providerReference) return undefined
-      return {async read(reference) {
+      if (documentReference !== command.documentReference || !invoiceAssignment) return undefined
+      return {authorizationRevision: invoiceAssignment, async read(reference) {
         assert.equal(reference, command.documentReference)
         providerReads++
+        const waiting = pause
+        if (waiting) {
+          pause = undefined
+          waiting.entered.resolve()
+          await waiting.resume.promise
+        }
         return artifact(providerBytes)
       }}
     },
@@ -57,6 +73,14 @@ test('validates the authorized provider binding and preserves exact source selec
   await assert.rejects(linkedDocuments.register({...owner, capabilities: []}, command), {code: 'forbidden'})
   await assert.rejects(linkedDocuments.register(owner, {...command, documentReference: 'not/a/provider/reference'}), {code: 'invalid'})
   assert.equal(providerReads, 0)
+  const beforeRegistration = pauseProviderRead()
+  const rejectedRegistration = assert.rejects(linkedDocuments.register(owner, command), {code: 'unavailable'})
+  await beforeRegistration.entered.promise
+  invoiceAssignment = undefined
+  beforeRegistration.resume.resolve()
+  await rejectedRegistration
+  assert.equal(await repository.get(owner, cid), undefined)
+  invoiceAssignment = 'invoice-assignment:2'
   const registered = await linkedDocuments.register(owner, command)
   assert.deepEqual(registered, {artifactId: cid, mediaType: 'application/pdf', fileName: 'invoice.pdf'})
   assert.deepEqual(await linkedDocuments.register(owner, command), registered)
@@ -86,10 +110,28 @@ test('validates the authorized provider binding and preserves exact source selec
   assert.equal((await register({...command, providerUrl: 'https://example.invalid/unused'})).status, 400)
   assert.equal(providerReads, before)
 
+  assert.equal((await register({...command, documentReference: 'file:unassigned'})).status, 404)
   const read = () => fetch(url + `/v1/document-disclosures/${issued.id}/file`, {headers: {authorization: 'Bearer erp'}})
   const ok = await read()
   assert.equal(ok.status, 200)
   assert.deepEqual(Buffer.from(await ok.arrayBuffer()), bytes)
+  for (const replacement of ['invoice-assignment:3', undefined]) {
+    const inFlight = pauseProviderRead()
+    const pending = read()
+    await inFlight.entered.promise
+    invoiceAssignment = replacement
+    inFlight.resume.resolve()
+    const denied = await pending
+    assert.equal(denied.status, 404)
+    assert.equal((await denied.text()).includes(bytes.toString()), false)
+    if (!invoiceAssignment) {
+      const before = providerReads
+      assert.equal((await read()).status, 404)
+      assert.equal(providerReads, before)
+    }
+  }
+  invoiceAssignment = 'invoice-assignment:4'
+  assert.equal((await read()).status, 200)
   providerBytes = Buffer.alloc(bytes.length, 1)
   assert.equal((await read()).status, 404)
   providerBytes = bytes

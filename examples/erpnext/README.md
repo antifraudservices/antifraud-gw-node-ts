@@ -14,7 +14,11 @@ references assigned to that buyer, with the supplier's ERPNext Company,
 customer, Sales Order, Delivery Note, submitted Sales Invoice, private File
 and expected PDF content identifier. Resolve those bindings and the
 read-only ERPNext credential on the server. The invoice reference alone
-does not authorize an ERPNext lookup. Reuse the Node SDK's
+does not authorize an ERPNext lookup. Return the assignment's opaque
+`authorizationRevision` alongside the reader. Changing or restoring a
+connection or document assignment requires a fresh revision. The Gateway
+looks up the exact document's current assignment again after the ERP read,
+before returning any bytes. Reuse the Node SDK's
 `createErpNextDeliveryEvidenceReader` and `readSalesInvoice` to read and
 check those records. Return the verified PDF as a linked original. Return
 an unavailable result when the connection or assignment is withdrawn,
