@@ -3,13 +3,14 @@
 // 2. Confirm the same source through the Gateway adapter immediately before writing the draft, PDF and UBL.
 // 3. Withdraw the source grant after the draft write. No attachment may be sent until the same pair is authorized again.
 // 4. Retry the existing draft and independently read back both private originals. A different version cannot replace the draft.
+// 5. Discover invoice pairs for the configured source, continue after a withdrawn pair, and leave other sources untouched.
 import assert from 'node:assert/strict'
 import {once} from 'node:events'
 import {createServer} from 'node:http'
 import test from 'node:test'
 
 test('gates each ERPNext write on current authority and resumes the exact draft', async t => {
-  const {importAuthorizedInvoice} = await import('../examples/erpnext/gudi_erpnext_worker.mjs')
+  const {importAuthorizedInvoice, importDisclosedInvoices} = await import('../examples/erpnext/gudi_erpnext_worker.mjs')
   let draft
   const attachments = new Map()
   const privateFiles = new Map()
@@ -64,8 +65,9 @@ test('gates each ERPNext write on current authority and resumes the exact draft'
     if (!active) throw new Error('The accounting disclosure was withdrawn.')
     return source
   }
-  const run = () => importAuthorizedInvoice({read, profile, credential: 'worker:key',
-    erpnextOrigin: 'http://127.0.0.1:' + server.address().port, allowLoopbackTest: true})
+  const destination = {profile, credential: 'worker:key',
+    erpnextOrigin: 'http://127.0.0.1:' + server.address().port, allowLoopbackTest: true}
+  const run = () => importAuthorizedInvoice({...destination, read})
   await assert.rejects(run(), /disclosure was withdrawn/u)
   assert.deepEqual(writes, ['draft'])
   active = true
@@ -74,6 +76,33 @@ test('gates each ERPNext write on current authority and resumes the exact draft'
   assert.deepEqual(writes, ['draft', 'PDF', 'UBL'])
   assert.deepEqual([...privateFiles.values()], [pdf, ubl])
   assert.deepEqual(await run(), completed)
+  const checked = []
+  const pair = {sourceOrganizationReference: 'org:buyer', manifestVersion: 'manifest:exact'}
+  const unrelated = {...pair, sourceOrganizationReference: 'org:another'}
+  const withdrawn = {...pair, manifestVersion: 'manifest:withdrawn'}
+  const result = await importDisclosedInvoices({
+    ...destination,
+    discover: async () => [unrelated, withdrawn, pair],
+    readInvoice: async candidate => {
+      checked.push(candidate)
+      if (candidate === withdrawn) throw new Error('Both originals require a current authorized disclosure.')
+      assert.equal(candidate, pair)
+      return read()
+    },
+  })
+  assert.deepEqual(result, {confirmed: 1, unconfirmed: 1})
+  assert.equal(checked[0], withdrawn)
+  assert.ok(checked.slice(1).every(candidate => candidate === pair))
+  const retired = await importDisclosedInvoices({
+    ...destination, discover: async () => [unrelated],
+    readInvoice: async () => assert.fail('An unrelated source must never be read.'),
+  })
+  assert.deepEqual(retired, {confirmed: 0, unconfirmed: 0})
+  const selected = await importDisclosedInvoices({
+    ...destination, discover: async () => [unrelated, pair], readInvoice: read,
+    manifestVersion: 'manifest:exact',
+  })
+  assert.deepEqual(selected, completed)
   source.manifestVersion = 'manifest:other'
   await assert.rejects(run(), /could not confirm the draft/u)
   assert.deepEqual(writes, ['draft', 'PDF', 'UBL'])

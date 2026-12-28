@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Let an approved ERPNext installation discover and confirm its authorized invoice drafts without a manually supplied invoice version.
+
 - Prove Gateway readiness and protected education downloads during a real ClamAV outage and recovery.
 
 - Add document Gateway readiness that confirms a clean scanner verdict and exposes only an unavailable status during scanner failure.

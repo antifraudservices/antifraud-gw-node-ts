@@ -61,8 +61,8 @@ worker's existing, limited ERPNext credentials.
 
 ### Run the connector
 
-Run `gudi_erpnext_worker.mjs` with the approved Node SDK, Python 3 and
-one authorized invoice manifest version. Supply the Gateway accounting
+Run `gudi_erpnext_worker.mjs` with the approved Node SDK and Python 3.
+Supply the Gateway accounting
 bearer in `ANTIFRAUD_ACCOUNTING_BEARER` and the dedicated ERPNext API
 credential in `ERPNEXT_ACCOUNTING_CREDENTIAL` from the worker's server-side
 credential store. Use a trusted JSON configuration with `gatewayOrigin`,
@@ -70,16 +70,28 @@ credential store. Use a trusted JSON configuration with `gatewayOrigin`,
 Set `erpnextCaFile` when the installation uses a private CA.
 
 ```bash
+node examples/erpnext/gudi_erpnext_worker.mjs /path/to/installation.json
 node examples/erpnext/gudi_erpnext_worker.mjs /path/to/installation.json <verified-manifest-version>
 ```
 
-The worker selects the exact invoice pair for that source organization.
-It rechecks both grants, the supplier proof, the required acceptance and
-the exact original bytes immediately before each ERPNext write. If access
-is withdrawn after a draft is created, the worker stops before adding
-attachments. A new authorized attempt can finish the same draft. The
-worker returns its ERPNext reference after authoritative readback of the
-draft and both private originals. Existing destination copies follow
+With only the configuration argument, the worker discovers current
+verified invoice pairs for the installation's approved source
+organization. It processes them sequentially and returns counts of
+confirmed and unconfirmed drafts without including document references.
+A run with no eligible invoices returns zero for both counts. If a
+pair cannot be confirmed, the worker continues with the other pairs
+and exits nonzero after reporting the counts. Use the optional exact
+manifest version to reconcile an individual invoice and receive its
+ERPNext draft reference.
+
+Each import rechecks both grants, the supplier proof, the required
+acceptance and the exact original bytes immediately before each ERPNext
+write. If access is withdrawn after a draft is created, the worker
+stops before adding attachments. A new authorized attempt can finish
+the same draft. A draft counts as confirmed after authoritative
+readback of the draft and both private originals. Repeating a run can
+confirm the same eligible drafts without creating additional copies.
+The connector leaves drafts unpaid. Existing destination copies follow
 the destination's access and retention rules.
 
 The SDK installed for this command must export

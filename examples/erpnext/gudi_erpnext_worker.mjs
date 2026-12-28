@@ -51,8 +51,34 @@ export async function importAuthorizedInvoice({read, profile, erpnextOrigin, cre
   }
 }
 
+export async function importDisclosedInvoices({discover, readInvoice, manifestVersion, ...destination}) {
+  if (!destination.profile?.source_organization_reference?.trim()) {
+    throw new Error('The ERPNext installation requires an approved source organization.')
+  }
+  const pairs = (await discover()).filter(
+    pair => pair.sourceOrganizationReference === destination.profile.source_organization_reference,
+  )
+  const importPair = pair => importAuthorizedInvoice({...destination, read: () => readInvoice(pair)})
+  if (manifestVersion !== undefined) {
+    const pair = pairs.find(candidate => candidate.manifestVersion === manifestVersion)
+    if (!pair) throw new Error('No verified invoice matches the selected source and version.')
+    return importPair(pair)
+  }
+
+  const result = {confirmed: 0, unconfirmed: 0}
+  for (const pair of pairs) {
+    try {
+      await importPair(pair)
+      result.confirmed++
+    } catch {
+      result.unconfirmed++
+    }
+  }
+  return result
+}
+
 async function run(configPath, manifestVersion) {
-  if (!configPath || !manifestVersion) throw new Error('Select the worker configuration and invoice version.')
+  if (!configPath || manifestVersion === '') throw new Error('Select the worker configuration and optionally an invoice version.')
   const config = JSON.parse(await readFile(configPath, 'utf8'))
   const bearer = process.env.ANTIFRAUD_ACCOUNTING_BEARER
   const credential = process.env.ERPNEXT_ACCOUNTING_CREDENTIAL
@@ -65,12 +91,10 @@ async function run(configPath, manifestVersion) {
     bearerCredential: async () => bearer,
     allowLocalTestEndpoint: config.allowLoopbackTest === true,
   })
-  const pairs = await sdk.discoverDisclosedInvoicePairs(client)
-  const pair = pairs.find(candidate => candidate.manifestVersion === manifestVersion
-    && candidate.sourceOrganizationReference === config.profile.source_organization_reference)
-  if (!pair) throw new Error('No verified invoice matches the selected source and version.')
-  return importAuthorizedInvoice({
-    read: () => sdk.readDisclosedInvoiceForDraft(client, pair),
+  return importDisclosedInvoices({
+    discover: () => sdk.discoverDisclosedInvoicePairs(client),
+    readInvoice: pair => sdk.readDisclosedInvoiceForDraft(client, pair),
+    manifestVersion,
     profile: config.profile, erpnextOrigin: config.erpnextOrigin, caFile: config.erpnextCaFile,
     allowLoopbackTest: config.allowLoopbackTest === true, credential,
   })
@@ -78,9 +102,11 @@ async function run(configPath, manifestVersion) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
-    console.log(JSON.stringify(await run(...process.argv.slice(2))))
+    const result = await run(...process.argv.slice(2))
+    console.log(JSON.stringify(result))
+    if (result.unconfirmed) process.exitCode = 1
   } catch {
-    console.error('The selected invoice could not be confirmed as an ERPNext draft.')
+    console.error('The ERPNext invoice import could not be completed.')
     process.exitCode = 1
   }
 }

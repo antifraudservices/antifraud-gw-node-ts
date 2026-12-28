@@ -1575,6 +1575,22 @@ rechecks the exact authorized pair before creating each record. If the
 connection loses access after a draft is created, an attachment is
 withheld. An authorized retry recovers the same draft.
 
+The connector also runs with only the approved installation configuration.
+It discovers eligible invoice pairs across the current disclosure pages
+and selects those for the configured source organization. Each pair
+passes through the same per-write authorization and readback. The run
+reports confirmed and unconfirmed counts. It exits unsuccessfully if any
+selected pair could not be confirmed, after attempting the other pairs.
+An exact invoice version remains available for individual reconciliation.
+
+Browser run `261228-utc-025421` invoked the CLI without a manifest
+version in both portal journeys. The interactive Personal installation and
+the Professional workload each confirmed one unpaid ERPNext draft and read
+back the exact private PDF and UBL originals. After the owner withdrew the
+standing rule in each portal, the same credentials found zero eligible
+pairs and the previous proof and download requests were denied. This run
+used real local ERPNext and laboratory identities with emulated Firestore.
+
 Browser run `261228-utc-022926` exercised the repository worker with both portals
 against local ERPNext. Withdrawal after draft creation left the draft
 without attachments. Two authorized retries then recovered that draft and
