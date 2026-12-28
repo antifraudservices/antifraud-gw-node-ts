@@ -1772,6 +1772,21 @@ with the clean verdict and was refused as both JSON and printable PDF
 with the blocked verdict. The scanner test used a synthetic daemon reply
 over the private Unix socket. [ClamAV daemon protocol](https://docs.clamav.net/manual/Usage/ClamdProtocol.html)
 
+The Gateway integration test
+[`document-scanner-readiness.live.mjs`](../test/document-scanner-readiness.live.mjs)
+runs the configured runtime over HTTP with a real ClamAV 1.4.7 daemon
+and a disposable synthetic signature database. It checks that an authorized
+holder can retrieve the exact clean original in the JSON export and
+download a printable PDF annex. Both exports reject a marked original
+and withhold the clean original during a daemon outage. Readiness returns
+HTTP 503 while liveness still returns HTTP 200. Restarting the daemon
+restores readiness and both exports. Build the Gateway and set
+`ANTIFRAUD_TEST_CLAMD` to the absolute path of an executable `clamd`, then run
+`node --test test/document-scanner-readiness.live.mjs`. This is local
+evidence for the configured boundary and recovery. Updated operational
+signatures, the deployed scanner configuration and alerting require their
+own environment acceptance.
+
 ### Upload capacity
 
 A configured document source can supply `reserveDocumentUpload` using

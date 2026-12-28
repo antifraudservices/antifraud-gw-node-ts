@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Prove Gateway readiness and protected education downloads during a real ClamAV outage and recovery.
+
 - Add document Gateway readiness that confirms a clean scanner verdict and exposes only an unavailable status during scanner failure.
 
 - Require scanner configuration in hosted document runtimes and scan exact originals supplied by invoice, acceptance, agreement and education evidence sources before use.
