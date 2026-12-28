@@ -1,4 +1,4 @@
-// Flow contract: an enrolled signer reviews immutable original bytes, signs the server-derived payload outside the Gateway and submits the detached proof. Ordered signing blocks the next signer until the predecessor has been preserved. Changed originals, stale authority and incorrect proofs never advance the agreement. The exact receipt survives authorized retry and audit data names its actor. Revocation during final storage or key checks withholds the result. The invitation index discloses only active addresses and shows current signing progress. A separate export grant allows a completed participant to download verified evidence while their exact assignment is still active. The inbox advertises the action only for a completed agreement and a current export grant.
+// Flow contract: an enrolled signer reviews immutable original bytes, signs the server-derived payload outside the Gateway and submits the detached proof. Ordered signing blocks the next signer until the predecessor has been preserved. Changed originals, stale authority and incorrect proofs never advance the agreement. The exact receipt survives authorized retry and audit data names its actor. Revocation during final storage or key checks withholds the result. The invitation index discloses only active addresses and shows current signing progress. A separate export grant allows a completed participant to download verified evidence and a printable QR annex while their exact assignment is still active. The inbox advertises the action only for a completed agreement and a current export grant.
 import assert from 'node:assert/strict'
 import {createHash, randomBytes, randomUUID} from 'node:crypto'
 import test from 'node:test'
@@ -130,6 +130,7 @@ test('authorizes the proper worker, verifies detached receipts and advances once
   const download = (token, query = '') => fetch(endpoint + '/offline-package' + query,
     {headers: {authorization: 'Bearer ' + token}})
   assert.equal((await download('farm')).status, 409)
+  assert.equal((await download('farm', '?format=proof-annex')).status, 409)
   assert.equal(exportRequests, 0)
   await manager.publishInvitations(version)
   assert.equal(invites.size, 2)
@@ -227,7 +228,18 @@ test('authorizes the proper worker, verifies detached receipts and advances once
   assert.equal(exported.headers.get('cache-control'), 'no-store')
   assert.equal(exported.headers.get('content-disposition'), 'attachment; filename="agreement-offline.json"')
   assert.deepEqual(Buffer.from(await exported.arrayBuffer()), packageBytes)
+  const query = '?format=proof-annex'
+  assert.equal((await download('supplier', query)).status, 403)
+  assert.equal((await download('farm', query + '&format=proof-annex')).status, 400)
+  const annex = await download('farm', query)
+  assert.equal(annex.status, 200)
+  assert.equal(annex.headers.get('content-type'), 'application/pdf')
+  assert.equal(annex.headers.get('cache-control'), 'no-store')
+  assert.equal(annex.headers.get('content-disposition'), 'attachment; filename="agreement-signature-annex.pdf"')
+  assert.equal(Buffer.from(await annex.arrayBuffer()).subarray(0, 5).toString(), '%PDF-')
   withdrawBeforeDownload = true
+  assert.equal((await download('farm', query)).status, 404)
+  allowExport = true
   assert.equal((await download('farm')).status, 404)
   allowExport = true
   removed = true

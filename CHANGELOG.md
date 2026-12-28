@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Render a private printable agreement signature annex through the existing offline export authorization and last-mile checks.
+
 - Map declared invoice taxes to approved ERPNext accounts, preserve exact invoice cents and reject drafts with an applied rounding adjustment.
 
 - Check accounting supplier approvals through the dedicated ICA organization lookup and require the exact legal identifier, scoped issuer DID and current verification.
