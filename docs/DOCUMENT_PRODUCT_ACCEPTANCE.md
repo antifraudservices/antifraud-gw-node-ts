@@ -132,7 +132,28 @@ delivered link, the original stays with the provider.
 A reattempt of the same message can complete an interrupted write or
 recover the same receipt. A different document in that message is
 rejected. The receipt binds the sender, destination and document
-reference. Issuer signatures still have their own verification path.
+reference. The protected record also stores the delivery kind, the
+sending service when supplied by the verified admission, and the exact
+recipient filing account and assignment. The audit fields are written
+atomically with the receipt. A withdrawal detected before completion leaves no
+completed delivery evidence. If a withdrawal is detected after the
+receipt commit, the Gateway withholds the receipt. An exact authorized
+retry preserves the original completion. Older receipts remain readable with their original fields.
+
+An authorized audit or recovery component can use the protected
+repository's `readCompleted` method with the exact tenant, recipient,
+sender and message scope. The receipt sent to the supplier does not
+expose the filing assignment. Neither the file, the credentials nor the
+provider's URL goes into the completion record. Issuer signatures still
+have their own verification path.
+
+Browser run `261228-utc-050413` checked six protected completion
+records from the two portals. Each buyer received a PDF attachment,
+a UBL XML attachment and an approved ERPNext link. Withdrawal before
+completion left no completed record. The trusted reader recovered
+the same evidence after Gateway restarts. The raw Firestore rows
+did not expose the bearer credential, sender or filing assignment.
+ERPNext continued to enforce its separate accounting grant.
 
 The sending service must retain the technical authority for the
 representation it is delivering. The Gateway rechecks inline write permission after admission

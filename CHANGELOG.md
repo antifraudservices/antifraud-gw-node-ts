@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Bind the verified sending service and recipient filing assignment to the protected completion record for each addressed invoice delivery.
+
 - Compose the managed invoice intake configuration and trusted enrollment writers over the same protected Firestore profile.
 
 - Add a protected directory for verified invoice destinations with exact filing assignments, revision-controlled changes and withdrawal.
