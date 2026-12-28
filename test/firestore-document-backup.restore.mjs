@@ -1,8 +1,11 @@
 // Flow contract: 1. File two invoice PDF and XML pairs in a new local Firestore emulator.
-// 2. Share both pairs with one enrolled installation and withdraw one pair before exporting.
+// 2. Share both pairs with one enrolled installation and export a snapshot. Withdraw one pair and revoke one token before exporting a second snapshot.
 // 3. Shut down the source and restore into an independent emulator.
 // 4. A replacement Gateway and the same accounting installation can discover only the surviving pair.
 // 5. Recover its exact bytes and deny withdrawn grants, a revoked token and an unrelated installation.
+// 6. Restore the older snapshot with the Gateway closed. Verify that the captured authority predates withdrawal.
+// 7. Replay the known exact live withdrawals from outside the snapshot and repeat the replay without creating new grants.
+// 8. Reopen the Gateway and prove the same accounting and owner readback and denials.
 // Isolation: only synthetic data, temporary keys, and dedicated loopback emulator processes.
 import assert from 'node:assert/strict'
 import {execFile, spawn} from 'node:child_process'
@@ -100,7 +103,7 @@ function fixtureInvoice(reference) {
   ].map(file => ({...file, artifactId: id(file.bytes)}))
 }
 
-test('restores authorized invoice originals and committed withdrawals in an empty Firestore emulator', {timeout: 135_000}, async t => {
+test('restores authorized invoice originals and reconciles withdrawals from before and after the snapshot', {timeout: 180_000}, async t => {
   const projectId = 'demo-antifraud-restore-' + randomBytes(3).toString('hex')
   const work = await mkdtemp(resolve(tmpdir(), 'antifraud-document-recovery-'))
   const prefix = 'antifraud_recovery_' + randomUUID().replaceAll('-', '') + '_'
@@ -130,6 +133,8 @@ test('restores authorized invoice originals and committed withdrawals in an empt
   const unrelated = setupSession('unrelated-accounting', 'document:retrieve')
   const admissionKey = {indexKey: randomBytes(32), encryptionKey: randomBytes(32)}
   const snapshot = resolve(work, 'snapshot')
+  const olderSnapshot = resolve(work, 'older-snapshot')
+  const withdrawalFile = resolve(work, 'known-withdrawals.json')
   const stops = []
   t.after(async () => {
     const failures = []
@@ -216,61 +221,118 @@ test('restores authorized invoice originals and committed withdrawals in an empt
     await first.artifacts.forTenant(owner.tenantId).put({...file, organizationReference: owner.organizationReference})
     await first.invoiceIndex.recordUploaded(owner, file.artifactId, file.mediaType)
     const response = await first.request(sourceSession.token, '/v1/document-disclosures', 'POST', {
-      artifactId: file.artifactId, recipientReference, expiresAt: Date.now() + 180_000,
+      artifactId: file.artifactId, recipientReference, expiresAt: Date.now() + 600_000,
     })
     assert.equal(response.status, 201)
     grants.set(file.artifactId, await response.json())
   }
   assert.equal((await first.list()).length, 4)
+  await source.exportTo(olderSnapshot)
+  const withdrawals = []
   for (const file of withdrawn) {
-    const response = await first.request(sourceSession.token, '/v1/document-disclosures/' + grants.get(file.artifactId).id, 'DELETE')
+    const {id: disclosureId} = grants.get(file.artifactId)
+    const path = '/v1/document-disclosures/' + disclosureId
+    const response = await first.request(sourceSession.token, path, 'DELETE')
     assert.equal(response.status, 204)
+    assert.equal((await first.request(accounting.token, path + '/file')).status, 404)
+    withdrawals.push({disclosureId, artifactId: file.artifactId,
+      source: {tenantId: owner.tenantId, organizationReference: owner.organizationReference}})
   }
   assert.equal((await first.list(withdrawnSession.token)).length, 2)
   await first.admissions.revoke('recipient', withdrawnSession.binding)
+  assert.equal((await first.request(withdrawnSession.token)).status, 401)
+  // This synthetic copy represents exact decisions confirmed against the live authority.
+  // It is saved outside both snapshot directories and contains no bearer credentials.
+  await writeFile(withdrawalFile, JSON.stringify({disclosures: withdrawals, recipientToken: withdrawnSession.binding}), {mode: 0o600})
   await first.stop()
   await source.exportTo(snapshot)
-  const partitionFiles = (await readdir(snapshot, {recursive: true, withFileTypes: true})).filter(file => file.isFile())
-  assert.ok(partitionFiles.some(file => file.name.startsWith('output-')))
-  for (const file of partitionFiles) {
-    const contents = await readFile(resolve(file.parentPath, file.name))
-    for (const original of [...active, ...withdrawn]) {
-      assert.equal(contents.includes(original.bytes), false)
-      assert.equal(contents.includes(original.bytes.toString('base64')), false)
+  for (const backup of [olderSnapshot, snapshot]) {
+    const partitionFiles = (await readdir(backup, {recursive: true, withFileTypes: true})).filter(file => file.isFile())
+    assert.ok(partitionFiles.some(file => file.name.startsWith('output-')))
+    for (const file of partitionFiles) {
+      const contents = await readFile(resolve(file.parentPath, file.name))
+      for (const original of [...active, ...withdrawn]) {
+        assert.equal(contents.includes(original.bytes), false)
+        assert.equal(contents.includes(original.bytes.toString('base64')), false)
+      }
+      for (const session of [sourceSession, accounting, withdrawnSession, unrelated]) {
+        assert.equal(contents.includes(session.token), false)
+      }
+      assert.equal(contents.includes(walletSeed), false)
     }
-    for (const session of [sourceSession, accounting, withdrawnSession, unrelated]) {
-      assert.equal(contents.includes(session.token), false)
-    }
-    assert.equal(contents.includes(walletSeed), false)
   }
   await source.stop()
 
   const restored = await emulator(projectId, work, snapshot)
   stops.push(restored.stop)
   assert.notEqual(restored.host, source.host)
-  const replacement = await startGateway(restored.host)
-  const read = file => replacement.request(accounting.token, '/v1/document-disclosures/' + grants.get(file.artifactId).id + '/file')
-  const expected = active.map(file => file.artifactId).sort()
-  assert.deepEqual((await replacement.list()).map(grant => grant.artifactId).sort(), expected)
-  for (const file of active) {
-    const original = await read(file)
-    assert.equal(original.status, 200)
-    assert.equal(original.headers.get('content-type'), file.mediaType)
-    assert.deepEqual(Buffer.from(await original.arrayBuffer()), file.bytes)
+  async function verifyRecoveredAccess(host) {
+    const replacement = await startGateway(host)
+    const read = file => replacement.request(accounting.token, '/v1/document-disclosures/' + grants.get(file.artifactId).id + '/file')
+    const expected = active.map(file => file.artifactId).sort()
+    assert.deepEqual((await replacement.list()).map(grant => grant.artifactId).sort(), expected)
+    for (const file of active) {
+      const original = await read(file)
+      assert.equal(original.status, 200)
+      assert.equal(original.headers.get('content-type'), file.mediaType)
+      assert.deepEqual(Buffer.from(await original.arrayBuffer()), file.bytes)
+    }
+    for (const file of withdrawn) {
+      assert.equal((await read(file)).status, 404)
+    }
+    assert.deepEqual(await replacement.list(unrelated.token), [])
+    const retainedGrant = grants.get(active[0].artifactId)
+    assert.equal((await replacement.request(unrelated.token, '/v1/document-disclosures/' + retainedGrant.id + '/file')).status, 404)
+    assert.equal((await replacement.request(withdrawnSession.token)).status, 401)
+    const ownerIndex = await replacement.request(sourceSession.token, '/v1/document-index/invoices')
+    assert.equal(ownerIndex.status, 200)
+    assert.deepEqual((await ownerIndex.json()).entries.map(file => file.artifactId).sort(),
+      [...active, ...withdrawn].map(file => file.artifactId).sort())
+    for (const file of [...active, ...withdrawn]) {
+      const original = await replacement.request(sourceSession.token, '/v1/document-index/invoices/' + file.artifactId + '/file')
+      assert.equal(original.status, 200)
+      assert.deepEqual(Buffer.from(await original.arrayBuffer()), file.bytes)
+    }
+    await replacement.stop()
   }
-  for (const file of withdrawn) {
-    assert.equal((await read(file)).status, 404)
-  }
-  assert.deepEqual(await replacement.list(unrelated.token), [])
-  assert.equal((await replacement.request(withdrawnSession.token)).status, 401)
-  const ownerIndex = await replacement.request(sourceSession.token, '/v1/document-index/invoices')
-  assert.equal(ownerIndex.status, 200)
-  assert.deepEqual((await ownerIndex.json()).entries.map(file => file.artifactId).sort(),
-    [...active, ...withdrawn].map(file => file.artifactId).sort())
+  await verifyRecoveredAccess(restored.host)
   const wrongKeys = await startGateway(restored.host, {indexKey: keys.indexKey, encryptionKey: randomBytes(32)})
   const unavailable = await wrongKeys.request(accounting.token)
   assert.equal(unavailable.status, 503)
   assert.deepEqual(await unavailable.json(), {error: 'Document disclosure service unavailable.'})
+  await wrongKeys.stop()
+  await restored.stop()
+
+  const older = await emulator(projectId, work, olderSnapshot)
+  stops.push(older.stop)
+  assert.notEqual(older.host, restored.host)
+  const recovery = new Firestore({projectId, host: older.host, ssl: false})
+  try {
+    const disclosureRepo = createFirestoreDocumentDisclosureRepository(recovery, prefix, keys)
+    const admissions = createFirestoreDocumentAccessAdmissions(recovery, prefix, admissionKey, {
+      resolveSourceAssignment: async () => owner, resolveDisclosureRecipient: resolveRecipient,
+    })
+    const decisions = JSON.parse(await readFile(withdrawalFile, 'utf8'))
+    // Only a private operator client opens the older snapshot at this point.
+    assert.equal((await admissions.resolveRecipient(decisions.recipientToken)).installationReference, recipient.installationReference)
+    for (const change of decisions.disclosures) {
+      const record = await disclosureRepo.get(change.disclosureId)
+      assert.deepEqual(record.source, change.source)
+      assert.equal(record.entry.artifactId, change.artifactId)
+      assert.equal(record.revoked, false)
+    }
+    for (let attempt = 0; attempt < 2; attempt++) {
+      for (const change of decisions.disclosures) {
+        assert.equal(await disclosureRepo.revoke(change.disclosureId, change.source), true)
+        assert.equal((await disclosureRepo.get(change.disclosureId)).revoked, true)
+      }
+      await admissions.revoke('recipient', decisions.recipientToken)
+      assert.equal(await admissions.resolveRecipient(decisions.recipientToken), undefined)
+    }
+  } finally {
+    await recovery.terminate()
+  }
+  await verifyRecoveredAccess(older.host)
   t.diagnostic(JSON.stringify({restoredFileTypes: active.map(file => file.mediaType), originalsAndTokensAbsentFromExport: true, restoredGrantCount: 2,
-    withdrawnGrantCount: 2, revokedTokenDenied: true, unrelatedInstallationDenied: true, incorrectKeyDenied: true}))
+    withdrawnGrantCount: 2, revokedTokenDenied: true, unrelatedInstallationDenied: true, incorrectKeyDenied: true, restoredOlderSnapshot: true, reconciledBeforeGatewayStarted: true, repeatedReplayPreservedWithdrawals: true}))
 })
