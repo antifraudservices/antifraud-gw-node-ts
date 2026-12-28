@@ -256,7 +256,7 @@ v5.0.0-12.1.5,3,Secure Communication,General TLS Security Guidance,REVIEW_REQUIR
 v5.0.0-12.2.1,1,Secure Communication,HTTPS Communication with External Facing Services,REVIEW_REQUIRED,OPEN,PENDING,,
 v5.0.0-12.2.2,1,Secure Communication,HTTPS Communication with External Facing Services,REVIEW_REQUIRED,OPEN,PENDING,,
 v5.0.0-12.3.1,2,Secure Communication,General Service to Service Communication Security,REVIEW_REQUIRED,OPEN,PENDING,,
-v5.0.0-12.3.2,2,Secure Communication,General Service to Service Communication Security,APPLICABLE,PARTIAL_EVIDENCE,PENDING,accounting-tls,Repeat certificate and hostname rejection at the approved ERP endpoint and verify every other deployed TLS client independently.
+v5.0.0-12.3.2,2,Secure Communication,General Service to Service Communication Security,APPLICABLE,PARTIAL_EVIDENCE,PENDING,accounting-tls,Local supplier delivery evidence also covers issuer and hostname rejection. Repeat certificate and hostname checks on enrolled ERP and Gateway endpoints and verify other deployed TLS clients independently.
 v5.0.0-12.3.3,2,Secure Communication,General Service to Service Communication Security,REVIEW_REQUIRED,OPEN,PENDING,,
 v5.0.0-12.3.4,2,Secure Communication,General Service to Service Communication Security,APPLICABLE,PARTIAL_EVIDENCE,PENDING,accounting-tls,"Review the enrolled private ERP CA, renewal and removal, and check trust settings for other deployed internal services."
 v5.0.0-12.3.5,3,Secure Communication,General Service to Service Communication Security,REVIEW_REQUIRED,OPEN,PENDING,,

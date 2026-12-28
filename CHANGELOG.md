@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Document the workforce qualification handoff between Connect Health and Antifraud, including identity, wallet and issuer responsibilities, the cross-product acceptance journey and a separate future employment history credential.
+- Record local certificate, hostname and redirect checks for the ERPNext supplier delivery client in the document security register.
 - Verify that distinct UBL billing periods and actual delivery dates preserve the supplier issue date on the ERPNext draft.
 
 - Generate portrait, foldable invoice, agreement and education proof annexes on A4 or US Letter. Use the same 78.5 mm QR square in both paper formats, with each upright code centered in its own half on opposite sides of a vertical fold line.
