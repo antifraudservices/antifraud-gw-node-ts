@@ -202,7 +202,11 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
       repository: source.invoiceIndexRepository, artifacts, artifactsForTenant, linkedDocuments,
     })
     const intake = source.addressableInvoiceIntake
-    if (intake && (!invoiceIndex || !artifactsForTenant || typeof intake.authenticate !== 'function'
+    const validIntakeAuthority = intake?.directory === undefined
+      ? typeof intake?.authenticate === 'function'
+      : intake.authenticate === undefined && typeof intake.directory?.authenticateVerifiedSender === 'function'
+        && typeof intake.directory?.resolveVerifiedRecipient === 'function'
+    if (intake && (!invoiceIndex || !artifactsForTenant || !validIntakeAuthority
       || typeof intake.repository?.reserve !== 'function' || typeof intake.repository?.finish !== 'function')) {
       throw new Error('Addressed invoice intake requires enrolled senders, protected continuity and scoped invoice storage.')
     }

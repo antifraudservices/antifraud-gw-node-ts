@@ -36,12 +36,23 @@ type AddressedProviderLink = Readonly<{
 }>
 type ProviderSelection = Readonly<{providerReference: string; documentReference: string}>
 
+type DeliveryCapability = 'confidential-artifact:write' | 'linked-document:register'
+type VerifiedInvoiceSender = Readonly<{senderReference: string; capabilities: readonly DeliveryCapability[]}>
+type InvoiceDeliveryDirectory = Readonly<{
+  authenticateVerifiedSender(credential: string): Promise<VerifiedInvoiceSender | undefined>
+  resolveVerifiedRecipient(recipientReference: string): Promise<Pick<AddressedInvoiceAuthority, 'recipientReference' | 'actor'> | undefined>
+}>
+type DeliveryAuthentication = Readonly<{kind: 'fixed'} & AddressedInvoiceAuthority>
+  | Readonly<{kind: 'directory'} & VerifiedInvoiceSender>
+
 export type AddressedInvoiceIntakeSource = Readonly<{
-  authenticate(credential: string): Promise<AddressedInvoiceAuthority | undefined>
   repository: AddressedInvoiceReceiptRepository
   /** Map the exact protected locator to a previously approved provider selection. Never open the locator. */
   resolveProviderLink?(authority: AddressedInvoiceAuthority, link: AddressedProviderLink): Promise<ProviderSelection | undefined>
-}>
+}> & (
+  | Readonly<{authenticate(credential: string): Promise<AddressedInvoiceAuthority | undefined>; directory?: never}>
+  | Readonly<{directory: InvoiceDeliveryDirectory; authenticate?: never}>
+)
 
 export const addressedInvoiceIntakePath = '/v1/didcomm/invoice-intake'
 const reference = /^[^\s\p{Cc}]{1,256}$/u
@@ -89,24 +100,44 @@ export class AddressedInvoiceIntake {
     admitUpload?: AdmitDocumentUpload
   }>) {}
 
-  async authorize(credential: string) {
+  async authorize(credential: string): Promise<DeliveryAuthentication> {
+    if (this.deps.directory) {
+      const sender = await this.deps.directory.authenticateVerifiedSender(credential)
+      if (!sender || !isReference(sender.senderReference) || !hasDeliveryCapability(sender.capabilities)) {
+        throw new AddressedInvoiceIntakeError('forbidden')
+      }
+      return {kind: 'directory', senderReference: sender.senderReference, capabilities: [...sender.capabilities]}
+    }
     const authority = await this.deps.authenticate(credential)
-    const actor = authority?.actor
-    if (!authority || !actor?.active || !actor.groupReferences.length
-      || !actor.capabilities.some(capability => capability === 'confidential-artifact:write' || capability === 'linked-document:register')
-      || ![authority.senderReference, authority.recipientReference, actor.tenantId, actor.organizationReference,
-        actor.employeeReference, actor.assignmentReference].every(isReference)) throw new AddressedInvoiceIntakeError('forbidden')
-    return structuredClone(authority)
+    if (!authority || !isReference(authority.senderReference) || !isReference(authority.recipientReference)
+      || !isFilingActor(authority.actor)) throw new AddressedInvoiceIntakeError('forbidden')
+    return {...structuredClone(authority), kind: 'fixed'}
   }
 
-  async receive(credential: string, authority: AddressedInvoiceAuthority, message: Record<string, unknown>) {
-    if (message.from !== authority.senderReference || !isDeepStrictEqual(message.to, [authority.recipientReference])) {
+  async #resolveAuthority(authentication: DeliveryAuthentication, recipient: string): Promise<AddressedInvoiceAuthority> {
+    if (authentication.kind === 'fixed') {
+      const {senderReference, recipientReference, actor} = authentication
+      if (recipient !== recipientReference) throw new AddressedInvoiceIntakeError('unavailable')
+      return {senderReference, recipientReference, actor}
+    }
+    const destination = await this.deps.directory?.resolveVerifiedRecipient(recipient)
+    if (!destination || destination.recipientReference !== recipient || !isFilingActor(destination.actor)) {
       throw new AddressedInvoiceIntakeError('unavailable')
     }
+    return {senderReference: authentication.senderReference, recipientReference: recipient, actor: structuredClone(destination.actor)}
+  }
+
+  async receive(credential: string, authentication: DeliveryAuthentication, message: Record<string, unknown>) {
+    if (message.from !== authentication.senderReference || !Array.isArray(message.to)
+      || message.to.length !== 1 || !isReference(message.to[0])) throw new AddressedInvoiceIntakeError('unavailable')
+    const authority = await this.#resolveAuthority(authentication, message.to[0])
     const delivery = readInvoiceDelivery(message)
     const {actor, senderReference, recipientReference} = authority
     const scope = {tenantId: actor.tenantId, organizationReference: actor.organizationReference, senderReference, recipientReference}
     const capability = delivery.kind === 'linked' ? 'linked-document:register' : 'confidential-artifact:write'
+    if (authentication.kind === 'directory' && !authentication.capabilities.includes(capability)) {
+      throw new AddressedInvoiceIntakeError('forbidden')
+    }
     const refreshAuthority = () => this.#assertAuthority(credential, authority, capability)
     const recorded = delivery.kind === 'linked'
       ? await this.#receiveLink(authority, scope, delivery, refreshAuthority)
@@ -175,17 +206,31 @@ export class AddressedInvoiceIntake {
     return recorded
   }
 
-  async #assertAuthority(credential: string, expected: AddressedInvoiceAuthority, capability: string) {
-    const current = await this.authorize(credential)
+  async #assertAuthority(credential: string, expected: AddressedInvoiceAuthority, capability: DeliveryCapability) {
+    const authentication = await this.authorize(credential)
+    if (authentication.senderReference !== expected.senderReference
+      || (authentication.kind === 'directory' && !authentication.capabilities.includes(capability))) {
+      throw new AddressedInvoiceIntakeError('unavailable')
+    }
+    const current = await this.#resolveAuthority(authentication, expected.recipientReference)
     const actor = expected.actor
-    if (current.senderReference !== expected.senderReference || current.recipientReference !== expected.recipientReference
-      || current.actor.tenantId !== actor.tenantId || current.actor.organizationReference !== actor.organizationReference
+    if (current.actor.tenantId !== actor.tenantId || current.actor.organizationReference !== actor.organizationReference
       || current.actor.employeeReference !== actor.employeeReference || current.actor.assignmentReference !== actor.assignmentReference
       || !current.actor.capabilities.includes(capability)) {
       throw new AddressedInvoiceIntakeError('unavailable')
     }
     return current
   }
+}
+
+function hasDeliveryCapability(capabilities: readonly string[]): boolean {
+  return Array.isArray(capabilities)
+    && (capabilities.includes('confidential-artifact:write') || capabilities.includes('linked-document:register'))
+}
+
+function isFilingActor(actor: WorkforceActor): boolean {
+  return !!actor?.active && !!actor.groupReferences?.length && hasDeliveryCapability(actor.capabilities)
+    && [actor.tenantId, actor.organizationReference, actor.employeeReference, actor.assignmentReference].every(isReference)
 }
 
 function isReference(value: unknown): value is string {

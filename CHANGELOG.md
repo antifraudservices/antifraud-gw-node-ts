@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Route invoices from an enrolled verified sender to a recipient resolved independently from the data-space directory.
+
 - Clarify the MVP policy for verified invoice delivery and the separate authorization to read the recipient index.
 
 - Prove invoice recovery from a backup taken before access withdrawal by replaying exact revocation decisions before the Gateway reopens.

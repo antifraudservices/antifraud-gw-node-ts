@@ -116,11 +116,12 @@ representation from the existing Node SDK transport, either as an inline
 copy or as a protected provider link. The trusted deployment source
 resolves the sending organization, the named recipient and the service
 assignment authorized to file that kind of original. The named recipient
-must match the resolved destination. In the local acceptance fixture a
-technical enrollment tied each test delivery credential to its recipient.
-The endpoint does not ask the buyer to approve the sender or the individual
-invoice. The deployed resolver for verified organizations and recipients
-still requires live acceptance evidence.
+must match the resolved destination. The directory mode authenticates the
+sender independently of the recipient. The same sender credential can
+file to different verified recipients. The endpoint does not ask the
+buyer to approve the sender or the individual invoice. The deployed
+directory for verified organizations and recipients still requires live
+acceptance evidence.
 The Gateway applies the normal upload and invoice rules, then returns
 a delivery receipt after writing the index entry. For a delivered copy,
 the exact bytes go into the recipient's protected storage. For a
@@ -156,9 +157,21 @@ Personal and Professional. Each buyer reopened the exact originals,
 and the accounting flow completed in local ERPNext with laboratory
 enrollment and emulated Firestore.
 
-The optional configured source supplies `addressableInvoiceIntake` with
-its authentication function and a protected receipt repository. The
-Gateway requires tenant-scoped artifact storage and the invoice index
+The optional configured source supplies `addressableInvoiceIntake` and
+a protected receipt repository. For the directory mode supply
+`directory.authenticateVerifiedSender` and `directory.resolveVerifiedRecipient`.
+The first callback checks the current data-space admission of the sender
+credential and returns its canonical sender reference and its inline or
+link operations. The second resolves the exact named person or
+organization to a current receiving assignment. The destination is a
+record address, so it grants no read access to the sender. The Gateway
+matches the claimed sender and recipient against these trusted results,
+rechecks the current authorities during filing, and derives the
+organization and tenant from the receiving assignment. An unknown address,
+a different resolved recipient, an inactive assignment or a lost operation
+prevents completion. A deployment with fixed routes can supply the existing
+`authenticate` callback instead. Configure one authentication mode.
+The Gateway requires tenant-scoped artifact storage and the invoice index
 before opening the route. The local sender test uses the existing
 DIDComm attachment representation over an authenticated application
 endpoint. Production partner enrollment and end-to-end DIDComm packing
@@ -172,6 +185,16 @@ Access to the indexed original ends when the provider
 withdraws its admission. An unapproved mapping or a mismatch in the
 provider version prevents the linked intake from completing.
 The manual provider link registration remains available.
+
+The `261228-utc-033554` browser acceptance run used one supplier
+credential for two independently resolved buyers. The issuer check used
+a local ICA service over HTTPS with laboratory evidence. Personal and
+Professional each opened their own exact originals. The two accounting
+connections completed the separate authorized ERPNext draft flow.
+Firestore retained separate receipts and scoped originals. The emulator
+also denied an unknown recipient, a different claimed sender and a
+recipient assignment replaced during filing. A sender credential could
+not retrieve the original from the buyer index.
 
 In the local browser acceptance run, the sender delivered a PDF and a UBL
 XML in separate messages to each test buyer. Personal and Professional
@@ -1466,6 +1489,23 @@ historical key. Both exported an offline package and completed exact
 private PDF readback in ERPNext. Removing historical trust blocked ERP
 verification and discovery and prevented a new offline package. The
 deployed issuer directory and status authority remain separate gates.
+
+### Future billing evidence for insurance
+
+Keep the accepted agreement version, the order and proof of fulfillment
+as distinct evidence. A future insurance issuance policy can require the
+agreement and effective coverage for the charged period. In UBL the
+invoice issue date is `cbc:IssueDate`. The invoiced period can use
+`cac:InvoicePeriod` for the invoice or for its individual lines.
+A known date of actual supply or completion can use
+`cac:Delivery/cbc:ActualDeliveryDate`. An order, despatch advice or
+receiving advice can be referenced where appropriate. The current ERPNext
+MVP projects the invoice issue date and supported evidence references.
+Period-based insurance authorization belongs to the later flow.
+[UBL invoice issue date](https://docs.peppol.eu/poacc/billing/3.0/syntax/ubl-invoice/cbc-IssueDate/) ·
+[UBL invoice period](https://docs.peppol.eu/poacc/billing/3.0/syntax/ubl-invoice/cac-InvoicePeriod/) ·
+[UBL line period](https://docs.peppol.eu/poacc/billing/3.0/syntax/ubl-invoice/cac-InvoiceLine/cac-InvoicePeriod/) ·
+[UBL actual delivery date](https://docs.peppol.eu/poacc/billing/3.0/syntax/ubl-invoice/cac-Delivery/cbc-ActualDeliveryDate/)
 
 ### Prepare an offline copy
 
