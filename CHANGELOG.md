@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Support detached offline invoice status signatures from an explicitly pinned OpenBao Transit key version.
+
 - Issue bounded offline invoice snapshots through a pinned signer with current issuer, recipient and policy checks.
 
 - Store protected invoice issuer key rotations and irreversible revocations per buyer organization.
