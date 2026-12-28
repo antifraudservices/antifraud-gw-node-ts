@@ -1,0 +1,92 @@
+import {createHash} from 'node:crypto'
+import {buildSha3_384EvidenceContentIdFromDigest} from 'antifraud-data-utils-ts'
+import {encodePostQuantumDetachedProofQr} from 'antifraud-data-utils-ts/cryptography'
+import {PDFDocument, PageSizes, StandardFonts, rectangle, fill, type PDFPage} from 'pdf-lib'
+import {create as createQr, type QRCode} from 'qrcode'
+
+type InvoiceProofAnnex = Readonly<{
+  manifest: string
+  proof: string
+  fulfillment?: {proofs: readonly {contentId: string; proof: string}[]}
+}>
+
+function qrMatrix(value: string): QRCode['modules'] {
+  const parts = /^(pqc:\/[12]\/2\/)(\d+)$/u.exec(value)
+  if (!parts) throw new Error('Invalid printable proof QR payload.')
+  const segments = [{mode: 'byte' as const, data: Buffer.from(parts[1])}, {mode: 'numeric' as const, data: parts[2]}]
+  try {
+    return createQr(segments, {version: 33, errorCorrectionLevel: 'L'}).modules
+  } catch {
+    return createQr(segments, {errorCorrectionLevel: 'L'}).modules
+  }
+}
+
+/** Draw dark runs as vectors and leave four quiet modules on every side. */
+function drawQr(page: PDFPage, value: string, x: number, y: number) {
+  const {data, size} = qrMatrix(value)
+  const step = 250 / (size + 8)
+  const runs: ReturnType<typeof rectangle>[] = []
+  for (let row = 0; row < size; row++) {
+    let start = -1
+    for (let column = 0; column <= size; column++) {
+      if (column < size && data[row * size + column]) {
+        if (start < 0) start = column
+      } else if (start >= 0) {
+        runs.push(rectangle(x + (start + 4) * step, y + (size - row + 3) * step, (column - start) * step, step))
+        start = -1
+      }
+    }
+  }
+  page.pushOperators(...runs, fill())
+}
+
+type ProofEntry = Readonly<{label: string; qrSet: readonly string[]; detail?: string}>
+
+async function renderProofAnnex(title: string, instruction: string, versionLabel: string, entries: readonly ProofEntry[]) {
+  const pdf = await PDFDocument.create()
+  pdf.setTitle(title)
+  const regular = await pdf.embedFont(StandardFonts.Helvetica)
+  const bold = await pdf.embedFont(StandardFonts.HelveticaBold)
+  for (const entry of entries) {
+    const [first, second] = entry.qrSet
+    if (!first || !second || entry.qrSet.length !== 2) throw new Error('A printable proof requires exactly two QR codes.')
+    const page = pdf.addPage(PageSizes.A4)
+    page.drawText(title, {font: bold, size: 26, x: 36, y: 780})
+    page.drawText(entry.label, {font: bold, size: 16, x: 36, y: 744})
+    page.drawText(instruction, {font: regular, size: 11, x: 36, y: 720})
+    drawQr(page, first, 36, 440)
+    drawQr(page, second, 309, 440)
+    page.drawText('Code 1 of 2', {font: bold, size: 12, x: 36, y: 422})
+    page.drawText('Code 2 of 2', {font: bold, size: 12, x: 309, y: 422})
+    page.drawText(versionLabel, {font: regular, size: 9, x: 36, y: 384})
+    if (entry.detail) page.drawText(entry.detail, {font: regular, size: 9, x: 36, y: 368})
+  }
+  return pdf.save()
+}
+
+/** Render the detached proofs from an already verified and authorized invoice package. */
+export async function renderInvoiceProofAnnex(bundle: InvoiceProofAnnex): Promise<Uint8Array> {
+  const version = buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update(Buffer.from(bundle.manifest, 'base64')).digest())
+  return renderProofAnnex('Invoice signature annex',
+    'Open the saved invoice package in Antifraud and scan both codes for this signature.', 'Invoice version ' + version, [
+      {label: 'Invoice issuer signature', qrSet: encodePostQuantumDetachedProofQr(bundle.proof)},
+      ...(bundle.fulfillment?.proofs ?? []).map(({contentId, proof}, index) => ({
+        label: 'Recipient acceptance ' + (index + 1), qrSet: encodePostQuantumDetachedProofQr(proof),
+        detail: 'Acceptance document ' + contentId,
+      })),
+    ])
+}
+
+/** Render only the proofs already authorized for export by the agreement manager. */
+export async function renderAgreementProofAnnex(
+  version: string,
+  signing: 'ordered' | 'independent',
+  qrSets: readonly (readonly string[])[],
+): Promise<Uint8Array> {
+  return renderProofAnnex('Agreement signature annex',
+    'Open the saved agreement package in Antifraud and scan both codes for each signature.', 'Agreement version ' + version,
+    qrSets.map((qrSet, index) => ({
+      label: (signing === 'ordered' && index > 0 ? 'Countersignature ' : 'Signature ') + (index + 1) + ' of ' + qrSets.length,
+      qrSet,
+    })))
+}

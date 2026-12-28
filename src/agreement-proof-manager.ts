@@ -1,3 +1,4 @@
+import {renderAgreementProofAnnex} from './document-proof-annex.js'
 import {createHash} from 'node:crypto'
 import {assertSha3_384EvidenceContentId, buildSha3_384EvidenceContentIdFromDigest} from 'antifraud-data-utils-ts'
 import {verifyPinnedDetachedJws, type PinnedVerificationKey} from 'antifraud-data-utils-ts/clearing-house'
@@ -195,7 +196,8 @@ export class AgreementProofManager {
     return this.#receipt(current, version, saved.length)
   }
 
-  async exportOffline(actor: WorkforceActor, version: string, reauthenticate?: () => Promise<WorkforceActor | undefined>) {
+  async exportOffline(actor: WorkforceActor, version: string,
+    reauthenticate?: () => Promise<WorkforceActor | undefined>, format?: 'proof-annex') {
     if (!actor.capabilities.includes(agreementOfflineExportCapability)) throw new AgreementProofError('forbidden')
     const build = this.deps.buildVerifiedOfflinePackage
     if (!build) throw new AgreementProofError('unavailable')
@@ -204,15 +206,19 @@ export class AgreementProofManager {
     if (records.length !== manifest.requiredSigners.length) throw new AgreementProofError('conflict')
     const originalBytes = await this.#readOriginal(original, manifest.documentContentId, version)
     const savedProofs = records.map(({proof}) => proof)
+    const qrSets = savedProofs.map(proof => encodePostQuantumDetachedProofQr(proof))
     const bytes = await build({
       agreementReference: manifest.agreementReference, manifestVersion: version, signing: manifest.signing,
       requiredSigners: [...manifest.requiredSigners], manifestBytes,
-      original: originalBytes, qrSets: savedProofs.map(proof => encodePostQuantumDetachedProofQr(proof)),
+      original: originalBytes, qrSets,
     })
     if (!(bytes instanceof Uint8Array) || !bytes.length || bytes.length > 12 * 1024 * 1024) {
       throw new AgreementProofError('unavailable')
     }
-    const attachment = new Uint8Array(bytes)
+    const attachment = format === 'proof-annex'
+      ? await renderAgreementProofAnnex(version, manifest.signing, qrSets).catch(() => {
+        throw new AgreementProofError('unavailable')
+      }) : new Uint8Array(bytes)
     const live = await requireCurrentAgreementSession(actor, participant, reauthenticate, agreementOfflineExportCapability)
     await this.#readOriginal(original, manifest.documentContentId, version)
     const current = await this.#metadata(live, version)

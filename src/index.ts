@@ -1,4 +1,4 @@
-import {renderInvoiceProofAnnex} from './invoice-proof-annex.js'
+import {renderInvoiceProofAnnex} from './document-proof-annex.js'
 import {AddressedInvoiceIntakeError, addressedInvoiceIntakePath, type AddressedInvoiceIntake} from './addressed-invoice-intake.js'
 import {readInlineDocumentAttachment} from './inline-document-attachment.js'
 import {ConfidentialArtifactMissingError} from './demo-persistence.js'
@@ -1344,12 +1344,15 @@ async function handleGatewayRequest(
     if (agreementAction && input.agreementProofs) {
       const [, version, action] = agreementAction
       response.setHeader('cache-control', 'no-store')
-      if (url.search) throw new AgreementProofError('invalid')
+      const printable = request.method === 'GET' && action === 'offline-package' && url.search === '?format=proof-annex'
+      if (url.search && !printable) throw new AgreementProofError('invalid')
       const reauthenticate = () => bearerCredential ? input.resolveActor(bearerCredential) : Promise.resolve(undefined)
       if (request.method === 'GET' && action === 'offline-package') {
-        const bytes = await input.agreementProofs.exportOffline(actor, version, reauthenticate)
-        response.writeHead(200, {'content-type': agreementOfflineMediaType, 'content-length': bytes.byteLength,
-          'content-disposition': 'attachment; filename="agreement-offline.json"', 'x-content-type-options': 'nosniff'})
+        const bytes = await input.agreementProofs.exportOffline(actor, version, reauthenticate, printable ? 'proof-annex' : undefined)
+        const filename = printable ? 'agreement-signature-annex.pdf' : 'agreement-offline.json'
+        response.writeHead(200, {'content-type': printable ? 'application/pdf' : agreementOfflineMediaType,
+          'content-length': bytes.byteLength,
+          'content-disposition': 'attachment; filename="' + filename + '"', 'x-content-type-options': 'nosniff'})
         response.end(bytes)
         return
       }

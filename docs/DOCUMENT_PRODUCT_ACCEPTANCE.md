@@ -531,6 +531,24 @@ and signer status authorities through its trusted workflow. Opening a file
 cannot establish that authority. The package should be stored with the
 same care as the original.
 
+On the same authenticated agreement download, `?format=proof-annex`
+returns a private PDF with two printed codes per signature. The server
+renders the saved detached proofs and checks the original, signer roster
+and export permission again before releasing the PDF. The package remains
+the source of the exact original and signed trust snapshots for the
+offline verifier.
+
+
+The browser evidence `261228-utc-012840` covers requests for this format through the
+actual same-origin portal route for both editions and both signing
+policies. A withdrawal during preparation withheld the PDF, and a
+withdrawn session could not reuse the download URL. The Professional
+PDFs each produced four readable QR codes at 300 DPI in the offline
+desktop test `261228-utc-012852`. That test checked the exact original,
+rejected proofs from the other policy's agreement, and ran with network
+access denied. The download format is available through the portal route.
+The inbox still links to the original verification package.
+
 The local configured Gateway held proofs in the Firestore emulator and
 reopened its client between signatures. The SDK backend handler downloaded
 both completed agreements over HTTP from that Gateway. The scoped route
@@ -1302,6 +1320,20 @@ export, and a new request obtained the updated snapshots. ERPNext read
 back the exact invoice PDF. The signer ran in the disposable local lab.
 The Test Network signer and credential source still need enrollment and
 acceptance.
+
+
+The Transit adapter is a local reference for the server-side signature on
+an offline trust snapshot. The independent signer boundary follows the
+same custody pattern as the SOS Gateway isolated signing pilot. SOS uses
+its private signer to issue organization credentials. Antifraud uses a
+separately authorized status key to attest to current invoice issuer or
+recipient acceptance trust. The user's signing wallet and its credential
+issuance and presentation flows remain their own trust boundary. A shared
+deployment pattern must keep each service identity, signing purpose and
+key separate. The local Transit run provides evidence about that key and
+its restricted signing permission. A target deployment still requires
+its own ownership, hardware custody where required, transport,
+key recovery and authorization evidence.
 
 The adapter sets issuance time and limits expiry to the earlier of the
 policy deadline and the configured snapshot lifetime. It verifies that
