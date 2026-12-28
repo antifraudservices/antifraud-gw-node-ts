@@ -86,13 +86,14 @@ class ErpNextAccountingTransport:
         filename = path[len(_PRIVATE_PREFIX):]
         if not _safe_segment(filename):
             raise ValueError("An ERPNext private attachment filename is required.")
-        status, raw = self._exchange(_PRIVATE_PREFIX + quote(filename, safe=""), "GET", "application/pdf",
-                                     None, self._max_pdf_bytes)
+        status, raw = self._exchange(_PRIVATE_PREFIX + quote(filename, safe=""), "GET",
+                                     "application/pdf, application/xml, text/xml, application/octet-stream",
+                                     None, self._max_pdf_bytes, read_error_body=False)
         if status != 200:
             raise RuntimeError(f"ERPNext refused private attachment readback ({status}).")
         return raw
 
-    def _exchange(self, path, method, accept, body, limit):
+    def _exchange(self, path, method, accept, body, limit, *, read_error_body=True):
         headers = {"Accept": accept, "Authorization": self._authorization}
         if body is not None:
             headers["Content-Type"] = "application/json"
@@ -106,7 +107,7 @@ class ErpNextAccountingTransport:
                 status = response.getcode()
                 if 300 <= status < 400:
                     raise RuntimeError("ERPNext redirected the accounting request.")
-                if accept == "application/pdf" and status != 200:
+                if not read_error_body and status != 200:
                     return status, b""
                 raw = response.read(limit + 1)
         except (URLError, OSError):

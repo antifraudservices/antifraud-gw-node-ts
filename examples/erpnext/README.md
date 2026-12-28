@@ -45,7 +45,7 @@ The source credential reads supplier records. A separately authorized
 installation reads the disclosed invoice from Antifraud and uses its
 own ERPNext credential at the accounting destination. Withdrawing the
 disclosure prevents another retrieval from the source. A completed
-destination draft and its private attachment follow the destination's
+destination draft and its private attachments follow the destination's
 retention rules.
 
 ## Accounting destination
@@ -69,7 +69,7 @@ used for lookups. Leave them empty on unrelated manual and legacy records.
 | --- | --- | --- | --- |
 | Purchase Invoice | `custom_gudi_import_key` | Yes | Stable reference for Company, Supplier and supplier bill number |
 | Purchase Invoice | `custom_gudi_manifest` | No | First accepted, verified invoice manifest version |
-| File | `custom_gudi_attachment_key` | Yes | Exact destination invoice and PDF representation |
+| File | `custom_gudi_attachment_key` | Yes | Exact destination invoice and each authorized representation |
 
 Use No Copy for each field and restrict who can change them. The site
 operator must confirm that the constraints actually exist in the database
@@ -84,7 +84,10 @@ Pass `import_invoice_draft` a transport restricted to the configured ERPNext
 installation, a method to read a private attachment from that same
 installation, the mapped draft payload, the verified manifest version and
 the exact PDF bytes. Supply `expected_payable` as a keyword argument using
-the decimal amount parsed from the verified invoice.
+the decimal amount parsed from the verified invoice. Supply the exact
+authorized and verified UBL XML as the optional `ubl` keyword argument
+when the destination retains both representations. The result keeps the
+existing PDF in `file` and returns the XML in `ubl_file` when supplied.
 
 Use `ErpNextAccountingTransport` from `gudi_erpnext_transport.py` for
 this example. Create it with the installation's HTTPS origin and its
@@ -118,6 +121,7 @@ result = import_invoice_draft(
     verified_manifest_version,
     exact_pdf_bytes,
     expected_payable=verified_payable,
+    ubl=exact_ubl_bytes,
 )
 ```
 
@@ -128,14 +132,16 @@ future source access at the Gateway when the owner withdraws the grant.
 Two simultaneous requests may both read an empty result. The destination
 unique constraint chooses the winner. The other worker reads the winning
 record and checks its verified manifest, destination scope, approved
-commercial mapping and exact private PDF bytes. The adapter compares the
+commercial mapping and exact bytes for each private original. The PDF
+and UBL have distinct stable attachment keys, so a retry can add the XML
+to a draft that already has the PDF. The adapter compares the
 payable amount with the ERP-calculated total, checks mapped line codes,
 quantities, rates, accounts and any supplied tax rows, and rechecks the
 draft before attaching the PDF and before returning success. ERPNext
 chooses its own posting date unless the mapping explicitly fixes it.
 A changed or incorrectly calculated draft needs reconciliation. If a
 draft was already created, it stays in ERPNext for that review. A retry can recover a committed draft if the preceding
-attempt stopped before uploading its attachment. Finalize the draft through
+attempt stopped after the draft or either attachment. Finalize the draft through
 the buyer's existing accounting workflow.
 
 Run the destination readback regression tests from the Gateway checkout.

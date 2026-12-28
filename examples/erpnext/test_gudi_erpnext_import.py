@@ -1,6 +1,11 @@
 # Flow contract: confirm the expected draft and its commercial terms before linking the signed PDF.
 # A changed line, account mapping, tax or payable amount prevents attachment even on a recovery retry.
+# The original PDF stays private and unchanged if adding an authorized XML is interrupted.
+# A retry recovers the same draft and both exact, independently keyed representations.
+from base64 import b64decode
 from copy import deepcopy
+import json
+from urllib.parse import parse_qs, urlsplit
 import unittest
 
 from gudi_erpnext_import import import_invoice_draft, import_key
@@ -53,6 +58,60 @@ class DraftReadbackTest(unittest.TestCase):
             self.draft["items"][0]["expense_account"] = "Other Expense"
 
         self.check_rejected(amend)
+
+
+    def test_retries_xml_attachment_without_duplicating_or_replacing_pdf(self):
+        pdf = b"%PDF-exact"
+        xml = b'<?xml version="1.0"?><Invoice/>'
+        files = {}
+        payloads = {}
+        interrupted = True
+        attempts = []
+
+        def request(path, method="GET", payload=None):
+            nonlocal interrupted
+            if path.startswith("/api/resource/File?"):
+                filters = json.loads(parse_qs(urlsplit(path).query)["filters"][0])
+                found = files.get(filters["custom_gudi_attachment_key"])
+                return 200, {"data": [found] if found else []}
+            if path == "/api/resource/File" and method == "POST":
+                filename = payload["file_name"]
+                attempts.append(filename)
+                self.assertEqual(payload["is_private"], 1)
+                self.assertEqual(payload["attached_to_name"], self.draft["name"])
+                if filename.endswith(".xml") and interrupted:
+                    interrupted = False
+                    return 502, {}
+                url = "/private/files/" + filename
+                attachment = {"name": filename, "file_url": url, "is_private": 1,
+                              "attached_to_doctype": payload["attached_to_doctype"],
+                              "attached_to_name": payload["attached_to_name"]}
+                files[payload["custom_gudi_attachment_key"]] = attachment
+                payloads[url] = b64decode(payload["content"], validate=True)
+                return 201, {"data": attachment}
+            return self.request(path, method, payload)
+
+        def run(body=xml):
+            return import_invoice_draft(request, payloads.__getitem__, self.bill, "version", pdf,
+                                        expected_payable="129.00", ubl=body)
+
+        with self.assertRaisesRegex(RuntimeError, "destination write"):
+            run()
+        pdf_key = import_key(self.key, "invoice-pdf")
+        ubl_key = import_key(self.key, "invoice-ubl")
+        self.assertEqual(list(files), [pdf_key])
+        first_pdf = files[pdf_key]
+        retry = run()
+        self.assertEqual(retry["file"], first_pdf)
+        self.assertEqual(retry["ubl_file"], files[ubl_key])
+        self.assertEqual(payloads[retry["file"]["file_url"]], pdf)
+        self.assertEqual(payloads[retry["ubl_file"]["file_url"]], xml)
+        self.assertEqual(run(), retry)
+        self.assertEqual(len(attempts), 3)
+        with self.assertRaisesRegex(RuntimeError, "exact authorized UBL"):
+            run(b"<Invoice>edited</Invoice>")
+        self.assertEqual(payloads[retry["ubl_file"]["file_url"]], xml)
+        self.assertEqual(len(attempts), 3)
 
 
 if __name__ == "__main__":
