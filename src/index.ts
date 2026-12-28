@@ -72,6 +72,7 @@ export * from './invoice-document-index.js'
 export * from './section-document-index.js'
 
 export * from './invoice-proof-verification.js'
+export * from './invoice-offline-status-authority.js'
 export * from './agreement-proof-manager.js'
 export * from './education-booklet-export.js'
 export * from './firestore-education-booklet-index.js'

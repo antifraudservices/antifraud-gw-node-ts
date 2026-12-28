@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Issue bounded offline invoice snapshots through a pinned signer with current issuer, recipient and policy checks.
+
 - Store protected invoice issuer key rotations and irreversible revocations per buyer organization.
 
 - Resolve historical issuer keys for saved invoice proofs and recheck current signing trust before proof registration.
