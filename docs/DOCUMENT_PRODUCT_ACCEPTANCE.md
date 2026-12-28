@@ -163,6 +163,19 @@ after fetching the original, before binding it and again before indexing.
 A withdrawal detected before a protected write prevents that write. A
 pending delivery can be retried after the same authority is restored.
 
+The supplier's Node SDK worker can deliver the exact private PDF from an
+already submitted ERPNext Sales Invoice by explicitly approved reference or
+inline. Browser run `261228-utc-053241` used the verified local HTTPS Gateway
+edge and real ERPNext records with separately enrolled supplier and buyer
+assignments. Both buyers downloaded the exact linked original from their
+portal. A fresh worker repeated each dispatch and recovered its original
+Gateway receipt. The additional Personal inline case proved quota denial
+before new admission, recovered the same receipt on retry and downloaded the
+original bytes in the browser. The same run checked one accounting draft per
+buyer and withdrawal of standing access. The annex proofs verified from
+300 DPI rasters. The preceding 200 DPI run missed a code in a newly issued
+annex. The run used synthetic identities and Firestore emulation.
+
 The MVP policy is to accept an addressed invoice from a verified issuing
 organization without asking the buyer for prior manual approval. Filing
 a document records its receipt, issuer and version. The buyer separately
