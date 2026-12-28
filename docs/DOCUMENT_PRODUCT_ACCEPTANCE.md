@@ -109,13 +109,18 @@ For an addressed document delivery, a sender can include the exact file as
 a protected attachment. The primary JSON:API document describes the
 document, its version and the attachment reference. DIDComm carries the
 file bytes, or a protected reference to them, in `attachments[]`.
-An authorized recipient can file the delivered copy in its own index.
-This is separate from restoring a backup. The invoice intake adapter at
+The Gateway files an accepted delivery in the addressed recipient's
+index. This is separate from restoring a backup. The invoice intake adapter at
 `POST /v1/didcomm/invoice-intake` receives one PDF or UBL XML
 representation from the existing Node SDK transport, either as an inline
-copy or as a protected provider link. The exact group
-and tenant that can file it come from current, server-owned sender
-admission. The recipient named in the message must match that admission.
+copy or as a protected provider link. The trusted deployment source
+resolves the sending organization, the named recipient and the service
+assignment authorized to file that kind of original. The named recipient
+must match the resolved destination. In the local acceptance fixture a
+technical enrollment tied each test delivery credential to its recipient.
+The endpoint does not ask the buyer to approve the sender or the individual
+invoice. The deployed resolver for verified organizations and recipients
+still requires live acceptance evidence.
 The Gateway applies the normal upload and invoice rules, then returns
 a delivery receipt after writing the index entry. For a delivered copy,
 the exact bytes go into the recipient's protected storage. For a
@@ -125,13 +130,22 @@ recover the same receipt. A different document in that message is
 rejected. The receipt binds the sender, destination and document
 reference. Issuer signatures still have their own verification path.
 
-The sender must retain the permission for the representation it is
-delivering. The Gateway rechecks inline write permission after admission
+The sending service must retain the technical authority for the
+representation it is delivering. The Gateway rechecks inline write permission after admission
 and before indexing and returning a receipt. For a protected link, it
 rechecks link registration permission and the exact locator mapping
 after fetching the original, before binding it and again before indexing.
 A withdrawal detected before a protected write prevents that write. A
 pending delivery can be retried after the same authority is restored.
+
+The MVP policy is to accept an addressed invoice from a verified issuing
+organization without asking the buyer for prior manual approval. Filing
+a document records its receipt, issuer and version. The buyer separately
+decides whether to accept a delivery, dispute an invoice or pay it. The
+buyer's approval for an accounting firm or installation to read the
+index is a separate operation. A section can adopt a relationship rule
+for a particular notification channel. How a contract or other evidence
+establishes that relationship remains a policy decision for that channel.
 
 The local browser run `261228-utc-031553` removed the inline permission
 during upload admission and the link permission during an ERPNext
