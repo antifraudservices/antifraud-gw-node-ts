@@ -4,10 +4,33 @@
 // 3. Withdraw the source grant after the draft write. No attachment may be sent until the same pair is authorized again.
 // 4. Retry the existing draft and independently read back both private originals. A different version cannot replace the draft.
 // 5. Discover invoice pairs for the configured source, continue after a withdrawn pair, and leave other sources untouched.
+// 6. Run the worker through a symlinked installation and reject missing configuration with a failing exit status.
 import assert from 'node:assert/strict'
+import {spawnSync} from 'node:child_process'
 import {once} from 'node:events'
+import {mkdtemp, rmdir, symlink, unlink} from 'node:fs/promises'
 import {createServer} from 'node:http'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
 import test from 'node:test'
+import {fileURLToPath} from 'node:url'
+
+test('starts the CLI through a symlinked installation and rejects missing configuration', async t => {
+  const temporary = await mkdtemp(join(tmpdir(), 'erpnext-cli-'))
+  const installation = join(temporary, 'installation')
+  await symlink(fileURLToPath(new URL('../examples/erpnext/', import.meta.url)), installation, 'dir')
+  t.after(async () => {
+    await unlink(installation)
+    await rmdir(temporary)
+  })
+
+  const worker = join(installation, 'gudi_erpnext_worker.mjs')
+  const response = spawnSync(process.execPath, [worker], {encoding: 'utf8', timeout: 10_000})
+  assert.ifError(response.error)
+  assert.equal(response.status, 1)
+  assert.equal(response.stdout, '')
+  assert.match(response.stderr, /The ERPNext invoice import could not be completed/u)
+})
 
 test('gates each ERPNext write on current authority and resumes the exact draft', async t => {
   const {importAuthorizedInvoice, importDisclosedInvoices} = await import('../examples/erpnext/gudi_erpnext_worker.mjs')

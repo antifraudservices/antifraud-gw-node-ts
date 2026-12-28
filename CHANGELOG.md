@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Run the ERPNext accounting worker CLI when its installation path contains symbolic links.
+
 - Enforce terminal qualification revocation in the local ledgers and serialize concurrent decisions with Firestore transactions.
 - Verify addressed issuer authorization, committed revocation and withdrawal of wallet eligibility through the SDK, Gateway and local Fabric.
 
