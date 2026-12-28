@@ -157,6 +157,9 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
     if (!scan && network.networkKind !== 'local-network') {
       throw new Error('Hosted document processing requires an explicitly configured scanner.')
     }
+    if (!reserveUpload && network.networkKind !== 'local-network') {
+      throw new Error('Hosted document processing requires a configured upload quota.')
+    }
     const inspectSourceOriginal = async (original: Uint8Array | undefined) => {
       if (!scan || original === undefined) return original
       if (!(original instanceof Uint8Array)) return undefined
