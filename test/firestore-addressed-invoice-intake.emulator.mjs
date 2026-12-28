@@ -4,6 +4,7 @@
 // 4. Reopen the destination index and recover the exact bytes. A separate organization cannot read the receipt or original.
 // 5. A protected link is bound only to the exact enrolled provider, stores no binary copy, and stops yielding bytes after withdrawal.
 // 6. Losing the exact inline or link capability during delivery stops filing even if the sender retains the other capability. Withdrawal of the locator mapping during the first provider read stops the binding.
+// 7. One verified issuer files the same addressed message reference separately for two verified recipients. The directory denies an unknown recipient, a spoofed sender and a replaced recipient assignment during admission.
 // Persistence: confidential originals and encrypted delivery continuity are durable and distinct from issuer signature verification.
 import assert from 'node:assert/strict'
 import {createHash, generateKeyPairSync, randomBytes, randomUUID, sign} from 'node:crypto'
@@ -70,7 +71,8 @@ test('receives one exact supplier invoice through the SDK transport and recovers
   let submissionsAdmitted = 0
   let failBeforeIndex = true
   let withdrawDuringAdmission = false
-  async function start() {
+  let afterAdmission
+  async function start(directory) {
     const runtime = await gateway.createConfiguredAntifraudServer({
       ANTIFRAUD_RUNTIME: 'documents', ANTIFRAUD_NETWORK_KIND: 'local-network',
       ANTIFRAUD_TEST_NETWORK_ENABLED: 'true', ANTIFRAUD_DOCUMENT_SOURCE_MODULE: '/run/addressed-invoice-fixture.mjs',
@@ -108,11 +110,11 @@ test('receives one exact supplier invoice through the SDK transport and recovers
           disclosureRepository: gateway.createFirestoreDocumentDisclosureRepository(client, prefix, keys),
           resolveDisclosureRecipient: async () => undefined,
           addressableInvoiceIntake: {
-            authenticate: async token => token === 'supplier-fixture' && admitted
+            ...(directory ? {directory} : {authenticate: async token => token === 'supplier-fixture' && admitted
               ? {...authority, actor: {...authority.actor, capabilities: [
                 ...(inlineAllowed ? authority.actor.capabilities : ['confidential-artifact:read']),
                 ...(linkedAllowed ? ['linked-document:register'] : []),
-              ]}} : undefined,
+              ]}} : undefined}),
             async resolveProviderLink(current, link) {
               if (!mapped || current.senderReference !== authority.senderReference || link.locator !== locator
                 || link.artifactId !== contentId(providerBytes) || link.documentReference !== SyntheticConfidentialDocumentFixture.document.id) return
@@ -124,6 +126,7 @@ test('receives one exact supplier invoice through the SDK transport and recovers
             submissionsAdmitted++
             if (withdrawDuringAdmission) admitted = false
             if (downgradeDuringAdmission) inlineAllowed = false
+            afterAdmission?.()
           },
           authentication: login(),
           close: () => client.terminate(),
@@ -140,11 +143,11 @@ test('receives one exact supplier invoice through the SDK transport and recovers
   let baseUrl = fresh.origin
   const endpoint = 'https://partner.example.invalid/v1/didcomm/invoice-intake'
   let lastWire
-  function sender(recipientReference = authority.recipientReference, credential = 'supplier-fixture') {
+  function sender(recipientReference = authority.recipientReference, credential = 'supplier-fixture', senderReference = authority.senderReference) {
     const receipts = new Map()
     return createTrustedDocumentDeliveryController({
       bearerCredential: async () => credential, maxInlineBytes: 1024, allowedMediaTypes: ['application/pdf'],
-      resolveTrustedContext: async () => ({senderReference: authority.senderReference, recipientReference, serviceReference: endpoint}),
+      resolveTrustedContext: async () => ({senderReference, recipientReference, serviceReference: endpoint}),
       receipts: {get: async id => receipts.get(id), put: async (id, value) => {receipts.set(id, value)}},
       fetch: async (target, options) => {
         assert.equal(String(target), endpoint)
@@ -281,6 +284,61 @@ test('receives one exact supplier invoice through the SDK transport and recovers
   await setProviderAccess(true)
   mapped = false
   await assert.rejects(sender().deliver(protectedLink()), /HTTP 404/)
+
+  await t.test('one verified sending service files to two verified recipients without buyer approval', async () => {
+    await reopened.close()
+    const secondAddress = 'did:example:buyer-two'
+    const secondActor = {...authority.actor, tenantId: 'tenant:other', organizationReference: 'org:other'}
+    await wallet.provision(secondActor.organizationReference)
+    const recipients = new Map([
+      [authority.recipientReference, authority.actor], [secondAddress, secondActor],
+    ])
+    let issuerActive = true
+    const routed = await start({
+      async authenticateVerifiedSender(credential) {
+        if (credential === 'directory-supplier' && issuerActive) {
+          return {senderReference: authority.senderReference, capabilities: ['confidential-artifact:write']}
+        }
+      },
+      async resolveVerifiedRecipient(recipientReference) {
+        const actor = recipients.get(recipientReference)
+        if (actor) return {recipientReference, actor}
+      },
+    })
+    baseUrl = routed.origin
+    const directoryFile = Buffer.from('%PDF-1.4\nVerified directory invoice\n%%EOF')
+    const message = () => ({...submission(directoryFile), messageId: 'directory-message-1'})
+    const unknown = 'did:example:unverified'
+    await assert.rejects(sender(unknown, 'directory-supplier').deliver(message()), /HTTP 404/)
+    await assert.rejects(sender(secondAddress, 'directory-supplier', 'did:example:spoofed').deliver(message()), /HTTP 404/)
+    issuerActive = false
+    await assert.rejects(sender(secondAddress, 'directory-supplier').deliver(message()), /HTTP 401/)
+    issuerActive = true
+    afterAdmission = () => {
+      recipients.set(secondAddress, {...secondActor, assignmentReference: 'assignment:replacement'})
+    }
+    try {
+      await assert.rejects(sender(secondAddress, 'directory-supplier').deliver(message()), /HTTP 404/)
+      const original = await fetch(baseUrl + '/v1/document-index/invoices/' + contentId(directoryFile) + '/file',
+        {headers: {authorization: 'Bearer ' + login().token('other')}})
+      assert.equal(original.status, 404)
+    } finally {
+      afterAdmission = undefined
+      recipients.set(secondAddress, secondActor)
+    }
+    const firstDelivery = await sender(authority.recipientReference, 'directory-supplier').deliver(message())
+    const fileUrl = baseUrl + '/v1/document-index/invoices/' + contentId(directoryFile) + '/file'
+    const downloadAs = credential => fetch(fileUrl, {headers: {authorization: 'Bearer ' + credential}})
+    assert.equal((await downloadAs('directory-supplier')).status, 401)
+    assert.equal((await downloadAs(login().token('other'))).status, 404)
+    const secondDelivery = await sender(secondAddress, 'directory-supplier').deliver(message())
+    assert.notEqual(firstDelivery.deliveryReference, secondDelivery.deliveryReference)
+    for (const subject of ['buyer', 'other']) {
+      const original = await downloadAs(login().token(subject))
+      assert.equal(original.status, 200)
+      assert.deepEqual(Buffer.from(await original.arrayBuffer()), directoryFile)
+    }
+  })
 })
 
 const keys = generateKeyPairSync('rsa', {modulusLength: 2048})
