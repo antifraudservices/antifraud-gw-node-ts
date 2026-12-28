@@ -50,7 +50,7 @@ export type OfflineFulfillmentStatusRequest = Readonly<{
   requirements: readonly Readonly<{contentId: string; receiverReference: string; key: PinnedVerificationKey}>[]
 }>
 
-type UblSupplierIdentity = Readonly<{supplierId: string; supplierIdScheme?: string}>
+export type UblSupplierIdentity = Readonly<{supplierId: string; supplierIdScheme?: string}>
 
 export type AccountingSupplierIdentity = Readonly<{
   /** Read the supplier identifier from the exact, already verified UBL original. */

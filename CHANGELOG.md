@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Persist approved accounting supplier identities in protected buyer and issuer scope, with current directory checks and revision-guarded withdrawal.
+
 - Allow trusted document sources to bind the exact signed UBL supplier identifier and scheme to the current verified issuer and buyer before accounting disclosure.
 
 - Record fresh Personal and Professional browser evidence for mapped ERPNext drafts, exact private PDF and UBL attachments, concurrent retries and source access withdrawal.
