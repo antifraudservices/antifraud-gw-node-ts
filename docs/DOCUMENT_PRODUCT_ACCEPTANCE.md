@@ -1953,6 +1953,16 @@ neutral verifier and the health profile's own trust and data rules.
 Assess the exact mobile builds against OWASP MASVS using MASTG evidence.
 A PNG decode on the desktop is distinct evidence from this release gate.
 
+The [local cold-start verifier](../examples/offline/README.md) can open
+saved invoice, agreement and education packages with independently
+provisioned trust. The `261228-utc-032444` run started a new process per check
+with network denied by the operating system. It used both browser
+portals' invoice and education exports, independent and ordered
+agreements, and QR text recovered from their printed PDF rasters. The
+same command rejected expired trust, a modified original and proof pairs
+from other exports. The laboratory fixture used the historical signed
+validity window. Deployed invocations use the device clock.
+
 [Expo application variants](https://docs.expo.dev/build-reference/variants/) ·
 [Expo local database and encryption options](https://docs.expo.dev/versions/latest/sdk/sqlite/) ·
 [OWASP MASVS](https://mas.owasp.org/MASVS/) ·
