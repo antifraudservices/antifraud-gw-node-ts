@@ -21,11 +21,13 @@ outage. Each invocation starts with local files and the device clock.
    Save the scanned text in the JSON shape below. The annex supplies the
    signatures. The saved package supplies the originals and status
    evidence. The annex instructions tell recipients which verification
-   file to save. When printing, preserve the margins and both complete
-   codes. The local lab checked the landscape annex at 150 dpi on A4
-   and with the page fitted to landscape Letter. Run `test/printable-document-instructions.live.mjs`
-   with Poppler's `pdftotext` to check the generated instructions and
-   print margins.
+   file to save. Choose A4 or US Letter when generating the portrait
+   proof annex and print at actual size. Fold along the center line
+   with the right half behind the left half, then turn the folded
+   sheet over to scan the other face. The Gateway uses A4 by default
+   for `?format=proof-annex`. Add `&paper=letter` for US Letter or
+   `&paper=a4` to request A4 explicitly. Both versions use a fixed
+   78.5 mm QR square including the quiet margin.
 
 Install the authorized Antifraud data package that exports the offline
 verifiers before disconnecting. During local acceptance, an immutable

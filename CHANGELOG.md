@@ -4,6 +4,7 @@
 
 - Verify that distinct UBL billing periods and actual delivery dates preserve the supplier issue date on the ERPNext draft.
 
+- Generate portrait, foldable invoice, agreement and education proof annexes on A4 or US Letter. Use the same 78.5 mm QR square in both paper formats, with each upright code centered in its own half on opposite sides of a vertical fold line.
 - Increase the size of both proof QR codes on landscape signature annexes while preserving the quiet margins and exact proof text.
 
 - Explain what to save and how to scan both codes on printable invoice, agreement and education signature annexes.
