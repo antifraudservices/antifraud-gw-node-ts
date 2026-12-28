@@ -1135,6 +1135,33 @@ deployed issuer directory and status authority remain separate gates.
 
 ### Prepare an offline copy
 
+Use `createInvoiceOfflineStatusAuthority` in the server-side document
+source to provide the issuer and fulfillment status callbacks. Its issuer
+lookup can use the protected historical issuer registry. Its separate
+fulfillment lookup must independently derive the current required
+receiving parties and enrolled keys for the exact buyer and manifest
+version. The source provides a current status policy containing the trust
+scope, revision, absolute expiry and pinned public authority key. Supply
+the shared invoice and fulfillment snapshot codecs and a managed detached
+signer for that authority. Keep the signing credential with the designated
+signer.
+
+The adapter sets issuance time and limits expiry to the earlier of the
+policy deadline and the configured snapshot lifetime. It verifies that
+the signer returned a detached signature for the exact encoded snapshot
+and pinned key. It rechecks the source trust and policy after signing.
+A missing lookup, changed authority, expired policy or mismatched
+signature withholds the snapshot and prevents the Gateway from exporting
+the package. The verifier's independent trust pin and freshness policy
+still govern how long a saved package can be used.
+
+In both local browser portals, changing the status policy during signing
+withheld the in-flight download. A new request downloaded a complete
+package with both status snapshots signed at the new revision and a
+configured five-minute validity window. The independent verifier checked
+the invoice and the receiving party's proof. These runs used synthetic
+status authority enrollment with the real local ERPNext originals.
+
 An offline deployment with `readOfflineFulfillmentStatus` issues
 `offline-invoice-package-v2` after verifying the full current transaction
 requirements. The status authority signs the exact invoice manifest version
