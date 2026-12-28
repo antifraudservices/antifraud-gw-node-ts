@@ -3,6 +3,7 @@ import {isDeepStrictEqual} from 'node:util'
 import type {Firestore} from '@google-cloud/firestore'
 import {assertSha3_384EvidenceContentId} from 'antifraud-data-utils-ts'
 import type {AgreementParticipant} from './agreement-proof-manager.js'
+import {createFirestoreAgreementInvitationRepository} from './firestore-agreement-invitation-repository.js'
 import {createFirestoreProtectedDocumentIndex, type ProtectedDocumentIndexKeys} from './firestore-protected-document-index.js'
 import {filingReference, matches, sameFilingOwner} from './governed-section-original.js'
 
@@ -64,6 +65,8 @@ export function createFirestoreAgreementPublicationAuthorizations(
     invalidCursor: () => new Error('Invalid agreement publication authorization cursor.'),
   })
 
+  const invitations = createFirestoreAgreementInvitationRepository(firestore, prefix, keys)
+
   async function isCurrent(actor: AgreementParticipant, version: string, decision: Decision): Promise<boolean> {
     const agreement = await authority.resolveAgreement(version)
     return !!agreement && sameFilingOwner(agreement.original, actor)
@@ -71,6 +74,18 @@ export function createFirestoreAgreementPublicationAuthorizations(
   }
 
   return {
+    invitations,
+    async commitInvitationPublication(publisher: AgreementParticipant, version: string, roster: readonly AgreementParticipant[],
+      confirmPublisher?: () => Promise<void>) {
+      const actor = readPublisher(publisher)
+      if (!actor || !validVersion(version)) return false
+      const authorization = await index.get(actor, version)
+      if (!authorization?.decision.approved || !await isCurrent(actor, version, authorization.decision)) return false
+      await confirmPublisher?.()
+      return invitations.addressIf(version, roster, async transaction =>
+        (await index.get(actor, version, transaction))?.revision === authorization.revision)
+    },
+
     async authorizeInvitationPublication(publisher: AgreementParticipant, version: string): Promise<boolean> {
       const actor = readPublisher(publisher)
       if (!actor || !validVersion(version)) return false

@@ -1,5 +1,5 @@
 import {createHmac, createSecretKey, randomBytes} from 'node:crypto'
-import {FieldPath, type DocumentSnapshot, type Firestore} from '@google-cloud/firestore'
+import {FieldPath, type DocumentSnapshot, type Firestore, type Transaction} from '@google-cloud/firestore'
 import {AesManager, type ProtectedDataAES} from 'antifraud-data-utils-ts/cryptography'
 
 export type ProtectedDocumentIndexKeys = Readonly<{encryptionKey: Uint8Array; indexKey: Uint8Array}>
@@ -81,9 +81,10 @@ export function createFirestoreProtectedDocumentIndex<Scope, Entry>(
         return entry
       })
     },
-    async get(source: Scope, artifactId: string) {
+    async get(source: Scope, artifactId: string, transaction?: Pick<Transaction, 'get'>) {
       const scope = scopeIndex(source)
-      return open(await collection.doc(entryIndex(scope, artifactId)).get(), scope)
+      const doc = collection.doc(entryIndex(scope, artifactId))
+      return open(await (transaction ? transaction.get(doc) : doc.get()), scope)
     },
     async list(source: Scope, after?: string) {
       if (after !== undefined && !/^[0-9a-f]{64}$/u.test(after)) throw policy.invalidCursor()

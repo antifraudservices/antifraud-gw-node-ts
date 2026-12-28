@@ -1,5 +1,5 @@
 import {createHmac, createSecretKey, randomBytes} from 'node:crypto'
-import {FieldPath, type DocumentSnapshot, type Firestore} from '@google-cloud/firestore'
+import {FieldPath, type DocumentSnapshot, type Firestore, type Transaction} from '@google-cloud/firestore'
 import {assertSha3_384EvidenceContentId} from 'antifraud-data-utils-ts'
 import {AesManager, type ProtectedDataAES} from 'antifraud-data-utils-ts/cryptography'
 import {agreementInvitationPageSize, type AgreementInvitationRepository, type AgreementParticipant} from './agreement-proof-manager.js'
@@ -12,7 +12,10 @@ export function createFirestoreAgreementInvitationRepository(
   firestore: Pick<Firestore, 'collection' | 'runTransaction'>,
   prefix: string,
   keys: InvitationKeys,
-): AgreementInvitationRepository {
+): AgreementInvitationRepository & Readonly<{
+  addressIf(version: string, participants: readonly AgreementParticipant[],
+    guard: (transaction: Pick<Transaction, 'get'>) => Promise<boolean>): Promise<boolean>
+}> {
   if (!/^[a-z][a-z0-9_]{0,127}$/u.test(prefix)
     || keys.encryptionKey.byteLength !== 32 || keys.indexKey.byteLength !== 32
     || Buffer.from(keys.encryptionKey).equals(Buffer.from(keys.indexKey))) {
@@ -46,24 +49,32 @@ export function createFirestoreAgreementInvitationRepository(
     return version
   }
 
-  return {
-    async address(version, participants) {
-      assertSha3_384EvidenceContentId(version)
-      if (participants.length < 2 || participants.length > 16) throw new TypeError('Invalid invitation roster.')
-      const scopes = participants.map(scopeFor)
-      if (new Set(scopes).size !== scopes.length) throw new TypeError('Duplicate invitation address.')
-      const locations = scopes.map(scopeIndex => ({scopeIndex, doc: collection.doc(lookup('version', scopeIndex, version))}))
-      await firestore.runTransaction(async transaction => {
-        const previous = await transaction.getAll(...locations.map(row => row.doc))
-        for (const [index, row] of locations.entries()) {
-          if (previous[index].exists) {
-            await open(previous[index], row.scopeIndex)
-            continue
-          }
-          const record = await aes.encrypt(version, encryptionKey, context(row.scopeIndex, row.doc.id))
-          transaction.create(row.doc, {...record, scopeIndex: row.scopeIndex})
+  async function addressIf(version: string, participants: readonly AgreementParticipant[],
+    guard?: (transaction: Pick<Transaction, 'get'>) => Promise<boolean>) {
+    assertSha3_384EvidenceContentId(version)
+    if (participants.length < 2 || participants.length > 16) throw new TypeError('Invalid invitation roster.')
+    const scopes = participants.map(scopeFor)
+    if (new Set(scopes).size !== scopes.length) throw new TypeError('Duplicate invitation address.')
+    const locations = scopes.map(scopeIndex => ({scopeIndex, doc: collection.doc(lookup('version', scopeIndex, version))}))
+    return firestore.runTransaction(async transaction => {
+      if (guard && !await guard(transaction)) return false
+      const previous = await transaction.getAll(...locations.map(row => row.doc))
+      for (const [index, row] of locations.entries()) {
+        if (previous[index].exists) {
+          await open(previous[index], row.scopeIndex)
+          continue
         }
-      })
+        const record = await aes.encrypt(version, encryptionKey, context(row.scopeIndex, row.doc.id))
+        transaction.create(row.doc, {...record, scopeIndex: row.scopeIndex})
+      }
+      return true
+    })
+  }
+
+  return {
+    addressIf,
+    async address(version, participants) {
+      await addressIf(version, participants)
     },
     async list(participant, after) {
       if (after !== undefined && !/^[0-9a-f]{64}$/u.test(after)) throw new TypeError('Invalid invitation cursor.')
