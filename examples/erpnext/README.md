@@ -121,11 +121,25 @@ identifier in the Gateway. In the trusted document source module, set
 `invoiceProofs.accountingSupplierIdentity.readUblSupplier` to the SDK's
 `readUblInvoiceForDraft` and provide `resolveApprovedSupplier(scope,
 issuerReference)` backed by the current approved supplier directory.
-Resolve by the buyer's tenant and organization plus the verified signing
-organization. Return the approved `supplierId` and optional
+Use `createFirestoreAccountingSupplierAdmissions` to persist that approval.
+Pass its `resolveApprovedSupplier` method to the document source. It reads
+by buyer tenant, buyer organization and verified issuer, rechecks the
+current identity directory, then confirms the stored revision is still
+current. Return the approved `supplierId` and optional
 `supplierIdScheme`. For an explicitly unschemed identity, omit the scheme.
 An unknown or withdrawn association has no result. Use the same approved
 supplier identifier and scheme when configuring the ERPNext profile above.
+
+Keep the writer in the trusted enrollment service. It checks the designated
+buyer's controller decision and the verified issuer's current legal
+identifier before writing an approval. Its `change` method expects the
+exact scope, issuer reference, identity, decision reference and current
+revision. Use a null revision for the initial enrollment. Withdraw with a
+null identity and the current revision. A later approval requires a new
+authorized decision against the withdrawn revision. Protect the storage
+prefix and keys with the existing document source custody. The source
+uses only the resolver, and callers cannot change the enrollment through
+an invoice or disclosure request.
 
 With this policy enabled, the Gateway checks the identity against the
 exact signed UBL original on both PDF and XML accounting checks. A

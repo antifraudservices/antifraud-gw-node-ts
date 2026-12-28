@@ -208,6 +208,17 @@ Restoring the exact entry allowed one unpaid draft with the verified
 private originals for each portal. The fixture directory does not prove
 enrollment or readback against the production identity directory.
 
+The follow-up run `261228-utc-005948` used protected Firestore supplier
+admissions in both portal journeys. A different approved supplier number
+blocked accounting discovery. Withdrawing that approval and reopening the
+Gateway with a new Firestore client kept the invoice unavailable to ERPNext.
+Reapproving the exact supplier at the current revision restored import
+and produced one unpaid draft and both private originals in each journey.
+The independent Firestore test checks concurrent revisions, exact buyer
+and issuer isolation, and denial when an approval is withdrawn during
+identity lookup. The controller and verified identity directory still used
+synthetic enrollment for these local checks.
+
 ### Verified invoice payment extension
 
 The ERPNext demonstration ends with the verified invoice and the buyer's
