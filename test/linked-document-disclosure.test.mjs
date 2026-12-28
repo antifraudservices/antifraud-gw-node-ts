@@ -1,4 +1,4 @@
-// Flow contract: an authorized source binds an exact original in its own approved provider connection. Only the granted ERP connection can read it. Changed provider bytes, disconnection, cross-tenant registration revocation and stale in-flight provider assignments fail closed, with separate previously issued upload grants still reading their original. The approved HTTP provider receives only its configured credential and exact opaque path, including when a provider attempts a redirect.
+// Flow contract: an authorized source binds an exact original in its own approved provider connection. Only the granted ERP connection can read it. Changed provider bytes, disconnection, cross-tenant registration revocation and stale in-flight provider assignments fail closed, with separate previously issued upload grants still reading their original. The approved HTTP provider receives only its configured credential and exact opaque path, including when a provider attempts a redirect. The QuickBooks reader resolves a selected company and invoice through approved admission and rejects changed or non-PDF content.
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
 import {once} from 'node:events'
@@ -7,7 +7,7 @@ import test from 'node:test'
 import {buildSha3_384EvidenceContentIdFromDigest} from 'antifraud-data-utils-ts'
 import {
   createAntifraudGatewayHttpHandler, createHttpLinkedDocumentProvider, DocumentDisclosureManager, InMemoryDocumentDisclosureRepository,
-  InMemoryLinkedDocumentRepository, LinkedDocumentManager,
+  createAdmittedLinkedProviderResolver, InMemoryLinkedDocumentRepository, LinkedDocumentManager,
 } from '../dist/index.js'
 
 const owner = {
@@ -184,4 +184,55 @@ test('reads an authenticated approved HTTP provider and refuses redirects and ov
     {url: '/protected/file%3Aother', authorized: true},
     {url: '/protected/file%3Alarge', authorized: true},
   ])
+})
+
+test('binds the exact QuickBooks PDF from the admitted company and invoice', async t => {
+  const gateway = await import('../dist/index.js')
+  const requests = []
+  const original = Buffer.from('%PDF-1.4\nSynthetic QuickBooks invoice\n%%EOF\n')
+  let response = original
+  let revision = 'approved:one'
+  const service = createServer((req, res) => {
+    requests.push({url: req.url, accepted: req.headers.accept, authenticated: req.headers.authorization === 'Bearer sandbox-fixture'})
+    res.writeHead(200, {'content-type': 'application/pdf'}).end(response)
+  })
+  service.listen(0, '127.0.0.1')
+  await once(service, 'listening')
+  t.after(() => service.close())
+  const config = {
+    environment: 'sandbox',
+    loopbackTestOrigin: 'http://127.0.0.1:' + service.address().port,
+    realmId: '12345',
+    resolveBearer: async () => 'sandbox-fixture',
+  }
+  assert.throws(() => gateway.createQuickBooksInvoicePdfProvider({...config, environment: 'production'}))
+  assert.throws(() => gateway.createQuickBooksInvoicePdfProvider({...config, loopbackTestOrigin: 'http://example.invalid'}))
+  assert.throws(() => gateway.createQuickBooksInvoicePdfProvider({...config, realmId: '123/45'}))
+  const provider = gateway.createQuickBooksInvoicePdfProvider(config)
+  const resolveProvider = createAdmittedLinkedProviderResolver({
+    async get(selection) {
+      if (revision && selection.tenantId === owner.tenantId && selection.organizationReference === owner.organizationReference
+        && selection.providerReference === 'provider:quickbooks' && selection.documentReference === '81' && !selection.section) {
+        return {readerReference: 'reader:quickbooks-fixture', documentReference: '81', revision}
+      }
+    },
+  }, async (_selection, readerReference) => readerReference === 'reader:quickbooks-fixture' ? provider : undefined)
+  const manager = new LinkedDocumentManager({repository: new InMemoryLinkedDocumentRepository(), resolveProvider})
+  const link = {providerReference: 'provider:quickbooks', documentReference: '81'}
+  await assert.rejects(provider.read('81/99'), {code: 'invalid'})
+  await assert.rejects(manager.registerFromProvider(owner, {...link, documentReference: '82'}), {code: 'unavailable'})
+  await assert.rejects(manager.registerFromProvider({...owner, tenantId: 'tenant:foreign'}, link), {code: 'unavailable'})
+  assert.equal(requests.length, 0)
+  const indexed = await manager.registerFromProvider(owner, link)
+  assert.equal(indexed.mediaType, 'application/pdf')
+  assert.deepEqual(Buffer.from((await manager.read(owner, indexed.artifactId)).bytes), original)
+  response = Buffer.concat([original, Buffer.from('changed form rendering')])
+  await assert.rejects(manager.read(owner, indexed.artifactId), {code: 'unavailable'})
+  response = Buffer.from('unexpected reply')
+  await assert.rejects(provider.read('81'), {code: 'unavailable'})
+  assert.deepEqual(requests, Array.from({length: 4}, () =>
+    ({url: '/v3/company/12345/invoice/81/pdf', accepted: 'application/pdf', authenticated: true})))
+  revision = undefined
+  await assert.rejects(manager.read(owner, indexed.artifactId), {code: 'unavailable'})
+  assert.equal(requests.length, 4)
 })

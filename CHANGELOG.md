@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Read an approved QuickBooks Online invoice PDF through the governed linked document path, using the selected company and exact invoice ID.
+
 - Persist controller approval and withdrawal of the active document catalog per tenant and organization, tied to the exact catalog revision and protected by a revision check.
 
 - Commit Firestore agreement invitations only if the publication approval revision still matches, and recheck the publisher assignment after the final authority lookup.

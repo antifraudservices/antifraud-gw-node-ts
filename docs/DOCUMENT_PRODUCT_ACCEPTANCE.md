@@ -767,6 +767,31 @@ The in-flight requests disclosed neither invoice metadata nor provider bytes.
 A subsequent request using the withdrawn assignment was also denied. The pilot uses the invoice class while the
 approved investor and other sector taxonomies are resolved separately.
 
+#### QuickBooks Online invoice PDF source
+
+The trusted linked-provider module can supply
+`createQuickBooksInvoicePdfProvider` for an admitted invoice. Resolve
+the company ID and OAuth access token from the approved connection on the
+server. Use the invoice ID as the exact provider document reference.
+The adapter calls the configured sandbox or production QuickBooks API
+and accepts a bounded PDF response. The linked index records the digest of
+the bytes it receives. If QuickBooks changes the invoice or its form
+style and renders different bytes, a saved exact-version link refuses
+that result. Removing the admission prevents another provider request.
+
+This adapter covers PDF intake. QuickBooks returns a PDF rendered with
+the company's form settings. Signing, structured invoice data and
+accounting imports have their own proof and integration contracts.
+[Intuit invoice API](https://developer.intuit.com/docs/api/accounting/invoice)
+and [Intuit OAuth 2.0](https://static.developer.intuit.com/output_html/qbo/docs/develop/authentication-and-authorization/oauth-2.0.html).
+
+Browser run `261228-utc-022215` used a local QuickBooks API fixture
+and separate test companies. Personal and Professional filed a linked
+invoice, retrieved its exact PDF, rejected changed bytes and stopped
+fetching after the admission was withdrawn. The test also denied access
+from the other tenant. The Intuit sandbox still requires authorization
+for the selected company.
+
 ## Private document sections
 
 A deployment can enable private sections in the document runtime through
