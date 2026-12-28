@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Prove exact 2 MiB supplier invoice delivery, scanner rejection and retry after a real ClamAV outage in the configured Gateway.
+
 - Accept addressed supplier invoice PDF attachments up to 2 MiB, with the existing envelope limit for XML and provider links.
 
 - Accept direct invoice PDFs up to 2 MiB through the configured invoice index, retaining existing XML and general request limits.
