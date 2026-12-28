@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Map verified UBL drafts through each accounting installation’s approved buyer, supplier, currency and item settings before contacting ERPNext.
+
 - Keep ERPNext accounting imports in draft and unpaid state and reject caller-controlled lifecycle or payment fields.
 
 - Preserve a verified UBL original alongside the private PDF on the same ERPNext draft when the accounting installation retains both.
