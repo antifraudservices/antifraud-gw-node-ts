@@ -517,6 +517,22 @@ check, the Gateway validates the current approval and confirms that its
 revision still matches after the authority lookup. See the
 [Firestore authorization test](../test/firestore-agreement-publication-authorizations.emulator.mjs).
 
+A deployment module can supply `agreementProofs(sections)` to compose
+these adapters with the Gateway's configured section index. Pass that
+index to `createFirestoreIndexedAgreementSource` so approval and signing
+read the same governed originals as section intake, including current
+section permissions, linked provider resolution and configured scanning.
+The Gateway refuses to start this factory without document sections and
+closes the source on failure. The deployment module still supplies the
+controller decision authority and the enrolled signer keys.
+
+Browser run `261228-utc-015405` exercised this configured index in both
+portals. Withdrawing section read access blocked preparation before a
+proof was stored. Restoring access allowed both signers to finish and
+download the offline package and printable annex. The uploaded and
+provider-linked originals were synthetic, as were the controller
+approval and enrolled signer keys.
+
 Browser run `261228-utc-015119` exercised a stored withdrawal during the
 original read in both portals. After a Gateway restart, the same request
 was denied and the recipient's inbox had no invitation for that version.
