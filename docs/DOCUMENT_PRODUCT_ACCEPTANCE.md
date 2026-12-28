@@ -517,6 +517,22 @@ check, the Gateway validates the current approval and confirms that its
 revision still matches after the authority lookup. See the
 [Firestore authorization test](../test/firestore-agreement-publication-authorizations.emulator.mjs).
 
+For the Firestore deployment, use `invitations`,
+`authorizeInvitationPublication` and `commitInvitationPublication` from
+the same adapter in the agreement source. The Gateway checks the live
+publisher assignment again after the authority lookup. Firestore then
+compares the exact approval revision and writes the entire approved
+roster in one transaction. A withdrawal committed first leaves every
+recipient inbox empty for that publication. Repeating a successful
+publication keeps the same invitation addresses.
+
+Browser run `261228-utc-015820` exercised the transaction in Personal
+and Professional against the Firestore emulator. The late withdrawal and
+a separate publisher assignment suspension before the write both returned
+an unavailable response and left the recipient inbox empty. A fresh
+approval enabled publication and both parties completed the signatures.
+The controller authority and signer keys were synthetic.
+
 A deployment module can supply `agreementProofs(sections)` to compose
 these adapters with the Gateway's configured section index. Pass that
 index to `createFirestoreIndexedAgreementSource` so approval and signing

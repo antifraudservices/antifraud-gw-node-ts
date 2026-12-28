@@ -63,6 +63,9 @@ export type AgreementProofDependencies = Readonly<{
   invitations?: AgreementInvitationRepository
   /** Verify the filing owner's current approval to address this exact version. */
   authorizeInvitationPublication?(actor: AgreementParticipant, version: string): Promise<boolean>
+  /** Atomically match the current publication approval and write the approved roster. */
+  commitInvitationPublication?(actor: AgreementParticipant, version: string, roster: readonly AgreementParticipant[],
+    confirmPublisher: () => Promise<void>): Promise<boolean>
   /** Supply current, independently governed signer status and verify the exact evidence before encoding the package. */
   buildVerifiedOfflinePackage?(evidence: AgreementOfflineEvidence): Promise<Uint8Array | undefined>
 }>
@@ -103,21 +106,27 @@ export class AgreementProofManager {
   /** Called by trusted approval intake after the original and roster have been approved. */
   async publishInvitations(version: string, authorize?: (owner: AgreementOwner) => Promise<void>): Promise<void> {
     if (!this.deps.invitations) throw new AgreementProofError('unavailable')
+    const roster = await this.#authorizedRoster(version, authorize)
+    await this.deps.invitations.address(version, roster)
+  }
+
+  async #authorizedRoster(version: string, authorize?: (owner: AgreementOwner) => Promise<void>) {
     const agreement = await this.#resolve(version)
     await authorize?.(agreement.original)
     await this.#readOriginal(agreement.original, agreement.manifest.documentContentId, version)
     const keys = await Promise.all(agreement.roster.map(participant => this.deps.resolveSignerKey(version, participant)))
     if (!keys.every(eligibleKey)) throw new AgreementProofError('unavailable')
     await authorize?.(agreement.original)
-    await this.deps.invitations.address(version, agreement.roster)
+    return agreement.roster
   }
 
   async publishApprovedInvitations(actor: WorkforceActor, version: string,
     reauthenticate?: () => Promise<WorkforceActor | undefined>) {
     const authorize = this.deps.authorizeInvitationPublication
-    if (!authorize || !this.#canPublish(actor)) throw new AgreementProofError('forbidden')
+    const {invitations, commitInvitationPublication} = this.deps
+    if (!invitations || !authorize || !this.#canPublish(actor)) throw new AgreementProofError('forbidden')
     const publisher = requireAgreementParticipant(actor, agreementInviteCapability)
-    await this.publishInvitations(version, async owner => {
+    const roster = await this.#authorizedRoster(version, async owner => {
       if (owner.tenantId !== publisher.tenantId || owner.organizationReference !== publisher.organizationReference) {
         throw new AgreementProofError('unavailable')
       }
@@ -125,6 +134,12 @@ export class AgreementProofManager {
       if (!await authorize({...publisher}, version)) throw new AgreementProofError('unavailable')
       await this.#requireCurrentPublisher(actor, publisher, reauthenticate)
     })
+    if (commitInvitationPublication) {
+      if (!await commitInvitationPublication(publisher, version, roster,
+        () => this.#requireCurrentPublisher(actor, publisher, reauthenticate))) throw new AgreementProofError('unavailable')
+    } else {
+      await invitations.address(version, roster)
+    }
     return {manifestVersion: version, status: 'published' as const}
   }
 
