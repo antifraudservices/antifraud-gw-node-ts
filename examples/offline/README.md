@@ -22,8 +22,8 @@ outage. Each invocation starts with local files and the device clock.
    signatures. The saved package supplies the originals and status
    evidence. The annex instructions tell recipients which verification
    file to save. When printing, preserve the margins and both complete
-   codes. The local lab checked A4 rasters at 150 dpi and a page fitted
-   to Letter at 200 dpi. Run `test/printable-document-instructions.live.mjs`
+   codes. The local lab checked the landscape annex at 150 dpi on A4
+   and with the page fitted to landscape Letter. Run `test/printable-document-instructions.live.mjs`
    with Poppler's `pdftotext` to check the generated instructions and
    print margins.
 
