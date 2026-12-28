@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Record exact candidate checks for local Fabric and cold-start A4 and US Letter verification with network access denied.
+
 - Run the ERPNext accounting worker CLI when its installation path contains symbolic links.
 
 - Enforce terminal qualification revocation in the local ledgers and serialize concurrent decisions with Firestore transactions.
