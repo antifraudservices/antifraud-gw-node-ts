@@ -6,6 +6,7 @@
 // 6. Losing the exact inline or link capability during delivery stops filing even if the sender retains the other capability. Withdrawal of the locator mapping during the first provider read stops the binding.
 // 7. A supplier enrolled with a pinned access token files the same addressed message reference separately for two verified recipients. The directory denies an unknown recipient, a spoofed sender and a replaced recipient assignment during admission.
 // 8. The sender delivers a 2 MiB PDF, but larger PDFs and oversized XML create no receipt or artifact. Reopen the Gateway and retrieve the exact PDF and receipt.
+// 9. Bootstrap the deployment intake profile with controller-approved supplier and destination records. Only the enrolled token delivers to the exact readable recipient. A withdrawn destination remains closed after reboot and a separately approved revision can recover the exact receipt.
 // Persistence: confidential originals and encrypted delivery continuity are durable and distinct from issuer signature verification.
 import assert from 'node:assert/strict'
 import {createHash, generateKeyPairSync, randomBytes, randomUUID, sign} from 'node:crypto'
@@ -73,7 +74,7 @@ test('receives one exact supplier invoice through the SDK transport and recovers
   let failBeforeIndex = true
   let withdrawDuringAdmission = false
   let afterAdmission
-  async function start(directory, invoiceSender) {
+  async function start(directory, invoiceSender, composedSource) {
     const runtime = await gateway.createConfiguredAntifraudServer({
       ANTIFRAUD_RUNTIME: 'documents', ANTIFRAUD_NETWORK_KIND: 'local-network',
       ANTIFRAUD_TEST_NETWORK_ENABLED: 'true', ANTIFRAUD_DOCUMENT_SOURCE_MODULE: '/run/addressed-invoice-fixture.mjs',
@@ -130,6 +131,7 @@ test('receives one exact supplier invoice through the SDK transport and recovers
             afterAdmission?.()
           },
           authentication: {...login(), ...(invoiceSender ? {invoiceSender} : {})},
+          ...composedSource,
           close: () => client.terminate(),
         }
       },
@@ -402,6 +404,70 @@ test('receives one exact supplier invoice through the SDK transport and recovers
     const recoveredLarge = await protectedDownload('other')
     assert.equal(recoveredLarge.status, 200)
     assert.deepEqual(Buffer.from(await recoveredLarge.arrayBuffer()), large)
+  })
+  await t.test('boots the composed invoice intake profile using the protected enrollment writers', async () => {
+    const loginProfile = login()
+    const supplierAudience = 'urn:example:profile:invoice-delivery'
+    const supplierBinding = {issuer: loginProfile.source.issuer, subject: 'service:profile-supplier',
+      clientId: 'profile-supplier', tokenId: 'profile-supplier-token'}
+    const supplierOrganization = {tenantId: 'tenant:profile-supplier', organizationReference: 'org:profile-supplier'}
+    const senderService = {...supplierOrganization, senderReference: authority.senderReference,
+      serviceReference: 'service:profile-supplier', capabilities: ['confidential-artifact:write']}
+    const recipient = authority.recipientReference
+    const recipientOwner = {tenantId: authority.actor.tenantId, organizationReference: authority.actor.organizationReference}
+    const filing = {employeeReference: authority.actor.employeeReference, assignmentReference: authority.actor.assignmentReference,
+      capabilities: ['confidential-artifact:write']}
+    const profile = gateway.createFirestoreInvoiceIntakeProfile({
+      firestore: db, prefix: prefix + 'profile_', keys,
+      trust: {source: loginProfile.source, recipient: loginProfile.recipient,
+        invoiceSender: {...loginProfile.source, audience: supplierAudience, clients: [supplierBinding.clientId]}},
+      authority: {
+        tokenAdmissions: {async resolveSourceAssignment() {return authority.actor}, async resolveDisclosureRecipient() {}},
+        services: {
+          async authorizeApproval(reference) {return reference === 'controller:supplier-approval'},
+          async authorizeWithdrawal() {return false},
+          async resolveVerifiedOrganization() {return {...supplierOrganization, senderReference: senderService.senderReference}},
+          async resolveAssignment() {return senderService},
+        },
+        destinations: {
+          async authorizeChange() {return true},
+          async resolveVerifiedOrganization(reference) {if (reference === recipient) return recipientOwner},
+          async resolveFilingAssignment() {return authority.actor},
+        },
+      },
+    })
+    const ownerTokenId = 'profile-owner-token'
+    const ownerBinding = {issuer: loginProfile.source.issuer, subject: 'buyer', clientId: 'invoice-reader', tokenId: ownerTokenId}
+    const expiresAt = Math.floor(Date.now() / 1000) + 300
+    assert.equal(await profile.enrollment.admissions.admitSource({binding: ownerBinding, identity: authority.actor, expiresAt}), true)
+    const ownerToken = loginProfile.token('buyer', {jti: ownerTokenId})
+    const supplierToken = loginProfile.token(supplierBinding.subject, {aud: supplierAudience, client_id: supplierBinding.clientId,
+      jti: supplierBinding.tokenId, scope: 'invoice:deliver-inline'})
+    assert.equal(await profile.enrollment.services.approve({decisionReference: 'controller:supplier-approval', service: senderService}), true)
+    assert.equal(await profile.enrollment.admissions.admitInvoiceSender({binding: supplierBinding, identity: senderService, expiresAt}), true)
+    const command = {recipientReference: recipient, owner: recipientOwner, filing, decisionReference: 'controller:enable-profile', expectedRevision: null}
+    const initial = await profile.enrollment.destinations.change(command)
+    assert.ok(initial)
+    const configured = await start(undefined, undefined, profile.source)
+    baseUrl = configured.origin
+    const original = Buffer.from('%PDF-1.4\nConfigured profile invoice\n%%EOF')
+    const input = {...submission(original), messageId: 'configured-profile-invoice'}
+    const receipt = await sender(recipient, supplierToken).deliver(input)
+    assert.equal(receipt.deliveryStatus, 'delivered')
+    const revoked = await profile.enrollment.destinations.change({...command, filing: null,
+      decisionReference: 'controller:disable-profile', expectedRevision: initial})
+    assert.ok(revoked)
+    await configured.close()
+    baseUrl = (await start(undefined, undefined, profile.source)).origin
+    await assert.rejects(sender(recipient, supplierToken).deliver(input), /HTTP 404/)
+    assert.ok(await profile.enrollment.destinations.change({...command, expectedRevision: revoked,
+      decisionReference: 'controller:enable-replacement-profile'}))
+    const repeated = await sender(recipient, supplierToken).deliver(input)
+    assert.equal(repeated.deliveryReference, receipt.deliveryReference)
+    const response = await fetch(baseUrl + '/v1/document-index/invoices/' + contentId(original) + '/file',
+      {headers: {authorization: 'Bearer ' + ownerToken}})
+    assert.equal(response.status, 200)
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()), original)
   })
 })
 

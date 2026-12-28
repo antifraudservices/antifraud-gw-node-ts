@@ -1136,6 +1136,36 @@ the same delivery complete to the original recipient. Both recipients
 downloaded their exact PDFs and ERPNext enforced the separate accounting
 grants. This run used a synthetic controller and local Firestore.
 
+Use `createFirestoreInvoiceIntakeProfile` in the deployment-owned
+module exported as `createDocumentServiceSource`. Pass the authorized
+Firestore client, collection prefix, protected index keys, four distinct
+token trust configurations when the accounting workload is enabled, and
+the deployment's current controller, assignment and identity authorities.
+The returned `source` provides document token authentication, addressed
+intake and the private invoice index. Compose it with the deployment's
+confidential artifact storage, approved link reader, disclosure repository,
+quota, proof authorities and lifecycle cleanup. The hosted runtime still
+requires the configured scanner and tenant-scoped original storage.
+
+The returned `enrollment` exposes writers for the supplier service,
+recipient destination and exact token bindings. Keep them in trusted
+enrollment or controller operations. Provide `resolveProviderLink`
+only for an approved provider integration. This callback maps the
+protected locator to an enrolled provider and opaque document reference.
+The shared profile supplies no identity records, keys or partner approvals
+and has no fallback demo mode. Its collections keep distinct protection
+domains under the supplied prefix. An existing deployment must use its
+existing protected stores or verify migration before replacing the source.
+
+Browser run `261228-utc-045623` started the configured Gateway through
+its normal source module with the shared profile. The trusted fixture
+enrolled the supplier service, the two buyer routes and the signed
+portal, supplier and accounting credentials through the same profile.
+Both portals recovered exact attached invoices. The source resolved
+the approved ERPNext link. Supplier and destination withdrawals
+survived Gateway restarts, and ERPNext used a separate accounting grant.
+The test used synthetic identity and controller enrollment.
+
 The source can use `createFirestoreAccountingConnections` as the
 protected accounting connection registry. Use its `resolve` for
 both `resolveDisclosureRecipient` and the token admission adapter.

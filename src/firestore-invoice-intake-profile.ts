@@ -1,0 +1,55 @@
+import type {Firestore} from '@google-cloud/firestore'
+import {createFirestoreAddressedInvoiceReceiptRepository, type AddressedInvoiceIntakeSource} from './addressed-invoice-intake.js'
+import type {DocumentServiceSource} from './configured-server.js'
+import {createFirestoreDocumentAccessAdmissions} from './firestore-document-access-admissions.js'
+import {createFirestoreInvoiceDeliveryServices, type InvoiceDeliveryServiceAuthority} from './firestore-invoice-delivery-services.js'
+import {createFirestoreInvoiceDestinations, type InvoiceDestinationAuthority} from './firestore-invoice-destinations.js'
+import {createFirestoreInvoiceDocumentIndexRepository} from './firestore-invoice-document-index.js'
+import type {ProtectedDocumentIndexKeys} from './firestore-protected-document-index.js'
+
+type Authentication = DocumentServiceSource['authentication']
+type SenderTrust = Omit<NonNullable<Authentication['invoiceSender']>, 'resolveAdmission'>
+type AdmissionAuthority = Parameters<typeof createFirestoreDocumentAccessAdmissions>[3]
+
+export type FirestoreInvoiceIntakeConfiguration = Readonly<{
+  firestore: Pick<Firestore, 'collection' | 'runTransaction'>
+  prefix: string
+  keys: ProtectedDocumentIndexKeys
+  trust: Pick<Authentication, 'source' | 'recipient' | 'workload' | 'now'> & Readonly<{invoiceSender: SenderTrust}>
+  authority: Readonly<{
+    tokenAdmissions: Omit<AdmissionAuthority, 'resolveInvoiceSender' | 'now'>
+    services: InvoiceDeliveryServiceAuthority
+    destinations: InvoiceDestinationAuthority
+    resolveProviderLink?: AddressedInvoiceIntakeSource['resolveProviderLink']
+  }>
+}>
+
+/** Assemble the managed invoice delivery configuration and the trusted enrollment writers using the same protected store. */
+export function createFirestoreInvoiceIntakeProfile({
+  firestore, prefix, keys, trust, authority,
+}: FirestoreInvoiceIntakeConfiguration) {
+  const services = createFirestoreInvoiceDeliveryServices(firestore, prefix, keys, authority.services)
+  const destinations = createFirestoreInvoiceDestinations(firestore, prefix, keys, authority.destinations)
+  const admissions = createFirestoreDocumentAccessAdmissions(firestore, prefix, keys, {
+    now: trust.now,
+    resolveSourceAssignment: authority.tokenAdmissions.resolveSourceAssignment.bind(authority.tokenAdmissions),
+    resolveDisclosureRecipient: authority.tokenAdmissions.resolveDisclosureRecipient.bind(authority.tokenAdmissions),
+    resolveInvoiceSender: services.resolve,
+  })
+  const source = {
+    authentication: {
+      ...trust,
+      invoiceSender: {...trust.invoiceSender, resolveAdmission: admissions.resolveInvoiceSender},
+      resolveSource: admissions.resolveSource,
+      resolveRecipient: admissions.resolveRecipient,
+      resolveWorkload: admissions.resolveWorkload,
+    },
+    addressableInvoiceIntake: {
+      repository: createFirestoreAddressedInvoiceReceiptRepository(firestore, prefix, keys),
+      directory: {resolveVerifiedRecipient: destinations.resolveVerifiedRecipient},
+      resolveProviderLink: authority.resolveProviderLink?.bind(authority),
+    },
+    invoiceIndexRepository: createFirestoreInvoiceDocumentIndexRepository(firestore, prefix, keys),
+  } satisfies Pick<DocumentServiceSource, 'authentication' | 'addressableInvoiceIntake' | 'invoiceIndexRepository'>
+  return {source, enrollment: {services, destinations, admissions}}
+}
