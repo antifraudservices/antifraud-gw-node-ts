@@ -21,6 +21,7 @@ type Receipt = Readonly<{deliveryReference: string; deliveredAt: string}>
 type DeliveryRecord = Binding & Readonly<{senderReference: string; recipientReference: string; receipt?: Receipt}>
 
 export type AddressedInvoiceAuthority = Readonly<{senderReference: string; recipientReference: string; actor: WorkforceActor}>
+type RefreshAddressedAuthority = () => Promise<AddressedInvoiceAuthority>
 type AddressedInvoiceReceiptRepository = Readonly<{
   reserve(scope: DeliveryScope, binding: Binding): Promise<DeliveryRecord>
   finish(scope: DeliveryScope, binding: Binding): Promise<Receipt>
@@ -105,31 +106,33 @@ export class AddressedInvoiceIntake {
     const delivery = readInvoiceDelivery(message)
     const {actor, senderReference, recipientReference} = authority
     const scope = {tenantId: actor.tenantId, organizationReference: actor.organizationReference, senderReference, recipientReference}
-    await this.#assertAuthority(credential, authority)
+    const capability = delivery.kind === 'linked' ? 'linked-document:register' : 'confidential-artifact:write'
+    const refreshAuthority = () => this.#assertAuthority(credential, authority, capability)
     const recorded = delivery.kind === 'linked'
-      ? await this.#receiveLink(credential, authority, scope, delivery)
-      : await this.#receiveInline(credential, authority, scope, delivery)
-    await this.#assertAuthority(credential, authority)
+      ? await this.#receiveLink(authority, scope, delivery, refreshAuthority)
+      : await this.#receiveInline(authority, scope, delivery, refreshAuthority)
+    await refreshAuthority()
     if (recorded.receipt) return recorded.receipt
     const receipt = await this.deps.repository.finish(scope, recorded)
-    await this.#assertAuthority(credential, authority)
+    await refreshAuthority()
     return receipt
   }
 
-  async #receiveInline(credential: string, authority: AddressedInvoiceAuthority, scope: DeliveryScope,
-    file: Binding & Readonly<{bytes: Uint8Array; fileName: string; mediaType: string}>,
+  async #receiveInline(authority: AddressedInvoiceAuthority, scope: DeliveryScope,
+    file: Binding & Readonly<{bytes: Uint8Array; fileName: string; mediaType: string}>, refreshAuthority: RefreshAddressedAuthority,
   ) {
     const {actor} = authority
     this.deps.index.validateUpload(actor, file)
+    await refreshAuthority()
     const {messageId, artifactId, documentReference, fingerprint, bytes, mediaType, fileName} = file
     const recorded = await this.#reserve(scope, {messageId, artifactId, documentReference, fingerprint})
     if (recorded.receipt) return recorded
     await this.deps.admitUpload?.(actor, 'organization', {artifactId, bytes})
-    await this.#assertAuthority(credential, authority)
+    await refreshAuthority()
     const artifacts = this.deps.artifactsForTenant(actor.tenantId)
     await artifacts.put({artifactId, bytes, mediaType, fileName, organizationReference: actor.organizationReference, retryExact: true})
-    await this.#assertAuthority(credential, authority)
-    await this.deps.index.recordUploaded(actor, artifactId, mediaType)
+    const current = await refreshAuthority()
+    await this.deps.index.recordUploaded(current.actor, artifactId, mediaType)
     return recorded
   }
 
@@ -139,45 +142,49 @@ export class AddressedInvoiceIntake {
     return recorded
   }
 
-  async #receiveLink(credential: string, authority: AddressedInvoiceAuthority, scope: DeliveryScope,
-    link: AddressedProviderLink & Binding,
+  async #receiveLink(authority: AddressedInvoiceAuthority, scope: DeliveryScope,
+    link: AddressedProviderLink & Binding, refreshAuthority: RefreshAddressedAuthority,
   ) {
     if (!authority.actor.capabilities.includes('linked-document:register')) throw new AddressedInvoiceIntakeError('forbidden')
     const {locator, documentReference, artifactId, mediaType, contentSize} = link
     const descriptor = {locator, documentReference, artifactId, mediaType, contentSize}
-    const selection = await this.deps.resolveProviderLink?.(authority, descriptor)
+    const initial = await refreshAuthority()
+    const selection = await this.deps.resolveProviderLink?.(initial, descriptor)
     if (!selection) throw new AddressedInvoiceIntakeError('unavailable')
     const {providerReference, documentReference: providerDocumentReference} = selection
+    const recheck = async () => {
+      const current = await refreshAuthority()
+      const currentSelection = await this.deps.resolveProviderLink?.(current, descriptor)
+      if (currentSelection?.providerReference !== providerReference || currentSelection.documentReference !== providerDocumentReference) {
+        throw new AddressedInvoiceIntakeError('unavailable')
+      }
+    }
     const fingerprint = createHash('sha256').update(JSON.stringify([link.fingerprint, providerReference, providerDocumentReference])).digest('hex')
-    await this.#assertAuthority(credential, authority)
+    await recheck()
     const recorded = await this.#reserve(scope, {messageId: link.messageId, fingerprint, artifactId, documentReference})
-    await this.deps.linkedDocuments.register(authority.actor,
-      {providerReference, documentReference: providerDocumentReference, artifactId}, original => {
+    await this.deps.linkedDocuments.register(initial.actor,
+      {providerReference, documentReference: providerDocumentReference, artifactId}, async original => {
         if (original.mediaType !== mediaType || original.bytes.byteLength !== contentSize) {
           throw new AddressedInvoiceIntakeError('unavailable')
         }
         validateInvoiceOriginal(original)
+        await recheck()
       })
-    const recheck = async () => {
-      await this.#assertAuthority(credential, authority)
-      const current = await this.deps.resolveProviderLink?.(authority, descriptor)
-      if (current?.providerReference !== providerReference || current.documentReference !== providerDocumentReference) {
-        throw new AddressedInvoiceIntakeError('unavailable')
-      }
-    }
-    if (recorded.receipt) await recheck()
-    else await this.deps.index.recordLinked(authority.actor, artifactId, recheck)
+    if (!recorded.receipt) await this.deps.index.recordLinked(initial.actor, artifactId, recheck)
+    await recheck()
     return recorded
   }
 
-  async #assertAuthority(credential: string, expected: AddressedInvoiceAuthority) {
+  async #assertAuthority(credential: string, expected: AddressedInvoiceAuthority, capability: string) {
     const current = await this.authorize(credential)
     const actor = expected.actor
     if (current.senderReference !== expected.senderReference || current.recipientReference !== expected.recipientReference
       || current.actor.tenantId !== actor.tenantId || current.actor.organizationReference !== actor.organizationReference
-      || current.actor.employeeReference !== actor.employeeReference || current.actor.assignmentReference !== actor.assignmentReference) {
+      || current.actor.employeeReference !== actor.employeeReference || current.actor.assignmentReference !== actor.assignmentReference
+      || !current.actor.capabilities.includes(capability)) {
       throw new AddressedInvoiceIntakeError('unavailable')
     }
+    return current
   }
 }
 

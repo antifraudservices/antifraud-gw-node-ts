@@ -125,6 +125,23 @@ recover the same receipt. A different document in that message is
 rejected. The receipt binds the sender, destination and document
 reference. Issuer signatures still have their own verification path.
 
+The sender must retain the permission for the representation it is
+delivering. The Gateway rechecks inline write permission after admission
+and before indexing and returning a receipt. For a protected link, it
+rechecks link registration permission and the exact locator mapping
+after fetching the original, before binding it and again before indexing.
+A withdrawal detected before a protected write prevents that write. A
+pending delivery can be retried after the same authority is restored.
+
+The local browser run `261228-utc-031553` removed the inline permission
+during upload admission and the link permission during an ERPNext
+provider read. The SDK received no receipt, and the recipient's
+index and protected storage had no new original or link. Restoring
+each exact permission let the original delivery finish for both
+Personal and Professional. Each buyer reopened the exact originals,
+and the accounting flow completed in local ERPNext with laboratory
+enrollment and emulated Firestore.
+
 The optional configured source supplies `addressableInvoiceIntake` with
 its authentication function and a protected receipt repository. The
 Gateway requires tenant-scoped artifact storage and the invoice index
