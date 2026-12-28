@@ -298,6 +298,15 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
         return {...evidence, originals}
       },
     } : educationSource
+    let scannerReadiness: Promise<boolean> | undefined
+    const readinessSample = Buffer.from('Antifraud document scanner readiness probe')
+    async function checkDocumentReadiness() {
+      if (!scan) return true
+      scannerReadiness ??= requireCleanDocument(scan, readinessSample)
+        .then(() => true, () => false)
+        .finally(() => { scannerReadiness = undefined })
+      return scannerReadiness
+    }
     const server = createServer(createAntifraudGatewayHttpHandler({
       artifacts, artifactsForTenant, linkedDocuments, invoiceIndex, addressedInvoiceIntake, invoiceProofVerification, admitDocumentUpload, sectionIndex,
       invoiceIssuing: invoiceIssuing && new InvoiceIssuingManager(invoiceIssuing,
@@ -306,6 +315,7 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
       fulfillmentSigning: signing && resolveRequest && new FulfillmentSigningManager({...signing, resolveRequest}),
       agreementProofs: scannedAgreement && new AgreementProofManager(scannedAgreement),
       educationBooklets: scannedEducation && new EducationBookletExportManager(scannedEducation),
+      checkDocumentReadiness,
       resolveActor: auth.resolveActor, disclosures: {manager, authenticateRecipient: auth.authenticateRecipient},
     }))
     return {server, runtime: 'documents', close: closeRuntime(server, () => source.close(), async () => undefined)}

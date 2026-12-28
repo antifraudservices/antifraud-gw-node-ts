@@ -1741,6 +1741,16 @@ A rejected upload is not stored. Scanner errors, invalid replies and
 timeouts withhold the file. Uploads and downloads continue only when
 the active scanner returns a clean result.
 
+For the hosted document workload, use `GET /healthz` for process
+liveness and `GET /readyz` for readiness. A configured scanner must
+return a clean verdict for a fixed harmless sample. A missing socket,
+invalid verdict or timeout returns HTTP 503 with a generic status and
+`Cache-Control: no-store`. The probe uses the same streaming command as
+document inspection, without reading a tenant file. Concurrent readiness
+requests share any scan already in flight. Readiness checks scanner
+availability. Validate signature freshness and detection with separate
+operational evidence.
+
 In the local browser run both portals denied a marked PDF upload and
 a marked provider XML, and withheld a clean linked original while the
 scanner was disconnected. After reconnecting it, the clean original

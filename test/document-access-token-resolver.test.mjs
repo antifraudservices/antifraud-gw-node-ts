@@ -1,4 +1,4 @@
-// Flow contract: the normal Gateway HTTP entry points accept short-lived, correctly purposed OAuth access tokens for an individual controller, a workforce member and an ERP connection. Registered live assignments supply all authority. Stale assignments, wrong audiences, clients, keys and scopes fail before reading a provider. Agreement export requires its own scope and a live grant. An automated invoice workload uses its own audience, exact operation scopes and live service admission. Unapproved provider originals are denied by the configured runtime. Uploaded originals and disclosures bind the exact tenant even if two tenants have the same organization reference. Invalid configured verification keys prevent the document Gateway from opening. An indexed agreement source requires the runtime section index and closes its resources if startup fails. Hosted document intake requires a configured scanner. An education original from a trusted source adapter is scanned before a private download can leave the Gateway.
+// Flow contract: the normal Gateway HTTP entry points accept short-lived, correctly purposed OAuth access tokens for an individual controller, a workforce member and an ERP connection. Registered live assignments supply all authority. Stale assignments, wrong audiences, clients, keys and scopes fail before reading a provider. Agreement export requires its own scope and a live grant. An automated invoice workload uses its own audience, exact operation scopes and live service admission. Unapproved provider originals are denied by the configured runtime. Uploaded originals and disclosures bind the exact tenant even if two tenants have the same organization reference. Invalid configured verification keys prevent the document Gateway from opening. An indexed agreement source requires the runtime section index and closes its resources if startup fails. Hosted document intake requires a configured scanner. An education original from a trusted source adapter is scanned before a private download can leave the Gateway. The readiness route performs a bounded clean scan and reports failures without including scanner diagnostics.
 import assert from 'node:assert/strict'
 import {createHash, generateKeyPairSync, sign} from 'node:crypto'
 import {NodeManagedWallet} from 'antifraud-sdk-node-ts'
@@ -557,7 +557,8 @@ test('scans exact education originals supplied by the configured source before e
   runtime.server.listen(0, '127.0.0.1')
   await once(runtime.server, 'listening')
   t.after(() => runtime.close())
-  const download = (query = '') => fetch('http://127.0.0.1:' + runtime.server.address().port + '/v1/document-index/education-booklets' + query, {
+  const origin = 'http://127.0.0.1:' + runtime.server.address().port
+  const download = (query = '') => fetch(origin + '/v1/document-index/education-booklets' + query, {
     method: 'POST', headers: {authorization: 'Bearer ' + token({scope: 'education:export-booklet'}),
       'content-type': 'application/json'}, body: JSON.stringify({credentialVersions: [version]}),
   })
@@ -573,6 +574,28 @@ test('scans exact education originals supplied by the configured source before e
   assert.equal(clean.status, 200)
   assert.equal((await clean.json()).credentials[0].originals[0].bytes, original.toString('base64'))
   assert.equal(verified, 1)
+  const beforeProbe = received.length
+  const ready = await fetch(origin + '/readyz')
+  assert.equal(ready.status, 200)
+  assert.equal(ready.headers.get('cache-control'), 'no-store')
+  assert.deepEqual(await ready.json(), {status: 'ok'})
+  assert.equal(received.length, beforeProbe + 1)
+  assert.equal(received.at(-1).includes(original), false)
+
+  reply = 'stream: Sensitive scanner diagnostic ERROR\0'
+  const unavailable = await fetch(origin + '/readyz')
+  assert.equal(unavailable.status, 503)
+  assert.equal(unavailable.headers.get('cache-control'), 'no-store')
+  assert.deepEqual(await unavailable.json(), {status: 'unavailable'})
+
   await new Promise(resolve => service.close(resolve))
+  assert.equal((await fetch(origin + '/healthz')).status, 200)
+  assert.equal((await fetch(origin + '/readyz')).status, 503)
   assert.equal((await download()).status, 404)
+
+  reply = 'stream: OK\0'
+  service.listen(path)
+  await once(service, 'listening')
+  assert.equal((await fetch(origin + '/readyz')).status, 200)
+  assert.equal((await download()).status, 200)
 })
