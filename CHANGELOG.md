@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Persist controller approval and withdrawal of the active document catalog per tenant and organization, tied to the exact catalog revision and protected by a revision check.
+
 - Commit Firestore agreement invitations only if the publication approval revision still matches, and recheck the publisher assignment after the final authority lookup.
 
 - Let a configured agreement proof source use the Gateway section index for governed originals and reject startup when its section configuration is missing.
