@@ -70,6 +70,25 @@ timestamp where supplied by the shared verifier. Verification uses
 offline trust as of the signed snapshot. Refresh expired status when
 service returns.
 
+## Check actual paper and phone capture
+
+Use a synthetic invoice, agreement or education booklet with its exact
+saved package and independently supplied trust. Print the matching
+portrait annex at actual size on A4 or US Letter. Measure the 78.5 mm
+QR square including the quiet margin. Fold on the vertical line and
+capture each face separately with the phone, in the order shown on
+the page. For a multi-page annex, finish both faces on each page
+before moving to the next.
+
+Keep the captured images local. Decode the QR text and pass the pairs
+to the offline verifier with the corresponding package and trust file.
+Measure the printed result and repeat the check after substituting a
+face from another document. Record the paper size, printer, print
+scale, measured width, phone model, capture results, verification
+status and denial of the mismatched face. Report raster-generated
+images separately from photos taken of physical paper. For a synthetic
+historical status fixture, use its recorded capture-time trust window.
+
 ## Reproduce the acceptance check
 
 `test/offline-document-verifier.live.mjs` takes an absolute
