@@ -2464,6 +2464,20 @@ matched their source proofs at 203 dpi and 300 dpi across A4 and US Letter.
 At 150 dpi, 10 of 20 pairs decoded. Physical paper and phone-to-phone
 scanning remain to be tested. This paper option applies to PDF generation only.
 
+
+In run `261228-utc-061149`, Personal and Professional both used explicit
+A4 and US Letter download actions for invoices, agreements and education
+booklets. The browsers exercised the normal BFF and Gateway routes with
+local SDK and UI package candidates. The invoice scenario used real local
+ERPNext. The verifier measured the media boxes and decoded 28 exact QR
+pairs from 16 PDFs rasterized at 300 dpi. It measured the same 78.5 mm
+quiet-zone footprint and confirmed upright, centered codes on both paper
+sizes. The run covered ordered and independent signing for agreements,
+education export withdrawal and loss of the invoice accounting grant.
+Release of the portal controls requires the exact SDK and UI packages in
+the portal lockfiles. The browser evidence is in
+`A4 and US Letter signature annex browser evidence - 261228-utc-061149.json`.
+
 Run `261228-utc-051741` repeated the same cases with a landscape annex and
 larger codes. All 20 pairs matched the original proof text at 150 dpi
 on both A4 and a layout fitted to landscape Letter. The cold-start
