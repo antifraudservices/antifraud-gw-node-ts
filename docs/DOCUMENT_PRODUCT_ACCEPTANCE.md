@@ -1913,8 +1913,21 @@ holder can retrieve the exact clean original in the JSON export and
 download a printable PDF annex. Both exports reject a marked original
 and withhold the clean original during a daemon outage. Readiness returns
 HTTP 503 while liveness still returns HTTP 200. Restarting the daemon
-restores readiness and both exports. Build the Gateway and set
-`ANTIFRAUD_TEST_CLAMD` to the absolute path of an executable `clamd`, then run
+restores readiness and both exports.
+
+Run `261228-utc-041533` also exercised the addressed Node SDK route
+with a verified supplier, a separately resolved recipient, managed
+wallet sealing and a real ClamAV daemon. A clean 2 MiB file was
+downloaded from the recipient's invoice index byte for byte. A synthetic
+signature near the end of a 2 MiB attachment returned HTTP 422. A clean
+attachment sent during a daemon outage returned HTTP 503. Neither failure
+consumed the recipient's quota, stored an original or returned a delivery
+receipt. Restarting ClamAV allowed the exact same message to be delivered.
+The scanner run used local in-memory storage and receipt adapters. The
+separate addressed invoice emulator test covers Firestore durability.
+
+Build the Gateway and set `ANTIFRAUD_TEST_CLAMD` to the absolute path of an
+executable `clamd`, then run
 `node --test test/document-scanner-readiness.live.mjs`. This is local
 evidence for the configured boundary and recovery. Updated operational
 signatures, the deployed scanner configuration and alerting require their
