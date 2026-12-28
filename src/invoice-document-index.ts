@@ -5,6 +5,7 @@ import type {ConfidentialArtifactRepository, WorkforceActor} from './index.js'
 import type {LinkedDocumentManager, LinkedDocumentSource} from './linked-document-manager.js'
 
 export const invoiceClassification = 'https://schema.org/Invoice'
+export const invoicePdfLimit = 2 * 1024 * 1024
 
 type Original = Awaited<ReturnType<ConfidentialArtifactRepository['get']>>
 type IndexSource = LinkedDocumentSource

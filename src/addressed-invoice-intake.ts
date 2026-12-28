@@ -11,7 +11,7 @@ import type {AdmitDocumentUpload} from './document-upload-quota.js'
 import {createFirestoreProtectedDocumentIndex, type ProtectedDocumentIndexKeys} from './firestore-protected-document-index.js'
 import type {ConfidentialArtifactRepository, WorkforceActor} from './index.js'
 import {readInlineDocumentAttachment} from './inline-document-attachment.js'
-import {invoiceClassification, validateInvoiceOriginal, type InvoiceDocumentIndex} from './invoice-document-index.js'
+import {invoiceClassification, invoicePdfLimit, validateInvoiceOriginal, type InvoiceDocumentIndex} from './invoice-document-index.js'
 
 import type {LinkedDocumentManager} from './linked-document-manager.js'
 
@@ -127,11 +127,13 @@ export class AddressedInvoiceIntake {
     return {senderReference: authentication.senderReference, recipientReference: recipient, actor: structuredClone(destination.actor)}
   }
 
-  async receive(credential: string, authentication: DeliveryAuthentication, message: Record<string, unknown>) {
+  async receive(
+    credential: string, authentication: DeliveryAuthentication, message: Record<string, unknown>, extendedEnvelope: boolean,
+  ) {
     if (message.from !== authentication.senderReference || !Array.isArray(message.to)
       || message.to.length !== 1 || !isReference(message.to[0])) throw new AddressedInvoiceIntakeError('unavailable')
     const authority = await this.#resolveAuthority(authentication, message.to[0])
-    const delivery = readInvoiceDelivery(message)
+    const delivery = readInvoiceDelivery(message, extendedEnvelope)
     const {actor, senderReference, recipientReference} = authority
     const scope = {tenantId: actor.tenantId, organizationReference: actor.organizationReference, senderReference, recipientReference}
     const capability = delivery.kind === 'linked' ? 'linked-document:register' : 'confidential-artifact:write'
@@ -251,7 +253,7 @@ function descriptor(node: Record<string, unknown>) {
 }
 
 /** Rebuild the governed graph to verify its document, encoding and exact attachment relationship. */
-function readInvoiceDelivery(message: Record<string, unknown>) {
+function readInvoiceDelivery(message: Record<string, unknown>, extendedEnvelope: boolean) {
   const {id: messageId, body, attachments} = message
   if (Object.keys(message).length !== 5 || !isReference(messageId)
     || !Array.isArray(attachments) || attachments.length !== 1) throw new AddressedInvoiceIntakeError('invalid')
@@ -272,6 +274,10 @@ function readInvoiceDelivery(message: Record<string, unknown>) {
     const attachment = object(attachments[0])
     const data = object(attachment.data)
     const inline = Object.hasOwn(data, 'base64')
+    const inlinePdf = inline && mediaType === 'application/pdf'
+    if ((extendedEnvelope && !inlinePdf) || (inlinePdf && metadata.contentSize > invoicePdfLimit)) {
+      throw new AddressedInvoiceIntakeError('invalid')
+    }
     const decoded = inline ? readInlineDocumentAttachment(attachment as DidCommInlineBinaryAttachment, metadata) : undefined
     const artifactId = decoded ? buildSha3_384EvidenceContentIdFromDigest(decoded.digest) : object(media.identifier).value
     if (!isReference(artifactId)) throw new AddressedInvoiceIntakeError('invalid')

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Accept addressed supplier invoice PDF attachments up to 2 MiB, with the existing envelope limit for XML and provider links.
+
 - Accept direct invoice PDFs up to 2 MiB through the configured invoice index, retaining existing XML and general request limits.
 
 - Store large sealed originals as one atomic batch of bounded Firestore records and verify the assembled bytes at readback.
