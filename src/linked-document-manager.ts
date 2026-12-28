@@ -182,9 +182,42 @@ type HttpLinkedDocumentProviderConfig = Readonly<{
 }>
 
 /** Build an adapter for a configured provider document API. Only opaque document references reach the adapter. */
-export function createHttpLinkedDocumentProvider(config: HttpLinkedDocumentProviderConfig): Readonly<{
-  read(documentReference: string): Promise<Original>
-}> {
+export function createHttpLinkedDocumentProvider(config: HttpLinkedDocumentProviderConfig): Pick<LinkedDocumentProvider, 'read'> {
+  return createHttpDocumentReader(config)
+}
+
+type QuickBooksInvoicePdfProviderConfig = Pick<HttpLinkedDocumentProviderConfig, 'resolveBearer' | 'maxBytes' | 'timeoutMs'> & Readonly<{
+  environment: 'sandbox' | 'production'
+  /** Selected by the approved provider installation. */
+  realmId: string
+  /** Allows a fixture only on an explicit loopback origin in sandbox mode. */
+  loopbackTestOrigin?: string
+}>
+
+/** Reads the PDF for one admitted QuickBooks company using its server-owned OAuth credential. */
+export function createQuickBooksInvoicePdfProvider(config: QuickBooksInvoicePdfProviderConfig): Pick<LinkedDocumentProvider, 'read'> {
+  const {environment, realmId, loopbackTestOrigin} = config
+  if ((environment !== 'sandbox' && environment !== 'production') || !quickBooksId(realmId)) {
+    throw new TypeError('A configured QuickBooks environment and company ID are required.')
+  }
+  let origin = environment === 'sandbox' ? 'https://sandbox-quickbooks.api.intuit.com' : 'https://quickbooks.api.intuit.com'
+  if (loopbackTestOrigin !== undefined) {
+    const testOrigin = new URL(loopbackTestOrigin)
+    if (environment !== 'sandbox' || testOrigin.protocol !== 'http:'
+      || !['127.0.0.1', '[::1]'].includes(testOrigin.hostname) || testOrigin.href !== testOrigin.origin + '/') {
+      throw new TypeError('The QuickBooks fixture requires a loopback sandbox origin.')
+    }
+    origin = testOrigin.origin
+  }
+  return createHttpDocumentReader({...config, endpoint: origin + '/v3/company/' + realmId + '/invoice/',
+    allowLoopbackTest: loopbackTestOrigin !== undefined}, true)
+}
+
+function quickBooksId(value: unknown): value is string {
+  return typeof value === 'string' && /^[0-9]{1,32}$/u.test(value)
+}
+
+function createHttpDocumentReader(config: HttpLinkedDocumentProviderConfig, quickBooksPdf = false): Pick<LinkedDocumentProvider, 'read'> {
   const endpoint = new URL(config.endpoint)
   const loopback = config.allowLoopbackTest && endpoint.protocol === 'http:'
     && ['127.0.0.1', '[::1]'].includes(endpoint.hostname)
@@ -201,20 +234,22 @@ export function createHttpLinkedDocumentProvider(config: HttpLinkedDocumentProvi
   const resolveBearer = config.resolveBearer
   return Object.freeze({
     async read(documentReference: string): Promise<Original> {
-      if (typeof documentReference !== 'string' || !providerReferenceShape.test(documentReference)) {
+      if (quickBooksPdf ? !quickBooksId(documentReference) : typeof documentReference !== 'string' || !providerReferenceShape.test(documentReference)) {
         throw new LinkedDocumentError('invalid')
       }
       const token = await resolveBearer()
       if (typeof token !== 'string' || !/^[!-~]+$/u.test(token)) throw new LinkedDocumentError('unavailable')
-      const response = await fetch(new URL(encodeURIComponent(documentReference), endpoint), {
+      const path = encodeURIComponent(documentReference) + (quickBooksPdf ? '/pdf' : '')
+      const response = await fetch(new URL(path, endpoint), {
         method: 'GET',
-        headers: {authorization: `Bearer ${token}`},
+        headers: {authorization: `Bearer ${token}`, ...(quickBooksPdf ? {accept: 'application/pdf'} : {})},
         redirect: 'error',
         signal: AbortSignal.timeout(timeoutMs),
       })
       const mediaType = response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() ?? ''
       const declaredLength = Number(response.headers.get('content-length'))
-      if (response.status !== 200 || !response.body || declaredLength > maxBytes || !mediaTypeShape.test(mediaType)) {
+      if (response.status !== 200 || !response.body || declaredLength > maxBytes || !mediaTypeShape.test(mediaType)
+        || (quickBooksPdf && mediaType !== 'application/pdf')) {
         await response.body?.cancel().catch(() => undefined)
         throw new LinkedDocumentError('unavailable')
       }
@@ -238,7 +273,9 @@ export function createHttpLinkedDocumentProvider(config: HttpLinkedDocumentProvi
       if (!received) throw new LinkedDocumentError('unavailable')
       const extension = mediaType === 'application/pdf' ? '.pdf' : mediaType === 'application/xml' || mediaType === 'text/xml' ? '.xml' : ''
       const fileName = documentReference.replaceAll(':', '_') + extension
-      return Object.freeze({bytes: Buffer.concat(chunks, received), mediaType, fileName})
+      const bytes = Buffer.concat(chunks, received)
+      if (quickBooksPdf && bytes.subarray(0, 5).toString('ascii') !== '%PDF-') throw new LinkedDocumentError('unavailable')
+      return Object.freeze({bytes, mediaType, fileName})
     },
   })
 }
