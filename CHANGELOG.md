@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Map declared invoice taxes to approved ERPNext accounts, preserve exact invoice cents and reject drafts with an applied rounding adjustment.
+
 - Check accounting supplier approvals through the dedicated ICA organization lookup and require the exact legal identifier, scoped issuer DID and current verification.
 
 - Persist approved accounting supplier identities in protected buyer and issuer scope, with current directory checks and revision-guarded withdrawal.

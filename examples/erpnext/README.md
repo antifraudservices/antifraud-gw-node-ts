@@ -91,6 +91,7 @@ source organization and ERPNext installation pairing.
   "source_organization_reference": "org:buyer",
   "company": "Example Buyer",
   "payable_accounts": {"CAD": "Payables CAD - EB"},
+  "tax_accounts": [{"scheme": "GST", "category": "standard", "account_head": "Input Tax - EB"}],
   "suppliers": [{
     "scheme": "example-registry",
     "id": "supplier-123",
@@ -113,8 +114,22 @@ line must match one item and unit within that supplier. Optional ERPNext
 settings `uom`, `expense_account` and `cost_center` fix the corresponding
 destination values when supplied. The worker preserves an explicit due
 date and leaves it for ERPNext to determine when absent. It uses the SDK's
-simple CAD and USD profile, with no taxes or adjustments, and verifies the
-resulting amount and draft lines against ERPNext.
+CAD and USD profile and verifies the resulting document total and draft
+lines against ERPNext.
+
+For a declared tax, configure one `tax_accounts` entry for its exact
+scheme and category. Set `account_head` and an optional `cost_center`
+using the accounting installation's approved values. The worker passes
+the signed amount as an ERPNext `Actual` charge that adds to the supplier
+total. The worker disables ERP rounding on the imported draft, then
+compares the returned totals and tax rows with the approved invoice
+mapping before attaching either original. [ERPNext tax charge types](https://docs.frappe.io/erpnext/types-in-tax-template)
+
+For ERPNext-hosted supplier invoices, supply the source connector's
+`taxAccounts` mapping separately. Apply it to the Sales Invoice's approved
+seller accounts. The destination buyer account mapping stays in this
+installation profile. The profile continues to exclude line taxes,
+withholding, inclusive pricing and other adjustments.
 
 Establish the link between the signing organization and the UBL supplier
 identifier in the Gateway. In the trusted document source module, set

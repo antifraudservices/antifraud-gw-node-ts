@@ -1,5 +1,5 @@
 # Flow contract: After the SDK verifies and discloses a UBL invoice, the
-# accounting worker maps its buyer, supplier identifier and units through a
+# accounting worker maps the buyer, supplier, units and declared taxes through a
 # trusted installation profile before sending a draft to ERPNext. A missing
 # or ambiguous mapping cannot select another customer, supplier or account.
 from copy import deepcopy
@@ -38,6 +38,7 @@ class InstallationMappingTest(TestCase):
             "company": "Accounting Client", "supplier": "Approved ERP Supplier",
             "credit_to": "Accounts Payable CAD", "currency": "CAD", "bill_no": "INV-1",
             "bill_date": "2026-12-01", "due_date": "2026-12-31", "taxes": [],
+            "disable_rounded_total": 1,
             "items": [{"item_code": "ERP-LIC", "qty": "3.000000", "rate": "43.00", "uom": "Nos",
                        "expense_account": "Licences", "cost_center": "Admin"}],
         })
@@ -85,4 +86,20 @@ class InstallationMappingTest(TestCase):
         self.profile["payable_accounts"]["CAD"] = "Payable"
         self.profile["suppliers"][0]["items"][0]["uom"] = ""
         with self.assertRaisesRegex(ValueError, "uom"):
+            self.mapped()
+
+    def test_maps_declared_tax_amount_only_to_a_unique_approved_account(self):
+        self.invoice["taxes"] = [{"schemeId": "GST", "categoryId": "standard", "amount": "6.45"}]
+        with self.assertRaisesRegex(ValueError, "tax scheme and category"):
+            self.mapped()
+        tax = {"scheme": "GST", "category": "standard",
+               "account_head": "Input Tax", "cost_center": "Admin"}
+        self.profile["tax_accounts"] = [tax, {**tax, "scheme": "PST"}]
+        self.assertEqual(self.mapped()["taxes"], [{
+            "charge_type": "Actual", "category": "Total", "add_deduct_tax": "Add",
+            "included_in_print_rate": 0, "tax_amount": "6.45",
+            "account_head": "Input Tax", "cost_center": "Admin", "description": "GST standard",
+        }])
+        self.profile["tax_accounts"].append({**tax, "account_head": "Wrong Tax Account"})
+        with self.assertRaisesRegex(ValueError, "tax scheme and category"):
             self.mapped()

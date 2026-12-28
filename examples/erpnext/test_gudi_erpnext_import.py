@@ -1,5 +1,5 @@
 # Flow contract: confirm the expected draft and its commercial terms before linking the signed PDF.
-# A changed line, account mapping, tax or payable amount prevents attachment even on a recovery retry.
+# A changed line, account mapping, tax, payable amount or applied rounding prevents attachment even on a recovery retry.
 # Caller-controlled lifecycle, payment and child ownership fields cannot be written through the draft importer.
 # A late mutation of the approved mapping cannot change the submitted draft payload.
 # The original PDF stays private and unchanged if adding an authorized XML is interrupted.
@@ -46,6 +46,12 @@ class DraftReadbackTest(unittest.TestCase):
     def test_rejects_different_payable_amount(self):
         self.draft["grand_total"] = 130
         self.check_rejected()
+
+    def test_rejects_rounding_to_zero_before_attachment(self):
+        self.draft.update(grand_total=0.40, rounded_total=0, rounding_adjustment=-0.40, disable_rounded_total=0)
+        with self.assertRaisesRegex(RuntimeError, "approved invoice mapping"):
+            import_invoice_draft(self.request, lambda _: self.fail("Read a private file for a rounded draft."),
+                                 self.bill, "version", b"%PDF-test", expected_payable="0.40")
 
     def test_rejects_a_different_mapped_tax(self):
         self.draft["taxes"][0]["account_head"] = "Other Tax"

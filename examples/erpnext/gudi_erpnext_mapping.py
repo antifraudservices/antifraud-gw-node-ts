@@ -43,6 +43,21 @@ def map_erpnext_invoice_draft(profile, source_organization_reference, invoice):
                for field in ("uom", "expense_account", "cost_center") if field in item},
         })
 
+    taxes = []
+    for tax in invoice.get("taxes", []):
+        account = unique_mapping((
+            entry for entry in profile.get("tax_accounts", [])
+            if entry["scheme"] == tax["schemeId"] and entry["category"] == tax["categoryId"]
+        ), "tax scheme and category")
+        taxes.append({
+            "charge_type": "Actual", "category": "Total", "add_deduct_tax": "Add",
+            "included_in_print_rate": 0, "tax_amount": tax["amount"],
+            "account_head": required_text(account.get("account_head"), "the tax account"),
+            "description": tax["schemeId"] + " " + tax["categoryId"],
+            **({"cost_center": required_text(account["cost_center"], "cost_center")}
+               if "cost_center" in account else {}),
+        })
+
     return {
         "company": required_text(profile.get("company"), "the company"),
         "supplier": required_text(supplier.get("supplier"), "the ERPNext supplier"),
@@ -52,5 +67,6 @@ def map_erpnext_invoice_draft(profile, source_organization_reference, invoice):
         "bill_date": invoice["issueDate"],
         **({"due_date": invoice["dueDate"]} if "dueDate" in invoice else {}),
         "items": items,
-        "taxes": [],
+        "taxes": taxes,
+        "disable_rounded_total": 1,
     }
