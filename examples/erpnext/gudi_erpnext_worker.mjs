@@ -3,7 +3,7 @@ import {spawn} from 'node:child_process'
 import {once} from 'node:events'
 import {readFile} from 'node:fs/promises'
 import {createInterface} from 'node:readline'
-import {fileURLToPath, pathToFileURL} from 'node:url'
+import {fileURLToPath} from 'node:url'
 import * as sdk from 'antifraud-sdk-node-ts'
 
 const destination = fileURLToPath(new URL('./gudi_erpnext_worker.py', import.meta.url))
@@ -100,7 +100,7 @@ async function run(configPath, manifestVersion) {
   })
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (import.meta.main) {
   try {
     const result = await run(...process.argv.slice(2))
     console.log(JSON.stringify(result))
