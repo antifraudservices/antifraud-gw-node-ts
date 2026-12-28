@@ -2232,6 +2232,17 @@ neutral verifier and the health profile's own trust and data rules.
 Assess the exact mobile builds against OWASP MASVS using MASTG evidence.
 A PNG decode on the desktop is distinct evidence from this release gate.
 
+The printable annex explains how to save the verification file before
+going offline and how to scan both codes for each signature. In the local
+synthetic run `261228-utc-051254`, six invoice, agreement and education
+exports yielded 20 exact QR pairs across 12 layouts. The lab rasterized
+A4 at 150 dpi and fitted A4 to Letter at 200 dpi. The lower-resolution
+150 dpi Letter run missed a pair, so it is not used as passing evidence.
+Cold-start verification consumed the decoded pairs with the network
+blocked and denied stale status, changed originals and mismatched proof
+pairs. Physical paper and native camera acceptance remain open.
+
+
 The [local cold-start verifier](../examples/offline/README.md) can open
 saved invoice, agreement and education packages with independently
 provisioned trust. The `261228-utc-032444` run started a new process per check
