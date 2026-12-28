@@ -1,5 +1,6 @@
 """Idempotent ERPNext destination for an already authorized and verified invoice."""
 from base64 import b64encode
+from copy import deepcopy
 from decimal import Decimal, InvalidOperation
 from hashlib import sha256
 import json
@@ -43,6 +44,10 @@ ITEM_NUMBERS = ("qty", "rate", "conversion_factor", "discount_percentage", "disc
 TAX_FIELDS = ("charge_type", "account_head", "category", "add_deduct_tax", "cost_center")
 TAX_NUMBERS = ("rate", "tax_amount", "row_id", "included_in_print_rate")
 
+DOCUMENT_CONTROL_FIELDS = {"doctype", "name", "owner", "creation", "modified", "modified_by",
+                           "status", "workflow_state", "amended_from"}
+CHILD_CONTROL_FIELDS = DOCUMENT_CONTROL_FIELDS | {"docstatus", "parent", "parenttype", "parentfield"}
+
 
 def decimal_value(value):
     try:
@@ -78,13 +83,24 @@ def import_invoice_draft(request, read_private, bill, manifest_version, pdf, bef
     payable = decimal_value(expected_payable)
     if payable is None:
         raise ValueError("The verified invoice payable amount is required.")
+    bill = deepcopy(bill)
+    if DOCUMENT_CONTROL_FIELDS.intersection(bill) or bill.get("docstatus", 0) not in (0, "0"):
+        raise ValueError("Only a new ERPNext draft can be imported.")
+    if (bill.get("is_paid", 0) not in (0, "0") or bill.get("cash_bank_account")
+            or any(value not in (None, "") and decimal_value(value) != 0
+                   for value in (bill.get("paid_amount"), bill.get("base_paid_amount")))):
+        raise ValueError("Keep payment outside the ERPNext draft import.")
     items = bill.get("items")
-    if not items or any(not {"item_code", "qty", "rate"}.issubset(row) for row in items):
+    taxes = bill.get("taxes", [])
+    if (not isinstance(items, (list, tuple)) or not items or not isinstance(taxes, (list, tuple))
+            or any(not isinstance(row, dict) or CHILD_CONTROL_FIELDS.intersection(row) for row in (*items, *taxes))):
+        raise ValueError("Approved invoice draft rows must contain mapped accounting data and no document controls.")
+    if any(not {"item_code", "qty", "rate"}.issubset(row) for row in items):
         raise ValueError("Approved invoice items must include the item, quantity and rate.")
     key = import_key(bill["company"], bill["supplier"], bill["bill_no"])
     purchase_invoices = "/api/resource/Purchase%20Invoice"
     version_field = "custom_gudi_manifest"
-    incoming = {**bill, "custom_gudi_import_key": key, version_field: manifest_version}
+    incoming = {**bill, "docstatus": 0, "is_paid": 0, "custom_gudi_import_key": key, version_field: manifest_version}
     supplier_scope = {field: bill[field] for field in ("company", "supplier", "bill_no")}
     query = urlencode({"filters": json.dumps(supplier_scope), "fields": '["name","custom_gudi_import_key"]'})
     lookup_status, response = request(purchase_invoices + "?" + query)
@@ -102,6 +118,8 @@ def import_invoice_draft(request, read_private, bill, manifest_version, pdf, bef
         if (status != 200 or draft.get("name") != saved["name"] or draft.get("docstatus") != 0
                 or draft.get(version_field) != manifest_version):
             raise RuntimeError("A different verified invoice version or a finalized record already exists.")
+        if draft.get("is_paid") not in (0, "0"):
+            raise RuntimeError("The ERPNext invoice is outside the draft-only accounting workflow.")
         rounded = decimal_value(draft.get("rounded_total"))
         if (draft.get("custom_gudi_import_key") != key
                 or not matches_mapping(draft, bill, header_fields, HEADER_NUMBERS)

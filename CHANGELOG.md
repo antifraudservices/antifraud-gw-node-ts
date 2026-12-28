@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Keep ERPNext accounting imports in draft and unpaid state and reject caller-controlled lifecycle or payment fields.
+
 - Preserve a verified UBL original alongside the private PDF on the same ERPNext draft when the accounting installation retains both.
 
 - Verify ERPNext HTTPS hostnames with an installation-specific CA option and a TLS 1.2 minimum.

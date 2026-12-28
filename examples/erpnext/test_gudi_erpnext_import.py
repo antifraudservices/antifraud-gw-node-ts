@@ -1,5 +1,7 @@
 # Flow contract: confirm the expected draft and its commercial terms before linking the signed PDF.
 # A changed line, account mapping, tax or payable amount prevents attachment even on a recovery retry.
+# Caller-controlled lifecycle, payment and child ownership fields cannot be written through the draft importer.
+# A late mutation of the approved mapping cannot change the submitted draft payload.
 # The original PDF stays private and unchanged if adding an authorized XML is interrupted.
 # A retry recovers the same draft and both exact, independently keyed representations.
 from base64 import b64decode
@@ -20,7 +22,7 @@ class DraftReadbackTest(unittest.TestCase):
             "taxes": [{"charge_type": "Actual", "account_head": "Sales Tax", "tax_amount": "9.00"}],
         }
         self.key = import_key("Buyer", "Vendor", "INV-7")
-        self.draft = {**deepcopy(self.bill), "name": "PI-001", "docstatus": 0, "grand_total": 129,
+        self.draft = {**deepcopy(self.bill), "name": "PI-001", "docstatus": 0, "is_paid": 0, "grand_total": 129,
                       "custom_gudi_import_key": self.key, "custom_gudi_manifest": "version"}
 
     def request(self, path, method="GET", payload=None):
@@ -59,6 +61,69 @@ class DraftReadbackTest(unittest.TestCase):
 
         self.check_rejected(amend)
 
+
+    def test_rejects_lifecycle_payment_and_parent_controls_before_erp_access(self):
+        for field, value in (("docstatus", 1), ("docstatus", "2"), ("is_paid", 1),
+                             ("cash_bank_account", "Bank"), ("workflow_state", "Approved"),
+                             ("name", "PI-selected"), ("doctype", "Payment Entry")):
+            with self.subTest(field=field, value=value), self.assertRaisesRegex(ValueError, "draft"):
+                import_invoice_draft(lambda *_: self.fail("An invalid mapping reached ERPNext."),
+                                     lambda _: self.fail("An attachment read was attempted."),
+                                     {**self.bill, field: value}, "version", b"%PDF-test", expected_payable="129")
+        for section, control in (("items", {"parent": "PI-other"}), ("taxes", {"docstatus": 1}),
+                                 ("items", {"name": "existing-row"})):
+            bill = deepcopy(self.bill)
+            bill[section][0].update(control)
+            with self.subTest(section=section, control=control), self.assertRaisesRegex(ValueError, "draft"):
+                import_invoice_draft(lambda *_: self.fail("An invalid row reached ERPNext."),
+                                     lambda _: self.fail("An attachment read was attempted."),
+                                     bill, "version", b"%PDF-test", expected_payable="129")
+
+    def test_sends_detached_draft_only_mapping_on_create(self):
+        saved = {}
+        files = {}
+        content = b"%PDF-test"
+
+        def request(path, method="GET", payload=None):
+            if path.startswith("/api/resource/Purchase%20Invoice?"):
+                return 200, {"data": []}
+            if path == "/api/resource/Purchase%20Invoice" and method == "POST":
+                self.assertEqual(payload["docstatus"], 0)
+                self.assertEqual(payload["is_paid"], 0)
+                self.assertEqual(payload["items"][0], self.draft["items"][0])
+                saved.update(payload)
+                return 201, {"data": {"name": self.draft["name"]}}
+            if path.startswith("/api/resource/File?"):
+                return 200, {"data": []}
+            if path == "/api/resource/File" and method == "POST":
+                path = "/private/files/example.pdf"
+                files[path] = b64decode(payload["content"], validate=True)
+                return 201, {"data": {"file_url": path, "attached_to_name": self.draft["name"],
+                                      "attached_to_doctype": "Purchase Invoice", "is_private": 1}}
+            return self.request(path, method, payload)
+
+        def amend(step):
+            if step == "draft":
+                self.bill["items"][0].update(parent="other-draft", rate=220)
+                self.bill["is_paid"] = 1
+
+        result = import_invoice_draft(request, files.__getitem__, self.bill, "version", content, amend,
+                                      expected_payable="129")
+        self.assertEqual(result["draft"], self.draft)
+        self.assertEqual(saved["items"][0]["rate"], "120.00")
+        self.assertEqual(saved["is_paid"], 0)
+
+    def test_rejects_a_draft_that_would_pay_during_finalization(self):
+        self.draft["is_paid"] = 1
+        with self.assertRaisesRegex(RuntimeError, "draft-only"):
+            import_invoice_draft(self.request, lambda _: self.fail("Read a private file for a paid draft."),
+                                 self.bill, "version", b"%PDF-test", expected_payable="129")
+
+    def test_requires_an_authoritative_payment_flag_before_attachment(self):
+        del self.draft["is_paid"]
+        with self.assertRaisesRegex(RuntimeError, "draft-only"):
+            import_invoice_draft(self.request, lambda _: self.fail("Read an attachment without payment status."),
+                                 self.bill, "version", b"%PDF-test", expected_payable="129")
 
     def test_retries_xml_attachment_without_duplicating_or_replacing_pdf(self):
         pdf = b"%PDF-exact"
