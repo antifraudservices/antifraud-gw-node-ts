@@ -1,4 +1,4 @@
-import {AddressedInvoiceIntake, type AddressedInvoiceIntakeSource} from './addressed-invoice-intake.js'
+import {AddressedInvoiceIntake, type AddressedInvoiceIntakeSource, type InvoiceDeliveryDirectory} from './addressed-invoice-intake.js'
 import type {AdmitDocumentUpload, ReserveDocumentUpload} from './document-upload-quota.js'
 import {createClamdDocumentScanner, requireCleanDocument, withDocumentFileScan} from './document-file-scanner.js'
 import {InvoiceIssuingManager, type InvoiceIssuingDependencies} from './invoice-issuing-manager.js'
@@ -62,7 +62,7 @@ export type DocumentServiceSource = Readonly<{
   disclosureRepository: DocumentDisclosureRepository
   reserveDocumentUpload?: ReserveDocumentUpload
   invoiceIndexRepository?: InvoiceDocumentIndexRepository
-  addressableInvoiceIntake?: AddressedInvoiceIntakeSource
+  addressableInvoiceIntake?: AddressedInvoiceIntakeSource | ManagedInvoiceDeliverySource
   sectionDocuments?: Omit<SectionIndexDependencies, 'linkedDocuments' | 'admitDocumentUpload' | 'artifactsForTenant'>
     & Partial<Pick<SectionIndexDependencies, 'artifactsForTenant'>>
   invoiceProofs?: InvoiceProofDependencies
@@ -76,6 +76,11 @@ export type DocumentServiceSource = Readonly<{
   resolveDisclosureRecipient(reference: string): Promise<DocumentDisclosureRecipient | undefined>
   close(): Promise<void>
 }> & LinkedDocumentSourceConfiguration
+
+type ManagedInvoiceDeliverySource = Omit<Extract<AddressedInvoiceIntakeSource, {directory: InvoiceDeliveryDirectory}>, 'directory'>
+  & Readonly<{directory: Pick<InvoiceDeliveryDirectory, 'resolveVerifiedRecipient'> & {
+    authenticateVerifiedSender?: never
+  }}>
 
 type OpenDocuments = (
   modulePath: string, networkKind: AuthorityNetwork, persistence: GatewayPersistenceProfile,
@@ -202,16 +207,23 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
       repository: source.invoiceIndexRepository, artifacts, artifactsForTenant, linkedDocuments,
     })
     const intake = source.addressableInvoiceIntake
-    const validIntakeAuthority = intake?.directory === undefined
-      ? typeof intake?.authenticate === 'function'
-      : intake.authenticate === undefined && typeof intake.directory?.authenticateVerifiedSender === 'function'
-        && typeof intake.directory?.resolveVerifiedRecipient === 'function'
-    if (intake && (!invoiceIndex || !artifactsForTenant || !validIntakeAuthority
+    const directory = intake?.directory
+    const managedSender = source.authentication.invoiceSender !== undefined
+    if (managedSender && (!directory || directory.authenticateVerifiedSender !== undefined || intake.authenticate !== undefined)) {
+      throw new Error('Managed invoice sender tokens require a recipient directory and exclusive sender authentication.')
+    }
+    const authenticateVerifiedSender = managedSender ? auth.authenticateInvoiceSender : directory?.authenticateVerifiedSender?.bind(directory)
+    const intakeAuthority = directory
+      ? authenticateVerifiedSender && typeof directory.resolveVerifiedRecipient === 'function' && intake.authenticate === undefined
+        ? {directory: {authenticateVerifiedSender, resolveVerifiedRecipient: directory.resolveVerifiedRecipient.bind(directory)}} : undefined
+      : typeof intake?.authenticate === 'function' ? {authenticate: intake.authenticate.bind(intake)} : undefined
+    if (intake && (!invoiceIndex || !artifactsForTenant || !intakeAuthority
       || typeof intake.repository?.reserve !== 'function' || typeof intake.repository?.finish !== 'function')) {
       throw new Error('Addressed invoice intake requires enrolled senders, protected continuity and scoped invoice storage.')
     }
-    const addressedInvoiceIntake = intake && invoiceIndex && artifactsForTenant && new AddressedInvoiceIntake({
-      ...intake, index: invoiceIndex, linkedDocuments, artifactsForTenant, admitUpload: admitDocumentUpload,
+    const addressedInvoiceIntake = intake && intakeAuthority && invoiceIndex && artifactsForTenant && new AddressedInvoiceIntake({
+      repository: intake.repository, resolveProviderLink: intake.resolveProviderLink?.bind(intake),
+      ...intakeAuthority, index: invoiceIndex, linkedDocuments, artifactsForTenant, admitUpload: admitDocumentUpload,
     })
     const scopedInvoiceOriginals = <T extends Pick<InvoiceProofDependencies, 'readOriginal'>>(authority: T): T => ({
       ...authority,

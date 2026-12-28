@@ -1027,6 +1027,34 @@ module supplies the individual or employee assignment and the ERP
 installation assignment. Browser and token authorization claims do not
 establish organization authority.
 
+A deployment can configure `authentication.invoiceSender` with its own
+issuer, audience, approved clients, pinned public keys and
+`resolveAdmission(binding)` callback. The source uses that callback to
+resolve the currently verified supplier service from its exact
+`issuer`, `subject`, `clientId` and `tokenId` admission. It returns only
+the verified sender reference and current delivery capabilities. Keep the
+sender audience distinct from portal, accounting and accounting workload
+audiences. Configure `addressableInvoiceIntake.directory.resolveVerifiedRecipient`
+to look up the destination independently. The Gateway rejects a managed
+sender profile combined with a second sender authenticator.
+
+The Gateway accepts `invoice:deliver-inline` for a file attachment and
+`invoice:deliver-link` for an approved provider link, subject to the live
+supplier admission and the destination's filing authority. The sending
+token has no portal or accounting permissions. The intake path rechecks
+the sender's admission and destination authority during delivery. File
+receipts and organization signatures remain separate.
+
+Local browser run `261228-utc-042049` used one signed supplier token with
+both Personal and Professional recipients. Portal audience tokens,
+link-only tokens used for inline delivery and withdrawn supplier
+admissions were refused before filing. Both recipients recovered their
+exact PDFs with the current admission, and ERPNext imported only while
+its separate accounting grant remained valid. The local enrollment and
+ICA responses were synthetic. The Firestore test separately withdrew
+supplier admission during filing and verified that the original was
+unavailable.
+
 The source can use `createFirestoreAccountingConnections` as the
 protected accounting connection registry. Use its `resolve` for
 both `resolveDisclosureRecipient` and the token admission adapter.
@@ -1062,6 +1090,8 @@ enrollment sources.
 | `document:discover-invoices` | List permitted verified invoice entries for the authorized accounting workload and source index. |
 | `document:verify-invoices` | Read the verification receipt for an exact permitted invoice representation. |
 | `document:retrieve-invoices` | Download the exact original of a verified invoice for the authorized workload and source index. |
+| `invoice:deliver-inline` | Send an exact PDF or UBL XML attachment as the enrolled supplier. |
+| `invoice:deliver-link` | Send a locator that the trusted source can map to an approved provider original. |
 
 To start this runtime, set `ANTIFRAUD_RUNTIME=documents`, the governed
 network and the corresponding persistence enablement. Set

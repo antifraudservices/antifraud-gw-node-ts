@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add a managed OAuth access token profile for verified invoice delivery services with independent audience, client, scope and admission checks.
+
 - Prove exact 2 MiB supplier invoice delivery, scanner rejection and retry after a real ClamAV outage in the configured Gateway.
 
 - Accept addressed supplier invoice PDF attachments up to 2 MiB, with the existing envelope limit for XML and provider links.
