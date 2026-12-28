@@ -5,6 +5,7 @@
 // 5. A protected link is bound only to the exact enrolled provider, stores no binary copy, and stops yielding bytes after withdrawal.
 // 6. Losing the exact inline or link capability during delivery stops filing even if the sender retains the other capability. Withdrawal of the locator mapping during the first provider read stops the binding.
 // 7. One verified issuer files the same addressed message reference separately for two verified recipients. The directory denies an unknown recipient, a spoofed sender and a replaced recipient assignment during admission.
+// 8. The sender delivers a 2 MiB PDF, but larger PDFs and oversized XML create no receipt or artifact. Reopen the Gateway and retrieve the exact PDF and receipt.
 // Persistence: confidential originals and encrypted delivery continuity are durable and distinct from issuer signature verification.
 import assert from 'node:assert/strict'
 import {createHash, generateKeyPairSync, randomBytes, randomUUID, sign} from 'node:crypto'
@@ -146,7 +147,7 @@ test('receives one exact supplier invoice through the SDK transport and recovers
   function sender(recipientReference = authority.recipientReference, credential = 'supplier-fixture', senderReference = authority.senderReference) {
     const receipts = new Map()
     return createTrustedDocumentDeliveryController({
-      bearerCredential: async () => credential, maxInlineBytes: 1024, allowedMediaTypes: ['application/pdf'],
+      bearerCredential: async () => credential, maxInlineBytes: 2 * 1024 * 1024 + 1, allowedMediaTypes: ['application/pdf', 'application/xml'],
       resolveTrustedContext: async () => ({senderReference, recipientReference, serviceReference: endpoint}),
       receipts: {get: async id => receipts.get(id), put: async (id, value) => {receipts.set(id, value)}},
       fetch: async (target, options) => {
@@ -270,6 +271,13 @@ test('receives one exact supplier invoice through the SDK transport and recovers
   const localCount = submissionsAdmitted
   const acceptedLink = await sender().deliver(protectedLink())
   assert.equal((await sender().deliver(protectedLink())).deliveryReference, acceptedLink.deliveryReference)
+  const linkReads = providerReads
+  const oversizedLink = await fetch(baseUrl + '/v1/didcomm/invoice-intake', {
+    method: 'POST', body: ' '.repeat(1024 * 1024) + JSON.stringify(lastWire),
+    headers: {authorization: 'Bearer supplier-fixture', 'content-type': 'application/json'},
+  })
+  assert.equal(oversizedLink.status, 400)
+  assert.equal(providerReads, linkReads)
   assert.equal(submissionsAdmitted, localCount)
   const download = suffix => fetch(baseUrl + suffix, {headers: {authorization: 'Bearer ' + login().token()}})
   const linkedId = contentId(providerBytes)
@@ -294,7 +302,7 @@ test('receives one exact supplier invoice through the SDK transport and recovers
       [authority.recipientReference, authority.actor], [secondAddress, secondActor],
     ])
     let issuerActive = true
-    const routed = await start({
+    const directory = {
       async authenticateVerifiedSender(credential) {
         if (credential === 'directory-supplier' && issuerActive) {
           return {senderReference: authority.senderReference, capabilities: ['confidential-artifact:write']}
@@ -304,7 +312,8 @@ test('receives one exact supplier invoice through the SDK transport and recovers
         const actor = recipients.get(recipientReference)
         if (actor) return {recipientReference, actor}
       },
-    })
+    }
+    const routed = await start(directory)
     baseUrl = routed.origin
     const directoryFile = Buffer.from('%PDF-1.4\nVerified directory invoice\n%%EOF')
     const message = () => ({...submission(directoryFile), messageId: 'directory-message-1'})
@@ -338,6 +347,43 @@ test('receives one exact supplier invoice through the SDK transport and recovers
       assert.equal(original.status, 200)
       assert.deepEqual(Buffer.from(await original.arrayBuffer()), directoryFile)
     }
+
+    const maximum = 2 * 1024 * 1024
+    const large = Buffer.concat([directoryFile, Buffer.alloc(maximum - directoryFile.length, 32)])
+    const largeSubmission = () => ({...submission(large), messageId: 'directory-large-pdf'})
+    const largeReceipt = await sender(secondAddress, 'directory-supplier').deliver(largeSubmission())
+    const previousAdmissions = submissionsAdmitted
+    const previousReceiptCount = (await db.collection(prefix + 'addressed_invoice_receipts').get()).size
+
+    const oversized = Buffer.concat([large, Buffer.from(' ')])
+    await assert.rejects(sender(secondAddress, 'directory-supplier').deliver({
+      ...submission(oversized), messageId: 'directory-oversized-pdf',
+    }), /HTTP 400/)
+    const xml = Buffer.from('<Invoice>' + ' '.repeat(1024 * 1024) + '</Invoice>')
+    const xmlInput = submission(xml)
+    await assert.rejects(sender(secondAddress, 'directory-supplier').deliver({
+      ...xmlInput, messageId: 'directory-oversized-xml',
+      attachment: {...xmlInput.attachment, mediaObject: {...xmlInput.attachment.mediaObject, mediaType: 'application/xml'}},
+    }), /HTTP 400/)
+    assert.equal(submissionsAdmitted, previousAdmissions)
+    assert.equal((await db.collection(prefix + 'addressed_invoice_receipts').get()).size, previousReceiptCount)
+    for (const value of [oversized, xml]) {
+      const rejected = await fetch(baseUrl + '/v1/confidential-artifacts/' + contentId(value),
+        {headers: {authorization: 'Bearer ' + login().token('other')}})
+      assert.equal(rejected.status, 404)
+    }
+
+    await routed.close()
+    baseUrl = (await start(directory)).origin
+    const retry = await sender(secondAddress, 'directory-supplier').deliver(largeSubmission())
+    assert.equal(retry.deliveryReference, largeReceipt.deliveryReference)
+    assert.equal(retry.deliveredAt, largeReceipt.deliveredAt)
+    const largeUrl = baseUrl + '/v1/document-index/invoices/' + contentId(large) + '/file'
+    const protectedDownload = subject => fetch(largeUrl, {headers: {authorization: 'Bearer ' + login().token(subject)}})
+    assert.equal((await protectedDownload('buyer')).status, 404)
+    const recoveredLarge = await protectedDownload('other')
+    assert.equal(recoveredLarge.status, 200)
+    assert.deepEqual(Buffer.from(await recoveredLarge.arrayBuffer()), large)
   })
 })
 

@@ -113,7 +113,10 @@ The Gateway files an accepted delivery in the addressed recipient's
 index. This is separate from restoring a backup. The invoice intake adapter at
 `POST /v1/didcomm/invoice-intake` receives one PDF or UBL XML
 representation from the existing Node SDK transport, either as an inline
-copy or as a protected provider link. The trusted deployment source
+copy or as a protected provider link. The inline PDF original can be up to
+2 MiB when the sending client allows that size. The envelope for inline XML
+and provider links remains limited to 1 MiB including JSON overhead. The
+original at an approved provider follows that provider path's content limit. The trusted deployment source
 resolves the sending organization, the named recipient and the service
 assignment authorized to file that kind of original. The named recipient
 must match the resolved destination. The directory mode authenticates the
@@ -1920,8 +1923,8 @@ own environment acceptance.
 ### Upload capacity
 
 The Personal and Professional invoice upload routes accept PDFs up to 2 MiB
-and XML up to 700 KiB. A protected JSON request has its own size bound. Wallet sealing expands the stored
-representation, so the Firestore object adapter keeps a compact
+and XML up to 700 KiB. A protected JSON request has its own size bound.
+Wallet sealing expands the stored representation, so the Firestore object adapter keeps a compact
 single-record format for small sealed objects and writes larger sealed
 objects in one create-only batch. The batch includes one object record
 and its bounded parts. Reads require every part in order and verify the
@@ -1948,13 +1951,29 @@ authorized ERPNext import and zero imports after withdrawal. This is local
 evidence for size enforcement, exact readback and access. The earlier
 live ClamAV evidence covers the separately configured scanner boundary.
 
+The addressed invoice emulator test sent a 2 MiB PDF through the Node SDK
+with an independently authorized supplier and recipient. Restarting the
+Gateway preserved the exact file and delivery receipt. The same test
+refused an oversized PDF, oversized XML and an oversized link envelope
+before file admission or a provider fetch.
+
+Browser run `261228-utc-040640` sent separate 2 MiB PDFs from the same
+verified supplier to Personal and Professional. The two recipients
+downloaded their own files from their normal invoice views and the
+test compared each download byte for byte. The local filing quota
+allowed the PDF and its associated UBL XML. The same run confirmed
+authorized ERPNext imports on both profiles and zero imports after
+withdrawal. The issuer directory and enrollments were synthetic.
+
 A configured document source can supply `reserveDocumentUpload` using
 `createFirestoreDocumentUploadQuota`. Resolve byte and file-count limits
 for the authenticated tenant, organization and uploading account in the
 trusted deployment. The same quota applies to uploads in the invoice
 index and general confidential document route, and to uploaded originals
-in governed document sections. Linked originals stay with their provider
-and use a separate admission policy.
+in governed document sections. A verified delivery service uses the destination's
+configured filing account. Its quota needs capacity for each representation
+the partner sends, including both PDF and UBL XML when supplied as attachments.
+Linked originals stay with their provider and use a separate admission policy.
 
 The Gateway validates the request, runs the configured scanner, and
 reserves capacity before writing the original. The Firestore transaction

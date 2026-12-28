@@ -11,7 +11,7 @@ import {SectionDocumentError, type SectionDocumentIndex} from './section-documen
 import {EducationBookletExportError, educationBookletMediaType, type EducationBookletExportManager} from './education-booklet-export.js'
 import {AgreementProofError, agreementOfflineMediaType, type AgreementProofManager} from './agreement-proof-manager.js'
 import {invoiceOfflineCapability, invoiceOfflineMediaType, type InvoiceProofVerification} from './invoice-proof-verification.js'
-import {InvoiceIndexError, invoiceClassification, validateInvoiceOriginal, type IndexedInvoice, type InvoiceDocumentIndex} from './invoice-document-index.js'
+import {InvoiceIndexError, invoiceClassification, invoicePdfLimit, validateInvoiceOriginal, type IndexedInvoice, type InvoiceDocumentIndex} from './invoice-document-index.js'
 import {LinkedDocumentError, type LinkedDocumentManager} from './linked-document-manager.js'
 import {
   DocumentDisclosureError, type DocumentDisclosureManager, type DocumentDisclosureRecipient, type InvoiceWorkloadOperation,
@@ -836,8 +836,8 @@ async function handleGatewayRequest(
       const credential = readBearerCredential(request)
       if (!credential) throw new AddressedInvoiceIntakeError('forbidden')
       const authority = await input.addressedInvoiceIntake.authorize(credential)
-      const body = await readJsonObject(request)
-      const receipt = await input.addressedInvoiceIntake.receive(credential, authority, body).catch(error => {
+      const {body, byteLength} = await readBoundedJsonObject(request, invoicePdfJsonLimit)
+      const receipt = await input.addressedInvoiceIntake.receive(credential, authority, body, byteLength > defaultJsonLimit).catch(error => {
         if (error instanceof AddressedInvoiceIntakeError || error instanceof InvoiceIndexError || error instanceof LinkedDocumentError
           || error instanceof DocumentUploadQuotaError || error instanceof DocumentFileScanError) throw error
         return undefined
@@ -1896,7 +1896,6 @@ function readBearerCredential(request: IncomingMessage): string | undefined {
 }
 
 const defaultJsonLimit = 1024 * 1024
-const invoicePdfLimit = 2 * 1024 * 1024
 // The transport includes the base64 original and its DIDComm document metadata.
 const invoicePdfJsonLimit = Math.ceil(invoicePdfLimit / 3) * 4 + 16 * 1024
 
