@@ -501,7 +501,7 @@ document and issuer verification alongside the portable credential.
 
 #### Employment history as a separate credential
 
-[SP-17](https://soschain.atlassian.net/browse/SP-17) tracks the
+Jira issue SP-17 tracks the
 cross-product demonstration with
 [Connect Health Professional](https://github.com/Fundacion-UNID/connect-health-professional-next/blob/main/docs/11-EMPLOYEE-LIFECYCLE.md#post-quantum-employment-and-training-credentials).
 
@@ -2800,16 +2800,24 @@ repeated the ERPNext browser flow with an audited Firestore runtime
 lockfile. The accounting connection discovered the exact invoice pair,
 and the same connection lost access after the buyer withdrew the rule.
 
-A separate local-network run brought up an isolated Fabric 2.5.7 peer
-and orderer with synthetic enrollment and the Antifraud identity and
-qualification chaincodes. The Gateway committed the qualification
-record and issuer decision to `qualification-education-na` and the
-identity evidence to `identity-global`. The test read back all three
-states from Fabric, and the orderer blocks supplied the transaction
-identifiers. This evidence is for the ledger paths in that lab. The
-invoice path uses the configured confidential document adapter and
-was verified independently. Registry publication, consumer pins and
-Test Network acceptance remain open.
+A separate local-network run started an isolated Fabric 2.5.7 peer
+and orderer with synthetic enrollment. The SDK and Gateway routed an
+employer's qualification evidence to the addressed issuer. An unrelated
+organization could neither read the evidence nor decide its status.
+The issuer confirmed it and the Gateway required the exact verified
+ML-DSA-65 proof before binding the qualification to a wallet offer.
+The issuer then revoked it, and the Gateway denied new bindings and
+readback of the existing binding even while the synthetic issuer proof
+remained available. The local Fabric contract rejected reconfirmation.
+Two independent Firestore emulator clients also submitted a concurrent
+revocation against the Demo adapter. One committed, and a new adapter
+read the revoked state and rejected reconfirmation.
+
+This tests qualification eligibility for an offer. The cross-product
+wallet acquisition and employment history demonstration remain in SP-17.
+Commercial invoices use the configured confidential document adapter and
+were verified independently through ERPNext. Registry publication,
+consumer pins and Test Network acceptance remain open.
 
 #### Repeat the isolated Fabric gate
 
@@ -2827,10 +2835,10 @@ python3 scripts/prove-isolated-fabric.py \
 
 This creates a disposable one-peer, one-orderer network with synthetic
 MSPs and loopback-only listeners. The normal local-network test records the
-qualification, its issuer decision and an identity anchor through the
-Gateway adapters, then reads the committed state from the peer. The
-launcher matches all three transaction IDs against the orderer blocks in
-their respective channels. The optional evidence file contains the IDs
+qualification, confirmation and revocation in the North American channel
+and an identity anchor in the global channel. It reads the committed state
+from the peer. The launcher matches all four transaction IDs against the
+orderer blocks in their respective channels. The optional evidence file contains the IDs
 and block numbers. The processes, enrollment keys and ledger files are
 removed at exit. The result covers the local ledger adapters. Deployed
 Test Network acceptance and commercial invoice verification have separate

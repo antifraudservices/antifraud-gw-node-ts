@@ -41,6 +41,7 @@ import {
 import type {SocialPublicationDemoGateway} from './social-publication-demo.js'
 import {createReviewedIdentityEvidenceReader, type ReviewedIdentityAuthority, type ReviewedIdentityEvidenceBinding,
   type ReviewedIdentityEvidenceProjection, type ReviewedIdentityEvidenceRequest} from './reviewed-workforce-identity.js'
+import {assertQualificationDecision} from './qualification-lifecycle.js'
 import {createReviewedQualificationEvidenceReader, type ReviewedQualificationAuthority, type ReviewedQualificationEvidenceBinding,
   type ReviewedQualificationEvidenceProjection} from './reviewed-workforce-qualification.js'
 import {reviewedWalletApprovalPath, ReviewedWalletRequestDenied, type ReviewedWalletApprovalManager} from './reviewed-wallet-approval.js'
@@ -367,6 +368,7 @@ export class InMemoryQualificationLedger implements QualificationLedger {
     const key = ledgerKey(channel, evidenceId)
     const current = this.#records.get(key)
     if (!current) throw new Error('Evidence was not found on the derived channel.')
+    assertQualificationDecision(current.status, update.status)
     const anchor = { ...current, ...update }
     this.#records.set(key, anchor)
     return { transactionId: this.#nextTransactionId(), anchor: structuredClone(anchor) }

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Enforce terminal qualification revocation in the local ledgers and serialize concurrent decisions with Firestore transactions.
+- Verify addressed issuer authorization, committed revocation and withdrawal of wallet eligibility through the SDK, Gateway and local Fabric.
+
 - Record local browser evidence for the A4 and US Letter annex controls across invoices, agreements and education booklets.
 - Verify holder authorization, the exact section originals and the detached issuer proof and status before publishing a qualification in the education booklet collection.
 - Link the post-quantum employment and training use case to SP-17 and the Connect Health Professional lifecycle guide.

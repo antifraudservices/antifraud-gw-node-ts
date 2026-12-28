@@ -55,8 +55,8 @@ async function prepare({enableAuthority = true} = {}) {
   async function decide(decision) {
     return gateway.recordIssuerDecision({actor: issuer, evidenceLocator: request.evidenceId, decision, issuerProofReference: proofReference})
   }
-  async function confirmWithProof() {
-    const {anchor} = await decide('confirmed')
+  async function confirmWithProof({anchor} = {}) {
+    anchor ??= (await decide('confirmed')).anchor
     const {evidenceId, employerOrganizationReference, issuerOrganizationReference, subjectReference, qualificationReference} = anchor
     trust.verifiedProof = {
       evidenceId, employerOrganizationReference, issuerOrganizationReference, subjectReference, qualificationReference,
@@ -70,9 +70,9 @@ async function prepare({enableAuthority = true} = {}) {
 test('issuer confirmation needs a current verified proof before it can bind an employer wallet offer', async () => {
   const {gateway, decide, confirmWithProof} = await prepare()
   assert.equal(await gateway.bindReviewedQualificationEvidence(request), undefined)
-  await decide('confirmed')
+  const confirmed = await decide('confirmed')
   assert.equal(await gateway.bindReviewedQualificationEvidence(request), undefined)
-  await confirmWithProof()
+  await confirmWithProof(confirmed)
   const binding = await gateway.bindReviewedQualificationEvidence(request)
   assert.equal(binding.employmentReference, employee.employmentReference)
   assert.deepEqual(await gateway.readReviewedQualificationEvidence(binding), {

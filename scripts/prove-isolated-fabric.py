@@ -183,7 +183,7 @@ def prove(work, sample, infra):
         print(run(['npm','run','test:local-network'],cwd=GATEWAY,overrides=gateway_env,timeout=120),flush=True)
         expected = json.loads(expected_path.read_text())
         observed = {}
-        for kind, channel in channels.items():
+        for channel in channels.values():
             blocks = ['newest']
             positions = []
             for selector in blocks:
@@ -193,7 +193,11 @@ def prove(work, sample, infra):
                 run(['configtxlator','proto_decode','--type','common.Block','--input',str(block_path),'--output',str(decoded)],overrides=cli)
                 block = json.loads(decoded.read_text())
                 number = int(block['header']['number'])
-                if kind == 'qualification' and selector == 'newest': blocks.append(str(number - 1))
+                if selector == 'newest':
+                    count = len(expected[channel])
+                    if not 1 <= count <= 10 or number < count:
+                        raise RuntimeError('Invalid expected block count for the isolated gate.')
+                    blocks.extend(str(number - offset) for offset in range(1, count))
                 for item in block['data']['data']:
                     header = item['payload']['header']['channel_header']
                     transaction_id = header['tx_id']

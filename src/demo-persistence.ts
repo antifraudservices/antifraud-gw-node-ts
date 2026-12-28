@@ -54,6 +54,7 @@ type DocumentCreate = Readonly<{collection: string; id: string; value: object}>
 
 export interface GatewayDocumentBackend {
   createBatch?(documents: readonly DocumentCreate[]): Promise<void>
+  update?<T extends object>(collection: string, id: string, apply: (current: T | undefined) => T): Promise<T>
   create(collection: string, id: string, value: object): Promise<void>
   read(collection: string, id: string): Promise<object | undefined>
   list(collection: string): Promise<readonly Readonly<{id: string; value: object}>[]>
@@ -80,6 +81,14 @@ export class InMemoryGatewayDocumentBackend implements GatewayDocumentBackend {
     const target = this.#collection(collection)
     if (target.has(id)) throw new Error('Document already exists.')
     target.set(id, structuredClone(value))
+  }
+
+  async update<T extends object>(collection: string, id: string, apply: (current: T | undefined) => T): Promise<T> {
+    const target = this.#collection(collection)
+    const current = target.get(id) as T | undefined
+    const next = apply(structuredClone(current))
+    target.set(id, structuredClone(next))
+    return next
   }
 
   async read(collection: string, id: string): Promise<object | undefined> {
@@ -148,8 +157,14 @@ type FirestoreWriteBatchLike = Readonly<{
   commit(): Promise<unknown>
 }>
 
+type FirestoreTransactionLike = Readonly<{
+  get(reference: FirestoreDocumentReferenceLike): Promise<FirestoreDocumentSnapshotLike>
+  set(reference: FirestoreDocumentReferenceLike, value: object): unknown
+}>
+
 export type FirestoreGatewayClient = Readonly<{
   batch?(): FirestoreWriteBatchLike
+  runTransaction?<T>(operation: (transaction: FirestoreTransactionLike) => Promise<T>): Promise<T>
   collection(name: string): FirestoreCollectionReferenceLike
   listCollections(): Promise<readonly FirestoreCollectionReferenceLike[]>
 }>
@@ -176,6 +191,18 @@ export class FirestoreGatewayDocumentBackend implements GatewayDocumentBackend {
       }
       throw error
     }
+  }
+
+  async update<T extends object>(collection: string, id: string, apply: (current: T | undefined) => T): Promise<T> {
+    if (!this.firestore.runTransaction) throw new Error('Document storage requires transaction support.')
+    const reference = this.firestore.collection(collection).doc(id)
+    return this.firestore.runTransaction(async transaction => {
+      const snapshot = await transaction.get(reference)
+      const current = snapshot.exists ? snapshot.data() as T | undefined : undefined
+      const next = apply(structuredClone(current))
+      transaction.set(reference, structuredClone(next))
+      return next
+    })
   }
 
   async read(collection: string, id: string): Promise<object | undefined> {
@@ -225,6 +252,11 @@ export class NamespacedGatewayDocumentStore {
 
   create(collection: string, id: string, value: object): Promise<void> {
     return this.backend.create(this.#collection(collection), id, value)
+  }
+
+  update<T extends object>(collection: string, id: string, apply: (current: T | undefined) => T): Promise<T> {
+    if (!this.backend.update) throw new Error('Document storage requires transaction support.')
+    return this.backend.update(this.#collection(collection), id, apply)
   }
 
   read(collection: string, id: string): Promise<object | undefined> {

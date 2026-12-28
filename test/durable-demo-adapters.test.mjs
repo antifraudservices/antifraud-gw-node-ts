@@ -1,4 +1,4 @@
-// Flow contract: deployed Demo state survives a gateway runtime restart inside its governed Firestore-style namespace; ledger anchors, addressed references, controller state, sealed attachments and vault ciphertext never cross environment prefixes. A large object commits as one batch and an incomplete or different part cannot be read.
+// Flow contract: deployed Demo state survives a gateway runtime restart inside its governed Firestore-style namespace; ledger anchors, addressed references, controller state, sealed attachments and vault ciphertext never cross environment prefixes. A large object commits as one batch and an incomplete or different part cannot be read. A committed qualification revocation is terminal in both local ledger adapters.
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
@@ -11,6 +11,7 @@ import {
   GatewayDocumentObjectBackend,
   GatewayDocumentQualificationLedger,
   InMemoryGatewayDocumentBackend,
+  InMemoryQualificationLedger,
   NamespacedGatewayDocumentStore,
   OrganizationControllerGateway,
 } from '../dist/index.js'
@@ -93,6 +94,37 @@ test('reloads virtual-ledger anchors, routing, vault and controller state after 
     store: new GatewayDocumentControllerAdministrationStore(restartedDocuments),
   })
   assert.equal((await restartedController.readWorkspace({actor})).departments[0]?.name, 'Evidence review')
+})
+
+test('commits one concurrent revocation and prevents reopening in both local qualification ledgers', async () => {
+  const documents = new NamespacedGatewayDocumentStore(new InMemoryGatewayDocumentBackend(), 'antifraud_demo_')
+  const channel = 'qualification-education-na'
+  const evidenceId = 'evidence:revocation'
+  const anchor = {
+    evidenceId, status: 'pending-issuer-confirmation',
+    updatedAt: '2026-10-18T00:00:00.000Z',
+  }
+  const confirm = {
+    status: 'confirmed', issuerProofReference: 'proof:confirmation',
+    updatedAt: '2026-10-19T00:00:00.000Z',
+  }
+  const revoke = {
+    status: 'revoked', issuerProofReference: 'proof:revocation',
+    updatedAt: '2026-10-20T00:00:00.000Z',
+  }
+
+  for (const ledger of [new InMemoryQualificationLedger(), new GatewayDocumentQualificationLedger(documents)]) {
+    await ledger.create(channel, anchor)
+    await ledger.update(channel, evidenceId, confirm)
+    const results = await Promise.allSettled([
+      ledger.update(channel, evidenceId, revoke),
+      ledger.update(channel, evidenceId, revoke),
+    ])
+    assert.equal(results.filter(result => result.status === 'fulfilled').length, 1)
+    assert.match(results.find(result => result.status === 'rejected').reason.message, /transition/u)
+    await assert.rejects(ledger.update(channel, evidenceId, confirm), /transition/u)
+    assert.deepEqual(await ledger.read(channel, evidenceId), {...anchor, ...revoke})
+  }
 })
 
 test('reloads only wallet-sealed attachment content through the durable object adapter', async () => {
