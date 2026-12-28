@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Allow trusted document sources to bind the exact signed UBL supplier identifier and scheme to the current verified issuer and buyer before accounting disclosure.
+
 - Record fresh Personal and Professional browser evidence for mapped ERPNext drafts, exact private PDF and UBL attachments, concurrent retries and source access withdrawal.
 
 - Map verified UBL drafts through each accounting installation’s approved buyer, supplier, currency and item settings before contacting ERPNext.

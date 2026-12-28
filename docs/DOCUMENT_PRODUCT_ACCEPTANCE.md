@@ -190,8 +190,23 @@ enrollment, the Firestore emulator and real local ERPNext. The ERPNext
 connection used the explicit loopback test profile. The TLS 1.3
 readback is covered by the separate check above. The browser run does
 not satisfy the cumulative clean release gate or prove production
-enrollment. The authoritative link from the supplier identifier in UBL
-to the signing organization remains an open integration requirement.
+enrollment.
+
+With accounting supplier validation enabled, the Gateway checks the
+identifier and scheme in the exact signed UBL against the current
+directory entry for the verified issuer and buyer. Each accounting
+proof must pass this check before the SDK presents an importable
+invoice pair. The source keeps the association private. General
+signature verification and offline export retain their existing scope.
+Production requires an enrolled supplier directory and the released SDK.
+
+The local browser run `261228-utc-005344` exercised both portals with the
+candidate SDK parser and a fixture supplier directory. A different
+approved supplier number and a withdrawn directory entry each prevented
+ERPNext draft creation, even with the signed originals still present.
+Restoring the exact entry allowed one unpaid draft with the verified
+private originals for each portal. The fixture directory does not prove
+enrollment or readback against the production identity directory.
 
 ### Verified invoice payment extension
 
