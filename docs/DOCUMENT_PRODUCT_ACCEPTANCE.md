@@ -1917,6 +1917,26 @@ own environment acceptance.
 
 ### Upload capacity
 
+The normal browser uploads accept files up to 700 KiB. A protected
+JSON request has its own size bound. Wallet sealing expands the stored
+representation, so the Firestore object adapter keeps a compact
+single-record format for small sealed objects and writes larger sealed
+objects in one create-only batch. The batch includes one object record
+and its bounded parts. Reads require every part in order and verify the
+assembled sealed bytes before passing them to the wallet. The adapter
+keeps the existing object reference for exact retries and continues to
+read previously stored single-record objects. Backup and retention must
+cover both the object records and their parts in the same environment.
+The upload request and quota limits still govern incoming files.
+[Firestore storage limits](https://docs.cloud.google.com/firestore/quotas)
+
+Browser run `261228-utc-034703` filed an exact 700 KiB invoice fixture
+in Personal and Professional, enforced the configured one-file quota
+and reopened the same bytes after a Gateway restart. The local
+Firestore section test concurrently filed a 700 KiB original and
+read back one entry. The recovery test also restored a 700 KiB
+invoice PDF under the same scoped access and withdrawal decisions.
+
 A configured document source can supply `reserveDocumentUpload` using
 `createFirestoreDocumentUploadQuota`. Resolve byte and file-count limits
 for the authenticated tenant, organization and uploading account in the

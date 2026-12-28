@@ -1,4 +1,4 @@
-// Flow contract: signed Personal and Professional sessions file exact PDF originals and governed provider links. The configured Gateway reopens persisted sections after restart, denies cross-tenant access and assignments withdrawn during persisted page reads or provider fetches, and keeps confidential metadata out of the Firestore index. Section originals use the default separate namespace and are never served by the general artifact route.
+// Flow contract: signed Personal and Professional sessions file exact PDF originals and governed provider links. The configured Gateway reopens persisted sections after restart, denies cross-tenant access and assignments withdrawn during persisted page reads or provider fetches, and keeps confidential metadata out of the Firestore index. Section originals use the default separate namespace and are never served by the general artifact route. The full supported portal upload size is stored atomically and an exact repeated filing keeps one entry.
 import assert from 'node:assert/strict'
 import {createHash, generateKeyPairSync, randomBytes, randomUUID, sign} from 'node:crypto'
 import {once} from 'node:events'
@@ -154,10 +154,18 @@ test('configured Gateway reopens scoped uploaded and hosted originals', async t 
   const entries = []
   for (const client of clientIds.slice(0, 2)) {
     const bearer = token(client)
-    const original = bytes('Owned original ' + client)
-    const uploaded = await first.request(root + '/agreements/uploads', bearer, 'POST', upload(original, client))
-    assert.equal(uploaded.status, 201, await uploaded.clone().text())
-    const entry = await uploaded.json()
+    const small = bytes('Owned original ' + client)
+    const large = client === 'portal-personal'
+    const original = large ? Buffer.concat([small, Buffer.alloc(700 * 1024 - small.length, 32)]) : small
+    const uploaded = await Promise.all(Array.from({length: large ? 2 : 1}, () =>
+      first.request(root + '/agreements/uploads', bearer, 'POST', upload(original, client))))
+    const filed = []
+    for (const response of uploaded) {
+      assert.equal(response.status, 201, await response.clone().text())
+      filed.push(await response.json())
+    }
+    const [entry] = filed
+    for (const duplicate of filed.slice(1)) assert.deepEqual(duplicate, entry)
     const linked = await first.request(root + '/agreements/links', bearer, 'POST', {
       documentReference: 'urn:document:hosted-' + client, classification,
       providerReference: 'approved:provider', providerDocumentReference: client,
