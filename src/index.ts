@@ -1647,7 +1647,7 @@ async function handleSectionDocumentIndex(
   }
   if (url.search) throw new SectionDocumentError('invalid')
   if (request.method === 'GET' && !section) {
-    writeJson(response, 200, {sections: await index.catalog(actor)})
+    writeJson(response, 200, {sections: await index.catalog(actor, refreshActor)})
     return
   }
   if (request.method === 'POST' && section && action === 'uploads') {
