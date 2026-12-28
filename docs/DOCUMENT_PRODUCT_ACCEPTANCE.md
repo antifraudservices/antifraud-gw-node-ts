@@ -547,7 +547,17 @@ PDFs each produced four readable QR codes at 300 DPI in the offline
 desktop test `261228-utc-012852`. That test checked the exact original,
 rejected proofs from the other policy's agreement, and ran with network
 access denied. The download format is available through the portal route.
-The inbox still links to the original verification package.
+The inbox shows the printable PDF next to the original verification
+package when the completed entry includes both export flags. A Gateway
+that advertises package export alone still shows the original link.
+The browser run `261228-utc-013403` clicked the PDF link in Personal
+and Professional for independent and ordered agreements. Revoking
+permission removed both links and blocked the saved PDF URL. The
+offline test `261228-utc-013423` recovered four QR codes from each of
+the four downloaded PDFs at 300 DPI and verified the signatures without
+network access. It also rejected a changed original or the other
+agreement's proof set. Physical paper and camera validation remain
+separate checks.
 
 The local configured Gateway held proofs in the Firestore emulator and
 reopened its client between signatures. The SDK backend handler downloaded
