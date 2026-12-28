@@ -1,4 +1,4 @@
-// Flow contract: the owner requests verification for the exact indexed original. An issuer key comes only from the current authority directory, and the proof must cover the selected invoice and all declared originals. Trusted registration writes both representations only after verification. Untrusted, revoked, missing or unrelated proofs never produce a verified receipt or registration. Live verification suppresses the receipt after an in-flight withdrawal and uses current rights for the export hint. Offline export has a separate current privilege, includes only verified source material and stops on withdrawal. Already registered proofs remain verifiable after rotation only while their exact historical issuer key is trusted. Historical trust does not register new invoices.
+// Flow contract: the owner requests verification for the exact indexed original. An issuer key comes only from the current authority directory, and the proof must cover the selected invoice and all declared originals. Trusted registration writes both representations only after verification. Untrusted, revoked, missing or unrelated proofs never produce a verified receipt or registration. Live verification suppresses the receipt after an in-flight withdrawal and uses current rights for the export hint. Offline export has a separate current privilege, includes only verified source material and stops on withdrawal. The printable PDF is an alternative export of those same detached proofs and respects that authorization. Already registered proofs remain verifiable after rotation only while their exact historical issuer key is trusted. Historical trust does not register new invoices.
 import assert from 'node:assert/strict'
 import {createHash, generateKeyPairSync, sign} from 'node:crypto'
 import {once} from 'node:events'
@@ -40,6 +40,7 @@ test('reports proof status for the scoped invoice without leaking signer keys or
   let trusted = true
   let exportAllowed = true
   let exportState = 'active'
+  let proof = 'private-proof'
   let verifier = actor
   let afterVerification
   const exporter = {...actor, capabilities: [...actor.capabilities, 'document:export-offline']}
@@ -51,7 +52,7 @@ test('reports proof status for the scoped invoice without leaking signer keys or
       assert.equal(source.organizationReference, actor.organizationReference)
       calls.push(artifactId)
       return {
-        issuerReference: issuer, manifestBytes: bytes('manifest'), proof: 'private-proof',
+        issuerReference: issuer, manifestBytes: bytes('manifest'), proof,
         originals: docs.map(document => ({artifactId: document.contentId, origin: 'uploaded'})),
       }
     },
@@ -135,6 +136,23 @@ test('reports proof status for the scoped invoice without leaking signer keys or
     snapshot: {bytes: bytes('snapshot').toString('base64'), proof: 'signed-snapshot'},
     originals: docs.map(doc => ({contentId: doc.contentId, bytes: stored.get(doc.contentId).toString('base64')})),
   })
+  const header = Buffer.from(JSON.stringify({alg: 'ML-DSA-65', kid: key.kid, b64: false, crit: ['b64']})).toString('base64url')
+  proof = header + '..' + Buffer.alloc(3309).toString('base64url')
+  const annexFormat = '?format=proof-annex'
+  assert.equal((await download('owner', annexFormat)).status, 403)
+  assert.equal((await download('other', annexFormat)).status, 404)
+  assert.equal((await download('exporter', annexFormat + '&format=proof-annex')).status, 400)
+  const annex = await download('exporter', annexFormat)
+  assert.equal(annex.status, 200)
+  assert.equal(annex.headers.get('content-type'), 'application/pdf')
+  assert.equal(annex.headers.get('content-disposition'), 'attachment; filename="invoice-signature-annex.pdf"')
+  assert.equal(annex.headers.get('cache-control'), 'no-store')
+  assert.match(Buffer.from(await annex.arrayBuffer()).toString('latin1'), /^%PDF-/u)
+  exportState = 'withdrawn-session'
+  assert.equal((await download('exporter', annexFormat)).status, 404)
+  exportState = 'active'
+  exportAllowed = true
+
   for (const reason of ['missing', 'withdrawn-session', 'withdrawn-issuer']) {
     exportState = reason
     assert.equal((await download()).status, 404)

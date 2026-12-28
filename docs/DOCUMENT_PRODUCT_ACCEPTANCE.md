@@ -1135,6 +1135,22 @@ deployed issuer directory and status authority remain separate gates.
 
 ### Prepare an offline copy
 
+The saved invoice offers a printable signature annex alongside the
+offline package. `GET /v1/document-index/invoices/{artifactId}/offline-package?format=proof-annex`
+applies the same current export authorization and proof checks. The PDF
+prints one signature pair per page for the issuer and each required
+recipient acceptance. Each page names the invoice version. The PDF
+contains the detached proofs. Open the separate saved package to verify
+the original documents and consult the signed trust snapshots.
+
+Both local portal candidates downloaded two-page A4 annexes for ERPNext
+invoices. The verifier recovered both codes for each signature from
+200 DPI PDF rasters, matched the exact detached signatures, and checked
+the original and acceptance with those recovered codes. An original that
+changed at its provider prevented a new annex. Physical print and phone
+camera acceptance remain open.
+
+
 Use `createInvoiceOfflineStatusAuthority` in the server-side document
 source to provide the issuer and fulfillment status callbacks. Its issuer
 lookup can use the protected historical issuer registry. Its separate

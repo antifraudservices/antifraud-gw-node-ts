@@ -1,3 +1,4 @@
+import {renderInvoiceProofAnnex} from './invoice-proof-annex.js'
 import {AddressedInvoiceIntakeError, addressedInvoiceIntakePath, type AddressedInvoiceIntake} from './addressed-invoice-intake.js'
 import {readInlineDocumentAttachment} from './inline-document-attachment.js'
 import {ConfidentialArtifactMissingError} from './demo-persistence.js'
@@ -1201,7 +1202,8 @@ async function handleGatewayRequest(
       : undefined
     if (invoiceOffline && input.invoiceIndex) {
       response.setHeader('cache-control', 'no-store')
-      if (url.search) throw new InvoiceIndexError('invalid')
+      const printable = url.search === '?format=proof-annex'
+      if (url.search && !printable) throw new InvoiceIndexError('invalid')
       const artifactId = decodeURIComponent(invoiceOffline[1])
       if (!actor.capabilities.includes(invoiceOfflineCapability)) throw new InvoiceIndexError('forbidden')
       if (!input.invoiceProofVerification) {
@@ -1209,12 +1211,16 @@ async function handleGatewayRequest(
         throw new InvoiceIndexError('unavailable')
       }
       const bundle = await input.invoiceProofVerification.exportOffline(actor, artifactId)
+      const body = printable ? await renderInvoiceProofAnnex(bundle).catch(() => {
+        throw new InvoiceIndexError('unavailable')
+      }) : JSON.stringify(bundle)
       const current = await refreshInvoiceActor()
       if (!current.capabilities.includes(invoiceOfflineCapability)) throw new InvoiceIndexError('unavailable')
       await input.invoiceIndex.exactEntry(current, artifactId)
-      const body = JSON.stringify(bundle)
-      response.writeHead(200, {'content-type': invoiceOfflineMediaType, 'content-length': Buffer.byteLength(body),
-        'content-disposition': 'attachment; filename="invoice-offline.json"', 'x-content-type-options': 'nosniff'})
+      const filename = printable ? 'invoice-signature-annex.pdf' : 'invoice-offline.json'
+      response.writeHead(200, {'content-type': printable ? 'application/pdf' : invoiceOfflineMediaType,
+        'content-length': Buffer.byteLength(body), 'content-disposition': 'attachment; filename="' + filename + '"',
+        'x-content-type-options': 'nosniff'})
       response.end(body)
       return
     }
