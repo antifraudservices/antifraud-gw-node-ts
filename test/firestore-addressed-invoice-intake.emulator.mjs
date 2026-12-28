@@ -4,7 +4,7 @@
 // 4. Reopen the destination index and recover the exact bytes. A separate organization cannot read the receipt or original.
 // 5. A protected link is bound only to the exact enrolled provider, stores no binary copy, and stops yielding bytes after withdrawal.
 // 6. Losing the exact inline or link capability during delivery stops filing even if the sender retains the other capability. Withdrawal of the locator mapping during the first provider read stops the binding.
-// 7. One verified issuer files the same addressed message reference separately for two verified recipients. The directory denies an unknown recipient, a spoofed sender and a replaced recipient assignment during admission.
+// 7. A supplier enrolled with a pinned access token files the same addressed message reference separately for two verified recipients. The directory denies an unknown recipient, a spoofed sender and a replaced recipient assignment during admission.
 // 8. The sender delivers a 2 MiB PDF, but larger PDFs and oversized XML create no receipt or artifact. Reopen the Gateway and retrieve the exact PDF and receipt.
 // Persistence: confidential originals and encrypted delivery continuity are durable and distinct from issuer signature verification.
 import assert from 'node:assert/strict'
@@ -73,7 +73,7 @@ test('receives one exact supplier invoice through the SDK transport and recovers
   let failBeforeIndex = true
   let withdrawDuringAdmission = false
   let afterAdmission
-  async function start(directory) {
+  async function start(directory, invoiceSender) {
     const runtime = await gateway.createConfiguredAntifraudServer({
       ANTIFRAUD_RUNTIME: 'documents', ANTIFRAUD_NETWORK_KIND: 'local-network',
       ANTIFRAUD_TEST_NETWORK_ENABLED: 'true', ANTIFRAUD_DOCUMENT_SOURCE_MODULE: '/run/addressed-invoice-fixture.mjs',
@@ -129,7 +129,7 @@ test('receives one exact supplier invoice through the SDK transport and recovers
             if (downgradeDuringAdmission) inlineAllowed = false
             afterAdmission?.()
           },
-          authentication: login(),
+          authentication: {...login(), ...(invoiceSender ? {invoiceSender} : {})},
           close: () => client.terminate(),
         }
       },
@@ -302,32 +302,50 @@ test('receives one exact supplier invoice through the SDK transport and recovers
       [authority.recipientReference, authority.actor], [secondAddress, secondActor],
     ])
     let issuerActive = true
+    const senderAudience = 'urn:example:invoice-delivery'
+    const clientId = 'invoice-delivery'
+    const tokenId = 'supplier-admission'
+    const supplierToken = login().token('supplier', {aud: senderAudience, client_id: clientId, jti: tokenId, scope: 'invoice:deliver-inline'})
+    const linkToken = login().token('supplier', {aud: senderAudience, client_id: clientId, jti: tokenId, scope: 'invoice:deliver-link'})
+    const invoiceSender = {...login().source, audience: senderAudience, clients: [clientId], async resolveAdmission(binding) {
+      if (issuerActive && binding.issuer === login().source.issuer && binding.subject === 'supplier'
+        && binding.clientId === clientId && binding.tokenId === tokenId) {
+        return {senderReference: authority.senderReference, capabilities: ['confidential-artifact:write', 'linked-document:register']}
+      }
+    }}
     const directory = {
-      async authenticateVerifiedSender(credential) {
-        if (credential === 'directory-supplier' && issuerActive) {
-          return {senderReference: authority.senderReference, capabilities: ['confidential-artifact:write']}
-        }
-      },
       async resolveVerifiedRecipient(recipientReference) {
         const actor = recipients.get(recipientReference)
         if (actor) return {recipientReference, actor}
       },
     }
-    const routed = await start(directory)
+    const routed = await start(directory, invoiceSender)
     baseUrl = routed.origin
     const directoryFile = Buffer.from('%PDF-1.4\nVerified directory invoice\n%%EOF')
     const message = () => ({...submission(directoryFile), messageId: 'directory-message-1'})
+    await assert.rejects(sender(secondAddress, login().token()).deliver(message()), /HTTP 401/)
+    await assert.rejects(sender(secondAddress, linkToken).deliver(message()), /HTTP 401/)
     const unknown = 'did:example:unverified'
-    await assert.rejects(sender(unknown, 'directory-supplier').deliver(message()), /HTTP 404/)
-    await assert.rejects(sender(secondAddress, 'directory-supplier', 'did:example:spoofed').deliver(message()), /HTTP 404/)
+    await assert.rejects(sender(unknown, supplierToken).deliver(message()), /HTTP 404/)
+    await assert.rejects(sender(secondAddress, supplierToken, 'did:example:spoofed').deliver(message()), /HTTP 404/)
     issuerActive = false
-    await assert.rejects(sender(secondAddress, 'directory-supplier').deliver(message()), /HTTP 401/)
+    await assert.rejects(sender(secondAddress, supplierToken).deliver(message()), /HTTP 401/)
     issuerActive = true
+    afterAdmission = () => { issuerActive = false }
+    try {
+      await assert.rejects(sender(secondAddress, supplierToken).deliver(message()), /HTTP 401/)
+      const duringRevocation = await fetch(baseUrl + '/v1/document-index/invoices/' + contentId(directoryFile) + '/file',
+        {headers: {authorization: 'Bearer ' + login().token('other')}})
+      assert.equal(duringRevocation.status, 404)
+    } finally {
+      afterAdmission = undefined
+      issuerActive = true
+    }
     afterAdmission = () => {
       recipients.set(secondAddress, {...secondActor, assignmentReference: 'assignment:replacement'})
     }
     try {
-      await assert.rejects(sender(secondAddress, 'directory-supplier').deliver(message()), /HTTP 404/)
+      await assert.rejects(sender(secondAddress, supplierToken).deliver(message()), /HTTP 404/)
       const original = await fetch(baseUrl + '/v1/document-index/invoices/' + contentId(directoryFile) + '/file',
         {headers: {authorization: 'Bearer ' + login().token('other')}})
       assert.equal(original.status, 404)
@@ -335,12 +353,12 @@ test('receives one exact supplier invoice through the SDK transport and recovers
       afterAdmission = undefined
       recipients.set(secondAddress, secondActor)
     }
-    const firstDelivery = await sender(authority.recipientReference, 'directory-supplier').deliver(message())
+    const firstDelivery = await sender(authority.recipientReference, supplierToken).deliver(message())
     const fileUrl = baseUrl + '/v1/document-index/invoices/' + contentId(directoryFile) + '/file'
     const downloadAs = credential => fetch(fileUrl, {headers: {authorization: 'Bearer ' + credential}})
-    assert.equal((await downloadAs('directory-supplier')).status, 401)
+    assert.equal((await downloadAs(supplierToken)).status, 401)
     assert.equal((await downloadAs(login().token('other'))).status, 404)
-    const secondDelivery = await sender(secondAddress, 'directory-supplier').deliver(message())
+    const secondDelivery = await sender(secondAddress, supplierToken).deliver(message())
     assert.notEqual(firstDelivery.deliveryReference, secondDelivery.deliveryReference)
     for (const subject of ['buyer', 'other']) {
       const original = await downloadAs(login().token(subject))
@@ -351,17 +369,17 @@ test('receives one exact supplier invoice through the SDK transport and recovers
     const maximum = 2 * 1024 * 1024
     const large = Buffer.concat([directoryFile, Buffer.alloc(maximum - directoryFile.length, 32)])
     const largeSubmission = () => ({...submission(large), messageId: 'directory-large-pdf'})
-    const largeReceipt = await sender(secondAddress, 'directory-supplier').deliver(largeSubmission())
+    const largeReceipt = await sender(secondAddress, supplierToken).deliver(largeSubmission())
     const previousAdmissions = submissionsAdmitted
     const previousReceiptCount = (await db.collection(prefix + 'addressed_invoice_receipts').get()).size
 
     const oversized = Buffer.concat([large, Buffer.from(' ')])
-    await assert.rejects(sender(secondAddress, 'directory-supplier').deliver({
+    await assert.rejects(sender(secondAddress, supplierToken).deliver({
       ...submission(oversized), messageId: 'directory-oversized-pdf',
     }), /HTTP 400/)
     const xml = Buffer.from('<Invoice>' + ' '.repeat(1024 * 1024) + '</Invoice>')
     const xmlInput = submission(xml)
-    await assert.rejects(sender(secondAddress, 'directory-supplier').deliver({
+    await assert.rejects(sender(secondAddress, supplierToken).deliver({
       ...xmlInput, messageId: 'directory-oversized-xml',
       attachment: {...xmlInput.attachment, mediaObject: {...xmlInput.attachment.mediaObject, mediaType: 'application/xml'}},
     }), /HTTP 400/)
@@ -374,8 +392,8 @@ test('receives one exact supplier invoice through the SDK transport and recovers
     }
 
     await routed.close()
-    baseUrl = (await start(directory)).origin
-    const retry = await sender(secondAddress, 'directory-supplier').deliver(largeSubmission())
+    baseUrl = (await start(directory, invoiceSender)).origin
+    const retry = await sender(secondAddress, supplierToken).deliver(largeSubmission())
     assert.equal(retry.deliveryReference, largeReceipt.deliveryReference)
     assert.equal(retry.deliveredAt, largeReceipt.deliveredAt)
     const largeUrl = baseUrl + '/v1/document-index/invoices/' + contentId(large) + '/file'
@@ -399,11 +417,11 @@ function login() {
       return binding.subject === 'buyer' ? authority.actor : {...authority.actor, tenantId: 'tenant:other', organizationReference: 'org:other'}
     },
     async resolveRecipient() {return undefined},
-    token(subject = 'buyer') {
+    token(subject = 'buyer', overrides = {}) {
       const now = Math.floor(Date.now() / 1000)
       const message = [{typ: 'at+jwt', alg: 'RS256', kid: 'invoice-reader'},
         {iss: issuer, aud: audience, sub: subject, client_id: 'invoice-reader', jti: randomUUID(),
-          iat: now, exp: now + 300, scope: 'document:read-own'}]
+          iat: now, exp: now + 300, scope: 'document:read-own', ...overrides}]
         .map(part => Buffer.from(JSON.stringify(part)).toString('base64url')).join('.')
       return message + '.' + sign('sha256', Buffer.from(message), keys.privateKey).toString('base64url')
     },

@@ -1,3 +1,4 @@
+import type {VerifiedInvoiceSender} from './addressed-invoice-intake.js'
 import {createPublicKey, type JsonWebKey} from 'node:crypto'
 import {verifyPinnedJwt, type PinnedVerificationKeySet} from 'antifraud-data-utils-ts/clearing-house'
 import {agreementInviteCapability, agreementOfflineExportCapability} from './agreement-proof-manager.js'
@@ -24,6 +25,10 @@ type AccessTokenDependencies = Readonly<{
   source: DocumentTokenTrust
   recipient: DocumentTokenTrust
   workload?: DocumentTokenTrust
+  invoiceSender?: DocumentTokenTrust & Readonly<{
+    /** Resolve a currently admitted service of a verified supplier. */
+    resolveAdmission(binding: DocumentAccessTokenBinding): Promise<VerifiedInvoiceSender | undefined>
+  }>
   /** Returns the current verified individual or employee assignment for the enrolled token binding. */
   resolveSource(binding: DocumentAccessTokenBinding): Promise<WorkforceActor | undefined>
   /** Returns the current verified accounting organization, employee, role and installation for the enrolled token binding. */
@@ -55,6 +60,11 @@ const workloadScope: Readonly<Record<InvoiceWorkloadOperation, string>> = {
   download: 'document:retrieve-invoices',
 }
 
+const invoiceDeliveryCapabilities = new Map<string, VerifiedInvoiceSender['capabilities'][number]>([
+  ['invoice:deliver-inline', 'confidential-artifact:write'],
+  ['invoice:deliver-link', 'linked-document:register'],
+])
+
 export const maximumDocumentTokenLifetimeSeconds = 900
 
 const accessTokenShape = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/u
@@ -70,21 +80,45 @@ type VerifiedDocumentToken = Readonly<{
 /** Authenticate a Gateway access token and intersect its scope with live enrollment authority. */
 export function createDocumentAccessTokenResolvers(input: AccessTokenDependencies): Readonly<{
   resolveActor(credential: string): Promise<WorkforceActor | undefined>
+  authenticateInvoiceSender(credential: string): Promise<VerifiedInvoiceSender | undefined>
   authenticateRecipient(credential: string, operation?: InvoiceWorkloadOperation): Promise<DocumentDisclosureRecipient | undefined>
 }> {
   const now = input.now ?? (() => Math.floor(Date.now() / 1000))
   const sourceTrust = pinTrust(input.source)
   const recipientTrust = pinTrust(input.recipient)
   const workloadTrust = input.workload && pinTrust(input.workload)
-  const audiences = [sourceTrust.audience, recipientTrust.audience, ...(workloadTrust ? [workloadTrust.audience] : [])]
+  const invoiceSender = input.invoiceSender
+  const invoiceSenderTrust = invoiceSender && pinTrust(invoiceSender)
+  const audiences = [sourceTrust.audience, recipientTrust.audience, workloadTrust?.audience, invoiceSenderTrust?.audience]
+    .filter(audience => audience !== undefined)
   if (new Set(audiences).size !== audiences.length) {
-    throw new TypeError('Source, recipient and workload document access require distinct audiences.')
+    throw new TypeError('Document access profiles require distinct audiences.')
   }
   if (workloadTrust && typeof input.resolveWorkload !== 'function') {
     throw new TypeError('Workload access requires an independent admission resolver.')
   }
 
+  if (invoiceSender && typeof invoiceSender.resolveAdmission !== 'function') {
+    throw new TypeError('Invoice sender access requires an independent admission resolver.')
+  }
+
   return Object.freeze({
+    async authenticateInvoiceSender(credential: string): Promise<VerifiedInvoiceSender | undefined> {
+      if (!invoiceSender || !invoiceSenderTrust) return undefined
+      const verified = await verifyDocumentToken(credential, invoiceSenderTrust, now(), 'invoice-sender')
+      if (!verified) return undefined
+      try {
+        const admission = await invoiceSender.resolveAdmission(verified.binding)
+        if (!admission || !isReference(admission.senderReference) || verified.expiresAt <= now()) return undefined
+        const permitted = new Set(verified.scopes.map(scope => invoiceDeliveryCapabilities.get(scope)))
+        const capabilities = [...new Set(admission.capabilities.filter(capability => permitted.has(capability)))]
+        return capabilities.length ? Object.freeze({
+          senderReference: admission.senderReference, capabilities: Object.freeze(capabilities),
+        }) : undefined
+      } catch {
+        return undefined
+      }
+    },
     async resolveActor(credential: string): Promise<WorkforceActor | undefined> {
       const verified = await verifyDocumentToken(credential, sourceTrust, now(), 'source')
       if (!verified) return undefined
@@ -130,7 +164,7 @@ export function createDocumentAccessTokenResolvers(input: AccessTokenDependencie
 }
 
 async function verifyDocumentToken(
-  credential: string, trust: DocumentTokenTrust, now: number, kind: 'source' | 'recipient' | 'workload',
+  credential: string, trust: DocumentTokenTrust, now: number, kind: 'source' | 'recipient' | 'workload' | 'invoice-sender',
 ): Promise<VerifiedDocumentToken | undefined> {
   if (typeof credential !== 'string' || credential.length > 8192 || !accessTokenShape.test(credential)) return undefined
   try {
@@ -151,6 +185,7 @@ async function verifyDocumentToken(
     if (kind === 'source' && !capabilities.length) return undefined
     if (kind === 'recipient' && !scopes.includes('document:retrieve')) return undefined
     if (kind === 'workload' && !Object.values(workloadScope).some(value => scopes.includes(value))) return undefined
+    if (kind === 'invoice-sender' && !scopes.some(value => invoiceDeliveryCapabilities.has(value))) return undefined
     return {binding: {issuer: trust.issuer, subject: sub, clientId, tokenId: jti}, capabilities, scopes, expiresAt: exp}
   } catch {
     return undefined

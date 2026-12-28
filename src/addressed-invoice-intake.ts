@@ -37,8 +37,8 @@ type AddressedProviderLink = Readonly<{
 type ProviderSelection = Readonly<{providerReference: string; documentReference: string}>
 
 type DeliveryCapability = 'confidential-artifact:write' | 'linked-document:register'
-type VerifiedInvoiceSender = Readonly<{senderReference: string; capabilities: readonly DeliveryCapability[]}>
-type InvoiceDeliveryDirectory = Readonly<{
+export type VerifiedInvoiceSender = Readonly<{senderReference: string; capabilities: readonly DeliveryCapability[]}>
+export type InvoiceDeliveryDirectory = Readonly<{
   authenticateVerifiedSender(credential: string): Promise<VerifiedInvoiceSender | undefined>
   resolveVerifiedRecipient(recipientReference: string): Promise<Pick<AddressedInvoiceAuthority, 'recipientReference' | 'actor'> | undefined>
 }>

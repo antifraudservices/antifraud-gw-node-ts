@@ -1,4 +1,4 @@
-// Flow contract: the normal Gateway HTTP entry points accept short-lived, correctly purposed OAuth access tokens for an individual controller, a workforce member and an ERP connection. Registered live assignments supply all authority. Stale assignments, wrong audiences, clients, keys and scopes fail before reading a provider. Agreement export requires its own scope and a live grant. An automated invoice workload uses its own audience, exact operation scopes and live service admission. Unapproved provider originals are denied by the configured runtime. Uploaded originals and disclosures bind the exact tenant even if two tenants have the same organization reference. Invalid configured verification keys prevent the document Gateway from opening. An indexed agreement source requires the runtime section index and closes its resources if startup fails. Hosted document intake requires a configured scanner. An education original from a trusted source adapter is scanned before a private download can leave the Gateway. The readiness route performs a bounded clean scan and reports failures without including scanner diagnostics.
+// Flow contract: the normal Gateway HTTP entry points accept short-lived, correctly purposed OAuth access tokens for an individual controller, a workforce member and an ERP connection. Registered live assignments supply all authority. Stale assignments, wrong audiences, clients, keys and scopes fail before reading a provider. Agreement export requires its own scope and a live grant. An automated invoice workload uses its own audience, exact operation scopes and live service admission. Unapproved provider originals are denied by the configured runtime. Uploaded originals and disclosures bind the exact tenant even if two tenants have the same organization reference. Invalid configured verification keys prevent the document Gateway from opening. An indexed agreement source requires the runtime section index and closes its resources if startup fails. Hosted document intake requires a configured scanner. An education original from a trusted source adapter is scanned before a private download can leave the Gateway. An invoice supplier uses a distinct access token audience and a current supplier admission, scoped to inline or linked delivery. The readiness route performs a bounded clean scan and reports failures without including scanner diagnostics.
 import assert from 'node:assert/strict'
 import {createHash, generateKeyPairSync, sign} from 'node:crypto'
 import {NodeManagedWallet} from 'antifraud-sdk-node-ts'
@@ -84,6 +84,45 @@ test('rejects bad token purpose, client, key, dates and scopes before delegating
   assert.equal(upload.organizationReference, person.organizationReference)
   assert.equal(await auth.authenticateRecipient(token({aud: erp, client_id: 'erpnext'})), undefined)
   assert.equal(await auth.resolveActor(token({jti: 'token:revoked'})), undefined)
+})
+
+test('restricts invoice supplier tokens to a separate audience and current delivery scopes', async () => {
+  const {config} = fixture()
+  const audience = 'https://gateway.example.invalid/invoice-delivery'
+  const binding = {issuer, subject: 'supplier-service', clientId: 'linked-erp', tokenId: 'supplier-session'}
+  const live = {now, capabilities: ['confidential-artifact:write', 'linked-document:register']}
+  const lookups = []
+  const invoiceSender = {issuer, audience, clients: ['linked-erp'], jwks, async resolveAdmission(value) {
+    lookups.push(value)
+    if (value.tokenId === binding.tokenId && live.capabilities.length) {
+      live.now += live.advance ?? 0
+      return {senderReference: 'did:example:supplier', capabilities: live.capabilities}
+    }
+  }}
+  const auth = createDocumentAccessTokenResolvers({...config, now: () => live.now, invoiceSender})
+  assert.throws(() => createDocumentAccessTokenResolvers({...config, invoiceSender: {...invoiceSender, audience: portal}}),
+    /distinct audiences/)
+  const invoice = (overrides = {}, options) => token({aud: audience, sub: binding.subject, client_id: binding.clientId,
+    jti: binding.tokenId, scope: 'invoice:deliver-inline', ...overrides}, options)
+  for (const rejected of [
+    invoice({aud: portal}), invoice({client_id: 'unregistered'}), invoice({scope: sourceScope}),
+    invoice({exp: now}), invoice({}, {key: secondKey}),
+  ]) assert.equal(await auth.authenticateInvoiceSender(rejected), undefined)
+  assert.equal(lookups.length, 0)
+  assert.equal(await auth.resolveActor(invoice()), undefined)
+  assert.deepEqual(await auth.authenticateInvoiceSender(invoice()), {
+    senderReference: 'did:example:supplier', capabilities: ['confidential-artifact:write'],
+  })
+  assert.deepEqual(lookups, [binding])
+  assert.deepEqual(await auth.authenticateInvoiceSender(invoice({scope: 'invoice:deliver-link'})), {
+    senderReference: 'did:example:supplier', capabilities: ['linked-document:register'],
+  })
+  assert.equal(await auth.authenticateInvoiceSender(invoice({jti: 'no-admission'})), undefined)
+  live.capabilities = ['linked-document:register']
+  assert.equal(await auth.authenticateInvoiceSender(invoice()), undefined)
+  live.capabilities = ['confidential-artifact:write']
+  live.advance = 61
+  assert.equal(await auth.authenticateInvoiceSender(invoice()), undefined)
 })
 
 test('intersects distinct agreement publication and export scopes with the live assignment', async () => {
@@ -226,6 +265,27 @@ test('rejects missing, incomplete or competing linked provider authority at star
           artifacts: {async get() {}, async put() {}}, async resolveDisclosureRecipient() {}, async close() {closed++}}
       },
     }), /requires linked document authority|invalid or ambiguous/u)
+  }
+  assert.equal(closed, 3)
+})
+
+test('refuses to combine managed invoice sender tokens with another sender authority', async () => {
+  const {config} = fixture()
+  const environment = {ANTIFRAUD_RUNTIME: 'documents', ANTIFRAUD_NETWORK_KIND: 'local-network',
+    ANTIFRAUD_TEST_NETWORK_ENABLED: 'true', ANTIFRAUD_DOCUMENT_SOURCE_MODULE: '/trusted/documents.mjs'}
+  const invoiceSender = {issuer, audience: 'urn:example:invoice-delivery', clients: ['supplier'], jwks, async resolveAdmission() {}}
+  const linkedDocuments = new LinkedDocumentManager({repository: new InMemoryLinkedDocumentRepository(), async resolveProvider() {}})
+  let closed = 0
+  for (const addressableInvoiceIntake of [
+    undefined,
+    {async authenticate() {}},
+    {directory: {async authenticateVerifiedSender() {}, async resolveVerifiedRecipient() {}}},
+  ]) {
+    await assert.rejects(createConfiguredAntifraudServer(environment, {async openDocuments() {
+      return {addressableInvoiceIntake, authentication: {...config, invoiceSender}, linkedDocuments,
+        disclosureRepository: new InMemoryDocumentDisclosureRepository(), artifacts: {async put() {}, async get() {}},
+        async resolveDisclosureRecipient() {}, async close() {closed++}}
+    }}), /exclusive sender authentication/)
   }
   assert.equal(closed, 3)
 })
