@@ -96,9 +96,11 @@ const recipient = {tenantId: 'tenant:accounting', organizationReference: 'org:ac
   roleReference: 'role:bookkeeper', installationReference: 'installation:erpnext'}
 const recipientReference = 'connection:erpnext'
 
-function fixtureInvoice(reference) {
+function fixtureInvoice(reference, padPdf = false) {
+  const pdf = Buffer.from('%PDF-1.4\n' + reference + '\n%%EOF\n')
+  const original = padPdf ? Buffer.concat([pdf, Buffer.alloc(700 * 1024 - pdf.length, 32)]) : pdf
   return [
-    {mediaType: 'application/pdf', fileName: reference + '.pdf', bytes: Buffer.from('%PDF-1.4\n' + reference + '\n%%EOF\n')},
+    {mediaType: 'application/pdf', fileName: reference + '.pdf', bytes: original},
     {mediaType: 'application/xml', fileName: reference + '.xml', bytes: Buffer.from('<Invoice><ID>' + reference + '</ID></Invoice>')},
   ].map(file => ({...file, artifactId: id(file.bytes)}))
 }
@@ -214,7 +216,7 @@ test('restores authorized invoice originals and reconciles withdrawals from befo
     assert.equal(await first.admissions.admitRecipient({binding: session.binding, identity: alternate ? other : recipient,
       connectionReference: alternate ? otherConnection : recipientReference, expiresAt}), true)
   }
-  const active = fixtureInvoice('synthetic-invoice-retained')
+  const active = fixtureInvoice('synthetic-invoice-retained', true)
   const withdrawn = fixtureInvoice('synthetic-invoice-withdrawn')
   const grants = new Map()
   for (const file of [...active, ...withdrawn]) {
@@ -333,6 +335,6 @@ test('restores authorized invoice originals and reconciles withdrawals from befo
     await recovery.terminate()
   }
   await verifyRecoveredAccess(older.host)
-  t.diagnostic(JSON.stringify({restoredFileTypes: active.map(file => file.mediaType), originalsAndTokensAbsentFromExport: true, restoredGrantCount: 2,
+  t.diagnostic(JSON.stringify({restoredFileTypes: active.map(file => file.mediaType), largestRestoredOriginal: active[0].bytes.byteLength, originalsAndTokensAbsentFromExport: true, restoredGrantCount: 2,
     withdrawnGrantCount: 2, revokedTokenDenied: true, unrelatedInstallationDenied: true, incorrectKeyDenied: true, restoredOlderSnapshot: true, reconciledBeforeGatewayStarted: true, repeatedReplayPreservedWithdrawals: true}))
 })

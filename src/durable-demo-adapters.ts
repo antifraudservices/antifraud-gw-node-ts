@@ -1,4 +1,4 @@
-import {randomUUID} from 'node:crypto'
+import {createHash, randomUUID} from 'node:crypto'
 
 import type {
   ControllerAdministrationStore,
@@ -182,15 +182,57 @@ export class GatewayDocumentControllerAdministrationStore implements ControllerA
   }
 }
 
+const sealedObjectChunkBytes = 512 * 1024
+const maximumChunkedObjectBytes = 6 * 1024 * 1024
+
+type ChunkedSealedObject = Readonly<{format: 'chunks-v1'; byteCount: number; digest: string}>
+
 export class GatewayDocumentObjectBackend implements GatewayObjectBackend {
   constructor(private readonly documents: NamespacedGatewayDocumentStore) {}
 
-  put(name: string, value: string): Promise<void> {
-    return this.documents.create('sealed_objects', key(name), {value})
+  async put(name: string, value: string): Promise<void> {
+    const id = key(name)
+    const bytes = Buffer.from(value)
+    if (bytes.length <= sealedObjectChunkBytes) return this.documents.create('sealed_objects', id, {value})
+    if (bytes.length > maximumChunkedObjectBytes) throw new Error('Sealed object exceeds the storage limit.')
+
+    const manifest: ChunkedSealedObject = {
+      format: 'chunks-v1', byteCount: bytes.length, digest: createHash('sha256').update(bytes).digest('hex'),
+    }
+    const batch: Array<{collection: string; id: string; value: object}> = [{collection: 'sealed_objects', id, value: manifest}]
+    for (let start = 0; start < bytes.length; start += sealedObjectChunkBytes) {
+      const encoded = bytes.subarray(start, start + sealedObjectChunkBytes).toString('base64')
+      batch.push({collection: 'sealed_object_chunks', id: key(id, String(start)), value: {encoded}})
+    }
+    await this.documents.createBatch(batch)
   }
 
   async get(name: string): Promise<string | undefined> {
-    const stored = await this.documents.read('sealed_objects', key(name)) as {value: string} | undefined
-    return stored?.value
+    const id = key(name)
+    const stored = await this.documents.read('sealed_objects', id) as {value: string} | ChunkedSealedObject | undefined
+    if (!stored) return undefined
+    if ('value' in stored && typeof stored.value === 'string') return stored.value
+    if (!('format' in stored) || stored.format !== 'chunks-v1' || !Number.isSafeInteger(stored.byteCount)
+      || stored.byteCount <= sealedObjectChunkBytes || stored.byteCount > maximumChunkedObjectBytes
+      || typeof stored.digest !== 'string' || !/^[a-f0-9]{64}$/u.test(stored.digest)) {
+      throw new Error('Invalid sealed object metadata.')
+    }
+
+    const {byteCount, digest} = stored
+    const count = Math.ceil(byteCount / sealedObjectChunkBytes)
+    const chunks = await Promise.all(Array.from({length: count}, async (_, index) => {
+      const start = index * sealedObjectChunkBytes
+      const part = await this.documents.read('sealed_object_chunks', key(id, String(start))) as {encoded?: unknown} | undefined
+      const length = Math.min(sealedObjectChunkBytes, byteCount - start)
+      if (typeof part?.encoded !== 'string' || part.encoded.length !== 4 * Math.ceil(length / 3)) {
+        throw new Error('Invalid sealed object part.')
+      }
+      const decoded = Buffer.from(part.encoded, 'base64')
+      if (decoded.length !== length || decoded.toString('base64') !== part.encoded) throw new Error('Invalid sealed object part.')
+      return decoded
+    }))
+    const bytes = Buffer.concat(chunks, byteCount)
+    if (createHash('sha256').update(bytes).digest('hex') !== digest) throw new Error('Invalid sealed object digest.')
+    return new TextDecoder('utf-8', {fatal: true, ignoreBOM: true}).decode(bytes)
   }
 }

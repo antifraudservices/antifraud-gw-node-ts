@@ -1,4 +1,4 @@
-// Flow contract: deployed Demo state survives a gateway runtime restart inside its governed Firestore-style namespace; ledger anchors, addressed references, controller state, sealed attachments and vault ciphertext never cross environment prefixes.
+// Flow contract: deployed Demo state survives a gateway runtime restart inside its governed Firestore-style namespace; ledger anchors, addressed references, controller state, sealed attachments and vault ciphertext never cross environment prefixes. A large object commits as one batch and an incomplete or different part cannot be read.
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
@@ -118,4 +118,31 @@ test('reloads only wallet-sealed attachment content through the durable object a
     await restarted.get('artifact:one', 'organization:demo'),
     {mediaType: 'application/pdf', fileName: 'synthetic.pdf', bytes},
   )
+})
+
+
+test('commits large sealed objects atomically and refuses missing or altered parts', async () => {
+  const documents = new NamespacedGatewayDocumentStore(new InMemoryGatewayDocumentBackend(), 'antifraud_demo_')
+  const objects = new GatewayDocumentObjectBackend(documents)
+  const chunkSize = 512 * 1024
+  const large = '\uFEFF' + 'a'.repeat(chunkSize - 3) + 'b'
+  const name = 'synthetic-sealed-object'
+  const objectId = Buffer.from(name).toString('base64url')
+  const part = offset => Buffer.from([objectId, String(offset)].join('\u0000')).toString('base64url')
+  const chunkCollection = 'sealed_object_chunks'
+  await documents.create(chunkCollection, part(chunkSize), {encoded: Buffer.from('b').toString('base64')})
+  await assert.rejects(objects.put(name, large), /already exists/u)
+  assert.equal(await objects.get(name), undefined)
+  assert.equal(await documents.read(chunkCollection, part(0)), undefined)
+
+  const savedName = 'independent-sealed-object'
+  await objects.put(savedName, large)
+  const reopened = new GatewayDocumentObjectBackend(documents)
+  assert.equal(await reopened.get(savedName), large)
+  const savedId = Buffer.from(savedName).toString('base64url')
+  const lastPart = Buffer.from([savedId, String(chunkSize)].join('\u0000')).toString('base64url')
+  await documents.write(chunkCollection, lastPart, {encoded: ''})
+  await assert.rejects(reopened.get(savedName), /Invalid sealed object part/u)
+  await documents.write(chunkCollection, lastPart, {encoded: Buffer.from('c').toString('base64')})
+  await assert.rejects(reopened.get(savedName), /Invalid sealed object digest/u)
 })

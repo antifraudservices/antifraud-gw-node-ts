@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Store large sealed originals as one atomic batch of bounded Firestore records and verify the assembled bytes at readback.
+
 - Route invoices from an enrolled verified sender to a recipient resolved independently from the data-space directory.
 
 - Clarify the MVP policy for verified invoice delivery and the separate authorization to read the recipient index.

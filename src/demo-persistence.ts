@@ -50,7 +50,10 @@ export function resolveGatewayPersistenceProfile(
   throw new Error(`Unsupported server-owned persistence environment: ${networkKind}`)
 }
 
+type DocumentCreate = Readonly<{collection: string; id: string; value: object}>
+
 export interface GatewayDocumentBackend {
+  createBatch?(documents: readonly DocumentCreate[]): Promise<void>
   create(collection: string, id: string, value: object): Promise<void>
   read(collection: string, id: string): Promise<object | undefined>
   list(collection: string): Promise<readonly Readonly<{id: string; value: object}>[]>
@@ -60,6 +63,18 @@ export interface GatewayDocumentBackend {
 
 export class InMemoryGatewayDocumentBackend implements GatewayDocumentBackend {
   readonly #collections = new Map<string, Map<string, object>>()
+
+  async createBatch(documents: readonly DocumentCreate[]): Promise<void> {
+    const staged = new Map<string, DocumentCreate>()
+    for (const document of documents) {
+      const key = JSON.stringify([document.collection, document.id])
+      if (staged.has(key) || this.#collections.get(document.collection)?.has(document.id)) {
+        throw new Error('Document already exists.')
+      }
+      staged.set(key, {...document, value: structuredClone(document.value)})
+    }
+    for (const {collection, id, value} of staged.values()) this.#collection(collection).set(id, value)
+  }
 
   async create(collection: string, id: string, value: object): Promise<void> {
     const target = this.#collection(collection)
@@ -128,13 +143,28 @@ type FirestoreCollectionReferenceLike = Readonly<{
   get(): Promise<Readonly<{docs: readonly FirestoreQueryDocumentSnapshotLike[]}>>
 }>
 
+type FirestoreWriteBatchLike = Readonly<{
+  create(reference: FirestoreDocumentReferenceLike, value: object): unknown
+  commit(): Promise<unknown>
+}>
+
 export type FirestoreGatewayClient = Readonly<{
+  batch?(): FirestoreWriteBatchLike
   collection(name: string): FirestoreCollectionReferenceLike
   listCollections(): Promise<readonly FirestoreCollectionReferenceLike[]>
 }>
 
 export class FirestoreGatewayDocumentBackend implements GatewayDocumentBackend {
   constructor(private readonly firestore: FirestoreGatewayClient) {}
+
+  async createBatch(documents: readonly DocumentCreate[]): Promise<void> {
+    const batch = this.firestore.batch?.()
+    if (!batch) throw new Error('Document storage requires atomic batch support.')
+    for (const {collection, id, value} of documents) {
+      batch.create(this.firestore.collection(collection).doc(id), structuredClone(value))
+    }
+    await batch.commit()
+  }
 
   async create(collection: string, id: string, value: object): Promise<void> {
     try {
@@ -186,6 +216,11 @@ export class NamespacedGatewayDocumentStore {
     if (!/^antifraud_(?:demo|test_network|production)_$/u.test(collectionPrefix)) {
       throw new Error('A governed Antifraud collection prefix is required.')
     }
+  }
+
+  createBatch(documents: readonly DocumentCreate[]): Promise<void> {
+    if (!this.backend.createBatch) throw new Error('Document storage requires atomic batch support.')
+    return this.backend.createBatch(documents.map(document => ({...document, collection: this.#collection(document.collection)})))
   }
 
   create(collection: string, id: string, value: object): Promise<void> {
