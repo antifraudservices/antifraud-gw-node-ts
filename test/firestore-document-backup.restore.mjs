@@ -1,11 +1,11 @@
 // Flow contract: 1. File two invoice PDF and XML pairs in a new local Firestore emulator.
-// 2. Share both pairs with one enrolled installation and export a snapshot. Withdraw one pair and revoke one token before exporting a second snapshot.
+// 2. Deliver the retained 2 MiB PDF through the supplier SDK. Share both pairs with one enrolled installation and export a snapshot. Withdraw one pair and revoke one accountant token and one supplier token before exporting a second snapshot.
 // 3. Shut down the source and restore into an independent emulator.
 // 4. A replacement Gateway and the same accounting installation can discover only the surviving pair.
 // 5. Recover its exact bytes and deny withdrawn grants, a revoked token and an unrelated installation.
 // 6. Restore the older snapshot with the Gateway closed. Verify that the captured authority predates withdrawal.
 // 7. Replay the known exact live withdrawals from outside the snapshot and repeat the replay without creating new grants.
-// 8. Reopen the Gateway and prove the same accounting and owner readback and denials.
+// 8. Reopen the Gateway and prove the same accounting and owner readback and denials. The revoked supplier token cannot file a new invoice. A separately admitted supplier token recovers the exact receipt without replacing the original.
 // Isolation: only synthetic data, temporary keys, and dedicated loopback emulator processes.
 import assert from 'node:assert/strict'
 import {execFile, spawn} from 'node:child_process'
@@ -20,13 +20,13 @@ import test from 'node:test'
 import {setTimeout as delay} from 'node:timers/promises'
 import {promisify} from 'node:util'
 import {Firestore} from '@google-cloud/firestore'
-import {buildSha3_384EvidenceContentIdFromDigest} from 'antifraud-data-utils-ts'
-import {NodeManagedWallet} from 'antifraud-sdk-node-ts'
+import {buildSha3_384EvidenceContentIdFromDigest, SyntheticConfidentialDocumentFixture} from 'antifraud-data-utils-ts'
+import {createTrustedDocumentDeliveryController, NodeManagedWallet} from 'antifraud-sdk-node-ts'
 import {
-  ConfidentialArtifactStore, DocumentDisclosureManager, FirestoreGatewayDocumentBackend,
+  AddressedInvoiceIntake, ConfidentialArtifactStore, DocumentDisclosureManager, FirestoreGatewayDocumentBackend,
   GatewayDocumentObjectBackend, InvoiceDocumentIndex, NamespacedGatewayDocumentStore,
   createAntifraudGatewayHttpHandler, createDocumentAccessTokenResolvers, createFirestoreDocumentAccessAdmissions,
-  createFirestoreDocumentDisclosureRepository, createFirestoreInvoiceDocumentIndexRepository,
+  createFirestoreAddressedInvoiceReceiptRepository, createFirestoreDocumentDisclosureRepository, createFirestoreInvoiceDocumentIndexRepository,
 } from '../dist/index.js'
 
 const loopback = '127.0.0.1'
@@ -98,7 +98,7 @@ const recipientReference = 'connection:erpnext'
 
 function fixtureInvoice(reference, padPdf = false) {
   const pdf = Buffer.from('%PDF-1.4\n' + reference + '\n%%EOF\n')
-  const original = padPdf ? Buffer.concat([pdf, Buffer.alloc(700 * 1024 - pdf.length, 32)]) : pdf
+  const original = padPdf ? Buffer.concat([pdf, Buffer.alloc(2 * 1024 * 1024 - pdf.length, 32)]) : pdf
   return [
     {mediaType: 'application/pdf', fileName: reference + '.pdf', bytes: original},
     {mediaType: 'application/xml', fileName: reference + '.xml', bytes: Buffer.from('<Invoice><ID>' + reference + '</ID></Invoice>')},
@@ -120,19 +120,31 @@ test('restores authorized invoice originals and reconciles withdrawals from befo
     : reference === otherConnection ? other : undefined
   const now = Math.floor(Date.now() / 1000)
   const expiresAt = now + 600
-  const setupSession = (role, scope) => {
+  const setupSession = (role, scope, audience = 'urn:antifraud:restore:accounting') => {
     const binding = {issuer, subject: role, clientId: 'client:' + role, tokenId: randomUUID()}
-    const audience = role === 'owner' ? 'urn:antifraud:restore:source' : 'urn:antifraud:restore:accounting'
     const parts = [{typ: 'at+jwt', alg: 'RS256', kid: 'synthetic-issuer'}, {
       iss: issuer, aud: audience, sub: binding.subject, client_id: binding.clientId, jti: binding.tokenId,
       iat: now, exp: expiresAt, scope,
     }].map(value => Buffer.from(JSON.stringify(value)).toString('base64url')).join('.')
     return {binding, audience, token: parts + '.' + sign('sha256', Buffer.from(parts), privateKey).toString('base64url')}
   }
-  const sourceSession = setupSession('owner', 'document:disclose document:read-own')
+  const sourceSession = setupSession('owner', 'document:disclose document:read-own', 'urn:antifraud:restore:source')
   const accounting = setupSession('accounting', 'document:retrieve')
   const withdrawnSession = setupSession('revoked-accounting', 'document:retrieve')
   const unrelated = setupSession('unrelated-accounting', 'document:retrieve')
+  const supplierAudience = 'urn:antifraud:restore:delivery'
+  const supplier = setupSession('supplier', 'invoice:deliver-inline', supplierAudience)
+  const retainedSupplier = setupSession('supplier', 'invoice:deliver-inline', supplierAudience)
+  const senderIdentity = {senderReference: 'did:example:supplier', serviceReference: 'service:invoice-delivery',
+    capabilities: ['confidential-artifact:write']}
+  const authority = {
+    resolveSourceAssignment: async () => owner, resolveDisclosureRecipient: resolveRecipient,
+    async resolveInvoiceSender(expected) {
+      if (expected.senderReference === senderIdentity.senderReference && expected.serviceReference === senderIdentity.serviceReference) {
+        return senderIdentity
+      }
+    },
+  }
   const admissionKey = {indexKey: randomBytes(32), encryptionKey: randomBytes(32)}
   const snapshot = resolve(work, 'snapshot')
   const olderSnapshot = resolve(work, 'older-snapshot')
@@ -149,14 +161,14 @@ test('restores authorized invoice originals and reconciles withdrawals from befo
 
   async function startGateway(host, protection = keys) {
     const db = new Firestore({projectId, host, ssl: false})
-    const admissions = createFirestoreDocumentAccessAdmissions(db, prefix, admissionKey, {
-      resolveSourceAssignment: async () => owner, resolveDisclosureRecipient: resolveRecipient,
-    })
+    const admissions = createFirestoreDocumentAccessAdmissions(db, prefix, admissionKey, authority)
     const auth = createDocumentAccessTokenResolvers({
       source: {issuer, audience: sourceSession.audience, clients: [sourceSession.binding.clientId], jwks},
       recipient: {issuer, audience: accounting.audience,
         clients: [accounting.binding.clientId, withdrawnSession.binding.clientId, unrelated.binding.clientId], jwks},
       resolveSource: admissions.resolveSource, resolveRecipient: admissions.resolveRecipient,
+      invoiceSender: {issuer, audience: supplierAudience, clients: [supplier.binding.clientId], jwks,
+        resolveAdmission: admissions.resolveInvoiceSender},
     })
     const wallet = new NodeManagedWallet()
     await wallet.provision(owner.organizationReference, {seedMaterial: walletSeed})
@@ -178,8 +190,19 @@ test('restores authorized invoice originals and reconciles withdrawals from befo
       repository: createFirestoreDocumentDisclosureRepository(db, prefix, protection),
       resolveRecipient,
     })
+    const addressedInvoiceIntake = new AddressedInvoiceIntake({
+      directory: {
+        authenticateVerifiedSender: auth.authenticateInvoiceSender,
+        async resolveVerifiedRecipient(recipientReference) {
+          if (recipientReference === owner.organizationReference) return {recipientReference, actor: owner}
+        },
+      },
+      repository: createFirestoreAddressedInvoiceReceiptRepository(db, prefix, protection), index: invoiceIndex,
+      artifactsForTenant: tenant => artifacts.forTenant(tenant),
+      linkedDocuments: {async register() {assert.fail('The recovery trial delivers an inline PDF.')}},
+    })
     const endpoint = createHttpServer(createAntifraudGatewayHttpHandler({
-      artifacts, invoiceIndex,
+      artifacts, invoiceIndex, addressedInvoiceIntake,
       resolveActor: auth.resolveActor,
       disclosures: {manager, authenticateRecipient: auth.authenticateRecipient},
     }))
@@ -204,7 +227,19 @@ test('restores authorized invoice originals and reconciles withdrawals from befo
       await db.terminate()
     }
     stops.push(stop)
-    return {admissions, artifacts, invoiceIndex, request, list, stop}
+    function deliver(session, submission) {
+      const receipts = new Map()
+      const controller = createTrustedDocumentDeliveryController({
+        maxInlineBytes: 2 * 1024 * 1024, allowedMediaTypes: ['application/pdf'],
+        bearerCredential: async () => session.token,
+        resolveTrustedContext: async () => ({senderReference: senderIdentity.senderReference,
+          recipientReference: owner.organizationReference, serviceReference: 'https://fixture.example.invalid/v1/didcomm/invoice-intake'}),
+        receipts: {get: async operation => receipts.get(operation), put: async (operation, value) => receipts.set(operation, value)},
+        fetch: (target, options) => fetch(baseUrl + new URL(target).pathname, options),
+      })
+      return controller.deliver(submission)
+    }
+    return {admissions, artifacts, invoiceIndex, request, list, deliver, stop}
   }
 
   const source = await emulator(projectId, work)
@@ -217,11 +252,29 @@ test('restores authorized invoice originals and reconciles withdrawals from befo
       connectionReference: alternate ? otherConnection : recipientReference, expiresAt}), true)
   }
   const active = fixtureInvoice('synthetic-invoice-retained', true)
+  const retainedPdf = active[0]
+  const fixture = SyntheticConfidentialDocumentFixture
+  function delivery(file, messageId) {
+    return {operationId: messageId, messageId, manifest: fixture.manifest,
+      document: {...fixture.document, additionalType: 'https://schema.org/Invoice'},
+      attachment: {kind: 'inline', bytes: file.bytes, mediaObject: {...fixture.attachment, contentSize: file.bytes.length,
+        contentId: file.artifactId, digest: createHash('sha3-384').update(file.bytes).digest('base64')}}}
+  }
+  const retainedDelivery = delivery(retainedPdf, 'retained-supplier-invoice')
+  const deniedFile = fixtureInvoice('synthetic-invoice-blocked-after-recovery')[0]
+  const deniedDelivery = delivery(deniedFile, 'blocked-after-supplier-revocation')
+  for (const session of [supplier, retainedSupplier]) {
+    assert.equal(await first.admissions.admitInvoiceSender({binding: session.binding, identity: senderIdentity, expiresAt}), true)
+  }
+  const originalReceipt = await first.deliver(supplier, retainedDelivery)
+  assert.equal(originalReceipt.deliveryStatus, 'delivered')
   const withdrawn = fixtureInvoice('synthetic-invoice-withdrawn')
   const grants = new Map()
   for (const file of [...active, ...withdrawn]) {
-    await first.artifacts.forTenant(owner.tenantId).put({...file, organizationReference: owner.organizationReference})
-    await first.invoiceIndex.recordUploaded(owner, file.artifactId, file.mediaType)
+    if (file !== retainedPdf) {
+      await first.artifacts.forTenant(owner.tenantId).put({...file, organizationReference: owner.organizationReference})
+      await first.invoiceIndex.recordUploaded(owner, file.artifactId, file.mediaType)
+    }
     const response = await first.request(sourceSession.token, '/v1/document-disclosures', 'POST', {
       artifactId: file.artifactId, recipientReference, expiresAt: Date.now() + 600_000,
     })
@@ -243,9 +296,12 @@ test('restores authorized invoice originals and reconciles withdrawals from befo
   assert.equal((await first.list(withdrawnSession.token)).length, 2)
   await first.admissions.revoke('recipient', withdrawnSession.binding)
   assert.equal((await first.request(withdrawnSession.token)).status, 401)
+  await first.admissions.revoke('invoice-sender', supplier.binding)
+  await assert.rejects(first.deliver(supplier, deniedDelivery), /HTTP 401/)
   // This synthetic copy represents exact decisions confirmed against the live authority.
   // It is saved outside both snapshot directories and contains no bearer credentials.
-  await writeFile(withdrawalFile, JSON.stringify({disclosures: withdrawals, recipientToken: withdrawnSession.binding}), {mode: 0o600})
+  await writeFile(withdrawalFile, JSON.stringify({disclosures: withdrawals, recipientToken: withdrawnSession.binding,
+    supplierToken: {binding: supplier.binding, senderReference: senderIdentity.senderReference}}), {mode: 0o600})
   await first.stop()
   await source.exportTo(snapshot)
   for (const backup of [olderSnapshot, snapshot]) {
@@ -257,7 +313,7 @@ test('restores authorized invoice originals and reconciles withdrawals from befo
         assert.equal(contents.includes(original.bytes), false)
         assert.equal(contents.includes(original.bytes.toString('base64')), false)
       }
-      for (const session of [sourceSession, accounting, withdrawnSession, unrelated]) {
+      for (const session of [sourceSession, accounting, withdrawnSession, unrelated, supplier, retainedSupplier]) {
         assert.equal(contents.includes(session.token), false)
       }
       assert.equal(contents.includes(walletSeed), false)
@@ -286,6 +342,10 @@ test('restores authorized invoice originals and reconciles withdrawals from befo
     const retainedGrant = grants.get(active[0].artifactId)
     assert.equal((await replacement.request(unrelated.token, '/v1/document-disclosures/' + retainedGrant.id + '/file')).status, 404)
     assert.equal((await replacement.request(withdrawnSession.token)).status, 401)
+    await assert.rejects(replacement.deliver(supplier, deniedDelivery), /HTTP 401/)
+    assert.equal((await replacement.request(sourceSession.token, '/v1/document-index/invoices/' + deniedFile.artifactId + '/file')).status, 404)
+    const recoveredReceipt = await replacement.deliver(retainedSupplier, retainedDelivery)
+    assert.deepEqual(recoveredReceipt, originalReceipt)
     const ownerIndex = await replacement.request(sourceSession.token, '/v1/document-index/invoices')
     assert.equal(ownerIndex.status, 200)
     assert.deepEqual((await ownerIndex.json()).entries.map(file => file.artifactId).sort(),
@@ -311,12 +371,12 @@ test('restores authorized invoice originals and reconciles withdrawals from befo
   const recovery = new Firestore({projectId, host: older.host, ssl: false})
   try {
     const disclosureRepo = createFirestoreDocumentDisclosureRepository(recovery, prefix, keys)
-    const admissions = createFirestoreDocumentAccessAdmissions(recovery, prefix, admissionKey, {
-      resolveSourceAssignment: async () => owner, resolveDisclosureRecipient: resolveRecipient,
-    })
+    const admissions = createFirestoreDocumentAccessAdmissions(recovery, prefix, admissionKey, authority)
     const decisions = JSON.parse(await readFile(withdrawalFile, 'utf8'))
     // Only a private operator client opens the older snapshot at this point.
     assert.equal((await admissions.resolveRecipient(decisions.recipientToken)).installationReference, recipient.installationReference)
+    assert.equal((await admissions.resolveInvoiceSender(decisions.supplierToken.binding)).senderReference,
+      decisions.supplierToken.senderReference)
     for (const change of decisions.disclosures) {
       const record = await disclosureRepo.get(change.disclosureId)
       assert.deepEqual(record.source, change.source)
@@ -330,11 +390,13 @@ test('restores authorized invoice originals and reconciles withdrawals from befo
       }
       await admissions.revoke('recipient', decisions.recipientToken)
       assert.equal(await admissions.resolveRecipient(decisions.recipientToken), undefined)
+      await admissions.revoke('invoice-sender', decisions.supplierToken.binding)
+      assert.equal(await admissions.resolveInvoiceSender(decisions.supplierToken.binding), undefined)
     }
   } finally {
     await recovery.terminate()
   }
   await verifyRecoveredAccess(older.host)
   t.diagnostic(JSON.stringify({restoredFileTypes: active.map(file => file.mediaType), largestRestoredOriginal: active[0].bytes.byteLength, originalsAndTokensAbsentFromExport: true, restoredGrantCount: 2,
-    withdrawnGrantCount: 2, revokedTokenDenied: true, unrelatedInstallationDenied: true, incorrectKeyDenied: true, restoredOlderSnapshot: true, reconciledBeforeGatewayStarted: true, repeatedReplayPreservedWithdrawals: true}))
+    withdrawnGrantCount: 2, revokedTokenDenied: true, revokedSupplierDenied: true, recoveredExactSupplierReceipt: true, unrelatedInstallationDenied: true, incorrectKeyDenied: true, restoredOlderSnapshot: true, reconciledBeforeGatewayStarted: true, repeatedReplayPreservedWithdrawals: true}))
 })

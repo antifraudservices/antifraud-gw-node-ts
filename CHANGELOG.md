@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Prove that Firestore recovery restores an exact 2 MiB delivered invoice and preserves supplier and accounting token withdrawals.
+
 - Persist exact invoice delivery token admissions and withdrawals in the protected document admission registry.
 
 - Add a managed OAuth access token profile for verified invoice delivery services with independent audience, client, scope and admission checks.
