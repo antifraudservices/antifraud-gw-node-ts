@@ -6,6 +6,7 @@
 // 6. Restore the older snapshot with the Gateway closed. Verify that the captured authority predates withdrawal.
 // 7. Replay the known exact live withdrawals from outside the snapshot and repeat the replay without creating new grants.
 // 8. Reopen the Gateway and prove the same accounting and owner readback and denials. The revoked supplier token cannot file a new invoice. A separately admitted supplier token recovers the exact receipt without replacing the original.
+// 9. Both restored gateways reuse an exact upload reservation, enforce both restored quota limits, and allow only the remaining capacity.
 // Isolation: only synthetic data, temporary keys, and dedicated loopback emulator processes.
 import assert from 'node:assert/strict'
 import {execFile, spawn} from 'node:child_process'
@@ -21,12 +22,13 @@ import {setTimeout as delay} from 'node:timers/promises'
 import {promisify} from 'node:util'
 import {Firestore} from '@google-cloud/firestore'
 import {buildSha3_384EvidenceContentIdFromDigest, SyntheticConfidentialDocumentFixture} from 'antifraud-data-utils-ts'
-import {createTrustedDocumentDeliveryController, NodeManagedWallet} from 'antifraud-sdk-node-ts'
+import {createTrustedDocumentDeliveryController, NodeManagedWallet, prepareConfidentialArtifactUpload} from 'antifraud-sdk-node-ts'
 import {
   AddressedInvoiceIntake, ConfidentialArtifactStore, DocumentDisclosureManager, FirestoreGatewayDocumentBackend,
   GatewayDocumentObjectBackend, InvoiceDocumentIndex, NamespacedGatewayDocumentStore,
   createAntifraudGatewayHttpHandler, createDocumentAccessTokenResolvers, createFirestoreDocumentAccessAdmissions,
   createFirestoreAddressedInvoiceReceiptRepository, createFirestoreDocumentDisclosureRepository, createFirestoreInvoiceDocumentIndexRepository,
+  createFirestoreDocumentUploadQuota,
 } from '../dist/index.js'
 
 const loopback = '127.0.0.1'
@@ -128,7 +130,7 @@ test('restores authorized invoice originals and reconciles withdrawals from befo
     }].map(value => Buffer.from(JSON.stringify(value)).toString('base64url')).join('.')
     return {binding, audience, token: parts + '.' + sign('sha256', Buffer.from(parts), privateKey).toString('base64url')}
   }
-  const sourceSession = setupSession('owner', 'document:disclose document:read-own', 'urn:antifraud:restore:source')
+  const sourceSession = setupSession('owner', 'document:disclose document:read-own document:register', 'urn:antifraud:restore:source')
   const accounting = setupSession('accounting', 'document:retrieve')
   const withdrawnSession = setupSession('revoked-accounting', 'document:retrieve')
   const unrelated = setupSession('unrelated-accounting', 'document:retrieve')
@@ -149,6 +151,16 @@ test('restores authorized invoice originals and reconciles withdrawals from befo
   const snapshot = resolve(work, 'snapshot')
   const olderSnapshot = resolve(work, 'older-snapshot')
   const withdrawalFile = resolve(work, 'known-withdrawals.json')
+  const active = fixtureInvoice('synthetic-invoice-retained', true)
+  const retainedPdf = active[0]
+  const withdrawn = fixtureInvoice('synthetic-invoice-withdrawn')
+  const originals = [...active, ...withdrawn]
+  const remainingInvoice = fixtureInvoice('remaining-slot')[0]
+  const overByteCapacity = fixtureInvoice('too-large-for-the-remaining-byte-quota-on-this-protected-account')[0]
+  const overFileCapacity = fixtureInvoice('extra-slot')[0]
+  const limits = {files: originals.length + 1, bytes: originals.reduce((total, file) => total + file.bytes.length, 0)
+    + remainingInvoice.bytes.length + overFileCapacity.bytes.length}
+  assert.ok(overByteCapacity.bytes.length > remainingInvoice.bytes.length + overFileCapacity.bytes.length)
   const stops = []
   t.after(async () => {
     const failures = []
@@ -190,6 +202,13 @@ test('restores authorized invoice originals and reconciles withdrawals from befo
       repository: createFirestoreDocumentDisclosureRepository(db, prefix, protection),
       resolveRecipient,
     })
+    const reserveUpload = createFirestoreDocumentUploadQuota(db, prefix, protection, async scope => {
+      assert.deepEqual(scope, {tenantId: owner.tenantId, organizationReference: owner.organizationReference,
+        employeeReference: owner.employeeReference})
+      return limits
+    })
+    const admitUpload = (actor, placement, file) => reserveUpload(actor, {placement,
+      artifactId: file.artifactId, byteCount: file.bytes.byteLength})
     const addressedInvoiceIntake = new AddressedInvoiceIntake({
       directory: {
         authenticateVerifiedSender: auth.authenticateInvoiceSender,
@@ -199,10 +218,11 @@ test('restores authorized invoice originals and reconciles withdrawals from befo
       },
       repository: createFirestoreAddressedInvoiceReceiptRepository(db, prefix, protection), index: invoiceIndex,
       artifactsForTenant: tenant => artifacts.forTenant(tenant),
-      linkedDocuments: {async register() {assert.fail('The recovery trial delivers an inline PDF.')}},
+      linkedDocuments: {async register() {assert.fail('The recovery trial delivers an inline PDF.')}}, admitUpload,
     })
     const endpoint = createHttpServer(createAntifraudGatewayHttpHandler({
-      artifacts, invoiceIndex, addressedInvoiceIntake,
+      artifacts, invoiceIndex, addressedInvoiceIntake, admitDocumentUpload: admitUpload,
+      artifactsForTenant: tenant => artifacts.forTenant(tenant),
       resolveActor: auth.resolveActor,
       disclosures: {manager, authenticateRecipient: auth.authenticateRecipient},
     }))
@@ -239,7 +259,15 @@ test('restores authorized invoice originals and reconciles withdrawals from befo
       })
       return controller.deliver(submission)
     }
-    return {admissions, artifacts, invoiceIndex, request, list, deliver, stop}
+    const upload = file => {
+      const document = {id: 'urn:synthetic:' + file.artifactId, name: file.fileName,
+        additionalType: 'https://schema.org/Invoice', version: '1'}
+      return request(sourceSession.token, '/v1/confidential-artifacts', 'POST', prepareConfidentialArtifactUpload({
+        ...file, attachmentId: 'urn:attachment:' + file.artifactId,
+        manifest: {...document, id: document.id + ':manifest'}, document,
+      }))
+    }
+    return {admissions, request, list, deliver, upload, stop}
   }
 
   const source = await emulator(projectId, work)
@@ -251,8 +279,6 @@ test('restores authorized invoice originals and reconciles withdrawals from befo
     assert.equal(await first.admissions.admitRecipient({binding: session.binding, identity: alternate ? other : recipient,
       connectionReference: alternate ? otherConnection : recipientReference, expiresAt}), true)
   }
-  const active = fixtureInvoice('synthetic-invoice-retained', true)
-  const retainedPdf = active[0]
   const fixture = SyntheticConfidentialDocumentFixture
   function delivery(file, messageId) {
     return {operationId: messageId, messageId, manifest: fixture.manifest,
@@ -268,12 +294,12 @@ test('restores authorized invoice originals and reconciles withdrawals from befo
   }
   const originalReceipt = await first.deliver(supplier, retainedDelivery)
   assert.equal(originalReceipt.deliveryStatus, 'delivered')
-  const withdrawn = fixtureInvoice('synthetic-invoice-withdrawn')
   const grants = new Map()
   for (const file of [...active, ...withdrawn]) {
     if (file !== retainedPdf) {
-      await first.artifacts.forTenant(owner.tenantId).put({...file, organizationReference: owner.organizationReference})
-      await first.invoiceIndex.recordUploaded(owner, file.artifactId, file.mediaType)
+      const filed = await first.upload(file)
+      assert.equal(filed.status, 201, await filed.clone().text())
+      assert.equal((await filed.json()).indexEntry.artifactId, file.artifactId)
     }
     const response = await first.request(sourceSession.token, '/v1/document-disclosures', 'POST', {
       artifactId: file.artifactId, recipientReference, expiresAt: Date.now() + 600_000,
@@ -355,6 +381,24 @@ test('restores authorized invoice originals and reconciles withdrawals from befo
       assert.equal(original.status, 200)
       assert.deepEqual(Buffer.from(await original.arrayBuffer()), file.bytes)
     }
+    const repeated = await replacement.upload(active[1])
+    assert.equal(repeated.status, 201)
+    assert.equal((await repeated.json()).indexEntry.artifactId, active[1].artifactId)
+    const rejectedBytes = await replacement.upload(overByteCapacity)
+    assert.equal(rejectedBytes.status, 409)
+    assert.equal(rejectedBytes.headers.get('x-antifraud-upload-reason'), 'quota-limit')
+    const newUpload = await replacement.upload(remainingInvoice)
+    assert.equal(newUpload.status, 201, await newUpload.clone().text())
+    assert.equal((await newUpload.json()).indexEntry.artifactId, remainingInvoice.artifactId)
+    const fresh = await replacement.request(sourceSession.token, '/v1/document-index/invoices/' + remainingInvoice.artifactId + '/file')
+    assert.equal(fresh.status, 200)
+    assert.deepEqual(Buffer.from(await fresh.arrayBuffer()), remainingInvoice.bytes)
+    const rejectedCount = await replacement.upload(overFileCapacity)
+    assert.equal(rejectedCount.status, 409)
+    assert.equal(rejectedCount.headers.get('x-antifraud-upload-reason'), 'quota-limit')
+    for (const denied of [overByteCapacity, overFileCapacity]) {
+      assert.equal((await replacement.request(sourceSession.token, '/v1/document-index/invoices/' + denied.artifactId + '/file')).status, 404)
+    }
     await replacement.stop()
   }
   await verifyRecoveredAccess(restored.host)
@@ -398,5 +442,5 @@ test('restores authorized invoice originals and reconciles withdrawals from befo
   }
   await verifyRecoveredAccess(older.host)
   t.diagnostic(JSON.stringify({restoredFileTypes: active.map(file => file.mediaType), largestRestoredOriginal: active[0].bytes.byteLength, originalsAndTokensAbsentFromExport: true, restoredGrantCount: 2,
-    withdrawnGrantCount: 2, revokedTokenDenied: true, revokedSupplierDenied: true, recoveredExactSupplierReceipt: true, unrelatedInstallationDenied: true, incorrectKeyDenied: true, restoredOlderSnapshot: true, reconciledBeforeGatewayStarted: true, repeatedReplayPreservedWithdrawals: true}))
+    withdrawnGrantCount: 2, revokedTokenDenied: true, revokedSupplierDenied: true, recoveredExactSupplierReceipt: true, unrelatedInstallationDenied: true, incorrectKeyDenied: true, restoredOlderSnapshot: true, reconciledBeforeGatewayStarted: true, repeatedReplayPreservedWithdrawals: true, restoredByteQuotaEnforced: true, restoredFileQuotaEnforced: true, exactUploadReservationReused: true}))
 })
