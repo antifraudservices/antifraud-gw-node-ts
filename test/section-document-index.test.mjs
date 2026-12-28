@@ -1,4 +1,4 @@
-// Flow contract: active holders file and reopen exact versions in sections supplied by trusted policy. Unknown classifications, cross-tenant requests and revoked access disclose no original. Provider links preserve the selected bytes. A page discloses no references when its assignment or section permission is withdrawn while storage is being read. Upload admission runs before a section file can be stored.
+// Flow contract: active holders file and reopen exact versions in sections supplied by trusted policy. Unknown classifications, cross-tenant requests and revoked access disclose no original. Provider links preserve the selected bytes. A page discloses no references when its assignment or section permission is withdrawn while storage is being read. Upload admission runs before a section file can be stored. Filing under a withdrawn assignment or section policy publishes neither an uploaded entry nor a provider link.
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
 import test from 'node:test'
@@ -35,17 +35,19 @@ test('section indexes keep exact uploaded and linked versions under live holder 
   let providerBytes = changed
   let providerMediaType = 'application/pdf'
   let providerReads = 0
+  let withdrawDuringProviderRead = false
+  let enabled = true
   const linkedDocuments = new gateway.LinkedDocumentManager({
     repository: new gateway.InMemoryLinkedDocumentRepository(),
     resolveProvider: async (source, reference) => source.tenantId === tenantId && reference === 'approved:provider' ? {
       async read(reference) {
         assert.equal(reference, 'provider:agreement')
         ++providerReads
+        if (withdrawDuringProviderRead) enabled = false
         return {bytes: providerBytes, mediaType: providerMediaType, fileName: 'agreement.pdf'}
       },
     } : undefined,
   })
-  let enabled = true
   const setup = () => new gateway.SectionDocumentIndex({repository, linkedDocuments,
     artifactsForTenant: scope => artifacts.forTenant(scope),
     resolvePolicy: async () => enabled ? [{id: section, label: 'Signed agreements', classifications: [{id: classification, label: 'Signed business record', mediaTypes: ['application/pdf']}],
@@ -86,6 +88,12 @@ test('section indexes keep exact uploaded and linked versions under live holder 
   await assert.rejects(index.link(holder, section, ref), hasCode('invalid'))
   assert.equal(await linkedDocuments.read(holder, artifactId(changed), section), undefined)
   providerMediaType = 'application/pdf'
+  withdrawDuringProviderRead = true
+  await assert.rejects(index.link(holder, section, ref), hasCode('unavailable'))
+  enabled = true
+  withdrawDuringProviderRead = false
+  assert.equal(await linkedDocuments.read(holder, artifactId(changed), section), undefined)
+  assert.equal((await index.list(holder, section)).entries.length, 2)
   const linked = await index.link(holder, section, ref)
   assert.notEqual(linked.entryId, entry.entryId)
   assert.equal(linked.artifactId, artifactId(changed))
@@ -106,12 +114,19 @@ test('HTTP sections enforce their own scopes and publish only a governed origina
   const {buildDidCommInlineBinaryAttachment} = await import('antifraud-data-utils-ts')
   const storage = new Map()
   const repository = new gateway.InMemorySectionDocumentIndexRepository()
+  let onRecord
   let onList
   let canReadSection = true
   let quotaAvailable = true
+  let duringUploadAdmission
+  let duringArtifactWrite
   const index = new gateway.SectionDocumentIndex({
     repository: {
-      record: (...args) => repository.record(...args),
+      async record(...args) {
+        const entry = await repository.record(...args)
+        onRecord?.()
+        return entry
+      },
       get: (...args) => repository.get(...args),
       async list(...args) {
         const page = await repository.list(...args)
@@ -122,7 +137,10 @@ test('HTTP sections enforce their own scopes and publish only a governed origina
     artifactsForTenant: id => {
       assert.equal(id, tenantId)
       return {
-        async put(value) { storage.set(value.artifactId, value) },
+        async put(value) {
+          storage.set(value.artifactId, value)
+          duringArtifactWrite?.()
+        },
         async get(artifactId) { return storage.get(artifactId) },
       }
     },
@@ -132,6 +150,7 @@ test('HTTP sections enforce their own scopes and publish only a governed origina
       assert.equal(placement, 'section')
       assert.equal(original.artifactId, artifactId(original.bytes))
       if (!quotaAvailable) throw new gateway.DocumentUploadQuotaError('limit')
+      duringUploadAdmission?.()
     },
     resolvePolicy: async () => [{id: section, label: 'Signed agreements', classifications: [{id: classification, label: 'Signed business record', mediaTypes: ['application/pdf']}],
       read: canReadSection, write: true}],
@@ -169,6 +188,22 @@ test('HTTP sections enforce their own scopes and publish only a governed origina
   assert.deepEqual(await deniedUpload.json(), {error: 'The document storage limit has been reached.'})
   assert.equal(storage.size, 0)
   quotaAvailable = true
+  duringUploadAdmission = () => { actor = {...holder, assignmentReference: 'assignment:replacement'} }
+  assert.equal((await request('/agreements/uploads', 'POST', body)).status, 404)
+  assert.equal(storage.size, 0)
+  actor = holder
+  duringUploadAdmission = undefined
+  duringArtifactWrite = () => { actor = {...holder, assignmentReference: 'assignment:replacement'} }
+  assert.equal((await request('/agreements/uploads', 'POST', body)).status, 404)
+  actor = holder
+  duringArtifactWrite = undefined
+  assert.deepEqual(await (await request('/agreements')).json(), {entries: []})
+  onRecord = () => { actor = {...holder, assignmentReference: 'assignment:replacement'} }
+  const deniedReceipt = await request('/agreements/uploads', 'POST', body)
+  assert.equal(deniedReceipt.status, 404)
+  assert.ok(!(await deniedReceipt.text()).includes(documentReference))
+  actor = holder
+  onRecord = undefined
   const response = await request('/agreements/uploads', 'POST', body)
   assert.equal(response.status, 201, await response.clone().text())
   const entry = await response.json()

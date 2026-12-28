@@ -75,30 +75,35 @@ export class SectionDocumentIndex {
     })).filter(section => sectionShape.test(section.id) && section.classifications.length && (section.read || section.write))
   }
 
-  async upload(actor: WorkforceActor, section: string, request: Upload): Promise<IndexedSectionDocument> {
-    const policy = await this.#policy(actor, section, 'write')
+  async upload(actor: WorkforceActor, section: string, request: Upload,
+    refreshActor: () => Promise<WorkforceActor> = async () => actor): Promise<IndexedSectionDocument> {
+    const policy = await this.#policy(await refreshActor(), section, 'write')
     const allowed = requireClassification(policy, request)
     if (!allowed.mediaTypes.includes(request.mediaType) || !safeFileName.test(request.fileName) || !request.fileName.trim()
       || !(request.bytes instanceof Uint8Array) || !request.bytes.byteLength || contentId(request.bytes) !== request.artifactId) {
       throw new SectionDocumentError('invalid')
     }
     await this.deps.admitDocumentUpload?.(actor, 'section', request)
+    await this.#confirmFiling(await refreshActor(), section, request, 'uploaded')
     await this.deps.artifactsForTenant(actor.tenantId).put({
       artifactId: request.artifactId, organizationReference: actor.organizationReference,
       fileName: request.fileName, mediaType: request.mediaType, bytes: request.bytes, retryExact: true,
     })
-    return this.#record(scope(actor, section), request, request, 'uploaded')
+    return this.#publish(actor, section, request, request, 'uploaded', refreshActor)
   }
 
-  async link(actor: WorkforceActor, section: string, request: Link): Promise<IndexedSectionDocument> {
-    const policy = await this.#policy(actor, section, 'write')
+  async link(actor: WorkforceActor, section: string, request: Link,
+    refreshActor: () => Promise<WorkforceActor> = async () => actor): Promise<IndexedSectionDocument> {
+    const current = await refreshActor()
+    const policy = await this.#policy(current, section, 'write')
     const allowed = requireClassification(policy, request)
-    const original = await this.deps.linkedDocuments.registerInSection(actor, {
+    const original = await this.deps.linkedDocuments.registerInSection(current, {
       providerReference: request.providerReference, documentReference: request.providerDocumentReference,
-    }, section, receipt => {
+    }, section, async receipt => {
       if (!allowed.mediaTypes.includes(receipt.mediaType)) throw new SectionDocumentError('invalid')
+      await this.#confirmFiling(await refreshActor(), section, {...request, mediaType: receipt.mediaType}, 'linked')
     })
-    return this.#record(scope(actor, section), request, original, 'linked')
+    return this.#publish(actor, section, request, original, 'linked', refreshActor)
   }
 
   async list(actor: WorkforceActor, section: string, after?: string,
@@ -144,15 +149,26 @@ export class SectionDocumentIndex {
     return policy
   }
 
-  async #record(scope: SectionScope, reference: DocumentReference,
+  async #confirmFiling(actor: WorkforceActor, section: string,
+    file: Pick<IndexedSectionDocument, 'classification' | 'mediaType'>, origin: IndexedSectionDocument['origin']): Promise<void> {
+    if (origin === 'linked' && !actor.capabilities.includes('linked-document:register')) {
+      throw new SectionDocumentError('unavailable')
+    }
+    if (!permits(await this.#policy(actor, section, 'write'), file)) throw new SectionDocumentError('unavailable')
+  }
+
+  async #publish(actor: WorkforceActor, section: string, reference: DocumentReference,
     original: Readonly<{artifactId: string; mediaType: string}>, origin: IndexedSectionDocument['origin'],
-  ): Promise<IndexedSectionDocument> {
+    refreshActor: () => Promise<WorkforceActor>): Promise<IndexedSectionDocument> {
+    const filing = {...reference, mediaType: original.mediaType}
+    await this.#confirmFiling(await refreshActor(), section, filing, origin)
     const entryId = createHash('sha256').update(JSON.stringify([reference.documentReference, original.artifactId])).digest('hex')
-    const entry = await this.deps.repository.record(scope, Object.freeze({
+    const entry = await this.deps.repository.record(scope(actor, section), Object.freeze({
       entryId, documentReference: reference.documentReference, classification: reference.classification,
       artifactId: original.artifactId, mediaType: original.mediaType, origin,
       indexedAt: (this.deps.now?.() ?? new Date()).toISOString(),
     }))
+    await this.#confirmFiling(await refreshActor(), section, filing, origin)
     if (entry.origin !== origin || entry.classification !== reference.classification || entry.mediaType !== original.mediaType) {
       throw new SectionDocumentError('conflict')
     }
@@ -173,7 +189,7 @@ function authorized(actor: WorkforceActor, action: 'read' | 'write'): boolean {
     && referenceShape.test(actor.tenantId) && referenceShape.test(actor.organizationReference)
 }
 
-function permits(policy: DocumentSection, entry: IndexedSectionDocument): boolean {
+function permits(policy: DocumentSection, entry: Pick<IndexedSectionDocument, 'classification' | 'mediaType'>): boolean {
   const allowed = policy.classifications.filter(type => type.id === entry.classification)
   return allowed.length === 1 && allowed[0].mediaTypes.includes(entry.mediaType)
 }

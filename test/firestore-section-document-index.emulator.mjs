@@ -1,4 +1,4 @@
-// Flow contract: signed Personal and Professional sessions file exact PDF originals and governed provider links. The configured Gateway reopens persisted sections after restart, denies cross-tenant access and assignments withdrawn during persisted page reads or provider fetches, and keeps confidential metadata out of the Firestore index.
+// Flow contract: signed Personal and Professional sessions file exact PDF originals and governed provider links. The configured Gateway reopens persisted sections after restart, denies cross-tenant access and assignments withdrawn during persisted page reads or provider fetches, and keeps confidential metadata out of the Firestore index. Section originals use the default separate namespace and are never served by the general artifact route.
 import assert from 'node:assert/strict'
 import {createHash, generateKeyPairSync, randomBytes, randomUUID, sign} from 'node:crypto'
 import {once} from 'node:events'
@@ -133,7 +133,6 @@ test('configured Gateway reopens scoped uploaded and hosted originals', async t 
                 return page
               },
             },
-            artifactsForTenant: tenant => artifacts.forTenant(tenant),
             resolvePolicy: async () => [{id: section, classifications: [{id: classification, mediaTypes: ['application/pdf']}],
               read: true, write: true}],
           },
