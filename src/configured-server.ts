@@ -68,7 +68,7 @@ export type DocumentServiceSource = Readonly<{
   invoiceIssuing?: InvoiceIssuingDependencies
   standingInvoiceDisclosures?: true
   recordWorkloadAccess?: ConstructorParameters<typeof DocumentDisclosureManager>[0]['recordWorkloadAccess']
-  agreementProofs?: AgreementProofDependencies
+  agreementProofs?: AgreementProofDependencies | ((sections: SectionDocumentIndex) => AgreementProofDependencies)
   fulfillmentSigning?: Omit<FulfillmentSigningDependencies, 'resolveRequest'> & Partial<Pick<FulfillmentSigningDependencies, 'resolveRequest'>>
   fulfillmentRequests?: Omit<FulfillmentRequestDependencies, 'readOriginal'>
   educationBooklets?: EducationBookletExportDependencies | ((sections: SectionDocumentIndex) => EducationBookletExportDependencies)
@@ -244,6 +244,11 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
         return scan ? withDocumentFileScan(scoped, scan, false) : scoped
       },
     })
+    let agreementProofs = source.agreementProofs
+    if (typeof agreementProofs === 'function') {
+      if (!sectionIndex) throw new Error('Indexed agreement proofs require governed document sections.')
+      agreementProofs = agreementProofs(sectionIndex)
+    }
     let educationBooklets = source.educationBooklets
     if (typeof educationBooklets === 'function') {
       if (!sectionIndex) throw new Error('Indexed education booklets require governed document sections.')
@@ -255,7 +260,7 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
         source.standingInvoiceDisclosures ? manager.applyStandingInvoiceRules.bind(manager) : undefined),
       fulfillmentRequests: requests,
       fulfillmentSigning: signing && resolveRequest && new FulfillmentSigningManager({...signing, resolveRequest}),
-      agreementProofs: source.agreementProofs && new AgreementProofManager(source.agreementProofs),
+      agreementProofs: agreementProofs && new AgreementProofManager(agreementProofs),
       educationBooklets: educationBooklets && new EducationBookletExportManager(educationBooklets),
       resolveActor: auth.resolveActor, disclosures: {manager, authenticateRecipient: auth.authenticateRecipient},
     }))

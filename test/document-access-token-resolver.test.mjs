@@ -1,4 +1,4 @@
-// Flow contract: the normal Gateway HTTP entry points accept short-lived, correctly purposed OAuth access tokens for an individual controller, a workforce member and an ERP connection. Registered live assignments supply all authority. Stale assignments, wrong audiences, clients, keys and scopes fail before reading a provider. Agreement export requires its own scope and a live grant. An automated invoice workload uses its own audience, exact operation scopes and live service admission. Unapproved provider originals are denied by the configured runtime. Uploaded originals and disclosures bind the exact tenant even if two tenants have the same organization reference. Invalid configured verification keys prevent the document Gateway from opening.
+// Flow contract: the normal Gateway HTTP entry points accept short-lived, correctly purposed OAuth access tokens for an individual controller, a workforce member and an ERP connection. Registered live assignments supply all authority. Stale assignments, wrong audiences, clients, keys and scopes fail before reading a provider. Agreement export requires its own scope and a live grant. An automated invoice workload uses its own audience, exact operation scopes and live service admission. Unapproved provider originals are denied by the configured runtime. Uploaded originals and disclosures bind the exact tenant even if two tenants have the same organization reference. Invalid configured verification keys prevent the document Gateway from opening. An indexed agreement source requires the runtime section index and closes its resources if startup fails.
 import assert from 'node:assert/strict'
 import {createHash, generateKeyPairSync, sign} from 'node:crypto'
 import {NodeManagedWallet} from 'antifraud-sdk-node-ts'
@@ -446,4 +446,28 @@ test('scopes retained invoice bytes and legacy readback to their admitted tenant
   assert.equal((await request(own, artifactRoute(newId))).status, 404)
   assert.equal((await request(own, invoiceRoute(newId))).status, 404)
   assert.equal((await share(own, newId)).status, 404)
+})
+
+test('refuses an indexed agreement source without the governed section index', async () => {
+  const {config} = fixture()
+  const environment = {ANTIFRAUD_RUNTIME: 'documents', ANTIFRAUD_NETWORK_KIND: 'local-network',
+    ANTIFRAUD_TEST_NETWORK_ENABLED: 'true', ANTIFRAUD_DOCUMENT_SOURCE_MODULE: '/trusted/documents.mjs'}
+  let closed = false
+  await assert.rejects(async () => {
+    const runtime = await createConfiguredAntifraudServer(environment, {
+      async openDocuments() {
+        return {
+          authentication: config, disclosureRepository: new InMemoryDocumentDisclosureRepository(),
+          artifacts: {async get() {}, async put() {}},
+          linkedDocuments: new LinkedDocumentManager({repository: new InMemoryLinkedDocumentRepository(),
+            resolveProvider: async () => undefined}),
+          agreementProofs() { assert.fail('An agreement source cannot open without a governed index.') },
+          async resolveDisclosureRecipient() {},
+          async close() { closed = true },
+        }
+      },
+    })
+    await runtime.close()
+  }, /Indexed agreement proofs require governed document sections/u)
+  assert.equal(closed, true)
 })

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Let a configured agreement proof source use the Gateway section index for governed originals and reject startup when its section configuration is missing.
+
 - Persist exact agreement invitation publication approvals and withdrawals in protected Firestore rows keyed by filing owner, employee, assignment and version. Guard retries with the stored revision.
 
 - Publish addressed agreement invitations from an exact approved version under a separate filing-owner permission.
