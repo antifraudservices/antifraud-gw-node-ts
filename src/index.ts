@@ -1420,13 +1420,20 @@ async function handleGatewayRequest(
     if (request.method === 'POST' && url.pathname === '/v1/confidential-artifacts') {
       if (!input.artifacts) throw new Error('Confidential artifact storage is not configured.')
       requireActor(actor, 'confidential-artifact:write')
-      const body = await readJsonObject(request)
+      const {body, byteLength} = await readBoundedJsonObject(
+        request, input.invoiceIndex ? invoicePdfJsonLimit : defaultJsonLimit,
+      )
       rejectServerOwnedAuthority(body)
       if (Object.hasOwn(body, 'pdfSignatureTrust') || Object.hasOwn(body, 'pdfVerification')) {
         throw new GatewayRequestError('PDF verification is computed by the server.')
       }
       const parsed = parseConfidentialArtifactInput(body)
       const invoiceIndex = parsed.classification === invoiceClassification ? input.invoiceIndex : undefined
+      if (invoiceIndex && parsed.mediaType === 'application/pdf') {
+        if (parsed.bytes.byteLength > invoicePdfLimit) throw new GatewayRequestError('Invoice PDF exceeds the upload limit.')
+      } else if (byteLength > defaultJsonLimit) {
+        throw new GatewayRequestError('JSON request body exceeds the one-megabyte limit.')
+      }
       const uploadActor = invoiceIndex ? await refreshInvoiceActor() : actor
       invoiceIndex?.validateUpload(uploadActor, parsed)
       await input.admitDocumentUpload?.(uploadActor, 'organization', parsed)
@@ -1888,19 +1895,30 @@ function readBearerCredential(request: IncomingMessage): string | undefined {
   return match?.[1]?.trim() || undefined
 }
 
-async function readJsonObject(request: IncomingMessage, maxBytes = 1024 * 1024): Promise<Record<string, unknown>> {
+const defaultJsonLimit = 1024 * 1024
+const invoicePdfLimit = 2 * 1024 * 1024
+// The transport includes the base64 original and its DIDComm document metadata.
+const invoicePdfJsonLimit = Math.ceil(invoicePdfLimit / 3) * 4 + 16 * 1024
+
+async function readJsonObject(request: IncomingMessage, maxBytes = defaultJsonLimit): Promise<Record<string, unknown>> {
+  return (await readBoundedJsonObject(request, maxBytes)).body
+}
+
+async function readBoundedJsonObject(
+  request: IncomingMessage, maxBytes: number,
+): Promise<{body: Record<string, unknown>; byteLength: number}> {
   const chunks: Buffer[] = []
   let length = 0
   for await (const chunk of request) {
     const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
     length += buffer.length
-    if (length > maxBytes) throw new GatewayRequestError('JSON request body exceeds the one-megabyte limit.')
+    if (length > maxBytes) throw new GatewayRequestError('JSON request body exceeds the configured size limit.')
     chunks.push(buffer)
   }
   if (chunks.length === 0) throw new GatewayRequestError('A JSON request body is required.')
   const parsed: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8'))
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new GatewayRequestError('A JSON object is required.')
-  return parsed as Record<string, unknown>
+  return {body: parsed as Record<string, unknown>, byteLength: length}
 }
 
 async function readOptionalJsonObject(request: IncomingMessage): Promise<Record<string, unknown>> {

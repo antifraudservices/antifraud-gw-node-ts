@@ -805,9 +805,11 @@ When the invoice index is enabled, the Gateway checks filenames and bytes
 before admitting a new invoice. PDFs require the `.pdf` extension and PDF
 header. XML requires `.xml` and well-formed UTF-8 XML 1.0 without a
 document type declaration, limited to 48 nesting levels.
-`application/xml` and `text/xml` are supported. Direct uploads retain the
-one-mebibyte JSON body limit, including encoding overhead. Governed links
-retain the maximum of eight mebibytes of original content. The link adapter
+`application/xml` and `text/xml` are supported. Direct PDFs filed through
+the invoice index have a two-mebibyte original limit and a separate bounded
+JSON envelope. Other direct confidential uploads retain the one-mebibyte
+JSON body limit, including encoding overhead. Governed links retain the
+maximum of eight mebibytes of original content. The link adapter
 checks the new invoice before writing its binding. File-type admission
 provides evidence for part of OWASP ASVS 5.0.0 V5.2.2. Full PDF validation,
 malware policy and business XML profile validation remain separate.
@@ -1917,8 +1919,8 @@ own environment acceptance.
 
 ### Upload capacity
 
-The normal browser uploads accept files up to 700 KiB. A protected
-JSON request has its own size bound. Wallet sealing expands the stored
+The Personal and Professional invoice upload routes accept PDFs up to 2 MiB
+and XML up to 700 KiB. A protected JSON request has its own size bound. Wallet sealing expands the stored
 representation, so the Firestore object adapter keeps a compact
 single-record format for small sealed objects and writes larger sealed
 objects in one create-only batch. The batch includes one object record
@@ -1936,6 +1938,15 @@ and reopened the same bytes after a Gateway restart. The local
 Firestore section test concurrently filed a 700 KiB original and
 read back one entry. The recovery test also restored a 700 KiB
 invoice PDF under the same scoped access and withdrawal decisions.
+
+Browser run `261228-utc-035609` confirmed an exact 2 MiB invoice PDF in
+both portals and rejected a PDF one byte above the limit before indexing.
+Concurrent uploads respected the configured one-file quota. After a
+Gateway restart, the browser downloaded the original and matched its size
+and SHA-384 digest against the fixture. The same local run confirmed the
+authorized ERPNext import and zero imports after withdrawal. This is local
+evidence for size enforcement, exact readback and access. The earlier
+live ClamAV evidence covers the separately configured scanner boundary.
 
 A configured document source can supply `reserveDocumentUpload` using
 `createFirestoreDocumentUploadQuota`. Resolve byte and file-count limits

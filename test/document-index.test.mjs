@@ -1,4 +1,4 @@
-// Flow contract: an authorized source files the exact uploaded or provider-hosted invoice in its own private index. A new Gateway process can list and recover the same invoice. Another tenant using the same organization string cannot see the entry, and changing bytes or repeating the upload cannot replace a version. A withdrawal during a page or original read blocks the in-flight disclosure. Revocation during upload admission or provider fetch cannot create an indexed invoice or release a filing receipt. A mislabeled or malformed invoice cannot create an artifact or a provider binding.
+// Flow contract: an authorized source files the exact uploaded or provider-hosted invoice in its own private index. A new Gateway process can list and recover the same invoice. Another tenant using the same organization string cannot see the entry, and changing bytes or repeating the upload cannot replace a version. A withdrawal during a page or original read blocks the in-flight disclosure. Revocation during upload admission or provider fetch cannot create an indexed invoice or release a filing receipt. The invoice PDF path accepts two MiB and rejects larger bytes or large envelopes for other document types. A mislabeled or malformed invoice cannot create an artifact or a provider binding.
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
 import {once} from 'node:events'
@@ -254,4 +254,20 @@ test('persists indexed originals independently of the request and keeps them pri
   assert.equal(xmlDownload.status, 200)
   assert.equal(xmlDownload.headers.get('x-content-type-options'), 'nosniff')
   assert.deepEqual(Buffer.from(await xmlDownload.arrayBuffer()), validXml)
+
+  const boundary = 2 * 1024 * 1024
+  const large = Buffer.concat([bytes, Buffer.alloc(boundary - bytes.length, 32)])
+  const oversized = Buffer.concat([large, Buffer.from(' ')])
+  const largeUpload = await reopened.request('/v1/confidential-artifacts', 'owner', 'POST', uploadBody(large))
+  assert.equal(largeUpload.status, 201)
+  const largeFile = await reopened.request(base + '/' + id(large) + '/file')
+  assert.equal(largeFile.status, 200)
+  assert.deepEqual(Buffer.from(await largeFile.arrayBuffer()), large)
+  assert.equal((await reopened.request('/v1/confidential-artifacts', 'owner', 'POST', uploadBody(oversized))).status, 400)
+  assert.equal(await storedIndex.get(source, id(oversized)), undefined)
+
+  const longXml = Buffer.from('<Invoice>' + ' '.repeat(1024 * 1024) + '</Invoice>')
+  assert.equal((await reopened.request('/v1/confidential-artifacts', 'owner', 'POST',
+    uploadBody(longXml, 'application/xml', 'invoice.xml'))).status, 400)
+  assert.equal(await storedIndex.get(source, id(longXml)), undefined)
 })
