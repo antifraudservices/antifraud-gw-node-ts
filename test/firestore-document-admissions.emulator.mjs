@@ -162,7 +162,7 @@ test('durably binds supplier delivery authority and denies a revoked token on an
   assert.equal(await writer.admitInvoiceSender(admission), true)
   assert.equal(await writer.admitInvoiceSender({...admission, identity: {...identity, capabilities: live.capabilities}}), false)
   assert.deepEqual(await reader.resolveInvoiceSender(binding), {
-    senderReference: identity.senderReference, capabilities: identity.capabilities,
+    senderReference: identity.senderReference, serviceReference: identity.serviceReference, capabilities: identity.capabilities,
   })
   assert.equal(await reader.resolveSource(binding), undefined)
   await writer.revoke('source', binding)
@@ -195,7 +195,7 @@ test('durably binds supplier delivery authority and denies a revoked token on an
   const renewed = {...admission, binding: {...binding, tokenId: 'sender-renewed'}}
   assert.equal(await writer.admitInvoiceSender(renewed), true)
   assert.deepEqual(await replacement.resolveInvoiceSender(renewed.binding), {
-    senderReference: identity.senderReference, capabilities: identity.capabilities,
+    senderReference: identity.senderReference, serviceReference: identity.serviceReference, capabilities: identity.capabilities,
   })
   now = renewed.expiresAt
   assert.equal(await replacement.resolveInvoiceSender(renewed.binding), undefined)

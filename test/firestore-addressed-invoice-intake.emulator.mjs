@@ -7,6 +7,7 @@
 // 7. A supplier enrolled with a pinned access token files the same addressed message reference separately for two verified recipients. The directory denies an unknown recipient, a spoofed sender and a replaced recipient assignment during admission.
 // 8. The sender delivers a 2 MiB PDF, but larger PDFs and oversized XML create no receipt or artifact. Reopen the Gateway and retrieve the exact PDF and receipt.
 // 9. Bootstrap the deployment intake profile with controller-approved supplier and destination records. Only the enrolled token delivers to the exact readable recipient. A withdrawn destination remains closed after reboot and a separately approved revision can recover the exact receipt.
+// 10. Read protected evidence for the completed receipt from an independent Firestore client. It binds the actual supplier service and recipient filing assignment without exposing the token, file or approval to the sender. A retry preserves the original evidence.
 // Persistence: confidential originals and encrypted delivery continuity are durable and distinct from issuer signature verification.
 import assert from 'node:assert/strict'
 import {createHash, generateKeyPairSync, randomBytes, randomUUID, sign} from 'node:crypto'
@@ -304,6 +305,7 @@ test('receives one exact supplier invoice through the SDK transport and recovers
       [authority.recipientReference, authority.actor], [secondAddress, secondActor],
     ])
     let issuerActive = true
+    let serviceReference = 'service:directory-invoice-delivery'
     const senderAudience = 'urn:example:invoice-delivery'
     const clientId = 'invoice-delivery'
     const tokenId = 'supplier-admission'
@@ -312,7 +314,7 @@ test('receives one exact supplier invoice through the SDK transport and recovers
     const invoiceSender = {...login().source, audience: senderAudience, clients: [clientId], async resolveAdmission(binding) {
       if (issuerActive && binding.issuer === login().source.issuer && binding.subject === 'supplier'
         && binding.clientId === clientId && binding.tokenId === tokenId) {
-        return {senderReference: authority.senderReference, capabilities: ['confidential-artifact:write', 'linked-document:register']}
+        return {senderReference: authority.senderReference, serviceReference, capabilities: ['confidential-artifact:write', 'linked-document:register']}
       }
     }}
     const directory = {
@@ -342,6 +344,16 @@ test('receives one exact supplier invoice through the SDK transport and recovers
     } finally {
       afterAdmission = undefined
       issuerActive = true
+    }
+    afterAdmission = () => { serviceReference = 'service:reassigned' }
+    try {
+      await assert.rejects(sender(secondAddress, supplierToken).deliver(message()), /HTTP 404/)
+      const remapped = await fetch(baseUrl + '/v1/document-index/invoices/' + contentId(directoryFile) + '/file',
+        {headers: {authorization: 'Bearer ' + login().token('other')}})
+      assert.equal(remapped.status, 404)
+    } finally {
+      afterAdmission = undefined
+      serviceReference = 'service:directory-invoice-delivery'
     }
     afterAdmission = () => {
       recipients.set(secondAddress, {...secondActor, assignmentReference: 'assignment:replacement'})
@@ -454,6 +466,20 @@ test('receives one exact supplier invoice through the SDK transport and recovers
     const input = {...submission(original), messageId: 'configured-profile-invoice'}
     const receipt = await sender(recipient, supplierToken).deliver(input)
     assert.equal(receipt.deliveryStatus, 'delivered')
+    const deliveryScope = {...recipientOwner, recipientReference: recipient, senderReference: senderService.senderReference}
+    const evidenceClient = new Firestore({projectId: 'gudi-disclosures-emulator'})
+    t.after(() => evidenceClient.terminate())
+    const evidence = gateway.createFirestoreAddressedInvoiceReceiptRepository(evidenceClient, prefix + 'profile_', keys)
+    const firstEvidence = await evidence.readCompleted(deliveryScope, input.messageId)
+    assert.deepEqual(firstEvidence, {
+      artifactId: contentId(original), documentReference: input.document.id,
+      receipt: {deliveryReference: receipt.deliveryReference, deliveredAt: receipt.deliveredAt},
+      completion: {kind: 'inline', senderServiceReference: senderService.serviceReference,
+        filingAccountReference: filing.employeeReference, filingAssignmentReference: filing.assignmentReference},
+    })
+    assert.equal(await evidence.readCompleted({...deliveryScope, tenantId: 'tenant:other'}, input.messageId), undefined)
+    assert.equal(receipt.completion, undefined)
+    assert.equal(receipt.senderServiceReference, undefined)
     const revoked = await profile.enrollment.destinations.change({...command, filing: null,
       decisionReference: 'controller:disable-profile', expectedRevision: initial})
     assert.ok(revoked)
@@ -464,6 +490,7 @@ test('receives one exact supplier invoice through the SDK transport and recovers
       decisionReference: 'controller:enable-replacement-profile'}))
     const repeated = await sender(recipient, supplierToken).deliver(input)
     assert.equal(repeated.deliveryReference, receipt.deliveryReference)
+    assert.deepEqual(await evidence.readCompleted(deliveryScope, input.messageId), firstEvidence)
     const response = await fetch(baseUrl + '/v1/document-index/invoices/' + contentId(original) + '/file',
       {headers: {authorization: 'Bearer ' + ownerToken}})
     assert.equal(response.status, 200)

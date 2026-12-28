@@ -171,7 +171,7 @@ export function createFirestoreDocumentAccessAdmissions(
       if (!live || live.senderReference !== senderReference || live.serviceReference !== serviceReference
         || !Array.isArray(live.capabilities) || await isRevoked(scope) || entry.expiresAt <= now()) return undefined
       const capabilities = admitted.filter(capability => live.capabilities.includes(capability))
-      if (capabilities.length) return {senderReference, capabilities}
+      if (capabilities.length) return {senderReference, serviceReference, capabilities}
     },
     resolveRecipient: (binding: DocumentAccessTokenBinding) => resolveAccounting(binding, 'recipient'),
     resolveWorkload: (binding: DocumentAccessTokenBinding) => resolveAccounting(binding, 'workload'),

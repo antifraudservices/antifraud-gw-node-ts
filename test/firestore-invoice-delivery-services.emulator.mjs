@@ -69,7 +69,7 @@ test('resolves a controller-approved supplier service and persists its exact wit
   })
   assert.equal(await admissions.admitInvoiceSender({binding: tokenBinding, identity: {...selection,
     capabilities: ['confidential-artifact:write', 'linked-document:register']}, expiresAt: Math.floor(Date.now() / 1000) + 60}), true)
-  assert.deepEqual(await admissions.resolveInvoiceSender(tokenBinding), {senderReference: selection.senderReference, capabilities: service.capabilities})
+  assert.deepEqual(await admissions.resolveInvoiceSender(tokenBinding), {senderReference: selection.senderReference, serviceReference: selection.serviceReference, capabilities: service.capabilities})
 
   let release
   pauseAssignment = new Promise(done => {release = done})

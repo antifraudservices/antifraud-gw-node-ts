@@ -109,11 +109,14 @@ export function createDocumentAccessTokenResolvers(input: AccessTokenDependencie
       if (!verified) return undefined
       try {
         const admission = await invoiceSender.resolveAdmission(verified.binding)
-        if (!admission || !isReference(admission.senderReference) || verified.expiresAt <= now()) return undefined
+        if (!admission || !isReference(admission.senderReference) || verified.expiresAt <= now()
+          || (admission.serviceReference !== undefined && !isReference(admission.serviceReference))) return undefined
         const permitted = new Set(verified.scopes.map(scope => invoiceDeliveryCapabilities.get(scope)))
         const capabilities = [...new Set(admission.capabilities.filter(capability => permitted.has(capability)))]
         return capabilities.length ? Object.freeze({
-          senderReference: admission.senderReference, capabilities: Object.freeze(capabilities),
+          senderReference: admission.senderReference,
+          ...(admission.serviceReference ? {serviceReference: admission.serviceReference} : {}),
+          capabilities: Object.freeze(capabilities),
         }) : undefined
       } catch {
         return undefined
