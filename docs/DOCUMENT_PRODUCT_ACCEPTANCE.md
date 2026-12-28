@@ -2478,6 +2478,16 @@ Release of the portal controls requires the exact SDK and UI packages in
 the portal lockfiles. The browser evidence is in
 `A4 and US Letter signature annex browser evidence - 261228-utc-061149.json`.
 
+The cumulative candidate repeated the cold-start check on QR pairs
+decoded directly from the new A4 and US Letter annexes downloaded by
+both portals. For each paper size, fresh verifier processes accepted
+two invoices, two agreements and two education booklets under their
+independently provisioned trust policies. With network access denied,
+they rejected expired trust, altered originals and proof pairs from
+another document. Run `261228-utc-150452` used 300 dpi PDF rasters and
+the exact packaged data verifier candidate. Physical print and camera
+acceptance remains open.
+
 Run `261228-utc-051741` repeated the same cases with a landscape annex and
 larger codes. All 20 pairs matched the original proof text at 150 dpi
 on both A4 and a layout fitted to landscape Letter. The cold-start
@@ -2809,6 +2819,10 @@ ML-DSA-65 proof before binding the qualification to a wallet offer.
 The issuer then revoked it, and the Gateway denied new bindings and
 readback of the existing binding even while the synthetic issuer proof
 remained available. The local Fabric contract rejected reconfirmation.
+Run `261228-utc-150351` repeated this gate in clean archived checkouts
+with the exact data and SDK package candidates. Authoritative readback
+matched the three qualification transactions and one global identity
+transaction against the orderer blocks.
 Two independent Firestore emulator clients also submitted a concurrent
 revocation against the Demo adapter. One committed, and a new adapter
 read the revoked state and rejected reconfirmation.
