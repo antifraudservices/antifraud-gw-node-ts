@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Render a private printable education booklet annex for the holder’s exact selected credentials after verification and a current authorization check.
+
 - Add a runnable ERPNext accounting worker that discovers a verified invoice pair and rechecks the exact originals and live approval before every draft or attachment write.
 
 - Read an approved QuickBooks Online invoice PDF through the governed linked document path, using the selected company and exact invoice ID.

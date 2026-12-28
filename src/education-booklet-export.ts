@@ -1,5 +1,6 @@
 import {createHash} from 'node:crypto'
 import {assertSha3_384EvidenceContentId, buildSha3_384EvidenceContentIdFromDigest} from 'antifraud-data-utils-ts'
+import {renderEducationBookletAnnex} from './document-proof-annex.js'
 import type {WorkforceActor} from './index.js'
 
 export type EducationBookletHolder = Readonly<{
@@ -80,6 +81,28 @@ export class EducationBookletExportManager {
   }
 
   async export(actor: WorkforceActor, credentialVersions: readonly string[], refresh?: () => Promise<WorkforceActor | undefined>) {
+    const {holder, selected, credentials, index, bookletVersion} = await this.#prepare(actor, credentialVersions)
+    await this.#authorizeSelection(holder, selected)
+    await this.#assertCurrent(actor, holder, refresh)
+    return {profile: 'offline-education-booklet-v1', bookletVersion, index: encode(index),
+      credentials: credentials.map(evidence => ({
+        manifest: encode(evidence.manifest), qrParts: evidence.qrParts,
+        snapshot: {bytes: encode(evidence.snapshot.bytes), proof: evidence.snapshot.proof},
+        originals: evidence.originals.map(original => ({contentId: original.contentId, bytes: encode(original.bytes)})),
+      }))}
+  }
+
+  async exportAnnex(actor: WorkforceActor, credentialVersions: readonly string[], refresh?: () => Promise<WorkforceActor | undefined>) {
+    const {holder, selected, credentials, bookletVersion} = await this.#prepare(actor, credentialVersions)
+    const pdf = await renderEducationBookletAnnex(bookletVersion, credentials.map((credential, position) => ({
+      credentialVersion: selected[position], qrParts: credential.qrParts,
+    }))).catch(() => { throw new EducationBookletExportError('unavailable') })
+    await this.#authorizeSelection(holder, selected)
+    await this.#assertCurrent(actor, holder, refresh)
+    return pdf
+  }
+
+  async #prepare(actor: WorkforceActor, credentialVersions: readonly string[]) {
     if (!Array.isArray(credentialVersions) || credentialVersions.length === 0 || credentialVersions.length > 16
       || new Set(credentialVersions).size !== credentialVersions.length) throw new EducationBookletExportError('invalid')
     const selected = [...credentialVersions]
@@ -124,14 +147,7 @@ export class EducationBookletExportManager {
       throw new EducationBookletExportError('unavailable')
     }
 
-    await this.#authorizeSelection(holder, selected)
-    await this.#assertCurrent(actor, holder, refresh)
-    return {profile: 'offline-education-booklet-v1', bookletVersion, index: encode(index),
-      credentials: credentials.map(evidence => ({
-        manifest: encode(evidence.manifest), qrParts: evidence.qrParts,
-        snapshot: {bytes: encode(evidence.snapshot.bytes), proof: evidence.snapshot.proof},
-        originals: evidence.originals.map(original => ({contentId: original.contentId, bytes: encode(original.bytes)})),
-      }))}
+    return {holder, selected, credentials, index, bookletVersion}
   }
 
   async #holder(actor: WorkforceActor): Promise<EducationBookletHolder> {
