@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Require scanner configuration in hosted document runtimes and scan exact originals supplied by invoice, acceptance, agreement and education evidence sources before use.
+
 - Render a private printable education booklet annex for the holder’s exact selected credentials after verification and a current authorization check.
 
 - Add a runnable ERPNext accounting worker that discovers a verified invoice pair and rechecks the exact originals and live approval before every draft or attachment write.

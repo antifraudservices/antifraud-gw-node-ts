@@ -1,8 +1,12 @@
-// Flow contract: the normal Gateway HTTP entry points accept short-lived, correctly purposed OAuth access tokens for an individual controller, a workforce member and an ERP connection. Registered live assignments supply all authority. Stale assignments, wrong audiences, clients, keys and scopes fail before reading a provider. Agreement export requires its own scope and a live grant. An automated invoice workload uses its own audience, exact operation scopes and live service admission. Unapproved provider originals are denied by the configured runtime. Uploaded originals and disclosures bind the exact tenant even if two tenants have the same organization reference. Invalid configured verification keys prevent the document Gateway from opening. An indexed agreement source requires the runtime section index and closes its resources if startup fails.
+// Flow contract: the normal Gateway HTTP entry points accept short-lived, correctly purposed OAuth access tokens for an individual controller, a workforce member and an ERP connection. Registered live assignments supply all authority. Stale assignments, wrong audiences, clients, keys and scopes fail before reading a provider. Agreement export requires its own scope and a live grant. An automated invoice workload uses its own audience, exact operation scopes and live service admission. Unapproved provider originals are denied by the configured runtime. Uploaded originals and disclosures bind the exact tenant even if two tenants have the same organization reference. Invalid configured verification keys prevent the document Gateway from opening. An indexed agreement source requires the runtime section index and closes its resources if startup fails. Hosted document intake requires a configured scanner. An education original from a trusted source adapter is scanned before a private download can leave the Gateway.
 import assert from 'node:assert/strict'
 import {createHash, generateKeyPairSync, sign} from 'node:crypto'
 import {NodeManagedWallet} from 'antifraud-sdk-node-ts'
 import {once} from 'node:events'
+import {mkdtemp, rm} from 'node:fs/promises'
+import {createServer as createSocketServer} from 'node:net'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
 import test from 'node:test'
 import {buildDidCommInlineBinaryAttachment, buildSha3_384EvidenceContentIdFromDigest} from 'antifraud-data-utils-ts'
 import {
@@ -470,4 +474,105 @@ test('refuses an indexed agreement source without the governed section index', a
     await runtime.close()
   }, /Indexed agreement proofs require governed document sections/u)
   assert.equal(closed, true)
+})
+
+test('requires explicit scanner configuration for hosted document processing', async () => {
+  const {config} = fixture()
+  const environment = {ANTIFRAUD_RUNTIME: 'documents', ANTIFRAUD_NETWORK_KIND: 'test-network',
+    ANTIFRAUD_TEST_NETWORK_ENABLED: 'true', ANTIFRAUD_DOCUMENT_SOURCE_MODULE: '/trusted/documents.mjs'}
+  let closed = false
+  await assert.rejects(async () => {
+    const runtime = await createConfiguredAntifraudServer(environment, {
+      async openDocuments() {
+        const artifacts = {async get() {}, async put() {}}
+        return {
+          authentication: config, disclosureRepository: new InMemoryDocumentDisclosureRepository(),
+          artifacts, artifactsForTenant: () => artifacts, async resolveDisclosureRecipient() {}, async close() {closed = true},
+          linkedDocuments: new LinkedDocumentManager({repository: new InMemoryLinkedDocumentRepository(),
+            resolveProvider: async () => undefined}),
+        }
+      },
+    })
+    await runtime.close()
+  }, /Hosted document processing requires an explicitly configured scanner/u)
+  assert.equal(closed, true)
+})
+
+test('scans exact education originals supplied by the configured source before export', async t => {
+  const {config} = fixture()
+  const original = Buffer.from('%PDF-1.4\nSynthetic education original\n%%EOF')
+  const manifest = Buffer.from('synthetic education manifest')
+  const index = Buffer.from('synthetic education index')
+  const versionOf = value => buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update(value).digest())
+  const version = versionOf(manifest)
+  const work = await mkdtemp(join(tmpdir(), 'gudi-education-scan-'))
+  const path = join(work, 'scan.sock')
+  let reply = 'stream: Synthetic.QA FOUND\0'
+  let verified = 0
+  const received = []
+  const service = createSocketServer(socket => {
+    let data = Buffer.alloc(0)
+    socket.on('data', chunk => {
+      data = Buffer.concat([data, chunk])
+      if (data.length < 14 || data.readUInt32BE(10) + 18 > data.length) return
+      received.push(data.subarray(14, -4))
+      socket.end(reply)
+    })
+  })
+  service.listen(path)
+  await once(service, 'listening')
+  t.after(async () => {
+    if (service.listening) await new Promise(resolve => service.close(resolve))
+    await rm(work, {recursive: true, force: true})
+  })
+  const runtime = await createConfiguredAntifraudServer({
+    ANTIFRAUD_RUNTIME: 'documents', ANTIFRAUD_NETWORK_KIND: 'local-network',
+    ANTIFRAUD_TEST_NETWORK_ENABLED: 'true', ANTIFRAUD_DOCUMENT_SOURCE_MODULE: '/trusted/documents.mjs',
+    ANTIFRAUD_DOCUMENT_SCAN_SOCKET: path,
+  }, {
+    async openDocuments() {
+      return {
+        authentication: {...config, async resolveSource() {return {...person, capabilities: ['education:export-booklet']}}},
+        disclosureRepository: new InMemoryDocumentDisclosureRepository(),
+        artifacts: {async get() {}, async put() {}}, async resolveDisclosureRecipient() {}, async close() {},
+        linkedDocuments: new LinkedDocumentManager({repository: new InMemoryLinkedDocumentRepository(),
+          resolveProvider: async () => undefined}),
+        educationBooklets: {
+          async resolveHolder() {return {...person, subjectReference: 'subject:holder'}},
+          async list() {return {entries: []}},
+          async authorize() {return true},
+          async readCredential() {
+            return {manifest, originals: [{contentId: versionOf(original), bytes: original}],
+              qrParts: ['pqc:/1/2/1234567', 'pqc:/2/2/2345678'], snapshot: {bytes: index, proof: 'test-status'}}
+          },
+          encodeIndex: () => index,
+          async verify() {
+            verified++
+            return {status: 'verified', bookletVersion: versionOf(index), entries: [{status: 'verified', credentialVersion: version}]}
+          },
+        },
+      }
+    },
+  })
+  runtime.server.listen(0, '127.0.0.1')
+  await once(runtime.server, 'listening')
+  t.after(() => runtime.close())
+  const download = (query = '') => fetch('http://127.0.0.1:' + runtime.server.address().port + '/v1/document-index/education-booklets' + query, {
+    method: 'POST', headers: {authorization: 'Bearer ' + token({scope: 'education:export-booklet'}),
+      'content-type': 'application/json'}, body: JSON.stringify({credentialVersions: [version]}),
+  })
+  for (const query of ['', '?format=proof-annex']) {
+    const refused = await download(query)
+    assert.equal(refused.status, 404)
+    assert.equal((await refused.text()).includes(original.toString('base64')), false)
+  }
+  assert.deepEqual(received, [original, original])
+  assert.equal(verified, 0)
+  reply = 'stream: OK\0'
+  const clean = await download()
+  assert.equal(clean.status, 200)
+  assert.equal((await clean.json()).credentials[0].originals[0].bytes, original.toString('base64'))
+  assert.equal(verified, 1)
+  await new Promise(resolve => service.close(resolve))
+  assert.equal((await download()).status, 404)
 })

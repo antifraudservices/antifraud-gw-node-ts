@@ -1747,10 +1747,20 @@ scanner was disconnected. After reconnecting it, the clean original
 could be retrieved and ERPNext could import the verified invoice. The
 run used ClamAV 1.4.7 with a synthetic signature.
 
-The setting enables the scanned profile explicitly. Check its presence,
-scanner uptime, signature updates and alerting in Test Network before
-release. Ordinary provider admission, byte verification and authorizations
-remain independent checks. [ClamAV daemon protocol](https://docs.clamav.net/manual/Usage/ClamdProtocol.html)
+Hosted document runtimes require this setting at startup in Test Network
+and Production. The Gateway also applies the configured scan to original
+bytes supplied by invoice verification and issuance, delivery and service
+acceptance, agreement signing and education evidence adapters. A non-clean
+result makes the original unavailable to those flows. Check scanner uptime,
+signature updates and alerting in Test Network before release. Ordinary
+provider admission, byte verification and authorizations remain independent
+checks. See [OWASP ASVS 5.0, file download controls](https://github.com/OWASP/ASVS/blob/master/5.0/en/0x14-V5-File-Handling.md#v54-file-download).
+
+Browser run `261228-utc-024129` exercised the configured scan boundary
+in both portals. The same valid education evidence exported successfully
+with the clean verdict and was refused as both JSON and printable PDF
+with the blocked verdict. The scanner test used a synthetic daemon reply
+over the private Unix socket. [ClamAV daemon protocol](https://docs.clamav.net/manual/Usage/ClamdProtocol.html)
 
 ### Upload capacity
 
