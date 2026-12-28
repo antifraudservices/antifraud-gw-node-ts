@@ -1340,6 +1340,14 @@ applied two concurrent XML imports. The resulting draft held one PDF
 and one UBL, both read back byte for byte. The unassigned ERPNext role
 was denied access to both files.
 
+The destination importer fixes the ERPNext write to draft and unpaid
+status and rejects caller-supplied document or payment controls before
+contacting ERPNext. It also checks the saved state before handling either
+original. In the local TLS run, ERPNext stored a fresh synthetic draft
+with those exact flags and both private files. A retry recovered the same
+record. The existing drafts from both portals were also read back through
+the updated connector.
+
 The destination adapter also compares the ERPNext draft's mapped lines,
 defined tax rows and calculated payable amount before accepting an import.
 A concurrent edit in ERPNext can make a draft ineligible for completion.

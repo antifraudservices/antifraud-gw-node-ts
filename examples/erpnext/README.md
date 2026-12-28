@@ -125,6 +125,14 @@ result = import_invoice_draft(
 )
 ```
 
+Pass the approved accounting mapping for a new draft. The importer
+takes a snapshot of that mapping before connecting and controls document
+status, payment flags and ERP record identity itself. It verifies both
+draft status and the payment flag again before attaching originals or
+recovering an earlier import. An operator uses their existing ERPNext
+workflow for finalization and payment. [ERPNext purchase invoice](https://docs.frappe.io/erpnext/purchase-invoice)
+and [Frappe document status](https://docs.frappe.io/framework/doctypes/docstatus).
+
 The connector must recheck current source grants before each import attempt.
 Already imported copies follow ERPNext's access and retention rules. Revoke
 future source access at the Gateway when the owner withdraws the grant.

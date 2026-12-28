@@ -36,7 +36,7 @@ v5.0.0-2.2.1,1,Validation and Business Logic,Input Validation,APPLICABLE,PARTIAL
 v5.0.0-2.2.2,1,Validation and Business Logic,Input Validation,APPLICABLE,PARTIAL_EVIDENCE,PENDING,files;portal,
 v5.0.0-2.2.3,2,Validation and Business Logic,Input Validation,APPLICABLE,PARTIAL_EVIDENCE,PENDING,files;accounting,
 v5.0.0-2.3.1,1,Validation and Business Logic,Business Logic Security,REVIEW_REQUIRED,OPEN,PENDING,,
-v5.0.0-2.3.2,2,Validation and Business Logic,Business Logic Security,REVIEW_REQUIRED,OPEN,PENDING,,
+v5.0.0-2.3.2,2,Validation and Business Logic,Business Logic Security,APPLICABLE,PARTIAL_EVIDENCE,PENDING,accounting-draft-state,Validate deployed ERP role privileges and separate approval for invoice finalization and payment.
 v5.0.0-2.3.3,2,Validation and Business Logic,Business Logic Security,REVIEW_REQUIRED,OPEN,PENDING,,
 v5.0.0-2.3.4,2,Validation and Business Logic,Business Logic Security,REVIEW_REQUIRED,OPEN,PENDING,,
 v5.0.0-2.3.5,3,Validation and Business Logic,Business Logic Security,REVIEW_REQUIRED,OPEN,PENDING,,
