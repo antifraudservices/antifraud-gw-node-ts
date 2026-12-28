@@ -219,6 +219,21 @@ and issuer isolation, and denial when an approval is withdrawn during
 identity lookup. The controller and verified identity directory still used
 synthetic enrollment for these local checks.
 
+The ICA browser run `261228-utc-010630` used the local standalone ICA
+domain lookup over HTTPS, with the Canada and United States scopes
+CA-BC and US-WA. The ICA runtime called a synthetic registry provider.
+An inactive registration and a mismatched organization DID each
+prevented ERPNext draft creation. Restoring the current verified identity
+allowed the normal import, with one unpaid draft and both original
+attachments in each portal. This establishes local interoperability
+between the Gateway and ICA. The production registry and controller
+evidence still require acceptance with an actually enrolled supplier.
+
+The follow-up run `261228-utc-010831` repeated the two journeys with a
+buyer-to-issuer configuration change during the live ICA lookup. Both
+portals withheld the invoice when the binding changed in flight and
+recovered import after the approved binding was restored.
+
 ### Verified invoice payment extension
 
 The ERPNext demonstration ends with the verified invoice and the buyer's

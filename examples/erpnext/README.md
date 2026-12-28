@@ -152,6 +152,28 @@ Production configuration needs the released SDK version that exports it
 and an enrolled supplier directory. This adapter prepares an unpaid
 draft for review.
 
+### ICA verification
+
+Provide `createIcaAccountingSupplierVerifier` as the enrollment
+authority's `verifySupplierIdentity` callback to use the existing ICA
+domain lookup. Give it the dedicated HTTPS ICA origin, expected network
+and lookup credential from the server-side credential store. Its
+`resolveBinding(scope, issuerReference)` reads a trusted assignment with
+the issuer's domain and DID, approved jurisdiction and sector, and the
+exact UBL and ICA identifier schemes. The binding comes from the
+enrollment service. An invoice cannot select the lookup origin, issuer DID,
+jurisdiction or sector.
+
+The adapter sends the exact supplier number from the approval to ICA,
+using the configured registry scheme. ICA must return a current result
+for the same identifier, domain, jurisdiction, sector, DID and network.
+An unknown or inactive legal record, different organization, expired
+response or unavailable service prevents accounting verification. The
+adapter also confirms that the approved binding stays current through the
+lookup. The ICA Test Network lookup uses its dedicated service credential and
+authoritative provider. Confirm both in the target environment before
+admitting real suppliers.
+
 ## Calls
 
 Pass `import_invoice_draft` a transport restricted to the configured ERPNext
