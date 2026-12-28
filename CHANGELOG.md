@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Document physical paper and phone-camera acceptance for the offline QR verifier.
+
 - Preserve the audited Google transport versions when installing the document release dependencies and remove the affected transitive glob packages from the candidate production graph.
 
 - Record exact candidate checks for local Fabric and cold-start A4 and US Letter verification with network access denied.
