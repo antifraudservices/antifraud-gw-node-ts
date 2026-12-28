@@ -1,10 +1,11 @@
-// Flow contract: a verified holder can select exact education versions from their private collection. Export requires current holder and per-item permission before and after shared verification. Unselected, private and unverified originals do not leave the Gateway.
+// Flow contract: a verified holder can select exact education versions from their private collection. Export requires current holder and per-item permission before and after shared verification. Unselected, private and unverified originals do not leave the Gateway. The same protections apply to the printable annex, which has one page for each selected credential.
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
 import {once} from 'node:events'
 import {createServer} from 'node:http'
 import test from 'node:test'
 import {buildSha3_384EvidenceContentIdFromDigest} from 'antifraud-data-utils-ts'
+import {PDFDocument} from 'pdf-lib'
 import * as gateway from '../dist/index.js'
 
 const cid = bytes => buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update(bytes).digest())
@@ -40,7 +41,7 @@ test('exports only the authorized holder selection and rechecks after verificati
       assert.equal(version, versions[1])
       requests++
       return {manifest: manifests[1], originals: [{contentId: cid(originals[1]), bytes: originals[1]}],
-        qrParts: ['synthetic-code-one', 'synthetic-code-two'],
+        qrParts: ['pqc:/1/2/1234567', 'pqc:/2/2/2345678'],
         snapshot: {bytes: Buffer.from('synthetic signed status'), proof: 'synthetic status proof'}}
     },
     encodeIndex(input) {
@@ -72,8 +73,8 @@ test('exports only the authorized holder selection and rechecks after verificati
   const list = await fetch(url, {headers: headers('holder')})
   assert.equal(list.status, 200)
   assert.deepEqual(await list.json(), {entries: [summary]})
-  const download = (fields = {credentialVersions: selected}, token = 'holder') =>
-    fetch(url, {method: 'POST', headers: headers(token), body: JSON.stringify(fields)})
+  const download = (fields = {credentialVersions: selected}, token = 'holder', suffix = '') =>
+    fetch(url + suffix, {method: 'POST', headers: headers(token), body: JSON.stringify(fields)})
   assert.equal((await download()).headers.get('cache-control'), 'no-store')
   assert.equal(requests, 1)
   assert.equal((await download({credentialVersions: [versions[1], versions[2]]})).status, 404)
@@ -90,9 +91,23 @@ test('exports only the authorized holder selection and rechecks after verificati
   assert.equal(bundle.bookletVersion, cid(index))
   assert.deepEqual(bundle.credentials.map(entry => entry.originals[0].contentId), [cid(originals[1])])
   assert.equal(Buffer.from(bundle.credentials[0].originals[0].bytes, 'base64').toString(), originals[1].toString())
+  const annex = await download(undefined, 'holder', '?format=proof-annex')
+  assert.equal(annex.status, 200)
+  assert.equal(annex.headers.get('content-type'), 'application/pdf')
+  assert.equal(annex.headers.get('content-disposition'), 'attachment; filename="education-booklet-annex.pdf"')
+  assert.equal(annex.headers.get('cache-control'), 'no-store')
+  assert.equal(annex.headers.get('x-content-type-options'), 'nosniff')
+  assert.equal((await PDFDocument.load(await annex.arrayBuffer())).getPageCount(), 1)
+  assert.equal((await download({credentialVersions: [versions[2]]}, 'holder', '?format=proof-annex')).status, 404)
+  assert.equal((await download(undefined, 'staff', '?format=proof-annex')).status, 404)
+  assert.equal((await download(undefined, 'holder', '?format=proof-annex&extra=1')).status, 400)
   for (const value of ['grant-withdrawn', 'credential-withdrawn', 'session-withdrawn']) {
     mode = value
     assert.equal((await download()).status, 404)
+    available = true
+    verified = true
+    sessionActive = true
+    assert.equal((await download(undefined, 'holder', '?format=proof-annex')).status, 404)
     available = true
     verified = true
     sessionActive = true

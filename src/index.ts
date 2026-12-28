@@ -1238,13 +1238,16 @@ async function handleGatewayRequest(
         return
       }
       if (request.method === 'POST') {
-        if (url.search) throw new EducationBookletExportError('invalid')
+        const printable = url.search === '?format=proof-annex'
+        if (url.search && !printable) throw new EducationBookletExportError('invalid')
         const body = await readJsonObject(request, 4096)
         if (Object.keys(body).length !== 1 || !Array.isArray(body.credentialVersions)) throw new EducationBookletExportError('invalid')
-        const booklet = await input.educationBooklets.export(actor, body.credentialVersions, refresh)
-        const bytes = JSON.stringify(booklet)
-        response.writeHead(200, {'content-type': educationBookletMediaType, 'content-length': Buffer.byteLength(bytes),
-          'content-disposition': 'attachment; filename="education-booklet.json"', 'x-content-type-options': 'nosniff'})
+        const bytes = printable ? await input.educationBooklets.exportAnnex(actor, body.credentialVersions, refresh)
+          : JSON.stringify(await input.educationBooklets.export(actor, body.credentialVersions, refresh))
+        const filename = printable ? 'education-booklet-annex.pdf' : 'education-booklet.json'
+        response.writeHead(200, {'content-type': printable ? 'application/pdf' : educationBookletMediaType,
+          'content-length': Buffer.byteLength(bytes), 'content-disposition': 'attachment; filename="' + filename + '"',
+          'x-content-type-options': 'nosniff'})
         response.end(bytes)
         return
       }

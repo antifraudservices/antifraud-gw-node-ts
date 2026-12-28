@@ -332,6 +332,17 @@ It checks current per-version disclosure and holder authorization again
 before returning the private attachment. A denied version fails the
 selection without returning a partial package.
 
+The same POST with `?format=proof-annex` returns a private PDF with one
+page per selected credential. Each page shows the credential version and
+its pair of signature codes. The original bytes and status snapshots stay
+in the booklet download, which the offline verifier uses with separately
+provisioned issuer trust. The PDF response rechecks the holder and each
+selected permission after rendering.
+Browser run `261228-utc-023554` downloaded the private annex from each
+portal and denied a withdrawn selection. A network-denied process read
+both codes from each 250 DPI PDF raster and verified the selected original
+documents against independently provisioned synthetic issuer trust.
+
 The local configured Gateway and Firestore run used synthetic issuer
 evidence and holder enrollment. It listed two records and exported only
 the selected one. Denied tests covered another tenant, a caller-selected

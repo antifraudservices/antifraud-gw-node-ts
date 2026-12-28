@@ -90,3 +90,17 @@ export async function renderAgreementProofAnnex(
       qrSet,
     })))
 }
+
+/** Render one proof pair per selected credential after booklet verification. */
+export async function renderEducationBookletAnnex(
+  bookletVersion: string,
+  credentials: readonly {credentialVersion: string; qrParts: readonly string[]}[],
+): Promise<Uint8Array> {
+  return renderProofAnnex('Education booklet signature annex',
+    'Open the saved education booklet and scan both codes for this credential.', 'Booklet version ' + bookletVersion,
+    credentials.map(({credentialVersion, qrParts}, index) => ({
+      label: 'Credential signature ' + (index + 1) + ' of ' + credentials.length,
+      detail: 'Credential version ' + credentialVersion,
+      qrSet: qrParts,
+    })))
+}
