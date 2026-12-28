@@ -24,8 +24,9 @@ below come from Antifraud.
 - **PENDING** in the Test Network column means the requirement has no
   accepted Test Network result for this release register.
 
-The baseline records 46 requirements with partial evidence and 299 open
-requirements. Level 3 conformance remains unestablished. Each result needs
+The baseline recorded 46 requirements with partial evidence. The register
+now records 51 with partial evidence and 294 open requirements. Level 3
+conformance remains unestablished. Each result needs
 the tested revision and environment, the observer, acceptance criteria,
 the observed outcome and a durable reference to supporting evidence.
 Record the reason and reviewer for any later inapplicability decision.
@@ -62,6 +63,26 @@ used package candidates and synthetic enrollment with protected Firestore
 emulation. The evidence archive records the exact commits for the tested
 portals, SDK and components. Earlier section, agreement and education
 results remain independent evidence for the versions that ran them.
+
+## Applying the new local evidence
+
+The proof annex exercises exact invoice authorization and the protected
+download path. The Gateway and portal checks cover controlled download
+names, no-store, an unauthorized buyer, withdrawn access and a changed
+original. These observations support the relevant file, authorization and
+browser cache requirements only for the tested routes. Deployed CDN behavior and physical camera verification require separate
+evidence.
+
+The invoice issuer registry exercises rotation from a signing key to a
+historical verification key and permanent withdrawal of that earlier
+key. The offline status service denies a new snapshot when the signer,
+policy or enrolled party changes during issuance. The OpenBao lab used
+a separate signing service and a credential limited to the configured
+sign path. Its denial checks covered key administration, export and an
+unrelated key. These results apply to invoice status signing and its
+local trust lifecycle. Other signing operations, data-encryption key
+changes, secret stores and the deployed identity boundary retain their
+own review.
 
 ## Next release checks
 

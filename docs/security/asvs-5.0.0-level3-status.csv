@@ -99,8 +99,8 @@ v5.0.0-5.2.6,3,File Handling,File Upload and Content,REVIEW_REQUIRED,OPEN,PENDIN
 v5.0.0-5.3.1,1,File Handling,File Storage,REVIEW_REQUIRED,OPEN,PENDING,,
 v5.0.0-5.3.2,1,File Handling,File Storage,APPLICABLE,PARTIAL_EVIDENCE,PENDING,storage,
 v5.0.0-5.3.3,3,File Handling,File Storage,REVIEW_REQUIRED,OPEN,PENDING,,
-v5.0.0-5.4.1,2,File Handling,File Download,APPLICABLE,PARTIAL_EVIDENCE,PENDING,downloads,
-v5.0.0-5.4.2,2,File Handling,File Download,APPLICABLE,PARTIAL_EVIDENCE,PENDING,downloads,
+v5.0.0-5.4.1,2,File Handling,File Download,APPLICABLE,PARTIAL_EVIDENCE,PENDING,downloads;printable-invoice-annex,"Inspect the final portal and proxy response for controlled names and declared media, including PDFs served from governed providers."
+v5.0.0-5.4.2,2,File Handling,File Download,APPLICABLE,PARTIAL_EVIDENCE,PENDING,downloads;printable-invoice-annex,Verify filenames and download headers for every enabled document format through the deployed proxy.
 v5.0.0-5.4.3,2,File Handling,File Download,APPLICABLE,PARTIAL_EVIDENCE,PENDING,scanner,"Verify production signatures, supported formats, limits, monitored availability and deployed enforcement."
 v5.0.0-6.1.1,1,Authentication,Authentication Documentation,REVIEW_REQUIRED,OPEN,PENDING,,
 v5.0.0-6.1.2,2,Authentication,Authentication Documentation,REVIEW_REQUIRED,OPEN,PENDING,,
@@ -172,14 +172,14 @@ v5.0.0-8.1.1,1,Authorization,Authorization Documentation,APPLICABLE,PARTIAL_EVID
 v5.0.0-8.1.2,2,Authorization,Authorization Documentation,APPLICABLE,PARTIAL_EVIDENCE,PENDING,access-policy;portal,
 v5.0.0-8.1.3,3,Authorization,Authorization Documentation,REVIEW_REQUIRED,OPEN,PENDING,,
 v5.0.0-8.1.4,3,Authorization,Authorization Documentation,REVIEW_REQUIRED,OPEN,PENDING,,
-v5.0.0-8.2.1,1,Authorization,General Authorization Design,APPLICABLE,PARTIAL_EVIDENCE,PENDING,identity;provider;accounting,
-v5.0.0-8.2.2,1,Authorization,General Authorization Design,APPLICABLE,PARTIAL_EVIDENCE,PENDING,identity;provider;accounting;sections;booklets,
+v5.0.0-8.2.1,1,Authorization,General Authorization Design,APPLICABLE,PARTIAL_EVIDENCE,PENDING,identity;provider;accounting;accounting-enrollment;printable-invoice-annex,"Check active accounting roles, workloads and the separate offline export privilege on the registered deployment."
+v5.0.0-8.2.2,1,Authorization,General Authorization Design,APPLICABLE,PARTIAL_EVIDENCE,PENDING,identity;provider;accounting;sections;booklets;accounting-enrollment;addressed-intake;printable-invoice-annex,"Repeat exact invoice, buyer and installation checks with enrolled Test Network organizations and both document variants."
 v5.0.0-8.2.3,2,Authorization,General Authorization Design,APPLICABLE,PARTIAL_EVIDENCE,PENDING,portal;issuer-proof;accounting,
 v5.0.0-8.2.4,3,Authorization,General Authorization Design,REVIEW_REQUIRED,OPEN,PENDING,,
-v5.0.0-8.3.1,1,Authorization,Operation Level Authorization,APPLICABLE,PARTIAL_EVIDENCE,PENDING,identity;provider;accounting,
-v5.0.0-8.3.2,3,Authorization,Operation Level Authorization,APPLICABLE,PARTIAL_EVIDENCE,PENDING,identity;provider;accounting;sections,"Repeat source, provider, recipient and workload withdrawal using deployed authorities."
+v5.0.0-8.3.1,1,Authorization,Operation Level Authorization,APPLICABLE,PARTIAL_EVIDENCE,PENDING,identity;provider;accounting;accounting-enrollment;printable-invoice-annex,"Exercise the deployed Gateway and BFF authorization boundaries from Personal, Professional and the ERP client."
+v5.0.0-8.3.2,3,Authorization,Operation Level Authorization,APPLICABLE,PARTIAL_EVIDENCE,PENDING,identity;provider;accounting;sections;accounting-enrollment;addressed-intake;invoice-issuer-key-lifecycle;invoice-offline-status,"Repeat in-flight source, provider, recipient, installation and signer-policy withdrawals using deployed authorities."
 v5.0.0-8.3.3,3,Authorization,Operation Level Authorization,APPLICABLE,PARTIAL_EVIDENCE,PENDING,identity;accounting,"Enroll and verify live ICA assignments and installations, including service delegation."
-v5.0.0-8.4.1,2,Authorization,Other Authorization Considerations,APPLICABLE,PARTIAL_EVIDENCE,PENDING,identity;provider;storage;accounting,
+v5.0.0-8.4.1,2,Authorization,Other Authorization Considerations,APPLICABLE,PARTIAL_EVIDENCE,PENDING,identity;provider;storage;accounting;accounting-enrollment;addressed-intake;invoice-issuer-key-lifecycle;printable-invoice-annex,Repeat cross-tenant lookups with enrolled organizations and inspect the deployed storage and egress isolation.
 v5.0.0-8.4.2,3,Authorization,Other Authorization Considerations,REVIEW_REQUIRED,OPEN,PENDING,,
 v5.0.0-9.1.1,1,Self-contained Tokens,Token source and integrity,APPLICABLE,PARTIAL_EVIDENCE,PENDING,identity,
 v5.0.0-9.1.2,1,Self-contained Tokens,Token source and integrity,APPLICABLE,PARTIAL_EVIDENCE,PENDING,identity,
@@ -229,10 +229,10 @@ v5.0.0-11.1.2,2,Cryptography,Cryptographic Inventory and Documentation,REVIEW_RE
 v5.0.0-11.1.3,3,Cryptography,Cryptographic Inventory and Documentation,REVIEW_REQUIRED,OPEN,PENDING,,
 v5.0.0-11.1.4,3,Cryptography,Cryptographic Inventory and Documentation,REVIEW_REQUIRED,OPEN,PENDING,,
 v5.0.0-11.2.1,2,Cryptography,Secure Cryptography Implementation,REVIEW_REQUIRED,OPEN,PENDING,,
-v5.0.0-11.2.2,2,Cryptography,Secure Cryptography Implementation,REVIEW_REQUIRED,OPEN,PENDING,,
+v5.0.0-11.2.2,2,Cryptography,Secure Cryptography Implementation,APPLICABLE,PARTIAL_EVIDENCE,PENDING,invoice-issuer-key-lifecycle;invoice-status-signer-custody,"Prove deployed signer-key activation, overlap, withdrawal and recovery. Inventory supported algorithm and storage-key changes and exercise re-encryption separately."
 v5.0.0-11.2.3,2,Cryptography,Secure Cryptography Implementation,REVIEW_REQUIRED,OPEN,PENDING,,
 v5.0.0-11.2.4,3,Cryptography,Secure Cryptography Implementation,REVIEW_REQUIRED,OPEN,PENDING,,
-v5.0.0-11.2.5,3,Cryptography,Secure Cryptography Implementation,REVIEW_REQUIRED,OPEN,PENDING,,
+v5.0.0-11.2.5,3,Cryptography,Secure Cryptography Implementation,APPLICABLE,PARTIAL_EVIDENCE,PENDING,invoice-offline-status;issuer-proof,"Observe failure handling for tampered proofs, stale status, unavailable signer and changed authority at deployed entry points. Review diagnostics and errors for the remaining cryptographic modules."
 v5.0.0-11.3.1,1,Cryptography,Encryption Algorithms,REVIEW_REQUIRED,OPEN,PENDING,,
 v5.0.0-11.3.2,1,Cryptography,Encryption Algorithms,REVIEW_REQUIRED,OPEN,PENDING,,
 v5.0.0-11.3.3,2,Cryptography,Encryption Algorithms,REVIEW_REQUIRED,OPEN,PENDING,,
@@ -271,8 +271,8 @@ v5.0.0-13.2.4,2,Configuration,Backend Communication Configuration,APPLICABLE,PAR
 v5.0.0-13.2.5,2,Configuration,Backend Communication Configuration,APPLICABLE,OPEN,PENDING,,Prove outbound network restrictions with the deployed Gateway identity.
 v5.0.0-13.2.6,3,Configuration,Backend Communication Configuration,REVIEW_REQUIRED,OPEN,PENDING,,
 v5.0.0-13.3.1,2,Configuration,Secret Management,APPLICABLE,OPEN,PENDING,,"Confirm managed storage, access and lifecycle of signing, encryption and provider secrets."
-v5.0.0-13.3.2,2,Configuration,Secret Management,REVIEW_REQUIRED,OPEN,PENDING,,
-v5.0.0-13.3.3,3,Configuration,Secret Management,APPLICABLE,OPEN,PENDING,,Review key custody in managed deployment and run applicable isolated-module checks.
+v5.0.0-13.3.2,2,Configuration,Secret Management,APPLICABLE,PARTIAL_EVIDENCE,PENDING,invoice-status-signer-custody;accounting-transport,"Review effective deployed permissions for the signer, Gateway and ERP adapter, including independent denial of key administration, export and unrelated provider credentials."
+v5.0.0-13.3.3,3,Configuration,Secret Management,APPLICABLE,PARTIAL_EVIDENCE,PENDING,invoice-status-signer-custody,"Prove managed custody for the deployed invoice status signing path and inventory other signing, encryption and secret-processing operations against their isolation boundary."
 v5.0.0-13.3.4,3,Configuration,Secret Management,REVIEW_REQUIRED,OPEN,PENDING,,
 v5.0.0-13.4.1,1,Configuration,Unintended Information Leakage,REVIEW_REQUIRED,OPEN,PENDING,,
 v5.0.0-13.4.2,2,Configuration,Unintended Information Leakage,REVIEW_REQUIRED,OPEN,PENDING,,
@@ -284,15 +284,15 @@ v5.0.0-13.4.7,3,Configuration,Unintended Information Leakage,REVIEW_REQUIRED,OPE
 v5.0.0-14.1.1,2,Data Protection,Data Protection Documentation,REVIEW_REQUIRED,OPEN,PENDING,,
 v5.0.0-14.1.2,2,Data Protection,Data Protection Documentation,REVIEW_REQUIRED,OPEN,PENDING,,
 v5.0.0-14.2.1,1,Data Protection,General Data Protection,REVIEW_REQUIRED,OPEN,PENDING,,
-v5.0.0-14.2.2,2,Data Protection,General Data Protection,APPLICABLE,PARTIAL_EVIDENCE,PENDING,downloads;portal,
+v5.0.0-14.2.2,2,Data Protection,General Data Protection,APPLICABLE,PARTIAL_EVIDENCE,PENDING,downloads;portal;printable-invoice-annex,Inspect the deployed proxy and CDN configuration and repeat protected invoice and annex fetches under separate sessions.
 v5.0.0-14.2.3,2,Data Protection,General Data Protection,REVIEW_REQUIRED,OPEN,PENDING,,
 v5.0.0-14.2.4,2,Data Protection,General Data Protection,APPLICABLE,PARTIAL_EVIDENCE,PENDING,storage,
 v5.0.0-14.2.5,3,Data Protection,General Data Protection,REVIEW_REQUIRED,OPEN,PENDING,,
-v5.0.0-14.2.6,3,Data Protection,General Data Protection,APPLICABLE,PARTIAL_EVIDENCE,PENDING,portal;issuer-proof;booklets,
+v5.0.0-14.2.6,3,Data Protection,General Data Protection,APPLICABLE,PARTIAL_EVIDENCE,PENDING,portal;issuer-proof;booklets;printable-invoice-annex,Review what each export includes and which fields are visible to the source and accounting recipient in the deployed flows.
 v5.0.0-14.2.7,3,Data Protection,General Data Protection,APPLICABLE,OPEN,PENDING,,"Verify scheduled cleanup of documents, logs, backups and ERP destination copies by policy."
 v5.0.0-14.2.8,3,Data Protection,General Data Protection,REVIEW_REQUIRED,OPEN,PENDING,,
 v5.0.0-14.3.1,1,Data Protection,Client-side Data Protection,REVIEW_REQUIRED,OPEN,PENDING,,
-v5.0.0-14.3.2,2,Data Protection,Client-side Data Protection,REVIEW_REQUIRED,OPEN,PENDING,,
+v5.0.0-14.3.2,2,Data Protection,Client-side Data Protection,APPLICABLE,PARTIAL_EVIDENCE,PENDING,downloads;printable-invoice-annex,"Confirm protected originals, offline packages and PDF annexes carry no-store through the deployed BFF and browser. Test cache isolation across logout and account switches separately."
 v5.0.0-14.3.3,2,Data Protection,Client-side Data Protection,REVIEW_REQUIRED,OPEN,PENDING,,
 v5.0.0-15.1.1,1,Secure Coding and Architecture,Secure Coding and Architecture Documentation,REVIEW_REQUIRED,OPEN,PENDING,,
 v5.0.0-15.1.2,2,Secure Coding and Architecture,Secure Coding and Architecture Documentation,REVIEW_REQUIRED,OPEN,PENDING,,
