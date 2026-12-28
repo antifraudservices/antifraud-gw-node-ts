@@ -2264,6 +2264,16 @@ Cold-start verification consumed the decoded pairs with the network
 blocked and denied stale status, changed originals and mismatched proof
 pairs. Physical paper and native camera acceptance remain open.
 
+The Gateway also accepts `paper=a4` (default) or `paper=letter` alongside
+`format=proof-annex` for invoice, agreement and education proof annexes.
+Each portrait page shows two upright codes side by side, centered in
+the left and right halves on opposite sides of a vertical fold line.
+The QR square measures 78.5 mm on both paper sizes. For a V33 symbol, this includes 149 modules and four quiet
+modules per edge. In the side-by-side raster run, all 20 scanned pairs
+matched their source proofs at 203 dpi and 300 dpi across A4 and US Letter.
+At 150 dpi, 10 of 20 pairs decoded. Physical paper and phone-to-phone
+scanning remain to be tested. This paper option applies to PDF generation only.
+
 Run `261228-utc-051741` repeated the same cases with a landscape annex and
 larger codes. All 20 pairs matched the original proof text at 150 dpi
 on both A4 and a layout fitted to landscape Letter. The cold-start

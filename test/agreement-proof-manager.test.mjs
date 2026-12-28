@@ -256,12 +256,14 @@ test('authorizes the proper worker, verifies detached receipts and advances once
   const query = '?format=proof-annex'
   assert.equal((await download('supplier', query)).status, 403)
   assert.equal((await download('farm', query + '&format=proof-annex')).status, 400)
-  const annex = await download('farm', query)
+  const annex = await download('farm', query + '&paper=letter')
   assert.equal(annex.status, 200)
   assert.equal(annex.headers.get('content-type'), 'application/pdf')
   assert.equal(annex.headers.get('cache-control'), 'no-store')
   assert.equal(annex.headers.get('content-disposition'), 'attachment; filename="agreement-signature-annex.pdf"')
-  assert.equal(Buffer.from(await annex.arrayBuffer()).subarray(0, 5).toString(), '%PDF-')
+  const {PDFDocument, PageSizes} = await import('pdf-lib')
+  const [annexPage] = (await PDFDocument.load(await annex.arrayBuffer())).getPages()
+  assert.deepEqual([annexPage.getWidth(), annexPage.getHeight()], PageSizes.Letter)
   withdrawBeforeDownload = true
   assert.equal((await download('farm', query)).status, 404)
   allowExport = true

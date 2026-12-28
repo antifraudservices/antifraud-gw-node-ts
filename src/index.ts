@@ -1,4 +1,4 @@
-import {renderInvoiceProofAnnex} from './document-proof-annex.js'
+import {renderInvoiceProofAnnex, type ProofAnnexPaper} from './document-proof-annex.js'
 import {AddressedInvoiceIntakeError, addressedInvoiceIntakePath, type AddressedInvoiceIntake} from './addressed-invoice-intake.js'
 import {readInlineDocumentAttachment} from './inline-document-attachment.js'
 import {ConfidentialArtifactMissingError} from './demo-persistence.js'
@@ -49,6 +49,17 @@ import {
   type BookingDecisionCommand, type BookingDecisionRepository, type ResolveBookingDecisionAuthority,
 } from './booking-decision-manager.js'
 import {getBookingDecisionPolicy, type BookingDecision} from 'antifraud-data-utils-ts/booking-transitions'
+/** Null denotes the default JSON export. Undefined denotes an invalid query. */
+function proofAnnexPaper(url: URL): ProofAnnexPaper | null | undefined {
+  const entries = [...url.searchParams]
+  if (!url.search) return null
+  if (url.searchParams.get('format') !== 'proof-annex') return undefined
+  if (entries.length === 1) return 'a4'
+  const paper = url.searchParams.get('paper')
+  if (entries.length === 2 && (paper === 'a4' || paper === 'letter')) return paper
+  return undefined
+}
+
 export * from './reviewed-wallet-approval.js'
 export * from './configured-server.js'
 export * from './gaia-x-compliance-verification.js'
@@ -1224,8 +1235,9 @@ async function handleGatewayRequest(
       : undefined
     if (invoiceOffline && input.invoiceIndex) {
       response.setHeader('cache-control', 'no-store')
-      const printable = url.search === '?format=proof-annex'
-      if (url.search && !printable) throw new InvoiceIndexError('invalid')
+      const paper = proofAnnexPaper(url)
+      const printable = paper !== null
+      if (paper === undefined) throw new InvoiceIndexError('invalid')
       const artifactId = decodeURIComponent(invoiceOffline[1])
       if (!actor.capabilities.includes(invoiceOfflineCapability)) throw new InvoiceIndexError('forbidden')
       if (!input.invoiceProofVerification) {
@@ -1233,7 +1245,7 @@ async function handleGatewayRequest(
         throw new InvoiceIndexError('unavailable')
       }
       const bundle = await input.invoiceProofVerification.exportOffline(actor, artifactId)
-      const body = printable ? await renderInvoiceProofAnnex(bundle).catch(() => {
+      const body = paper ? await renderInvoiceProofAnnex(bundle, paper).catch(() => {
         throw new InvoiceIndexError('unavailable')
       }) : JSON.stringify(bundle)
       const current = await refreshInvoiceActor()
@@ -1257,11 +1269,12 @@ async function handleGatewayRequest(
         return
       }
       if (request.method === 'POST') {
-        const printable = url.search === '?format=proof-annex'
-        if (url.search && !printable) throw new EducationBookletExportError('invalid')
+        const paper = proofAnnexPaper(url)
+        const printable = paper !== null
+        if (paper === undefined) throw new EducationBookletExportError('invalid')
         const body = await readJsonObject(request, 4096)
         if (Object.keys(body).length !== 1 || !Array.isArray(body.credentialVersions)) throw new EducationBookletExportError('invalid')
-        const bytes = printable ? await input.educationBooklets.exportAnnex(actor, body.credentialVersions, refresh)
+        const bytes = paper ? await input.educationBooklets.exportAnnex(actor, body.credentialVersions, refresh, paper)
           : JSON.stringify(await input.educationBooklets.export(actor, body.credentialVersions, refresh))
         const filename = printable ? 'education-booklet-annex.pdf' : 'education-booklet.json'
         response.writeHead(200, {'content-type': printable ? 'application/pdf' : educationBookletMediaType,
@@ -1377,11 +1390,13 @@ async function handleGatewayRequest(
     if (agreementAction && input.agreementProofs) {
       const [, version, action] = agreementAction
       response.setHeader('cache-control', 'no-store')
-      const printable = request.method === 'GET' && action === 'offline-package' && url.search === '?format=proof-annex'
-      if (url.search && !printable) throw new AgreementProofError('invalid')
+      const offlineDownload = request.method === 'GET' && action === 'offline-package'
+      const paper = offlineDownload ? proofAnnexPaper(url) : null
+      if (paper === undefined || (!offlineDownload && url.search)) throw new AgreementProofError('invalid')
+      const printable = paper !== null
       const reauthenticate = () => bearerCredential ? input.resolveActor(bearerCredential) : Promise.resolve(undefined)
       if (request.method === 'GET' && action === 'offline-package') {
-        const bytes = await input.agreementProofs.exportOffline(actor, version, reauthenticate, printable ? 'proof-annex' : undefined)
+        const bytes = await input.agreementProofs.exportOffline(actor, version, reauthenticate, printable ? 'proof-annex' : undefined, paper ?? undefined)
         const filename = printable ? 'agreement-signature-annex.pdf' : 'agreement-offline.json'
         response.writeHead(200, {'content-type': printable ? 'application/pdf' : agreementOfflineMediaType,
           'content-length': bytes.byteLength,

@@ -1,4 +1,4 @@
-import {renderAgreementProofAnnex} from './document-proof-annex.js'
+import {renderAgreementProofAnnex, type ProofAnnexPaper} from './document-proof-annex.js'
 import {createHash} from 'node:crypto'
 import {assertSha3_384EvidenceContentId, buildSha3_384EvidenceContentIdFromDigest} from 'antifraud-data-utils-ts'
 import {verifyPinnedDetachedJws, type PinnedVerificationKey} from 'antifraud-data-utils-ts/clearing-house'
@@ -252,7 +252,7 @@ export class AgreementProofManager {
   }
 
   async exportOffline(actor: WorkforceActor, version: string,
-    reauthenticate?: () => Promise<WorkforceActor | undefined>, format?: 'proof-annex') {
+    reauthenticate?: () => Promise<WorkforceActor | undefined>, format?: 'proof-annex', paper?: ProofAnnexPaper) {
     if (!actor.capabilities.includes(agreementOfflineExportCapability)) throw new AgreementProofError('forbidden')
     const build = this.deps.buildVerifiedOfflinePackage
     if (!build) throw new AgreementProofError('unavailable')
@@ -271,7 +271,7 @@ export class AgreementProofManager {
       throw new AgreementProofError('unavailable')
     }
     const attachment = format === 'proof-annex'
-      ? await renderAgreementProofAnnex(version, manifest.signing, qrSets).catch(() => {
+      ? await renderAgreementProofAnnex(version, manifest.signing, qrSets, paper).catch(() => {
         throw new AgreementProofError('unavailable')
       }) : new Uint8Array(bytes)
     const live = await requireCurrentAgreementSession(actor, participant, reauthenticate, agreementOfflineExportCapability)

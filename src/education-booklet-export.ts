@@ -1,6 +1,6 @@
 import {createHash} from 'node:crypto'
 import {assertSha3_384EvidenceContentId, buildSha3_384EvidenceContentIdFromDigest} from 'antifraud-data-utils-ts'
-import {renderEducationBookletAnnex} from './document-proof-annex.js'
+import {renderEducationBookletAnnex, type ProofAnnexPaper} from './document-proof-annex.js'
 import type {WorkforceActor} from './index.js'
 
 export type EducationBookletHolder = Readonly<{
@@ -92,11 +92,12 @@ export class EducationBookletExportManager {
       }))}
   }
 
-  async exportAnnex(actor: WorkforceActor, credentialVersions: readonly string[], refresh?: () => Promise<WorkforceActor | undefined>) {
+  async exportAnnex(actor: WorkforceActor, credentialVersions: readonly string[],
+    refresh?: () => Promise<WorkforceActor | undefined>, paper?: ProofAnnexPaper) {
     const {holder, selected, credentials, bookletVersion} = await this.#prepare(actor, credentialVersions)
     const pdf = await renderEducationBookletAnnex(bookletVersion, credentials.map((credential, position) => ({
       credentialVersion: selected[position], qrParts: credential.qrParts,
-    }))).catch(() => { throw new EducationBookletExportError('unavailable') })
+    })), paper).catch(() => { throw new EducationBookletExportError('unavailable') })
     await this.#authorizeSelection(holder, selected)
     await this.#assertCurrent(actor, holder, refresh)
     return pdf
