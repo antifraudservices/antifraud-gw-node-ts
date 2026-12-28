@@ -1082,6 +1082,34 @@ confirmed authorized imports and zero imports after the accounting
 grant was withdrawn. Deployed issuance, revocation and service
 verification require separate Test Network acceptance.
 
+Use `createFirestoreInvoiceDeliveryServices` as the live service authority
+behind the supplier token admission registry. A trusted controller
+enrollment handler approves the exact tenant, verified supplier and
+installation or workload service, with the allowed file and link
+operations. The service authority checks the current organization,
+controller approval and service assignment on use. A supplier token
+cannot get more delivery operations than those permitted by its token
+scope, token admission, service approval and live assignment.
+
+The authorized controller withdraws that exact service. The encrypted
+withdrawal remains effective across Gateway instances. A token bound
+to the retired service can no longer send a file or link, even when
+its signature and expiry are still valid. A new service requires its
+own approved service reference and token admission. These decisions
+apply to the supplier's sending authority. The recipient filing policy
+and the accountant's read grant are checked separately.
+
+Local browser run `261228-utc-044045` used a protected service approval
+and a current supplier lookup through the ICA service with synthetic
+identity data. For both portal variants, the controller withdrew a
+sending service during filing. The same token yielded no receipt, file
+or index entry. A replacement Gateway still refused the retired
+service. The supplier's separately approved service completed both
+exact PDF deliveries. ERPNext confirmed imports under the accounting
+grants and found no eligible import after withdrawal. Test Network
+still needs enrollment and withdrawal from the actual controllers
+and services.
+
 The source can use `createFirestoreAccountingConnections` as the
 protected accounting connection registry. Use its `resolve` for
 both `resolveDisclosureRecipient` and the token admission adapter.

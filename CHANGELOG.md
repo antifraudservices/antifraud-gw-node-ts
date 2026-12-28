@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add a protected registry for controller-approved supplier delivery services and permanent service withdrawal.
+
 - Prove that Firestore recovery restores an exact 2 MiB delivered invoice and preserves supplier and accounting token withdrawals.
 
 - Persist exact invoice delivery token admissions and withdrawals in the protected document admission registry.
