@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Render a printable PDF with the exact issuer and acceptance QR pairs from an authorized offline invoice export.
+
 - Support detached offline invoice status signatures from an explicitly pinned OpenBao Transit key version.
 
 - Issue bounded offline invoice snapshots through a pinned signer with current issuer, recipient and policy checks.
