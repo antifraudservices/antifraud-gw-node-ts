@@ -1249,6 +1249,16 @@ async function handleGatewayRequest(
       }
     }
 
+    if (request.method === 'POST' && url.pathname === '/v1/document-index/agreements/invitations' && input.agreementProofs) {
+      response.setHeader('cache-control', 'no-store')
+      if (url.search) throw new AgreementProofError('invalid')
+      const body = await readJsonObject(request, 512)
+      if (Object.keys(body).length !== 1 || typeof body.manifestVersion !== 'string') throw new AgreementProofError('invalid')
+      const reauthenticate = () => bearerCredential ? input.resolveActor(bearerCredential) : Promise.resolve(undefined)
+      writeJson(response, 200, await input.agreementProofs.publishApprovedInvitations(actor, body.manifestVersion, reauthenticate))
+      return
+    }
+
     if (request.method === 'GET' && url.pathname === '/v1/document-index/agreements/invitations' && input.agreementProofs) {
       response.setHeader('cache-control', 'no-store')
       const after = url.searchParams.get('after')

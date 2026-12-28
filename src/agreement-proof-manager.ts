@@ -61,6 +61,8 @@ export type AgreementProofDependencies = Readonly<{
   cryptography: ICryptography
   repository: AgreementProofRepository
   invitations?: AgreementInvitationRepository
+  /** Verify the filing owner's current approval to address this exact version. */
+  authorizeInvitationPublication?(actor: AgreementParticipant, version: string): Promise<boolean>
   /** Supply current, independently governed signer status and verify the exact evidence before encoding the package. */
   buildVerifiedOfflinePackage?(evidence: AgreementOfflineEvidence): Promise<Uint8Array | undefined>
 }>
@@ -91,6 +93,7 @@ const identifier = /^[^\s\p{Cc}]{1,256}$/u
 const allowedAlgorithms = ['ML-DSA-44', 'ML-DSA-65', 'ML-DSA-87']
 const maximumBytes = 8 * 1024 * 1024
 export const agreementSignCapability = 'agreement:sign'
+export const agreementInviteCapability = 'agreement:invite'
 export const agreementOfflineExportCapability = 'agreement:export-offline'
 export const agreementOfflineMediaType = 'application/vnd.antifraud.agreement-offline+json'
 
@@ -98,20 +101,55 @@ export class AgreementProofManager {
   constructor(private readonly deps: AgreementProofDependencies) {}
 
   /** Called by trusted approval intake after the original and roster have been approved. */
-  async publishInvitations(version: string): Promise<void> {
+  async publishInvitations(version: string, authorize?: (owner: AgreementOwner) => Promise<void>): Promise<void> {
     if (!this.deps.invitations) throw new AgreementProofError('unavailable')
     const agreement = await this.#resolve(version)
+    await authorize?.(agreement.original)
     await this.#readOriginal(agreement.original, agreement.manifest.documentContentId, version)
     const keys = await Promise.all(agreement.roster.map(participant => this.deps.resolveSignerKey(version, participant)))
     if (!keys.every(eligibleKey)) throw new AgreementProofError('unavailable')
+    await authorize?.(agreement.original)
     await this.deps.invitations.address(version, agreement.roster)
+  }
+
+  async publishApprovedInvitations(actor: WorkforceActor, version: string,
+    reauthenticate?: () => Promise<WorkforceActor | undefined>) {
+    const authorize = this.deps.authorizeInvitationPublication
+    if (!authorize || !this.#canPublish(actor)) throw new AgreementProofError('forbidden')
+    const publisher = requireAgreementParticipant(actor, agreementInviteCapability)
+    await this.publishInvitations(version, async owner => {
+      if (owner.tenantId !== publisher.tenantId || owner.organizationReference !== publisher.organizationReference) {
+        throw new AgreementProofError('unavailable')
+      }
+      await this.#requireCurrentPublisher(actor, publisher, reauthenticate)
+      if (!await authorize({...publisher}, version)) throw new AgreementProofError('unavailable')
+      await this.#requireCurrentPublisher(actor, publisher, reauthenticate)
+    })
+    return {manifestVersion: version, status: 'published' as const}
+  }
+
+  #canPublish(actor: WorkforceActor): boolean {
+    return !!this.deps.invitations && !!this.deps.authorizeInvitationPublication && actor.active
+      && !!actor.groupReferences.length && !!actor.assignmentReference && actor.capabilities.includes(agreementInviteCapability)
+  }
+
+  async #requireCurrentPublisher(actor: WorkforceActor, publisher: AgreementParticipant,
+    reauthenticate?: () => Promise<WorkforceActor | undefined>) {
+    const live = reauthenticate ? await reauthenticate() : actor
+    if (!live || !this.#canPublish(live) || !sameParticipant(live, publisher)) throw new AgreementProofError('unavailable')
   }
 
   async listInvitations(
     actor: WorkforceActor, after?: string, reauthenticate?: () => Promise<WorkforceActor | undefined>,
   ) {
-    const participant = requireSigningParticipant(actor)
     if (after !== undefined && !/^[0-9a-f]{64}$/u.test(after)) throw new AgreementProofError('invalid')
+    if (!actor.capabilities.includes(agreementSignCapability) && this.#canPublish(actor)) {
+      if (after !== undefined) throw new AgreementProofError('invalid')
+      const publisher = requireAgreementParticipant(actor, agreementInviteCapability)
+      await this.#requireCurrentPublisher(actor, publisher, reauthenticate)
+      return {entries: [], canPublishInvitations: true as const}
+    }
+    const participant = requireAgreementParticipant(actor, agreementSignCapability)
     if (!this.deps.invitations) throw new AgreementProofError('unavailable')
     const page = await this.deps.invitations.list(participant, after)
     if (page.versions.length > agreementInvitationPageSize) throw new AgreementProofError('unavailable')
@@ -139,6 +177,7 @@ export class AgreementProofManager {
       entries: entries.map(entry => canExportOffline && entry.status === 'complete'
         ? {...entry, canExportOffline: true as const, canExportProofAnnex: true as const} : entry),
       ...(page.nextCursor ? {nextCursor: page.nextCursor} : {}),
+      ...(this.#canPublish(live) ? {canPublishInvitations: true as const} : {}),
     }
   }
 
@@ -262,7 +301,7 @@ export class AgreementProofManager {
   }
 
   async #metadata(actor: WorkforceActor, version: string): Promise<SigningMetadata> {
-    const addressedTo = requireSigningParticipant(actor)
+    const addressedTo = requireAgreementParticipant(actor, agreementSignCapability)
     const {manifest, manifestBytes, roster, original} = await this.#resolve(version)
     const position = roster.findIndex(participant => sameParticipant(addressedTo, participant))
     if (position < 0) throw new AgreementProofError('unavailable')
@@ -331,8 +370,8 @@ function requireSameSigningAuthority(initial: SigningMetadata, current: SigningM
   }
 }
 
-function requireSigningParticipant(actor: WorkforceActor): AgreementParticipant {
-  if (!actor.active || !actor.capabilities.includes(agreementSignCapability) || !actor.groupReferences.length
+function requireAgreementParticipant(actor: WorkforceActor, capability: string): AgreementParticipant {
+  if (!actor.active || !actor.capabilities.includes(capability) || !actor.groupReferences.length
     || !actor.assignmentReference) throw new AgreementProofError('forbidden')
   return {tenantId: actor.tenantId, organizationReference: actor.organizationReference,
     employeeReference: actor.employeeReference, assignmentReference: actor.assignmentReference}

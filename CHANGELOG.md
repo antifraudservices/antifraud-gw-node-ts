@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Publish addressed agreement invitations from an exact approved version under a separate filing-owner permission.
+
 - Advertise printable agreement annexes only for completed agreements with current offline export permission.
 
 - Render a private printable agreement signature annex through the existing offline export authorization and last-mile checks.

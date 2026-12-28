@@ -1,6 +1,6 @@
 import {createPublicKey, type JsonWebKey} from 'node:crypto'
 import {verifyPinnedJwt, type PinnedVerificationKeySet} from 'antifraud-data-utils-ts/clearing-house'
-import {agreementOfflineExportCapability} from './agreement-proof-manager.js'
+import {agreementInviteCapability, agreementOfflineExportCapability} from './agreement-proof-manager.js'
 import {standingInvoiceCapability} from './document-disclosure-manager.js'
 import {normalizeDocumentRecipient, type DocumentDisclosureRecipient, type InvoiceWorkloadOperation} from './document-disclosure-principal.js'
 import type {WorkforceActor} from './index.js'
@@ -36,6 +36,7 @@ type AccessTokenDependencies = Readonly<{
 const capabilitiesByScope: ReadonlyMap<string, readonly string[]> = new Map([
   ['education:export-booklet', ['education:export-booklet']],
   ['agreement:sign', ['agreement:sign']],
+  [agreementInviteCapability, [agreementInviteCapability]],
   [agreementOfflineExportCapability, [agreementOfflineExportCapability]],
   ['invoice:issue-proof', ['invoice:issue-proof']],
   ['fulfillment:request', ['fulfillment:request']],
