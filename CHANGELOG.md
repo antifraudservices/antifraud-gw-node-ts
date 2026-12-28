@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Recheck the exact addressed invoice delivery permission and approved provider mapping after retrieving an original and before filing it.
+
 - Recheck invoice filing authority during upload and provider registration, before indexing and before releasing the receipt.
 
 - Recheck the current assignment and classification before publishing uploaded or linked section originals and returning a filing receipt. Keep built-in section originals in a separate tenant-scoped namespace.

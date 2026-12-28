@@ -3,6 +3,7 @@
 // 3. Commit the exact recipient invoice and return one receipt, including on redelivery after restart.
 // 4. Reopen the destination index and recover the exact bytes. A separate organization cannot read the receipt or original.
 // 5. A protected link is bound only to the exact enrolled provider, stores no binary copy, and stops yielding bytes after withdrawal.
+// 6. Losing the exact inline or link capability during delivery stops filing even if the sender retains the other capability. Withdrawal of the locator mapping during the first provider read stops the binding.
 // Persistence: confidential originals and encrypted delivery continuity are durable and distinct from issuer signature verification.
 import assert from 'node:assert/strict'
 import {createHash, generateKeyPairSync, randomBytes, randomUUID, sign} from 'node:crypto'
@@ -49,6 +50,10 @@ test('receives one exact supplier invoice through the SDK transport and recovers
   const db = new Firestore({projectId: 'gudi-disclosures-emulator'})
   t.after(() => db.terminate())
   let admitted = true
+  let inlineAllowed = true
+  let linkedAllowed = true
+  let downgradeDuringAdmission = false
+  let downgradeDuringProviderRead = false
   const providerSelection = {tenantId: authority.actor.tenantId, organizationReference: authority.actor.organizationReference,
     providerReference: 'provider:approved', documentReference: 'invoice:opaque-17'}
   const providerAdmissions = gateway.createFirestoreLinkedProviderAdmissions(db, prefix, keys)
@@ -93,6 +98,7 @@ test('receives one exact supplier invoice through the SDK transport and recovers
               assert.equal(readerReference, 'reader:connection')
               return {async read() {
                 providerReads++
+                if (downgradeDuringProviderRead) linkedAllowed = false
                 if (changeAfterRead) await setProviderAccess(false)
                 if (providerReads === withdrawMappingOnRead) mapped = false
                 return {bytes: hostedBytes, mediaType: 'application/pdf', fileName: 'provider-invoice.pdf'}
@@ -103,7 +109,10 @@ test('receives one exact supplier invoice through the SDK transport and recovers
           resolveDisclosureRecipient: async () => undefined,
           addressableInvoiceIntake: {
             authenticate: async token => token === 'supplier-fixture' && admitted
-              ? {...authority, actor: {...authority.actor, capabilities: [...authority.actor.capabilities, 'linked-document:register']}} : undefined,
+              ? {...authority, actor: {...authority.actor, capabilities: [
+                ...(inlineAllowed ? authority.actor.capabilities : ['confidential-artifact:read']),
+                ...(linkedAllowed ? ['linked-document:register'] : []),
+              ]}} : undefined,
             async resolveProviderLink(current, link) {
               if (!mapped || current.senderReference !== authority.senderReference || link.locator !== locator
                 || link.artifactId !== contentId(providerBytes) || link.documentReference !== SyntheticConfidentialDocumentFixture.document.id) return
@@ -114,6 +123,7 @@ test('receives one exact supplier invoice through the SDK transport and recovers
           async reserveDocumentUpload() {
             submissionsAdmitted++
             if (withdrawDuringAdmission) admitted = false
+            if (downgradeDuringAdmission) inlineAllowed = false
           },
           authentication: login(),
           close: () => client.terminate(),
@@ -186,6 +196,28 @@ test('receives one exact supplier invoice through the SDK transport and recovers
   admitted = true
   withdrawDuringAdmission = false
 
+  await t.test('loss of inline authority during upload admission keeps the invoice unfiled', async () => {
+    downgradeDuringAdmission = true
+    try {
+      await assert.rejects(sender().deliver({...submission(alternate), messageId: 'invoice-message-2'}), /HTTP 404/)
+      assert.equal(inlineAllowed, false)
+      const later = await fetch(baseUrl + '/v1/document-index/invoices/' + contentId(alternate) + '/file',
+        {headers: {authorization: 'Bearer ' + login().token()}})
+      assert.equal(later.status, 404)
+      const privateOriginal = await fetch(baseUrl + '/v1/confidential-artifacts/' + contentId(alternate),
+        {headers: {authorization: 'Bearer ' + login().token()}})
+      assert.equal(privateOriginal.status, 404)
+    } finally {
+      inlineAllowed = true
+      downgradeDuringAdmission = false
+    }
+  })
+  const retriedInline = await sender().deliver({...submission(alternate), messageId: 'invoice-message-2'})
+  assert.ok(retriedInline.deliveryReference)
+  const recoveredInline = await fetch(baseUrl + '/v1/document-index/invoices/' + contentId(alternate) + '/file',
+    {headers: {authorization: 'Bearer ' + login().token()}})
+  assert.equal(recoveredInline.status, 200)
+  assert.deepEqual(Buffer.from(await recoveredInline.arrayBuffer()), alternate)
   const readsBefore = providerReads
   await assert.rejects(sender().deliver(protectedLink('https://unapproved.example.invalid/file')), /HTTP 404/)
   assert.equal(providerReads, readsBefore)
@@ -196,6 +228,33 @@ test('receives one exact supplier invoice through the SDK transport and recovers
   await assert.rejects(sender().deliver(protectedLink()), /HTTP 404/)
   await setProviderAccess(true)
   changeAfterRead = false
+
+  const bindings = gateway.createFirestoreLinkedDocumentRepository(db, prefix, keys)
+  await t.test('withdrawn locator mapping during the first fetch creates no binding', async () => {
+    withdrawMappingOnRead = providerReads + 1
+    try {
+      await assert.rejects(sender().deliver(protectedLink()), /HTTP 404/)
+      assert.equal(mapped, false)
+      assert.equal(await bindings.get(authority.actor, contentId(providerBytes)), undefined)
+    } finally {
+      mapped = true
+      withdrawMappingOnRead = 0
+    }
+  })
+  await t.test('loss of link authority during the first fetch creates no binding or invoice', async () => {
+    downgradeDuringProviderRead = true
+    try {
+      await assert.rejects(sender().deliver(protectedLink()), /HTTP 404/)
+      assert.equal(linkedAllowed, false)
+      assert.equal(await bindings.get(authority.actor, contentId(providerBytes)), undefined)
+      const later = await fetch(baseUrl + '/v1/document-index/invoices/' + contentId(providerBytes) + '/file',
+        {headers: {authorization: 'Bearer ' + login().token()}})
+      assert.equal(later.status, 404)
+    } finally {
+      linkedAllowed = true
+      downgradeDuringProviderRead = false
+    }
+  })
 
   withdrawMappingOnRead = providerReads + 2
   await assert.rejects(sender().deliver(protectedLink()), /HTTP 404/)
