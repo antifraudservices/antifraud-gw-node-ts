@@ -1110,6 +1110,32 @@ grants and found no eligible import after withdrawal. Test Network
 still needs enrollment and withdrawal from the actual controllers
 and services.
 
+Use `createFirestoreInvoiceDestinations` as the recipient directory behind
+`addressableInvoiceIntake.directory.resolveVerifiedRecipient`. A trusted
+controller defines which verified organization owns an address, the exact
+active filing account and its permissions for attached files or provider
+links. The protected record binds the address to its owner. A current
+identity lookup must resolve the same organization and tenant. The
+Gateway reads the account's current assignment and only projects the
+approved filing operations. That account does not obtain read or accounting
+access from the destination approval.
+
+The controller changes or withdraws a route using its exact revision.
+An exact retry of the same decision returns the stored revision. A stale
+controller decision cannot restore a withdrawn route. The controller can
+approve the next revision for the same verified recipient without changing
+the address. Withdrawals target the recipient route and do not depend on
+individual supplier approvals.
+
+Local browser run `261228-utc-044824` withdrew each recipient route
+during a 2 MiB supplier delivery. The attempted filing returned no
+receipt and left no original or invoice index entry. The other
+recipient's route remained active. A replacement Gateway still denied
+the withdrawn route. An independently approved next revision let
+the same delivery complete to the original recipient. Both recipients
+downloaded their exact PDFs and ERPNext enforced the separate accounting
+grants. This run used a synthetic controller and local Firestore.
+
 The source can use `createFirestoreAccountingConnections` as the
 protected accounting connection registry. Use its `resolve` for
 both `resolveDisclosureRecipient` and the token admission adapter.
