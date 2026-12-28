@@ -300,6 +300,14 @@ payable amount with the ERP-calculated total, checks mapped line codes,
 quantities, rates, accounts and any supplied tax rows, and rechecks the
 draft before attaching the PDF and before returning success. ERPNext
 chooses its own posting date unless the mapping explicitly fixes it.
+
+With the date-aware Node SDK candidate, the UBL projection also carries
+declared invoice periods and actual delivery dates at header and line
+level. These remain evidence in the exact UBL attachment. The default
+draft mapping uses `IssueDate` as `bill_date` and uses `DueDate` when
+declared. A delivery date or period does not drive the bill date,
+posting date or the contract eligibility decision.
+
 A changed or incorrectly calculated draft needs reconciliation. If a
 draft was already created, it stays in ERPNext for that review. A retry can recover a committed draft if the preceding
 attempt stopped after the draft or either attachment. Finalize the draft through

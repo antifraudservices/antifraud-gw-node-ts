@@ -2,6 +2,7 @@
 # accounting worker maps the buyer, supplier, units and declared taxes through a
 # trusted installation profile before sending a draft to ERPNext. A missing
 # or ambiguous mapping cannot select another customer, supplier or account.
+# The supplier issue date remains the bill date regardless of declared periods and deliveries.
 from copy import deepcopy
 from unittest import TestCase
 
@@ -42,6 +43,18 @@ class InstallationMappingTest(TestCase):
             "items": [{"item_code": "ERP-LIC", "qty": "3.000000", "rate": "43.00", "uom": "Nos",
                        "expense_account": "Licences", "cost_center": "Admin"}],
         })
+
+    def test_keeps_the_supplier_issue_date_when_ubl_has_periods_and_delivery_dates(self):
+        original = self.mapped()
+        self.invoice.update({
+            "invoicePeriods": [{"startDate": "2026-10-01", "endDate": "2026-10-31"}],
+            "actualDeliveryDates": ["2026-11-05"],
+        })
+        self.invoice["lines"][0]["invoicePeriods"] = [{"endDate": "2026-10-15"}]
+        self.invoice["lines"][0]["actualDeliveryDates"] = ["2026-11-02"]
+        self.assertEqual(self.mapped(), original)
+        self.assertEqual(original["bill_date"], self.invoice["issueDate"])
+        self.assertNotIn("posting_date", original)
 
     def test_rejects_unknown_buyer_currency_supplier_item_and_unit(self):
         with self.assertRaisesRegex(ValueError, "source organization"):
