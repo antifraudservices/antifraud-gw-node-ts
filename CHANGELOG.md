@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Compose the managed invoice intake configuration and trusted enrollment writers over the same protected Firestore profile.
+
 - Add a protected directory for verified invoice destinations with exact filing assignments, revision-controlled changes and withdrawal.
 
 - Add a protected registry for controller-approved supplier delivery services and permanent service withdrawal.
