@@ -82,17 +82,19 @@ test('rejects bad token purpose, client, key, dates and scopes before delegating
   assert.equal(await auth.resolveActor(token({jti: 'token:revoked'})), undefined)
 })
 
-test('intersects the distinct offline agreement scope with live assignment authority', async () => {
+test('intersects distinct agreement publication and export scopes with the live assignment', async () => {
   const {config} = fixture()
-  let allowExport = true
+  let allowExtraOperations = true
   const auth = createDocumentAccessTokenResolvers({...config, async resolveSource() {
-    return {...person, capabilities: ['agreement:sign', ...(allowExport ? ['agreement:export-offline'] : [])]}
+    return {...person, capabilities: ['agreement:sign', ...(allowExtraOperations ? ['agreement:export-offline', 'agreement:invite'] : [])]}
   }})
   const full = token({scope: 'agreement:sign agreement:export-offline'})
   assert.deepEqual((await auth.resolveActor(full)).capabilities, ['agreement:sign', 'agreement:export-offline'])
+  assert.deepEqual((await auth.resolveActor(token({scope: 'agreement:invite'}))).capabilities, ['agreement:invite'])
   assert.deepEqual((await auth.resolveActor(token({scope: 'agreement:sign'}))).capabilities, ['agreement:sign'])
-  allowExport = false
+  allowExtraOperations = false
   assert.deepEqual((await auth.resolveActor(full)).capabilities, ['agreement:sign'])
+  assert.equal(await auth.resolveActor(token({scope: 'agreement:invite'})), undefined)
 })
 
 test('real Gateway routes use signed tokens and current account bindings for an individual, employee and ERP', async t => {

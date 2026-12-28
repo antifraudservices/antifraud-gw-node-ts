@@ -493,8 +493,29 @@ The trusted approval workflow publishes invitations only after
 validating the original, required participant bindings and signer keys.
 It writes an encrypted index row per participant, with a protected lookup
 bound to tenant, organization, employee and assignment. Repeating
-publication is idempotent. Public callers cannot publish or retarget
-invitations.
+publication is idempotent.
+
+For a source with an invitation publication authority, an authorized
+filing owner can send invitations for a version already recorded in the
+trusted approval source. The token and current assignment both need
+`agreement:invite`. The source checks the owner's exact authorization
+before reading the original and again before addressing the participants.
+`POST /v1/document-index/agreements/invitations` accepts only
+`manifestVersion`. It returns the published version without recipient
+details. The portal accepts the same version through its authenticated
+agreement route. The server chooses the approved document, roster and
+signing policy. A caller cannot change them through this action.
+
+The browser evidence `261228-utc-014235` covers publication in both real
+local portals. Personal published the ordered agreement filed by upload.
+Professional published the independent agreement filed by a governed
+link. The other organization could not publish the version. Withdrawing
+the owner's publication permission during the original read prevented any
+invitation from becoming visible. Restoring the permission enabled
+publication and an identical retry. Both parties then completed the
+signatures through their addressed inboxes. The test used synthetic
+approval decisions written to the protected source. Production still
+needs an enrolled approval authority for that preparation step.
 
 `GET /v1/document-index/agreements/invitations` checks the current signing
 assignment, then revalidates each invitation against the approved roster

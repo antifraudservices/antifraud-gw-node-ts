@@ -1,4 +1,4 @@
-// Flow contract: an enrolled signer reviews immutable original bytes, signs the server-derived payload outside the Gateway and submits the detached proof. Ordered signing blocks the next signer until the predecessor has been preserved. Changed originals, stale authority and incorrect proofs never advance the agreement. The exact receipt survives authorized retry and audit data names its actor. Revocation during final storage or key checks withholds the result. The invitation index discloses only active addresses and shows current signing progress. A separate export grant allows a completed participant to download verified evidence and a printable QR annex while their exact assignment is still active. The inbox advertises both printable and package downloads only for a completed agreement and a current export grant.
+// Flow contract: an enrolled signer reviews immutable original bytes, signs the server-derived payload outside the Gateway and submits the detached proof. Ordered signing blocks the next signer until the predecessor has been preserved. Changed originals, stale authority and incorrect proofs never advance the agreement. The exact receipt survives authorized retry and audit data names its actor. Revocation during final storage or key checks withholds the result. An authorized filing owner can publish the exact approved invitations. Other organizations, stale permissions and browser-selected recipients cannot publish. The invitation index discloses only active addresses and shows current signing progress. A separate export grant allows a completed participant to download verified evidence and a printable QR annex while their exact assignment is still active. The inbox advertises both printable and package downloads only for a completed agreement and a current export grant.
 import assert from 'node:assert/strict'
 import {createHash, randomBytes, randomUUID} from 'node:crypto'
 import test from 'node:test'
@@ -48,6 +48,8 @@ test('authorizes the proper worker, verifies detached receipts and advances once
   let withdrawBeforeDownload = false
   let exportAvailable = true
   let exportRequests = 0
+  let canInvite = true
+  const controller = {...reviewActor(seller), employeeReference: 'employee:contracts', assignmentReference: 'assignment:contracts'}
   const packageBytes = Buffer.from('{"profile":"synthetic-offline-agreement"}')
   let withdrawAfterSignature = false
   const manifest = {agreementReference: 'agreement:014', documentContentId: cid(original),
@@ -88,6 +90,9 @@ test('authorizes the proper worker, verifies detached receipts and advances once
       if (replaceOriginalDuringBuild) content = Buffer.from('Changed during export')
       return exportAvailable ? packageBytes : undefined
     },
+    async authorizeInvitationPublication(actor, approvedVersion) {
+      return approvedVersion === version && actor.assignmentReference === controller.assignmentReference
+    },
     invitations: {
       async address(manifestVersion, recipients) {
         for (const recipient of recipients) invites.set(recipient.assignmentReference, manifestVersion)
@@ -111,7 +116,9 @@ test('authorizes the proper worker, verifies detached receipts and advances once
   await assert.rejects(manager.prepare(reviewActor(buyer), version), {code: 'conflict'})
   const server = createServer(gateway.createAntifraudGatewayHttpHandler({
     agreementProofs: manager,
-    resolveActor: async token => token === 'supplier' ? reviewActor(seller) : token === 'farm' ? {
+    resolveActor: async token => token === 'controller' ? {...controller, capabilities: canInvite ? ['agreement:invite'] : []}
+      : token === 'wrong-owner' ? {...reviewActor(buyer), capabilities: ['agreement:invite']}
+      : token === 'supplier' ? reviewActor(seller) : token === 'farm' ? {
       ...reviewActor(buyer), capabilities: ['agreement:sign', ...(allowExport ? ['agreement:export-offline'] : [])],
     }
       : token === 'other' ? reviewActor({...buyer, tenantId: seller.tenantId}) : undefined,
@@ -132,7 +139,23 @@ test('authorizes the proper worker, verifies detached receipts and advances once
   assert.equal((await download('farm')).status, 409)
   assert.equal((await download('farm', '?format=proof-annex')).status, 409)
   assert.equal(exportRequests, 0)
-  await manager.publishInvitations(version)
+  const publish = (token, extra = {}) => fetch(endpoint.slice(0, -version.length) + 'invitations', {
+    method: 'POST', body: JSON.stringify({manifestVersion: version, ...extra}),
+    headers: {authorization: 'Bearer ' + token, 'content-type': 'application/json'},
+  })
+  assert.deepEqual(await (await inbox('controller')).json(), {entries: [], canPublishInvitations: true})
+  assert.equal((await publish('supplier')).status, 403)
+  assert.equal((await publish('wrong-owner')).status, 404)
+  assert.equal((await publish('controller', {participants: [controller]})).status, 400)
+  duringOriginal = async () => {canInvite = false}
+  assert.equal((await publish('controller')).status, 404)
+  duringOriginal = undefined
+  assert.equal(invites.size, 0)
+  canInvite = true
+  const sent = await publish('controller')
+  assert.equal(sent.status, 200)
+  assert.deepEqual(await sent.json(), {manifestVersion: version, status: 'published'})
+  assert.deepEqual(await (await publish('controller')).json(), {manifestVersion: version, status: 'published'})
   assert.equal(invites.size, 2)
   const beforeList = originalReads
   const pending = await inbox('farm')
