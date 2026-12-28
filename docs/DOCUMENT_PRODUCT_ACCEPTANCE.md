@@ -1558,6 +1558,18 @@ A missing, unavailable, failed or mismatched proof stops draft import.
 Withdrawn grants lose proof and file access. The pilot runs the connector
 outside ERPNext and leaves purchase invoices as drafts.
 
+The [accounting worker example](../examples/erpnext/README.md) now
+connects these checks to the ERPNext draft and private file writes. It
+rechecks the exact authorized pair before creating each record. If the
+connection loses access after a draft is created, an attachment is
+withheld. An authorized retry recovers the same draft.
+
+Browser run `261228-utc-022926` exercised the repository worker with both portals
+against local ERPNext. Withdrawal after draft creation left the draft
+without attachments. Two authorized retries then recovered that draft and
+ERPNext returned both exact private originals. Controller, issuer and
+recipient enrollment used synthetic test data.
+
 An accounting client can ask for `?representation=1` on the verification
 route to learn the signed role of the exact authorized original. The only
 roles returned are `invoice-pdf` and `invoice-ubl`. Existing callers receive
