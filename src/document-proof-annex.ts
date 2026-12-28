@@ -22,9 +22,9 @@ function qrMatrix(value: string): QRCode['modules'] {
 }
 
 /** Draw dark runs as vectors and leave four quiet modules on every side. */
-function drawQr(page: PDFPage, value: string, x: number, y: number) {
+function drawQr(page: PDFPage, value: string, x: number, y: number, extent: number) {
   const {data, size} = qrMatrix(value)
-  const step = 250 / (size + 8)
+  const step = extent / (size + 8)
   const runs: ReturnType<typeof rectangle>[] = []
   for (let row = 0; row < size; row++) {
     let start = -1
@@ -50,20 +50,26 @@ async function renderProofAnnex(title: string, item: string, versionLabel: strin
   for (const entry of entries) {
     const [first, second] = entry.qrSet
     if (!first || !second || entry.qrSet.length !== 2) throw new Error('A printable proof requires exactly two QR codes.')
-    const page = pdf.addPage(PageSizes.A4)
-    page.drawText(title, {font: bold, size: 26, x: 36, y: 780})
-    page.drawText(entry.label, {font: bold, size: 16, x: 36, y: 744})
+    const [width, height] = PageSizes.A4
+    const page = pdf.addPage([height, width])
+    const margin = 36
+    const codeExtent = 344
+    const left = (page.getWidth() / 2 - codeExtent) / 2
+    const right = left + page.getWidth() / 2
+    const baseline = 105
+    page.drawText(title, {font: bold, size: 26, x: margin, y: 546})
+    page.drawText(entry.label, {font: bold, size: 16, x: margin, y: 514})
     page.drawText('Before going offline, save the ' + item + ' verification file from Antifraud.',
-      {font: regular, size: 11, x: 36, y: 720})
+      {font: regular, size: 11, x: margin, y: 489})
     page.drawText('Open the saved file in Antifraud, then scan both codes on this page.',
-      {font: regular, size: 11, x: 36, y: 704})
-    drawQr(page, first, 36, 440)
-    drawQr(page, second, 309, 440)
-    page.drawText('Code 1 of 2', {font: bold, size: 12, x: 36, y: 422})
-    page.drawText('Code 2 of 2', {font: bold, size: 12, x: 309, y: 422})
-    page.drawText('Print at actual size. Keep both codes clear and uncut.', {font: regular, size: 11, x: 36, y: 392})
-    page.drawText(versionLabel, {font: regular, size: 9, x: 36, y: 365})
-    if (entry.detail) page.drawText(entry.detail, {font: regular, size: 9, x: 36, y: 349})
+      {font: regular, size: 11, x: margin, y: 473})
+    drawQr(page, first, left, baseline, codeExtent)
+    drawQr(page, second, right, baseline, codeExtent)
+    page.drawText('Code 1 of 2', {font: bold, size: 12, x: left, y: 89})
+    page.drawText('Code 2 of 2', {font: bold, size: 12, x: right, y: 89})
+    page.drawText('Print at actual size. Keep both codes clear and uncut.', {font: regular, size: 11, x: margin, y: 66})
+    page.drawText(versionLabel, {font: regular, size: 9, x: margin, y: 48})
+    if (entry.detail) page.drawText(entry.detail, {font: regular, size: 9, x: margin, y: 33})
   }
   return pdf.save()
 }

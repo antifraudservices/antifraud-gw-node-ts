@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Increase the size of both proof QR codes on landscape signature annexes while preserving the quiet margins and exact proof text.
+
 - Explain what to save and how to scan both codes on printable invoice, agreement and education signature annexes.
 
 - Bind the verified sending service and recipient filing assignment to the protected completion record for each addressed invoice delivery.

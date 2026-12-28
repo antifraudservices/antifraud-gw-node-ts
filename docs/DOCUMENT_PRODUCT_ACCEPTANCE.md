@@ -2242,6 +2242,13 @@ Cold-start verification consumed the decoded pairs with the network
 blocked and denied stale status, changed originals and mismatched proof
 pairs. Physical paper and native camera acceptance remain open.
 
+Run `261228-utc-051741` repeated the same cases with a landscape annex and
+larger codes. All 20 pairs matched the original proof text at 150 dpi
+on both A4 and a layout fitted to landscape Letter. The cold-start
+verifier accepted the matching files and signatures with the network
+blocked and rejected stale, altered and mismatched evidence in both
+layouts. This run tested digital print rasters of synthetic exports.
+
 
 The [local cold-start verifier](../examples/offline/README.md) can open
 saved invoice, agreement and education packages with independently

@@ -1,6 +1,6 @@
 // Flow contract: 1. Render the real printable annex for each document type.
 // 2. Read the PDF text as a recipient, including how to get the files before an outage.
-// 3. Instructions identify both codes, allow printing at actual size and keep all text within the page.
+// 3. The landscape page fits both large codes and instructions within the printable margins.
 import assert from 'node:assert/strict'
 import {execFileSync} from 'node:child_process'
 import {randomBytes} from 'node:crypto'
@@ -32,6 +32,7 @@ test('printed annexes explain offline preparation and scanning in plain language
     const boxes = execFileSync('pdftotext', ['-bbox', '-', '-'], {input: Buffer.from(bytes), encoding: 'utf8'})
     const page = /<page width="([\d.]+)" height="([\d.]+)">/u.exec(boxes)
     assert.ok(page)
+    assert.ok(Number(page[1]) > Number(page[2]), "Proof annexes use landscape pages to leave room for both codes.")
     for (const bounds of boxes.matchAll(/<word xMin="([\d.]+)" yMin="([\d.]+)" xMax="([\d.]+)" yMax="([\d.]+)">/gu)) {
       const [left, top, right, bottom] = bounds.slice(1).map(Number)
       assert.ok(left >= 35 && top >= 25 && right <= Number(page[1]) - 35 && bottom <= Number(page[2]) - 25)
