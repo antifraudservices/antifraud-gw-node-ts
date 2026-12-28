@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Record local browser evidence for the A4 and US Letter annex controls across invoices, agreements and education booklets.
 - Verify holder authorization, the exact section originals and the detached issuer proof and status before publishing a qualification in the education booklet collection.
 - Link the post-quantum employment and training use case to SP-17 and the Connect Health Professional lifecycle guide.
 - Document the workforce qualification handoff between Connect Health and Antifraud, including identity, wallet and issuer responsibilities, the cross-product acceptance journey and a separate future employment history credential.
