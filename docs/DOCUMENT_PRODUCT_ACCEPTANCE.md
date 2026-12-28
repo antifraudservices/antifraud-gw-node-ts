@@ -173,6 +173,26 @@ produced no ERP request. An unassigned ERP user could not read the draft or
 the PDF. This follow-up was read-only at the destination. It did not
 rerun fresh browser delivery or create another draft.
 
+The fresh browser run recorded as `261228-utc-004808` exercised Personal
+with a delivery receipt and Professional with a service acceptance. In
+both cases the enrolled supplier signed the new invoice, the buyer approved
+the fulfillment original, and the accounting client discovered and read
+the two verified representations through its scoped Gateway connection.
+The mapped worker created one unpaid Purchase Invoice draft for each
+source invoice. Concurrent workers and a later retry recovered the same
+draft and the two private attachments. ERPNext returned the exact PDF
+and UBL and refused access to an unassigned ERP user. The same Gateway
+credentials lost discovery and document access when the owner withdrew
+the sharing rule.
+
+The run used local Next.js portals, the configured Gateway, synthetic
+enrollment, the Firestore emulator and real local ERPNext. The ERPNext
+connection used the explicit loopback test profile. The TLS 1.3
+readback is covered by the separate check above. The browser run does
+not satisfy the cumulative clean release gate or prove production
+enrollment. The authoritative link from the supplier identifier in UBL
+to the signing organization remains an open integration requirement.
+
 ### Verified invoice payment extension
 
 The ERPNext demonstration ends with the verified invoice and the buyer's

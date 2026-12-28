@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Record fresh Personal and Professional browser evidence for mapped ERPNext drafts, exact private PDF and UBL attachments, concurrent retries and source access withdrawal.
+
 - Map verified UBL drafts through each accounting installation’s approved buyer, supplier, currency and item settings before contacting ERPNext.
 
 - Keep ERPNext accounting imports in draft and unpaid state and reject caller-controlled lifecycle or payment fields.
