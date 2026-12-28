@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Check accounting supplier approvals through the dedicated ICA organization lookup and require the exact legal identifier, scoped issuer DID and current verification.
+
 - Persist approved accounting supplier identities in protected buyer and issuer scope, with current directory checks and revision-guarded withdrawal.
 
 - Allow trusted document sources to bind the exact signed UBL supplier identifier and scheme to the current verified issuer and buyer before accounting disclosure.
