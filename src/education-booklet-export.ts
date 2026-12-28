@@ -138,15 +138,7 @@ export class EducationBookletExportManager {
       credentials.push({manifest: new Uint8Array(evidence.manifest), originals, qrParts: [...evidence.qrParts],
         snapshot: {bytes: new Uint8Array(evidence.snapshot.bytes), proof: evidence.snapshot.proof}})
     }
-    const index = this.deps.encodeIndex({subjectReference: holder.subjectReference, credentialVersions: selected})
-    if (!isBytes(index, 16384)) throw new EducationBookletExportError('unavailable')
-    const bookletVersion = contentId(index)
-    const result = await this.deps.verify({holder, index, bookletVersion, credentials})
-    if (result.status !== 'verified' || result.bookletVersion !== bookletVersion
-      || result.entries?.length !== selected.length
-      || !result.entries.every((entry, position) => entry.status === 'verified' && entry.credentialVersion === selected[position])) {
-      throw new EducationBookletExportError('unavailable')
-    }
+    const {index, bookletVersion} = await verifyEducationBookletSelection(this.deps, holder, selected, credentials)
 
     return {holder, selected, credentials, index, bookletVersion}
   }
@@ -172,6 +164,22 @@ export class EducationBookletExportManager {
       if (!await this.deps.authorize(holder, version)) throw new EducationBookletExportError('unavailable')
     }
   }
+}
+
+export async function verifyEducationBookletSelection(
+  deps: Pick<EducationBookletExportDependencies, 'encodeIndex' | 'verify'>,
+  holder: EducationBookletHolder, credentialVersions: readonly string[], credentials: readonly CredentialEvidence[],
+) {
+  const index = deps.encodeIndex({subjectReference: holder.subjectReference, credentialVersions})
+  if (!isBytes(index, 16384)) throw new EducationBookletExportError('unavailable')
+  const bookletVersion = contentId(index)
+  const result = await deps.verify({holder, index, bookletVersion, credentials})
+  if (result.status !== 'verified' || result.bookletVersion !== bookletVersion
+    || result.entries?.length !== credentialVersions.length
+    || !result.entries.every((entry, position) => entry.status === 'verified' && entry.credentialVersion === credentialVersions[position])) {
+    throw new EducationBookletExportError('unavailable')
+  }
+  return {index, bookletVersion}
 }
 
 function isBytes(value: unknown, maximum: number): value is Uint8Array {

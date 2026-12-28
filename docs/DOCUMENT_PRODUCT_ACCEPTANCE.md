@@ -501,6 +501,10 @@ document and issuer verification alongside the portable credential.
 
 #### Employment history as a separate credential
 
+[SP-17](https://soschain.atlassian.net/browse/SP-17) tracks the
+cross-product demonstration with
+[Connect Health Professional](https://github.com/Fundacion-UNID/connect-health-professional-next/blob/main/docs/11-EMPLOYEE-LIFECYCLE.md#post-quantum-employment-and-training-credentials).
+
 The personal Individual Organization UUID identifies the person's
 account or index within its owning service. An employee UUID
 identifies a workforce record within an employer. A person may have
@@ -518,9 +522,16 @@ thumbprint to identify the exact key it approved. Proof of possession
 demonstrates control of the corresponding private key. This key
 identifier and the document integrity hash have different roles.
 Apply the credential profile's binding and reissuance rules when keys
-are replaced or revoked. Test post-quantum proof support and European
-Digital Identity Wallet interoperability against the exact credential
-format, proof algorithms and wallet used for the exchange.
+are replaced or revoked. The first demonstration targets the Antifraud ML-DSA-65 proof profile,
+with both QR parts for offline evidence verification. European Digital
+Identity Wallet interoperability has its own acceptance check for the
+exact credential format, proof algorithms and wallet used for the
+exchange. ES512 uses P-521 and SHA-512 and can be tested separately for
+the applicable EUDI profile. The published SMART Health Cards profile
+uses ES256.
+
+[SMART Health Cards Framework](https://smarthealth.cards/spec/) ·
+[EUDI Wallet Unit Attestation algorithms](https://github.com/eu-digital-identity-wallet/eudi-doc-standards-and-technical-specifications/blob/main/docs/technical-specifications/ts3-wallet-unit-attestation.md)
 
 An employment history credential is a future issuer-signed assertion
 by the employer about a validated employment period. Record the
@@ -647,8 +658,27 @@ When a source files the qualification in governed document sections, use
 exact canonical issuer manifest and the section entry for each signed
 representation. The entry must belong to the holder’s tenant and
 organization and match the qualification reference, content ID and
-media type. Bindings are immutable and encrypted. A linked original
-stays with its provider.
+media type. Before writing discovery metadata, the source checks live
+holder and issuer authorization, resolves the detached issuer proof and
+signed status, and verifies the exact one-credential selection with
+the same verifier used by the booklet export. The source rechecks the
+section originals and live authorization after verification. A missing
+or invalid proof, changed original or withdrawn authorization leaves
+the filing unpublished in the collection. Historical entries without
+verified admission remain protected and can be made visible by replaying
+the exact filing through the same verifier. Bindings are immutable and
+encrypted. A linked original stays with its provider.
+
+Browser run `261228-utc-060606` used a signed training record and a
+signed qualification with independent laboratory issuer trust. Intake
+denied missing proof, altered signed status evidence and another
+holder. It kept a historical row hidden until the exact filing
+verified again. After restarting the Gateway and its Firestore client,
+both local portals exported one selected credential, read its exact
+uploaded PDF and linked JSON, and denied the withdrawn selection. A
+network-denied verifier read both QR codes from each 300 DPI raster
+and verified the corresponding originals. The run used synthetic
+issuers and enrolled holder fixtures with Firestore emulation.
 
 Supply `educationBooklets` as a function of the configured section
 manager. The resulting export reads through the same section policy,

@@ -1,10 +1,15 @@
-// Flow contract: a trusted qualification source selects exact holder-bound section originals. A new Gateway storage client reads the filed PDF and JSON using the signed credential version. Wrong holders, substituted references, provider replacement and withdrawn authority cannot yield a booklet original.
+// Flow contract: 1. File exact holder-bound PDF and linked JSON through the section index.
+// 2. Verify the source qualification for the authorized holder before writing a private discovery entry.
+// 3. Retry an exact verified filing and recover the same credential version from a new storage client.
+// Authorization and persistence invariants: pending or failed verification, a substituted original, and
+// in-flight withdrawal cannot publish discovery. Stored evidence remains confidential and live rights govern readback.
 import assert from 'node:assert/strict'
 import {createHash, randomBytes, randomUUID} from 'node:crypto'
 import test from 'node:test'
 import {Firestore} from '@google-cloud/firestore'
 import {buildSha3_384EvidenceContentIdFromDigest} from 'antifraud-data-utils-ts'
 import * as gateway from '../dist/index.js'
+import {createFirestoreProtectedDocumentIndex} from '../dist/firestore-protected-document-index.js'
 
 const holder = {tenantId: 'tenant:holder', organizationReference: 'org:holder', subjectReference: 'subject:holder'}
 const actor = {...holder, active: true, employeeReference: 'employee:holder', assignmentReference: 'assignment:holder',
@@ -26,6 +31,9 @@ test('reopens a holder booklet backed by exact filed qualification representatio
   let provider = json
   let withdrawDuringProof = false
   let evidenceReads = 0
+  let verificationStatus = 'incomplete'
+  let withdrawDuringVerification = false
+  let replaceDuringVerification = false
   t.after(() => Promise.all(clients.map(client => client.terminate())))
   const open = () => {
     const db = new Firestore({projectId: 'gudi-disclosures-emulator'})
@@ -48,6 +56,18 @@ test('reopens a holder booklet backed by exact filed qualification representatio
       resolveFilingActor: async owner => owner.tenantId === holder.tenantId && owner.organizationReference === holder.organizationReference ? actor : undefined,
       decodeManifest: manifest => JSON.parse(Buffer.from(manifest).toString()),
       authorize: async () => allowed,
+      encodeIndex: input => Buffer.from(JSON.stringify(input)),
+      async verify({holder: owner, index, bookletVersion, credentials}) {
+        const selection = JSON.parse(Buffer.from(index).toString())
+        assert.equal(selection.subjectReference, owner.subjectReference)
+        assert.equal(selection.credentialVersions.length, 1)
+        assert.equal(bookletVersion, cid(index))
+        assert.deepEqual(credentials[0].originals.map(item => Buffer.from(item.bytes)), [pdf, json])
+        if (withdrawDuringVerification) allowed = false
+        if (replaceDuringVerification) provider = Buffer.from('replacement')
+        return {status: verificationStatus, bookletVersion,
+          entries: [{status: verificationStatus, credentialVersion: selection.credentialVersions[0]}]}
+      },
       async resolveProof() {
         evidenceReads++
         if (withdrawDuringProof) allowed = false
@@ -69,23 +89,49 @@ test('reopens a holder booklet backed by exact filed qualification representatio
   const version = cid(manifest)
   await assert.rejects(first.source.record({...holder, subjectReference: 'subject:other'}, {manifest, filings: filed}), {code: 'invalid'})
   await assert.rejects(first.source.record(holder, {manifest, filings: [filed[0], filed[0]]}), {code: 'unavailable'})
+  const filing = {manifest, filings: filed, label: 'Training'}
+  await assert.rejects(first.source.record(holder, filing), {code: 'unavailable'})
+  assert.deepEqual(await first.source.list(holder), {entries: []})
+  const legacy = createFirestoreProtectedDocumentIndex(first.db, prefix, keys, {
+    collection: 'indexed_education_booklet', domain: 'antifraud.indexed-education-booklet.v1',
+    scope: owner => [owner.tenantId, owner.organizationReference, owner.subjectReference],
+    entryId: row => row.item.credentialVersion, pageSize: 25, invalidCursor: () => new Error('Invalid cursor'),
+  })
+  await legacy.record(holder, {item: {credentialVersion: version, qualificationReference, type: 'training', label: 'Training'},
+    manifest: manifest.toString('base64'), issuerReference: 'org:issuer',
+    originals: [{filing: filed[0], contentId: cid(pdf), mediaType: 'application/pdf'},
+      {filing: filed[1], contentId: cid(json), mediaType: 'application/json'}]})
+  assert.deepEqual(await first.source.list(holder), {entries: []})
+  assert.equal(await first.source.authorize(holder, version), false)
+  assert.equal(await first.source.readCredential(holder, version), undefined)
+  verificationStatus = 'verified'
+  withdrawDuringVerification = true
+  await assert.rejects(first.source.record(holder, filing), {code: 'unavailable'})
+  assert.deepEqual(await first.source.list(holder), {entries: []})
+  withdrawDuringVerification = false
+  allowed = true
+  replaceDuringVerification = true
+  await assert.rejects(first.source.record(holder, filing), {code: 'unavailable'})
+  assert.deepEqual(await first.source.list(holder), {entries: []})
+  replaceDuringVerification = false
+  provider = json
   assert.deepEqual(await Promise.all([first.source.record(holder, {manifest, filings: filed, label: 'Training'}),
     open().source.record(holder, {manifest, filings: filed, label: 'Training'})]), [version, version])
   const reopened = open()
   assert.deepEqual(await reopened.source.list(holder), {entries: [{credentialVersion: version, qualificationReference, type: 'training', label: 'Training'}]})
   assert.deepEqual(await reopened.source.list({...holder, subjectReference: 'subject:other'}), {entries: []})
   assert.equal(await reopened.source.readCredential({...holder, tenantId: 'tenant:other'}, version), undefined)
-  assert.equal(evidenceReads, 0)
+  const readsAtExport = evidenceReads
   const loaded = await reopened.source.readCredential(holder, version)
   assert.deepEqual(Buffer.from(loaded.manifest), manifest)
-  assert.equal(evidenceReads, 1)
+  assert.equal(evidenceReads, readsAtExport + 1)
   assert.deepEqual(loaded.originals.map(row => Buffer.from(row.bytes)), [pdf, json])
   provider = Buffer.from('replacement')
   assert.equal(await reopened.source.readCredential(holder, version), undefined)
   provider = json
   withdrawDuringProof = true
   assert.equal(await reopened.source.readCredential(holder, version), undefined)
-  assert.equal(evidenceReads, 2)
+  assert.equal(evidenceReads, readsAtExport + 2)
   assert.equal(await reopened.source.authorize(holder, version), false)
   withdrawDuringProof = false
   allowed = false

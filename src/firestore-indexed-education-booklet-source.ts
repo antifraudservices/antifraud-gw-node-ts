@@ -3,7 +3,7 @@ import {isDeepStrictEqual} from 'node:util'
 import type {Firestore} from '@google-cloud/firestore'
 import {assertSha3_384EvidenceContentId, buildSha3_384EvidenceContentIdFromDigest} from 'antifraud-data-utils-ts'
 import {
-  EducationBookletExportError, educationBookletPageSize, projectEducationBookletItem,
+  EducationBookletExportError, educationBookletPageSize, projectEducationBookletItem, verifyEducationBookletSelection,
   type EducationBookletExportDependencies, type EducationBookletHolder, type EducationBookletItem,
 } from './education-booklet-export.js'
 import {createFirestoreProtectedDocumentIndex, type ProtectedDocumentIndexKeys} from './firestore-protected-document-index.js'
@@ -21,6 +21,7 @@ type CredentialManifest = Readonly<{
   documents: readonly Representation[]
 }>
 type IndexedCredential = Readonly<{
+  verifiedFiling?: true
   item: EducationBookletItem
   manifest: string
   issuerReference: string
@@ -28,7 +29,8 @@ type IndexedCredential = Readonly<{
 }>
 type CredentialEvidence = NonNullable<Awaited<ReturnType<EducationBookletExportDependencies['readCredential']>>>
 type BookletProof = Pick<CredentialEvidence, 'qrParts' | 'snapshot'>
-type IndexedEducationDependencies = SectionOriginalAccess & Readonly<{
+type IndexedEducationDependencies = SectionOriginalAccess
+  & Pick<EducationBookletExportDependencies, 'encodeIndex' | 'verify'> & Readonly<{
   decodeManifest(bytes: Uint8Array): CredentialManifest
   authorize(holder: EducationBookletHolder, version: string, issuerReference: string): Promise<boolean>
   resolveProof(holder: EducationBookletHolder, version: string, issuerReference: string): Promise<BookletProof | undefined>
@@ -54,38 +56,56 @@ export function createFirestoreIndexedEducationBookletSource(
     })
   }
 
+  async function readCandidate(holder: EducationBookletHolder, row: IndexedCredential): Promise<CredentialEvidence | undefined> {
+    const {item: {credentialVersion: version}, issuerReference} = row
+    if (!await dependencies.authorize(holder, version, issuerReference)) return undefined
+    const originals = []
+    for (const original of row.originals) {
+      const bytes = await readOriginal(row, original)
+      if (!bytes) return undefined
+      originals.push({contentId: original.contentId, bytes})
+    }
+    const proof = await dependencies.resolveProof(holder, version, issuerReference)
+    if (!proof || !await dependencies.authorize(holder, version, issuerReference)) return undefined
+    return {manifest: Buffer.from(row.manifest, 'base64'), originals, qrParts: proof.qrParts, snapshot: proof.snapshot}
+  }
+
   return {
     async record(holder: EducationBookletHolder, input: Readonly<{
       manifest: Uint8Array; filings: readonly FiledSectionOriginal[]; label?: string
     }>): Promise<string> {
-      const row = prepareCredential(holder, input, dependencies.decodeManifest)
+      const scope = {...holder}
+      const row = prepareCredential(scope, input, dependencies.decodeManifest)
+      const version = row.item.credentialVersion
+      const candidate = await readCandidate(scope, row)
+      if (!candidate) throw new EducationBookletExportError('unavailable')
+      await verifyEducationBookletSelection(dependencies, scope, [version], [candidate])
       for (const original of row.originals) {
         if (!await readOriginal(row, original)) throw new EducationBookletExportError('unavailable')
       }
-      const saved = await index.record(holder, row)
+      if (!await dependencies.authorize(scope, version, row.issuerReference)) throw new EducationBookletExportError('unavailable')
+      const verifiedRow = {...row, verifiedFiling: true as const}
+      const saved = await index.record(scope, verifiedRow)
+      if (isDeepStrictEqual(saved, verifiedRow)) return version
       if (!isDeepStrictEqual(saved, row)) throw new EducationBookletExportError('unavailable')
-      return row.item.credentialVersion
+      // Promote a legacy row only after verifying the same immutable filing.
+      const promoted = await index.replaceIf(scope, verifiedRow, current => isDeepStrictEqual(current, row))
+      if (!promoted && !isDeepStrictEqual(await index.get(scope, version), verifiedRow)) {
+        throw new EducationBookletExportError('unavailable')
+      }
+      return version
     },
     async list(holder: EducationBookletHolder, after?: string) {
       const page = await index.list(holder, after)
-      return {...page, entries: page.entries.map(row => row.item)}
+      return {...page, entries: page.entries.filter(row => row.verifiedFiling === true).map(row => row.item)}
     },
     async authorize(holder: EducationBookletHolder, version: string) {
       const row = await index.get(holder, version)
-      return !!row && await dependencies.authorize(holder, version, row.issuerReference)
+      return row?.verifiedFiling === true && await dependencies.authorize(holder, version, row.issuerReference)
     },
     async readCredential(holder: EducationBookletHolder, version: string): Promise<CredentialEvidence | undefined> {
       const row = await index.get(holder, version)
-      if (!row || !await dependencies.authorize(holder, version, row.issuerReference)) return undefined
-      const originals = []
-      for (const original of row.originals) {
-        const bytes = await readOriginal(row, original)
-        if (!bytes) return undefined
-        originals.push({contentId: original.contentId, bytes})
-      }
-      const proof = await dependencies.resolveProof(holder, version, row.issuerReference)
-      if (!proof || !await dependencies.authorize(holder, version, row.issuerReference)) return undefined
-      return {manifest: Buffer.from(row.manifest, 'base64'), originals, qrParts: proof.qrParts, snapshot: proof.snapshot}
+      return row?.verifiedFiling === true ? readCandidate(holder, row) : undefined
     },
   }
 }
