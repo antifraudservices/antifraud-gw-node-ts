@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Persist exact agreement invitation publication approvals and withdrawals in protected Firestore rows keyed by filing owner, employee, assignment and version. Guard retries with the stored revision.
+
 - Publish addressed agreement invitations from an exact approved version under a separate filing-owner permission.
 
 - Advertise printable agreement annexes only for completed agreements with current offline export permission.

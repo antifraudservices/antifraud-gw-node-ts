@@ -506,6 +506,24 @@ details. The portal accepts the same version through its authenticated
 agreement route. The server chooses the approved document, roster and
 signing policy. A caller cannot change them through this action.
 
+A trusted enrollment service can write and withdraw version-specific
+publisher approvals using `createFirestoreAgreementPublicationAuthorizations`.
+The Gateway uses the read-only authorization method. The protected
+Firestore row binds the exact filing owner, employee, workforce assignment
+and agreement version. Approval requires a trusted controller decision
+and a current source check. Withdrawal persists a new revision so retries
+of a superseded decision cannot restore permission. On every publication
+check, the Gateway validates the current approval and confirms that its
+revision still matches after the authority lookup. See the
+[Firestore authorization test](../test/firestore-agreement-publication-authorizations.emulator.mjs).
+
+Browser run `261228-utc-015119` exercised a stored withdrawal during the
+original read in both portals. After a Gateway restart, the same request
+was denied and the recipient's inbox had no invitation for that version.
+A new approval for the exact publisher and version enabled an idempotent
+publication and both parties completed the signatures. The run used
+the Firestore emulator and a synthetic controller authority.
+
 The browser evidence `261228-utc-014235` covers publication in both real
 local portals. Personal published the ordered agreement filed by upload.
 Professional published the independent agreement filed by a governed
