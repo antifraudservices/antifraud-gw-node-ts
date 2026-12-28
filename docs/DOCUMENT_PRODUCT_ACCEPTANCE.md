@@ -405,6 +405,153 @@ its own readiness decision.
 [Stripe Connect direct charges](https://docs.stripe.com/connect/direct-charges) ·
 [Stripe Checkout payment confirmation](https://docs.stripe.com/checkout/fulfillment)
 
+
+### Workforce qualifications across Connect Health and Antifraud
+
+A human or veterinary care employer can review an employee's training
+certificate as part of workforce management. The education provider,
+regulator or other authorized issuer owns its credential. The employer
+can attest to the review it performed and preserve the source issuer and
+exact evidence revision. Connect Health owns the care index and the
+employee's authority to act within the care service. Antifraud owns the
+education evidence and the employee's education collection. Sharing a
+qualification with a care workflow requires a specific authorized presentation.
+
+#### Existing components
+
+- Antifraud Controller has an **Identity and qualification evidence**
+  workspace. Under **Qualification evidence**, an authorized operator
+  selects an active employee, provides the qualification classification,
+  identifies the claimed issuer and supplies evidence for that exact
+  qualification. The controller sends the employee reference and exact
+  evidence content ID to the Gateway after confirming the employee record.
+  The Gateway resolves the claimed issuer under its directory policy and
+  records the employer evidence with its actual confirmation status.
+  The file currently goes through the Demo attachment route and the
+  issuer preview shown by the controller editor is a local fixture.
+- Antifraud Professional has an **Issuer inbox** under **Work** for
+  addressed qualification evidence. The authorized issuer can open the
+  employer submission and send a confirmation or rejection decision.
+  The Professional **Evidence task** has a preparation view. Reviewed
+  wallet issuance still requires verified source proof and the separate
+  wallet approval described below.
+- Connect Health Professional has configurable wallet offers and
+  presentation requests for workforce credentials, including the
+  employer qualification configuration. The existing occupation offer
+  derives its claims from the registered workforce profile. Qualification
+  issuance uses separate reviewed evidence and issuer configuration.
+  The Antifraud Gateway's reviewed wallet approval binds active employment,
+  the registered holder and wallet key, the exact reviewed evidence and a
+  verified issuer proof before approving issuance.
+- Antifraud Personal and Professional list and export authorized
+  education credentials through **Education booklet** in **Documents**,
+  using the verified holder and exact credential versions. The local
+  portal proof provisions issuer evidence and holder enrollment with
+  fixtures. The handoff from a care employer's reviewed wallet offer to
+  the employee's Antifraud Personal collection still requires an
+  integrated acceptance run with those components connected.
+
+#### Identity, wallet and handoff
+
+The employer reviews an accepted legal identifier under the applicable
+identity policy. Its issuing jurisdiction, identifier type and current
+evidence are part of that review. Examples include a passport, driver's
+licence, national identity document or an accepted residency or work
+authorization document. Email and telephone numbers serve as contact or
+account attributes. The person's protected identity reference connects
+the employee record to the authorized holder and their wallet enrollment.
+In the identity evidence route, the content ID checks the bytes of a
+protected attachment and the ledger anchor carries protected references.
+Use the approved identity resolution and holder binding to link the
+person. A document content hash verifies those bytes, and a wallet public
+key identifies a key whose control must be demonstrated.
+
+The employer's care application can initiate a wallet offer for the
+reviewed qualification. OpenID for Verifiable Credential Issuance
+(OpenID4VCI) delivers the issuer-signed credential to the enrolled
+wallet after the required approval and proof. The holder can then use
+that credential in Antifraud Personal where the wallet and format are
+supported. Reuse an already authorized wallet key when the credential
+binding and issuer policy permit it. A different key requires the
+issuer's supported binding or reissuance flow. The education collection
+checks the exact credential version, subject, provenance and current
+authorization before listing or exporting the record. OpenID for
+Verifiable Presentations (OpenID4VP) lets the holder respond to a
+verifier request with the relevant credential claims and proof of
+control of the bound key. A booklet PDF and its QR proofs provide
+document and issuer verification alongside the portable credential.
+
+[OpenID4VCI 1.0](https://openid.net/specs/openid-4-verifiable-credential-issuance-1_0.html) ·
+[OpenID4VP 1.0](https://openid.net/specs/openid-4-verifiable-presentations-1_0.html) ·
+[Reviewed workforce wallet approval](ARCHITECTURE.md#reviewed-workforce-wallet-approval)
+
+
+#### Employment history as a separate credential
+
+The personal Individual Organization UUID identifies the person's
+account or index within its owning service. An employee UUID
+identifies a workforce record within an employer. A person may have
+several such records over time. Resolve each authorized relationship
+from its employer-scoped employee reference to the personal holder
+reference using verified identity evidence. Keep document numbers and
+original identity evidence within their approved custody. A document
+replacement can update identity evidence while preserving approved
+historical links.
+
+The wallet enrollment binds an approved key to that holder. Several
+devices can have separately enrolled keys under one personal account.
+The reviewed wallet authority currently records a SHA-256 JSON Web Key
+thumbprint to identify the exact key it approved. Proof of possession
+demonstrates control of the corresponding private key. This key
+identifier and the document integrity hash have different roles.
+Apply the credential profile's binding and reissuance rules when keys
+are replaced or revoked. Test post-quantum proof support and European
+Digital Identity Wallet interoperability against the exact credential
+format, proof algorithms and wallet used for the exchange.
+
+An employment history credential is a future issuer-signed assertion
+by the employer about a validated employment period. Record the
+employer, employee relationship, start and end dates or current
+status, applicable role, issuance date and credential status. The
+employment contract and later amendments or termination can be linked
+evidence. Keep those originals governed as confidential documents and
+allow the holder to present just the dates and organization when the
+verifier only needs that information. An employment contract and
+evidence of actual employment represent distinct facts.
+
+Historical issuance and verification need separate policy. The
+existing workforce wallet approval checks active employment. A future
+historical credential needs an issuer path for verified past
+relationships, independent of the person's current employment or
+clinical permissions. A genuine departure closes the period. A
+correction or revocation can change what a verifier accepts about
+the historical statement. Test a holder with two past employers and
+two devices, a replaced legal document, a revoked device key, and a
+corrected employment period before enabling a combined history view.
+
+[JSON Web Key Thumbprint, RFC 7638](https://www.rfc-editor.org/rfc/rfc7638.html)
+
+#### Acceptance across the two data spaces
+
+1. Start with an active employee at a verified human or animal care
+   organization. Review the exact identity evidence and record a training
+   qualification with its source provider. Confirm the issuer and protect
+   the original in its owning education index.
+2. Use the configured workforce offer in Connect Health Professional.
+   Prove that the approved holder redeems it with the enrolled wallet
+   key and receives the actual issuer-signed credential.
+3. Open the holder's Antifraud Personal education collection. Verify the
+   visible credential's source issuer, subject, version and status.
+   Export the selected credential and verify both the original and its
+   issuer proof. Exercise a second employee with similar contact details
+   and confirm isolation.
+4. Present the qualification to a verifier using a fresh request and
+   holder approval. Verify issuer trust, holder key, exact requested
+   claims, expiration and status. Exercise a different wallet key, an
+   expired or revoked credential and an unauthorized employer role.
+   Confirm that employment, clinical roles and access to the care index
+   remain governed by the care service's assignment and purpose.
+
 ### Education booklet verification
 
 The reusable verifier preserves the existing qualification type,
