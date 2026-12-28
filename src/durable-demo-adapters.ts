@@ -15,6 +15,8 @@ import type {
 } from './index.js'
 import type {GatewayObjectBackend, NamespacedGatewayDocumentStore} from './demo-persistence.js'
 
+import {assertQualificationDecision} from './qualification-lifecycle.js'
+
 function key(...parts: string[]): string {
   return Buffer.from(parts.join('\u0000')).toString('base64url')
 }
@@ -59,12 +61,15 @@ export class GatewayDocumentQualificationLedger implements QualificationLedger {
     update: Pick<QualificationAnchor, 'status' | 'updatedAt' | 'issuerProofReference'>,
   ) {
     await this.#delay()
-    const id = key(channel, evidenceId)
-    const stored = await this.documents.read('qualification_anchors', id) as {channel: string; anchor: QualificationAnchor} | undefined
-    if (!stored) throw new Error('Evidence was not found on the derived channel.')
-    const anchor = {...stored.anchor, ...update}
-    await this.documents.write('qualification_anchors', id, {channel, anchor})
-    return {transactionId: transactionId('demo'), anchor: structuredClone(anchor)}
+    type StoredQualification = {channel: string; anchor: QualificationAnchor}
+    const {anchor} = await this.documents.update<StoredQualification>(
+      'qualification_anchors', key(channel, evidenceId), current => {
+        if (!current) throw new Error('Evidence was not found on the derived channel.')
+        assertQualificationDecision(current.anchor.status, update.status)
+        return {channel, anchor: {...current.anchor, ...update}}
+      },
+    )
+    return {transactionId: transactionId('demo'), anchor}
   }
 
   async read(channel: string, evidenceId: string): Promise<QualificationAnchor | undefined> {
