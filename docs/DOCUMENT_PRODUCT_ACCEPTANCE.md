@@ -312,6 +312,28 @@ buyer-to-issuer configuration change during the live ICA lookup. Both
 portals withheld the invoice when the binding changed in flight and
 recovered import after the approved binding was restored.
 
+### Declared billing and delivery dates
+
+The Node SDK candidate projects calendar dates at the scope asserted by
+the original UBL. Header periods and line periods are kept separately.
+Actual delivery dates retain their invoice or line scope. The ERPNext
+default mapping reads the supplier issue date into `bill_date` and maps
+a declared due date separately. The exact original attachment preserves
+each asserted date even if an installation has no corresponding custom
+field for the period or delivery. Requested delivery dates do not stand
+in for actual dates. The future contract and insurance eligibility rules
+remain separate. [OASIS UBL Invoice 2.3](https://docs.oasis-open.org/ubl/os-UBL-2.3/mod/summary/reports/UBL-Invoice-2.3.html)
+
+In local browser run `261228-utc-052122`, both portals used an exact UBL
+with an invoice issued December 28, a period from November 23 to
+December 20, a date of delivery on December 23 and a separate line
+period. The Node worker preserved the projected dates and ERPNext read
+back December 28 as the bill date in both drafts. Both private UBL
+attachments matched the provided bytes. The same accounting grants
+allowed import and yielded zero eligible imports after withdrawal.
+The fixture UBL dates were synthetic and the SDK was an immutable
+local package candidate.
+
 ### Declared invoice taxes and exact payable amount
 
 The bounded CAD and USD profile checks document-level additive tax
