@@ -1055,6 +1055,33 @@ ICA responses were synthetic. The Firestore test separately withdrew
 supplier admission during filing and verified that the original was
 unavailable.
 
+For durable delivery-token admission, configure
+`createFirestoreDocumentAccessAdmissions` with
+`resolveInvoiceSender` and use the registry's `resolveInvoiceSender` as
+`authentication.invoiceSender.resolveAdmission`. The live authority
+checks the verified organization and the exact enrolled delivery service.
+A trusted issuer or enrollment service calls `admitInvoiceSender` with
+the token binding, supplier reference, delivery service reference,
+permitted operations and expiry. The admission is encrypted. It is
+scoped separately from portal and accounting admissions. The stored
+operations are a ceiling even if the live service later gains rights.
+Call `revoke('invoice-sender', binding)` to withdraw that exact token.
+The Gateway checks the withdrawal again after looking up live authority.
+A replacement service or supplier needs a new admission. The issuer may
+enroll a newly issued token after the applicable approval.
+
+Local browser run `261228-utc-042957` used the protected admission
+registry and synthetic ICA responses. It revoked one supplier token
+before Gateway restart and revoked another while each recipient's
+delivery was being filed. The Gateway denied both revoked tokens and
+refused to readmit their bindings. The interrupted attempts left no
+original or invoice index entry. A separately enrolled supplier token
+then completed the exact deliveries to Personal and Professional.
+The recipients downloaded their originals byte for byte. ERPNext
+confirmed authorized imports and zero imports after the accounting
+grant was withdrawn. Deployed issuance, revocation and service
+verification require separate Test Network acceptance.
+
 The source can use `createFirestoreAccountingConnections` as the
 protected accounting connection registry. Use its `resolve` for
 both `resolveDisclosureRecipient` and the token admission adapter.
