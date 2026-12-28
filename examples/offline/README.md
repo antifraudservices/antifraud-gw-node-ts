@@ -1,0 +1,84 @@
+# Verify a saved document offline from a fresh process
+
+This command exercises the same portable proof verifiers used by the
+offline applications. It works with an exported invoice, agreement or
+education booklet. Prepare the runtime and trusted policy before the
+outage. Each invocation starts with local files and the device clock.
+
+## Prepare the files
+
+1. Export the offline package from the authorized portal. Keep it
+   private because it contains the exact digital originals.
+2. Get the approved verification policy independently from the issuer
+   or responsible authority. The command expects an invoice status
+   policy, an exact agreement version and signer policy, or an education
+   policy with its approved `subjectReference`, `bookletVersion` and
+   `issuers` indexed by issuer reference. A package or QR pair must not
+   supply the policy used to decide whether it is trusted. When an invoice
+   requires independent delivery or service acceptance, the approved
+   policy must set `requireFulfillment` to `true`.
+3. To check paper proofs, scan both codes for every required signature.
+   Save the scanned text in the JSON shape below. The annex supplies the
+   signatures. The saved package supplies the originals and status
+   evidence.
+
+Install the authorized Antifraud data package that exports the offline
+verifiers before disconnecting. During local acceptance, an immutable
+candidate may be installed temporarily with `--no-save` and
+`--package-lock=false` under the workspace release rules. The current
+registry pin does not yet contain these functions. The runner requires
+Node.js and accesses only local files.
+
+## Run a check
+
+```bash
+node examples/offline/verify.mjs invoice approved-trust.json saved-invoice.json printed-qr.json
+node examples/offline/verify.mjs agreement approved-agreement.json saved-agreement.json printed-qr.json
+node examples/offline/verify.mjs education approved-booklet.json saved-booklet.json printed-qr.json
+```
+
+Omit the last argument to check the signatures already saved in the
+package. When supplying scans, provide all required pairs so the command
+cannot silently fall back to a saved proof. For an invoice, use the
+issuer's pair under `issuer` and the receiver pairs under `acceptances`,
+in the order shown in the annex. An invoice with no receiver proofs
+uses an empty `acceptances` array.
+
+```json
+{"issuer":["<issuer QR 1>","<issuer QR 2>"],"acceptances":[["<receiver QR 1>","<receiver QR 2>"]]}
+```
+
+For an agreement, provide one pair for every signer. For education,
+provide one pair per credential, in the order of the saved booklet.
+
+```json
+[["<QR 1 of the first proof>","<QR 2 of the first proof>"],["<QR 1 of the second proof>","<QR 2 of the second proof>"]]
+```
+
+Exit code 0 confirms the whole package under the saved policy. Exit
+code 1 means the check failed or could only verify part of the evidence.
+Exit code 2 means the command is incomplete or the required verifier is
+unavailable. The result contains a status, with counts and the trust
+timestamp where supplied by the shared verifier. Verification uses
+offline trust as of the signed snapshot. Refresh expired status when
+service returns.
+
+## Reproduce the acceptance check
+
+`test/offline-document-verifier.live.mjs` takes an absolute
+`ANTIFRAUD_OFFLINE_TEST_FIXTURES` directory with `cases.json`. Each
+case identifies a kind, label, independently pinned policy, saved
+package, decoded paper scans, altered package, mismatched scans, expected
+success status and the original laboratory clock `at` in milliseconds.
+The file keys are `policy`, `package`, `scans`, `tampered` and
+`wrongScans`. They point to fixture files in the directory. The test
+process must be unable to open a network connection and observes that
+denial before starting the child processes.
+
+On macOS, with the laboratory dependency installed, run:
+
+```bash
+ANTIFRAUD_OFFLINE_TEST_FIXTURES=/absolute/path/to/fixtures \
+  sandbox-exec -p '(version 1) (allow default) (deny network*)' \
+  node --test test/offline-document-verifier.live.mjs
+```

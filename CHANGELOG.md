@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add a local cold-start verifier for exported invoices, agreements and education booklets with independently supplied trust and optional printed QR pairs.
+
 - Recheck the exact addressed invoice delivery permission and approved provider mapping after retrieving an original and before filing it.
 
 - Recheck invoice filing authority during upload and provider registration, before indexing and before releasing the receipt.
