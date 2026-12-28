@@ -1332,6 +1332,14 @@ creating the draft and before creating the attachment. The site returned
 one draft and one private PDF with exact byte readback. A new attempt after
 withdrawal could no longer read the two source representations.
 
+When the accounting destination retains both authorized originals, the
+ERPNext adapter also attaches the verified XML as a private file. It
+uses a separate stable identity for the UBL. For each portal's invoice,
+a local TLS-backed ERPNext run reopened the existing draft and PDF, then
+applied two concurrent XML imports. The resulting draft held one PDF
+and one UBL, both read back byte for byte. The unassigned ERPNext role
+was denied access to both files.
+
 The destination adapter also compares the ERPNext draft's mapped lines,
 defined tax rows and calculated payable amount before accepting an import.
 A concurrent edit in ERPNext can make a draft ineligible for completion.

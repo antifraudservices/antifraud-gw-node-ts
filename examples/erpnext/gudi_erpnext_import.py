@@ -72,7 +72,9 @@ def matches_rows(actual, approved, fields, numeric_fields):
 
 
 def import_invoice_draft(request, read_private, bill, manifest_version, pdf, before_create=lambda _: None, *,
-                         expected_payable):
+                         expected_payable, ubl=None):
+    if ubl is not None and (not isinstance(ubl, bytes) or not ubl):
+        raise ValueError("The authorized UBL original must contain exact bytes.")
     payable = decimal_value(expected_payable)
     if payable is None:
         raise ValueError("The verified invoice payable amount is required.")
@@ -97,7 +99,8 @@ def import_invoice_draft(request, read_private, bill, manifest_version, pdf, bef
     def read_approved_draft():
         status, result = request(purchase_invoices + "/" + quote(saved["name"], safe=""))
         draft = result.get("data", {})
-        if status != 200 or draft.get("docstatus") != 0 or draft.get(version_field) != manifest_version:
+        if (status != 200 or draft.get("name") != saved["name"] or draft.get("docstatus") != 0
+                or draft.get(version_field) != manifest_version):
             raise RuntimeError("A different verified invoice version or a finalized record already exists.")
         rounded = decimal_value(draft.get("rounded_total"))
         if (draft.get("custom_gudi_import_key") != key
@@ -109,24 +112,33 @@ def import_invoice_draft(request, read_private, bill, manifest_version, pdf, bef
             raise RuntimeError("The ERPNext draft does not match the approved invoice mapping.")
         return draft
 
-    draft = read_approved_draft()
+    draft_name = read_approved_draft()["name"]
 
-    def before_attachment():
-        before_create("attachment")
-        read_approved_draft()
+    def attach_original(role, extension, content, hook, label):
+        attachment_key = import_key(key, role)
 
-    attachment_key = import_key(key, "invoice-pdf")
-    payload = {
-        "file_name": "invoice-" + key[:16] + ".pdf", "content": b64encode(pdf).decode(), "decode": 1,
-        "attached_to_doctype": "Purchase Invoice", "attached_to_name": draft["name"], "is_private": 1,
-        "custom_gudi_attachment_key": attachment_key,
-    }
-    file = recover_or_create(request, "/api/resource/File", {"custom_gudi_attachment_key": attachment_key},
-                              ["name", "file_url", "is_private", "attached_to_doctype", "attached_to_name"],
-                              payload, before_attachment)
-    if (file.get("attached_to_doctype") != "Purchase Invoice" or file.get("attached_to_name") != draft["name"]
-            or file.get("is_private") != 1 or not file["file_url"].startswith("/private/files/")):
-        raise RuntimeError("A different attachment was returned by ERPNext.")
-    if read_private(file["file_url"]) != pdf:
-        raise RuntimeError("The ERPNext attachment did not match the exact authorized PDF.")
-    return {"draft": read_approved_draft(), "file": file}
+        def before_attachment():
+            before_create(hook)
+            read_approved_draft()
+
+        payload = {
+            "file_name": "invoice-" + key[:16] + "." + extension,
+            "content": b64encode(content).decode(), "decode": 1,
+            "attached_to_doctype": "Purchase Invoice", "attached_to_name": draft_name, "is_private": 1,
+            "custom_gudi_attachment_key": attachment_key,
+        }
+        stored = recover_or_create(request, "/api/resource/File", {"custom_gudi_attachment_key": attachment_key},
+                                   ["name", "file_url", "is_private", "attached_to_doctype", "attached_to_name"],
+                                   payload, before_attachment)
+        path = stored.get("file_url")
+        if (stored.get("attached_to_doctype") != "Purchase Invoice" or stored.get("attached_to_name") != draft_name
+                or stored.get("is_private") != 1 or not isinstance(path, str) or not path.startswith("/private/files/")):
+            raise RuntimeError("A different attachment was returned by ERPNext.")
+        if read_private(path) != content:
+            raise RuntimeError(f"The ERPNext attachment did not match the exact authorized {label}.")
+        return stored
+
+    files = {"file": attach_original("invoice-pdf", "pdf", pdf, "attachment", "PDF")}
+    if ubl is not None:
+        files["ubl_file"] = attach_original("invoice-ubl", "xml", ubl, "ubl-attachment", "UBL")
+    return {"draft": read_approved_draft(), **files}

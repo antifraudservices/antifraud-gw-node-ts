@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Preserve a verified UBL original alongside the private PDF on the same ERPNext draft when the accounting installation retains both.
+
 - Verify ERPNext HTTPS hostnames with an installation-specific CA option and a TLS 1.2 minimum.
 
 - Map the invoice annex, protected key rotation and managed status signing evidence to the applicable ASVS verification rows.
