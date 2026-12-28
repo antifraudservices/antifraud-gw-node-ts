@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Verify holder authorization, the exact section originals and the detached issuer proof and status before publishing a qualification in the education booklet collection.
+- Link the post-quantum employment and training use case to SP-17 and the Connect Health Professional lifecycle guide.
 - Document the workforce qualification handoff between Connect Health and Antifraud, including identity, wallet and issuer responsibilities, the cross-product acceptance journey and a separate future employment history credential.
 - Record local certificate, hostname and redirect checks for the ERPNext supplier delivery client in the document security register.
 - Verify that distinct UBL billing periods and actual delivery dates preserve the supplier issue date on the ERPNext draft.
