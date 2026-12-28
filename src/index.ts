@@ -11,7 +11,7 @@ import {SectionDocumentError, type SectionDocumentIndex} from './section-documen
 import {EducationBookletExportError, educationBookletMediaType, type EducationBookletExportManager} from './education-booklet-export.js'
 import {AgreementProofError, agreementOfflineMediaType, type AgreementProofManager} from './agreement-proof-manager.js'
 import {invoiceOfflineCapability, invoiceOfflineMediaType, type InvoiceProofVerification} from './invoice-proof-verification.js'
-import {InvoiceIndexError, invoiceClassification, validateInvoiceOriginal, type InvoiceDocumentIndex} from './invoice-document-index.js'
+import {InvoiceIndexError, invoiceClassification, validateInvoiceOriginal, type IndexedInvoice, type InvoiceDocumentIndex} from './invoice-document-index.js'
 import {LinkedDocumentError, type LinkedDocumentManager} from './linked-document-manager.js'
 import {
   DocumentDisclosureError, type DocumentDisclosureManager, type DocumentDisclosureRecipient, type InvoiceWorkloadOperation,
@@ -1096,9 +1096,10 @@ async function handleGatewayRequest(
       return
     }
 
-    const refreshInvoiceActor = async () => {
+    const refreshInvoiceActor = async (capability?: string) => {
       const current = await resolveCurrentDocumentActor(input.resolveActor, bearerCredential, actor)
-      if (!current) throw new InvoiceIndexError('unavailable')
+      if (!current || (capability && (!current.active || !current.groupReferences.length
+        || !current.capabilities.includes(capability)))) throw new InvoiceIndexError('unavailable')
       return current
     }
     if (input.invoiceIndex && url.pathname === '/v1/document-index/invoices') {
@@ -1113,19 +1114,27 @@ async function handleGatewayRequest(
       if (request.method === 'POST') {
         const body = await readJsonObject(request, 4096)
         if (url.search) throw new InvoiceIndexError('invalid')
-        if (Object.keys(body).length === 1 && typeof body.artifactId === 'string') {
-          writeJson(response, 201, await input.invoiceIndex.recordLinked(actor, body.artifactId))
-          return
-        }
-        const {providerReference, documentReference} = body
-        if (input.linkedDocuments && Object.keys(body).length === 2
+        const {artifactId, providerReference, documentReference} = body
+        const current = await refreshInvoiceActor()
+        const checkLinkAuthority = async () => { await refreshInvoiceActor('linked-document:register') }
+        let selectedArtifactId: string
+        if (Object.keys(body).length === 1 && typeof artifactId === 'string') {
+          selectedArtifactId = artifactId
+        } else if (input.linkedDocuments && Object.keys(body).length === 2
           && typeof providerReference === 'string' && typeof documentReference === 'string') {
-          const original = await input.linkedDocuments.registerFromProvider(actor, {providerReference, documentReference},
-            validateInvoiceOriginal)
-          writeJson(response, 201, await input.invoiceIndex.recordLinked(actor, original.artifactId))
-          return
+          const original = await input.linkedDocuments.registerFromProvider(current, {providerReference, documentReference},
+            async original => {
+              validateInvoiceOriginal(original)
+              await checkLinkAuthority()
+            })
+          selectedArtifactId = original.artifactId
+        } else {
+          throw new InvoiceIndexError('invalid')
         }
-        throw new InvoiceIndexError('invalid')
+        const entry = await input.invoiceIndex.recordLinked(current, selectedArtifactId, checkLinkAuthority)
+        await checkLinkAuthority()
+        writeJson(response, 201, entry)
+        return
       }
     }
 
@@ -1418,11 +1427,13 @@ async function handleGatewayRequest(
       }
       const parsed = parseConfidentialArtifactInput(body)
       const invoiceIndex = parsed.classification === invoiceClassification ? input.invoiceIndex : undefined
-      invoiceIndex?.validateUpload(actor, parsed)
-      await input.admitDocumentUpload?.(actor, 'organization', parsed)
+      const uploadActor = invoiceIndex ? await refreshInvoiceActor() : actor
+      invoiceIndex?.validateUpload(uploadActor, parsed)
+      await input.admitDocumentUpload?.(uploadActor, 'organization', parsed)
       const pdfVerification = parsed.mediaType === 'application/pdf' && input.pdfSignatureTrust
         ? await verifyPdfDocumentSignatures(parsed.bytes, input.pdfSignatureTrust)
         : undefined
+      if (invoiceIndex) await refreshInvoiceActor('confidential-artifact:write')
       const artifacts = input.artifactsForTenant?.(actor.tenantId) ?? input.artifacts
       const stored = await artifacts.put({
         artifactId: parsed.artifactId,
@@ -1432,7 +1443,12 @@ async function handleGatewayRequest(
         bytes: parsed.bytes,
         ...(invoiceIndex ? {retryExact: true} : {}),
       })
-      const indexEntry = await invoiceIndex?.recordUploaded(actor, stored.artifactId, parsed.mediaType)
+      let indexEntry: IndexedInvoice | undefined
+      if (invoiceIndex) {
+        const current = await refreshInvoiceActor('confidential-artifact:write')
+        indexEntry = await invoiceIndex.recordUploaded(current, stored.artifactId, parsed.mediaType)
+        await refreshInvoiceActor('confidential-artifact:write')
+      }
       writeJson(response, 201, {
         document: parsed.document, artifact: stored, ...(indexEntry ? {indexEntry} : {}),
         ...(pdfVerification ? { pdfVerification } : {}),

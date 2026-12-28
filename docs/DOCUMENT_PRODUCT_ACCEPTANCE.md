@@ -778,6 +778,23 @@ The in-flight requests disclosed neither invoice metadata nor provider bytes.
 A subsequent request using the withdrawn assignment was also denied. The pilot uses the invoice class while the
 approved investor and other sector taxonomies are resolved separately.
 
+For interactive invoice intake, the Gateway rechecks the same assignment
+and the required write capability after upload admission or provider
+retrieval. A withdrawal detected at those checkpoints stops the
+original write or link binding. It checks authority again before adding
+either representation to the index and before returning the receipt.
+When a protected write was already completing, the persisted record
+may remain available for an authorized exact retry. The withdrawn
+request receives no invoice receipt.
+
+In browser run `261228-utc-030651` both portals withdrew a buyer assignment
+after reservation of upload capacity and during provider retrieval.
+The Gateway denied both writes and disclosed no receipt. The upload
+view reported its generic unconfirmed result, and the link view
+reported that it could not save the invoice. The protected store
+contained neither denied original nor binding. Restoring authority
+allowed exact retries and the normal unpaid ERPNext draft journey.
+
 #### QuickBooks Online invoice PDF source
 
 The trusted linked-provider module can supply

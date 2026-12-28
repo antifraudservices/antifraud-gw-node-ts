@@ -1,4 +1,4 @@
-// Flow contract: an authorized source files the exact uploaded or provider-hosted invoice in its own private index. A new Gateway process can list and recover the same invoice. Another tenant using the same organization string cannot see the entry, and changing bytes or repeating the upload cannot replace a version. A withdrawal during a page or original read blocks the in-flight disclosure. A mislabeled or malformed invoice cannot create an artifact or a provider binding.
+// Flow contract: an authorized source files the exact uploaded or provider-hosted invoice in its own private index. A new Gateway process can list and recover the same invoice. Another tenant using the same organization string cannot see the entry, and changing bytes or repeating the upload cannot replace a version. A withdrawal during a page or original read blocks the in-flight disclosure. Revocation during upload admission or provider fetch cannot create an indexed invoice or release a filing receipt. A mislabeled or malformed invoice cannot create an artifact or a provider binding.
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
 import {once} from 'node:events'
@@ -54,9 +54,15 @@ test('persists indexed originals independently of the request and keeps them pri
   const storedIndex = new InMemoryInvoiceDocumentIndexRepository()
   let sourceActor = source
   let afterPage
+  let afterRecord
   let afterProviderRead
+  let afterAdmission
   const repository = {
-    record: (...args) => storedIndex.record(...args),
+    async record(...args) {
+      const entry = await storedIndex.record(...args)
+      afterRecord?.()
+      return entry
+    },
     get: (...args) => storedIndex.get(...args),
     async list(...args) {
       const page = await storedIndex.list(...args)
@@ -92,6 +98,7 @@ test('persists indexed originals independently of the request and keeps them pri
     const index = new InvoiceDocumentIndex({repository, artifacts, linkedDocuments, now: () => new Date('2026-12-26T18:00:00Z')})
     const server = createServer(createAntifraudGatewayHttpHandler({
       invoiceIndex: index, linkedDocuments, artifacts,
+      async admitDocumentUpload() { afterAdmission?.() },
       disclosures: {
         manager: new DocumentDisclosureManager({artifacts, linkedDocuments, repository: disclosureRepository,
           resolveRecipient: async reference => reference === 'connection:accountant' ? accountant : undefined}),
@@ -111,6 +118,44 @@ test('persists indexed originals independently of the request and keeps them pri
   }
 
   const created = await start()
+  const providerRequest = {providerReference: 'connection:billing', documentReference: 'invoice:014'}
+  await t.test('withdrawal during admission withholds upload and indexed entry', async () => {
+    const value = Buffer.concat([bytes, Buffer.from('% withdrawn during admission')])
+    afterAdmission = () => { sourceActor = {...source, assignmentReference: 'assignment:replacement'} }
+    try {
+      const result = await created.request('/v1/confidential-artifacts', 'owner', 'POST', uploadBody(value))
+      assert.equal(result.status, 404)
+      await assert.rejects(artifacts.get(id(value), source.organizationReference), /not found/u)
+      assert.equal(await storedIndex.get(source, id(value)), undefined)
+    } finally {
+      afterAdmission = undefined
+      sourceActor = source
+    }
+  })
+  await t.test('loss of the link capability during provider fetch withholds binding and receipt', async () => {
+    const value = Buffer.concat([hosted, Buffer.from('% withdrawn during provider fetch')])
+    providerBytes = value
+    afterProviderRead = () => {
+      sourceActor = {...source, capabilities: source.capabilities.filter(capability => capability !== 'linked-document:register')}
+    }
+    try {
+      const result = await created.request(base, 'owner', 'POST', providerRequest)
+      assert.equal(result.status, 404)
+      assert.equal(await bindings.get(source, id(value)), undefined)
+      assert.equal(await storedIndex.get(source, id(value)), undefined)
+
+      sourceActor = source
+      await linkedDocuments.register(source, {...providerRequest, artifactId: id(value)})
+      sourceActor = source
+      const prebound = await created.request(base, 'owner', 'POST', {artifactId: id(value)})
+      assert.equal(prebound.status, 404)
+      assert.equal(await storedIndex.get(source, id(value)), undefined)
+    } finally {
+      afterProviderRead = undefined
+      sourceActor = source
+      providerBytes = hosted
+    }
+  })
   const malformedPdf = Buffer.from('An invoice description without PDF content.')
   const malformedXml = Buffer.from('<?xml version="1.0"?><Invoice><ID>1</Invoice>')
   for (const invalid of [
@@ -123,6 +168,15 @@ test('persists indexed originals independently of the request and keeps them pri
   await assert.rejects(artifacts.get(id(malformedPdf), source.organizationReference))
   await assert.rejects(artifacts.get(id(malformedXml), source.organizationReference))
   assert.deepEqual((await (await created.request(base)).json()).entries, [])
+  afterRecord = () => { sourceActor = {...source, assignmentReference: 'assignment:replacement'} }
+  try {
+    const result = await created.request('/v1/confidential-artifacts', 'owner', 'POST', uploadBody())
+    assert.equal(result.status, 404)
+    assert.ok(!(await result.text()).includes(pdfId))
+  } finally {
+    afterRecord = undefined
+    sourceActor = source
+  }
   for (let attempt = 0; attempt < 2; attempt++) {
     const put = await created.request('/v1/confidential-artifacts', 'owner', 'POST', uploadBody())
     assert.equal(put.status, 201)
@@ -130,7 +184,6 @@ test('persists indexed originals independently of the request and keeps them pri
     assert.equal(receipt.artifact.artifactId, pdfId)
     assert.equal(receipt.indexEntry.artifactId, pdfId)
   }
-  const providerRequest = {providerReference: 'connection:billing', documentReference: 'invoice:014'}
   providerBytes = malformedPdf
   assert.equal((await created.request(base, 'owner', 'POST', providerRequest)).status, 400)
   assert.equal(await bindings.get(source, id(malformedPdf)), undefined)

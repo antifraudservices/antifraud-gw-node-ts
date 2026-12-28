@@ -9,7 +9,7 @@ type Original = Awaited<ReturnType<ConfidentialArtifactRepository['get']>>
 type ProviderDocumentReference = Readonly<{providerReference: string; documentReference: string}>
 type RegisterLinkedDocument = ProviderDocumentReference & Readonly<{artifactId: string}>
 type RegisteredLinkedDocument = Readonly<Omit<Original, 'bytes'> & {artifactId: string}>
-type ValidateLinkedOriginal = (original: Readonly<Original & {artifactId: string}>) => void
+type ValidateLinkedOriginal = (original: Readonly<Original & {artifactId: string}>) => void | Promise<void>
 export type LinkedDocumentBinding = Readonly<RegisterLinkedDocument & RegisteredLinkedDocument>
 
 export interface LinkedDocumentRepository {
@@ -106,7 +106,7 @@ export class LinkedDocumentManager {
 
   async #register(
     actor: WorkforceActor, reference: ProviderDocumentReference, expectedId?: string,
-    validate?: (original: Readonly<Original & {artifactId: string}>) => void | Promise<void>, section?: string,
+    validate?: ValidateLinkedOriginal, section?: string,
   ): Promise<RegisteredLinkedDocument> {
     if (!actor.active || !actor.groupReferences.length || !actor.capabilities.includes('linked-document:register')
       || typeof actor.tenantId !== 'string' || !scopeReferenceShape.test(actor.tenantId)
