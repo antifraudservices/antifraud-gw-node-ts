@@ -1,4 +1,4 @@
-// Flow contract: accounting verification requires the receiving party's current acceptance when the trusted transaction policy requires it. A valid supplier signature alone, an unrelated link, a reused supplier key or a withdrawn recipient key cannot authorize a verified invoice receipt.
+// Flow contract: accounting verification requires the receiving party's current acceptance when the trusted transaction policy requires it. A valid supplier signature alone, an unrelated link, a reused supplier key or a withdrawn recipient key cannot authorize a verified invoice receipt. A configured supplier check matches the signed XML identifier and scheme to the verified issuer in the exact buyer scope before accounting disclosure.
 import assert from 'node:assert/strict'
 import {createHash, generateKeyPairSync} from 'node:crypto'
 import test from 'node:test'
@@ -92,6 +92,55 @@ test('enforces trusted receiving authority without changing registration of supp
   assert.equal((await verification.checkForGrant(scope, cid('receipt'), 'uploaded')).status, 'verification-failed')
   assert.equal(verifiedReceiverProofs, 4)
   assert.equal(JSON.stringify(receipt).includes('signed-receipt'), false)
+})
+
+
+
+test('binds the signed UBL supplier identifier and scheme to the verified issuer before accounting disclosure', async () => {
+  let listed = {supplierId: 'supplier-legal-id', supplierIdScheme: 'tax-registry'}
+  let extracted = {...listed}
+  let trustActive = true
+  let changeTrustDuringLookup = false
+  let invalidXml = false
+  const wrongTenant = {...scope, tenantId: 'tenant:other'}
+  const wrongOwner = {...scope, organizationReference: 'org:other'}
+  const authority = new InvoiceProofVerification({
+    resolveTrustedIssuer: async reference => trustActive ? {reference, key: supplierKey} : undefined,
+    readOriginal: async (_owner, original) => originals.get(original.artifactId),
+    verify: async () => ({versionId: cid('manifest'), manifest}),
+    resolveEvidence: async () => evidence,
+    index: {exactEntry: async () => ({origin: 'uploaded', mediaType: 'application/pdf'})},
+    accountingSupplierIdentity: {
+      readUblSupplier(original) {
+        assert.deepEqual(original, new Uint8Array(originals.get(cid('ubl'))))
+        if (invalidXml) throw new Error('Invalid UBL')
+        return extracted
+      },
+      async resolveApprovedSupplier(owner, issuerReference) {
+        assert.equal(issuerReference, supplier)
+        if (owner.tenantId !== scope.tenantId || owner.organizationReference !== scope.organizationReference) return
+        if (changeTrustDuringLookup) trustActive = false
+        return listed
+      },
+    },
+  })
+  const check = (owner = scope, representation = 'pdf') => authority.checkForGrant(owner, cid(representation), 'uploaded')
+  assert.equal((await check()).status, 'verified')
+  assert.equal((await check(scope, 'ubl')).status, 'verified')
+  assert.equal((await check(wrongTenant)).status, 'unavailable')
+  assert.equal((await check(wrongOwner)).status, 'unavailable')
+  extracted = {...listed, supplierId: 'other-supplier'}
+  assert.deepEqual(await check(), {status: 'verification-failed', artifactId: cid('pdf')})
+  assert.equal((await authority.check({...scope, capabilities: []}, cid('pdf'))).status, 'verified')
+  extracted = {supplierId: listed.supplierId}
+  assert.equal((await check(scope, 'ubl')).status, 'verification-failed')
+  listed = {...extracted}
+  assert.equal((await check()).status, 'verified')
+  invalidXml = true
+  assert.equal((await check()).status, 'verification-failed')
+  invalidXml = false
+  changeTrustDuringLookup = true
+  assert.equal((await check()).status, 'unavailable')
 })
 
 

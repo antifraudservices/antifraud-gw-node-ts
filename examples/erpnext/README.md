@@ -116,10 +116,27 @@ date and leaves it for ERPNext to determine when absent. It uses the SDK's
 simple CAD and USD profile, with no taxes or adjustments, and verifies the
 resulting amount and draft lines against ERPNext.
 
-The mapping does not establish that the supplier identifier printed in
-the UBL belongs to the organization that signed the invoice. For automatic
-posting, an authoritative issuer-to-supplier identity binding and approval
-are still required. This adapter prepares an unpaid draft for review.
+Establish the link between the signing organization and the UBL supplier
+identifier in the Gateway. In the trusted document source module, set
+`invoiceProofs.accountingSupplierIdentity.readUblSupplier` to the SDK's
+`readUblInvoiceForDraft` and provide `resolveApprovedSupplier(scope,
+issuerReference)` backed by the current approved supplier directory.
+Resolve by the buyer's tenant and organization plus the verified signing
+organization. Return the approved `supplierId` and optional
+`supplierIdScheme`. For an explicitly unschemed identity, omit the scheme.
+An unknown or withdrawn association has no result. Use the same approved
+supplier identifier and scheme when configuring the ERPNext profile above.
+
+With this policy enabled, the Gateway checks the identity against the
+exact signed UBL original on both PDF and XML accounting checks. A
+mismatch makes the invoice pair ineligible for import. The verified
+issuer reference and directory record stay inside the Gateway. The policy
+is optional for existing document source modules. Enable it for an
+accounting installation that relies on the checked supplier identity.
+The local browser runner supplies the parser from the candidate SDK.
+Production configuration needs the released SDK version that exports it
+and an enrolled supplier directory. This adapter prepares an unpaid
+draft for review.
 
 ## Calls
 

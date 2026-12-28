@@ -50,12 +50,22 @@ export type OfflineFulfillmentStatusRequest = Readonly<{
   requirements: readonly Readonly<{contentId: string; receiverReference: string; key: PinnedVerificationKey}>[]
 }>
 
+type UblSupplierIdentity = Readonly<{supplierId: string; supplierIdScheme?: string}>
+
+export type AccountingSupplierIdentity = Readonly<{
+  /** Read the supplier identifier from the exact, already verified UBL original. */
+  readUblSupplier(original: Uint8Array): UblSupplierIdentity
+  /** Resolve the current identifier approved for this signing organization in this buyer's index. */
+  resolveApprovedSupplier(scope: ProofScope, issuerReference: string): Promise<UblSupplierIdentity | undefined>
+}>
+
 export type InvoiceProofDependencies = InvoiceProofAuthority & Readonly<{
   /** Resolve an exact currently trusted verification key for an already registered proof. No active-key fallback. */
   resolveTrustedIssuerKey?(reference: string, scope: ProofScope, keyId: string): Promise<TrustedInvoiceIssuer | undefined>
   /** Resolve evidence registered for the exact owner and invoice version. */
   resolveEvidence(scope: ProofScope, artifactId: string): Promise<InvoiceEvidence | undefined>
   fulfillmentAcceptance?: InvoiceFulfillmentAuthority
+  accountingSupplierIdentity?: AccountingSupplierIdentity
   /** A governed status authority supplies a current, signed offline snapshot for this exact scope and key. */
   readOfflineStatus?(scope: ProofScope, issuer: TrustedInvoiceIssuer): Promise<OfflineProofEnvelope | undefined>
   /** Sign the exact receiving requirements and independently verify their current authority. */
@@ -123,8 +133,19 @@ export class InvoiceProofVerification {
       try {
         const acceptance = await checkInvoiceFulfillment(this.deps.fulfillmentAcceptance, scope, manifest, result.issuer.key, result.originals)
         if (acceptance.status !== 'verified') return {status: acceptance.status, artifactId}
-        if (!await issuerStillTrusted(result.resolveIssuer, scope, result.issuer)) return {status: 'unavailable', artifactId}
         acceptedFulfillmentOriginals = acceptance.count
+      } catch {
+        return {status: 'unavailable', artifactId}
+      }
+    }
+    const supplierPolicy = includeRepresentation ? this.deps.accountingSupplierIdentity : undefined
+    if (supplierPolicy || this.deps.fulfillmentAcceptance) {
+      try {
+        if (supplierPolicy) {
+          const failure = await checkAccountingSupplier(supplierPolicy, scope, result)
+          if (failure) return {status: failure, artifactId}
+        }
+        if (!await issuerStillTrusted(result.resolveIssuer, scope, result.issuer)) return {status: 'unavailable', artifactId}
       } catch {
         return {status: 'unavailable', artifactId}
       }
@@ -309,6 +330,29 @@ async function verifyEvidence(
   }
   if (!await issuerStillTrusted(resolveIssuer, scope, issuer)) return {status: 'unavailable'}
   return {status: 'verified', verified, evidence: {issuerReference, manifestBytes: payload, proof, originals: originalReferences}, originals, issuer, resolveIssuer}
+}
+
+async function checkAccountingSupplier(
+  policy: AccountingSupplierIdentity,
+  scope: ProofScope,
+  result: Extract<VerifiedEvidence, {status: 'verified'}>,
+): Promise<VerificationFailure | undefined> {
+  const representations = result.verified.manifest.documents.filter(document => document.role === 'invoice-ubl')
+  if (representations.length !== 1) return 'verification-failed'
+  const original = result.originals.find(item => item.contentId === representations[0].contentId)
+  if (!original) return 'verification-failed'
+  let declared: UblSupplierIdentity
+  try {
+    declared = policy.readUblSupplier(new Uint8Array(original.bytes))
+    if (!declared.supplierId.trim() || declared.supplierIdScheme?.trim() === '') return 'verification-failed'
+  } catch {
+    return 'verification-failed'
+  }
+  const approved = await policy.resolveApprovedSupplier({...scope}, result.issuer.reference)
+  if (!approved) return 'unavailable'
+  if (declared.supplierId !== approved.supplierId || declared.supplierIdScheme !== approved.supplierIdScheme) {
+    return 'verification-failed'
+  }
 }
 
 async function issuerStillTrusted(resolveIssuer: ResolveInvoiceIssuer, scope: ProofScope, issuer: TrustedInvoiceIssuer): Promise<boolean> {
