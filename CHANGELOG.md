@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Verify retained document quotas, exact upload retries and independent byte and file limits after restoring Firestore backups.
+
 - Require a per-account upload quota adapter before opening the hosted document runtime.
 
 - Document physical paper and phone-camera acceptance for the offline QR verifier.

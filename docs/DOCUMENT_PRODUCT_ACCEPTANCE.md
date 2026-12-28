@@ -2791,6 +2791,17 @@ admitted supplier token recovered the exact original delivery receipt.
 The buyer and authorized accountant downloaded the retained original
 byte for byte.
 
+The recovery trial also files the four originals through the normal
+upload or verified supplier routes with one shared account quota. Each
+restored snapshot retains the reservations. A retry of an already
+indexed original leaves the remaining capacity available. The owner
+can fill the last slot and recover that exact new file. Requests that
+would exceed the remaining bytes or file count are refused before
+their originals become readable. The test restores quota state and
+originals from the same Firestore snapshot. If a deployment stores
+originals separately, reconcile its authoritative storage inventory
+with the restored reservations before reopening uploads.
+
 For a deployment, obtain the complete intervening authority decisions
 from independently retained records and reconcile them before serving
 the restored index. Unresolved decisions leave the restored service
