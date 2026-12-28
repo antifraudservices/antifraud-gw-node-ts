@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Explain what to save and how to scan both codes on printable invoice, agreement and education signature annexes.
+
 - Bind the verified sending service and recipient filing assignment to the protected completion record for each addressed invoice delivery.
 
 - Compose the managed invoice intake configuration and trusted enrollment writers over the same protected Firestore profile.

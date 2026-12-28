@@ -20,7 +20,12 @@ outage. Each invocation starts with local files and the device clock.
 3. To check paper proofs, scan both codes for every required signature.
    Save the scanned text in the JSON shape below. The annex supplies the
    signatures. The saved package supplies the originals and status
-   evidence.
+   evidence. The annex instructions tell recipients which verification
+   file to save. When printing, preserve the margins and both complete
+   codes. The local lab checked A4 rasters at 150 dpi and a page fitted
+   to Letter at 200 dpi. Run `test/printable-document-instructions.live.mjs`
+   with Poppler's `pdftotext` to check the generated instructions and
+   print margins.
 
 Install the authorized Antifraud data package that exports the offline
 verifiers before disconnecting. During local acceptance, an immutable

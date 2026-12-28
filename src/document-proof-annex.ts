@@ -42,7 +42,7 @@ function drawQr(page: PDFPage, value: string, x: number, y: number) {
 
 type ProofEntry = Readonly<{label: string; qrSet: readonly string[]; detail?: string}>
 
-async function renderProofAnnex(title: string, instruction: string, versionLabel: string, entries: readonly ProofEntry[]) {
+async function renderProofAnnex(title: string, item: string, versionLabel: string, entries: readonly ProofEntry[]) {
   const pdf = await PDFDocument.create()
   pdf.setTitle(title)
   const regular = await pdf.embedFont(StandardFonts.Helvetica)
@@ -53,13 +53,17 @@ async function renderProofAnnex(title: string, instruction: string, versionLabel
     const page = pdf.addPage(PageSizes.A4)
     page.drawText(title, {font: bold, size: 26, x: 36, y: 780})
     page.drawText(entry.label, {font: bold, size: 16, x: 36, y: 744})
-    page.drawText(instruction, {font: regular, size: 11, x: 36, y: 720})
+    page.drawText('Before going offline, save the ' + item + ' verification file from Antifraud.',
+      {font: regular, size: 11, x: 36, y: 720})
+    page.drawText('Open the saved file in Antifraud, then scan both codes on this page.',
+      {font: regular, size: 11, x: 36, y: 704})
     drawQr(page, first, 36, 440)
     drawQr(page, second, 309, 440)
     page.drawText('Code 1 of 2', {font: bold, size: 12, x: 36, y: 422})
     page.drawText('Code 2 of 2', {font: bold, size: 12, x: 309, y: 422})
-    page.drawText(versionLabel, {font: regular, size: 9, x: 36, y: 384})
-    if (entry.detail) page.drawText(entry.detail, {font: regular, size: 9, x: 36, y: 368})
+    page.drawText('Print at actual size. Keep both codes clear and uncut.', {font: regular, size: 11, x: 36, y: 392})
+    page.drawText(versionLabel, {font: regular, size: 9, x: 36, y: 365})
+    if (entry.detail) page.drawText(entry.detail, {font: regular, size: 9, x: 36, y: 349})
   }
   return pdf.save()
 }
@@ -67,8 +71,7 @@ async function renderProofAnnex(title: string, instruction: string, versionLabel
 /** Render the detached proofs from an already verified and authorized invoice package. */
 export async function renderInvoiceProofAnnex(bundle: InvoiceProofAnnex): Promise<Uint8Array> {
   const version = buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update(Buffer.from(bundle.manifest, 'base64')).digest())
-  return renderProofAnnex('Invoice signature annex',
-    'Open the saved invoice package in Antifraud and scan both codes for this signature.', 'Invoice version ' + version, [
+  return renderProofAnnex('Invoice signature annex', 'invoice', 'Invoice version ' + version, [
       {label: 'Invoice issuer signature', qrSet: encodePostQuantumDetachedProofQr(bundle.proof)},
       ...(bundle.fulfillment?.proofs ?? []).map(({contentId, proof}, index) => ({
         label: 'Recipient acceptance ' + (index + 1), qrSet: encodePostQuantumDetachedProofQr(proof),
@@ -83,8 +86,7 @@ export async function renderAgreementProofAnnex(
   signing: 'ordered' | 'independent',
   qrSets: readonly (readonly string[])[],
 ): Promise<Uint8Array> {
-  return renderProofAnnex('Agreement signature annex',
-    'Open the saved agreement package in Antifraud and scan both codes for each signature.', 'Agreement version ' + version,
+  return renderProofAnnex('Agreement signature annex', 'agreement', 'Agreement version ' + version,
     qrSets.map((qrSet, index) => ({
       label: (signing === 'ordered' && index > 0 ? 'Countersignature ' : 'Signature ') + (index + 1) + ' of ' + qrSets.length,
       qrSet,
@@ -96,8 +98,7 @@ export async function renderEducationBookletAnnex(
   bookletVersion: string,
   credentials: readonly {credentialVersion: string; qrParts: readonly string[]}[],
 ): Promise<Uint8Array> {
-  return renderProofAnnex('Education booklet signature annex',
-    'Open the saved education booklet and scan both codes for this credential.', 'Booklet version ' + bookletVersion,
+  return renderProofAnnex('Education booklet signature annex', 'education booklet', 'Booklet version ' + bookletVersion,
     credentials.map(({credentialVersion, qrParts}, index) => ({
       label: 'Credential signature ' + (index + 1) + ' of ' + credentials.length,
       detail: 'Credential version ' + credentialVersion,
