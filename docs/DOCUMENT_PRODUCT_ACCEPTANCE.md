@@ -1146,6 +1146,36 @@ the shared invoice and fulfillment snapshot codecs and a managed detached
 signer for that authority. Keep the signing credential with the designated
 signer.
 
+For an OpenBao Transit deployment, `createOpenBaoOfflineInvoiceSigner`
+can supply `signDetached`. Configure the trusted HTTPS origin, Transit
+mount, dedicated ML-DSA-65 key name, exact key version and status
+verification key identifier. Supply a token scoped to update the exact
+sign path. Keep key administration and public key enrolment with the
+operator. Only the protected status bytes go to Transit for signing.
+The composing authority verifies each proof against its independently
+pinned public key. Re-enrol that pin and version before selecting a
+different signing key. See [OpenBao Transit](https://openbao.org/docs/secrets/transit/)
+and the [Transit signing API](https://openbao.org/docs/next/api/secret/transit/#sign-data).
+
+The local OpenBao integration gate uses a disposable, loopback-only
+service. Set `OPENBAO_TEST_ORIGIN`, `OPENBAO_TEST_JWK`,
+`OPENBAO_TEST_TOKEN` and `OPENBAO_TEST_UNASSIGNED_TOKEN` in the local test
+environment. Configure version 1 of the `invoice-status` ML-DSA-65 key at
+the `transit` mount. Use the version's public JWK with an explicit
+`kid`, an exact-path signing token and a separate token with no signing
+access. Run `npm run build`, then
+`node --test test/openbao-offline-invoice-signer.live.mjs`.
+The probe checks both status profiles, a payload over 64 KiB, independent
+signature verification, and scope and key-version denials.
+
+Both real local portals downloaded issuer and acceptance status snapshots
+signed by OpenBao Transit 2.7.0. The independent verifier checked each
+package against the public pin. An in-flight revision change withheld
+export, and a new request obtained the updated snapshots. ERPNext read
+back the exact invoice PDF. The signer ran in the disposable local lab.
+The Test Network signer and credential source still need enrollment and
+acceptance.
+
 The adapter sets issuance time and limits expiry to the earlier of the
 policy deadline and the configured snapshot lifetime. It verifies that
 the signer returned a detached signature for the exact encoded snapshot
