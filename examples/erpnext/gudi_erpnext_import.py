@@ -121,12 +121,15 @@ def import_invoice_draft(request, read_private, bill, manifest_version, pdf, bef
         if draft.get("is_paid") not in (0, "0"):
             raise RuntimeError("The ERPNext invoice is outside the draft-only accounting workflow.")
         rounded = decimal_value(draft.get("rounded_total"))
+        rounding_adjustment = decimal_value(draft.get("rounding_adjustment"))
         if (draft.get("custom_gudi_import_key") != key
                 or not matches_mapping(draft, bill, header_fields, HEADER_NUMBERS)
                 or not matches_rows(draft.get("items"), items, ITEM_FIELDS, ITEM_NUMBERS)
                 or ("taxes" in bill and not matches_rows(draft.get("taxes"), bill["taxes"], TAX_FIELDS, TAX_NUMBERS))
                 or decimal_value(draft.get("grand_total")) != payable
-                or (not draft.get("disable_rounded_total") and rounded not in {None, Decimal(0), payable})):
+                or rounding_adjustment not in {None, Decimal(0)}
+                or (draft.get("disable_rounded_total") not in (1, "1")
+                    and rounded not in {None, Decimal(0), payable})):
             raise RuntimeError("The ERPNext draft does not match the approved invoice mapping.")
         return draft
 

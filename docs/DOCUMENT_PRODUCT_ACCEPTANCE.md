@@ -234,6 +234,37 @@ buyer-to-issuer configuration change during the live ICA lookup. Both
 portals withheld the invoice when the binding changed in flight and
 recovered import after the approved binding was restored.
 
+### Declared invoice taxes and exact payable amount
+
+The bounded CAD and USD profile checks document-level additive tax
+subtotals by scheme and category, sums them in the invoice currency and
+reconciles the line amounts and declared taxes to the payable amount.
+The accounting installation assigns approved destination accounts. For an
+ERPNext-hosted original, the seller's reader also requires an approved
+mapping for every source tax account before returning the issued PDF.
+The profile excludes line taxes, withholding, inclusive pricing and
+currency conversion.
+
+The local TLS run `261228-utc-011626` used a synthetic invoice with
+independently verified post-quantum proof on the exact PDF and UBL. A
+destination draft with ERPNext rounding applied was detected before either
+original was attached. With rounding disabled for the import, ERPNext
+returned a CAD 129.00 net amount, the two declared taxes totaling CAD
+14.40, and the exact CAD 143.40 payable amount. A retry recovered the same
+unpaid draft and private originals. An unknown tax account mapping kept the
+worker from contacting the ERP.
+
+The browser run `261228-utc-011921` repeated this with newly
+submitted Sales Invoices in the real local ERPNext sandbox. For Personal
+and Professional, the seller signed the issued PDF and reconciled UBL,
+the buyer accepted delivery or service, and the approved accounting
+connection imported the exact signed originals and taxes. Concurrent
+workers and a later retry recovered one unpaid draft with no rounding
+adjustment per invoice. Withdrawing the sharing rule denied subsequent
+source access. The ICA registry and controller decisions were synthetic.
+The real local ERPNext run used CAD. USD support was exercised in the
+projection tests.
+
 ### Verified invoice payment extension
 
 The ERPNext demonstration ends with the verified invoice and the buyer's
@@ -1740,10 +1771,11 @@ still requires configured identity and ERP enrollment evidence.
   records and trusted links still open. The PDF and XML were shared by two
   exact grants. Each was unavailable after withdrawal with the same
   accounting credential. A repeat found the same ERPNext draft.
-- The draft adapter accepts a bounded, unadjusted CAD or USD invoice and
-  checks that exact decimal line calculations reconcile to the payable
-  amount. Unsupported adjustments, taxes, malformed XML and ambiguous fields
-  are rejected before draft import. Complete UBL schema agreement, broader
+- At this stage the draft adapter accepted a bounded, unadjusted CAD or USD
+  invoice. It checked that exact decimal line calculations reconciled to the
+  payable amount. Taxed invoices, unsupported adjustments, malformed XML
+  and ambiguous fields were rejected before draft import. Complete UBL
+  schema agreement, broader
   business profiles, signed binding of the XML to the PDF, issuer authority
   and normal portal intake remain release acceptance items.
 - A third local ERPNext proof required a synthetic supplier's detached
