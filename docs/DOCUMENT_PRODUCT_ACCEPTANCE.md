@@ -2411,13 +2411,23 @@ It confirms the same exact owner and accounting readback and denies both
 withdrawn grants and the revoked token.
 The isolated Firestore recovery run is recorded under `261228-utc-033011`.
 
+Run `261228-utc-043756` included a 2 MiB PDF delivered through the
+supplier SDK and two independently admitted supplier tokens. The newer
+snapshot already contained the supplier withdrawal. In the older
+snapshot the recovery operator checked the admitted sender before
+replaying the independently retained withdrawal twice. Both replacement
+Gateways refused new deliveries from the revoked token. The separately
+admitted supplier token recovered the exact original delivery receipt.
+The buyer and authorized accountant downloaded the retained original
+byte for byte.
+
 For a deployment, obtain the complete intervening authority decisions
 from independently retained records and reconcile them before serving
 the restored index. Unresolved decisions leave the restored service
 private. Apply the scope and exact-version checks to the record being
 changed, and confirm with an authorized read and an expected denial
 after reopening. The emulator run covers uploaded originals, direct
-accounting grants and recipient token revocation. Deployed key custody,
+accounting grants, supplier receipts and recipient and supplier token revocation. Deployed key custody,
 backup and object stores, standing rules and current linked providers
 still need environment acceptance.
 [Firestore emulator export and import](https://firebase.google.com/docs/emulator-suite/connect_firestore#import_and_export_data)
