@@ -148,6 +148,20 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
     if (!tenantStorage && network.networkKind !== 'local-network') {
       throw new Error('Hosted document originals require tenant-scoped storage.')
     }
+    if (!scan && network.networkKind !== 'local-network') {
+      throw new Error('Hosted document processing requires an explicitly configured scanner.')
+    }
+    const inspectSourceOriginal = async (original: Uint8Array | undefined) => {
+      if (!scan || original === undefined) return original
+      if (!(original instanceof Uint8Array)) return undefined
+      const bytes = new Uint8Array(original)
+      try {
+        await requireCleanDocument(scan, bytes)
+      } catch {
+        return undefined
+      }
+      return bytes
+    }
     const artifactsForTenant = tenantStorage && ((tenantId: string) => {
       const scoped = tenantStorage(tenantId)
       const admitted: ConfidentialArtifactRepository = {
@@ -194,7 +208,9 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
     const scopedInvoiceOriginals = <T extends Pick<InvoiceProofDependencies, 'readOriginal'>>(authority: T): T => ({
       ...authority,
       async readOriginal(scope: Parameters<T['readOriginal']>[0], original: Parameters<T['readOriginal']>[1]) {
-        if (!artifactsForTenant || original.origin !== 'uploaded') return authority.readOriginal(scope, original)
+        if (!artifactsForTenant || original.origin !== 'uploaded') {
+          return inspectSourceOriginal(await authority.readOriginal(scope, original))
+        }
         return (await artifactsForTenant(scope.tenantId).get(original.artifactId, scope.organizationReference)).bytes
       },
     })
@@ -226,7 +242,13 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
         },
       } : {}),
     })
-    const signing = source.fulfillmentSigning
+    const configuredSigning = source.fulfillmentSigning
+    const signing = configuredSigning && scan ? {
+      ...configuredSigning,
+      async readOriginal(...args: Parameters<FulfillmentSigningDependencies['readOriginal']>) {
+        return inspectSourceOriginal(await configuredSigning.readOriginal(...args))
+      },
+    } : configuredSigning
     const orderSource = source.fulfillmentRequests
     if (orderSource && (!signing || typeof signing.readOriginal !== 'function' || typeof orderSource.resolveOrder !== 'function'
       || typeof orderSource.repository?.record !== 'function' || typeof orderSource.repository?.get !== 'function'
@@ -254,14 +276,36 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
       if (!sectionIndex) throw new Error('Indexed education booklets require governed document sections.')
       educationBooklets = educationBooklets(sectionIndex)
     }
+    const agreementSource = agreementProofs
+    const scannedAgreement = agreementSource && scan ? {
+      ...agreementSource,
+      async readOriginal(...args: Parameters<AgreementProofDependencies['readOriginal']>) {
+        return inspectSourceOriginal(await agreementSource.readOriginal(...args))
+      },
+    } : agreementSource
+    const educationSource = educationBooklets
+    const scannedEducation = educationSource && scan ? {
+      ...educationSource,
+      async readCredential(...args: Parameters<EducationBookletExportDependencies['readCredential']>) {
+        const evidence = await educationSource.readCredential(...args)
+        if (!evidence || !Array.isArray(evidence.originals) || evidence.originals.length > 2) return undefined
+        const originals = []
+        for (const original of evidence.originals) {
+          const bytes = await inspectSourceOriginal(original?.bytes)
+          if (!bytes) return undefined
+          originals.push({contentId: original.contentId, bytes})
+        }
+        return {...evidence, originals}
+      },
+    } : educationSource
     const server = createServer(createAntifraudGatewayHttpHandler({
       artifacts, artifactsForTenant, linkedDocuments, invoiceIndex, addressedInvoiceIntake, invoiceProofVerification, admitDocumentUpload, sectionIndex,
       invoiceIssuing: invoiceIssuing && new InvoiceIssuingManager(invoiceIssuing,
         source.standingInvoiceDisclosures ? manager.applyStandingInvoiceRules.bind(manager) : undefined),
       fulfillmentRequests: requests,
       fulfillmentSigning: signing && resolveRequest && new FulfillmentSigningManager({...signing, resolveRequest}),
-      agreementProofs: agreementProofs && new AgreementProofManager(agreementProofs),
-      educationBooklets: educationBooklets && new EducationBookletExportManager(educationBooklets),
+      agreementProofs: scannedAgreement && new AgreementProofManager(scannedAgreement),
+      educationBooklets: scannedEducation && new EducationBookletExportManager(scannedEducation),
       resolveActor: auth.resolveActor, disclosures: {manager, authenticateRecipient: auth.authenticateRecipient},
     }))
     return {server, runtime: 'documents', close: closeRuntime(server, () => source.close(), async () => undefined)}
