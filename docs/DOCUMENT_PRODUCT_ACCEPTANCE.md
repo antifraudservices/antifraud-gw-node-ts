@@ -154,6 +154,25 @@ the provider. The buyer's confidential file store held no copy. After
 provider withdrawal, a Gateway restart still returned no original, and
 reinstating the exact approval recovered the file. [DIDComm attachment format](https://identity.foundation/didcomm-messaging/spec/v2.1/#attachments)
 
+### ERPNext installation mapping
+
+The accounting worker uses the source organization and the verified UBL
+projection to select the buyer Company, supplier, currency account, item
+and unit from its installation profile. A missing or ambiguous mapping
+halts before the destination request. The destination workflow prepares
+an unpaid draft and keeps the exact private originals when authorized.
+The [ERPNext example](../examples/erpnext/README.md#installation-mapping)
+documents the installation settings.
+
+The local mapping check used the SDK to project the exact original UBL
+files archived from the Personal and Professional browser journeys. It
+recovered their existing drafts through a TLS 1.3 connection to the real
+local ERPNext sandbox. Both private originals matched byte for byte.
+A different source organization, supplier identifier scheme or item unit
+produced no ERP request. An unassigned ERP user could not read the draft or
+the PDF. This follow-up was read-only at the destination. It did not
+rerun fresh browser delivery or create another draft.
+
 ### Verified invoice payment extension
 
 The ERPNext demonstration ends with the verified invoice and the buyer's

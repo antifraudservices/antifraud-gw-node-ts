@@ -53,10 +53,10 @@ retention rules.
 Run this adapter after the accounting client has used the Gateway and the
 Antifraud Node SDK to discover both authorized invoice representations,
 verify them under the same manifest version, apply the required delivery or
-service acceptance policy, and retrieve the exact originals. The caller
-maps the verified supplier and buyer to the approved ERPNext Supplier and
-Company. It also maps the invoice lines, currency, accounts and tax policy
-before preparing the draft payload. The adapter runs under the accounting
+service acceptance policy, and retrieve the exact originals. Use the
+projection and source organization returned by `readDisclosedInvoiceForDraft`.
+The accounting worker selects its trusted installation profile for that
+source organization. The adapter runs under the accounting
 worker's existing, limited ERPNext credentials.
 
 ## Destination fields
@@ -77,6 +77,49 @@ before enabling concurrent imports. Reconcile an existing unbound supplier
 bill through the accounting workflow before connecting it to an index
 record. The connector halts on multiple matches and preserves finalized
 invoices.
+
+## Installation mapping
+
+Store the profile in the accounting worker's server-side configuration,
+separately from ERPNext API credentials. The source organization owns the
+index from which the invoice was disclosed. The company is the buyer's
+accounting record at the destination. Keep a separate profile for each
+source organization and ERPNext installation pairing.
+
+```json
+{
+  "source_organization_reference": "org:buyer",
+  "company": "Example Buyer",
+  "payable_accounts": {"CAD": "Payables CAD - EB"},
+  "suppliers": [{
+    "scheme": "example-registry",
+    "id": "supplier-123",
+    "supplier": "Example Supplier",
+    "items": [{
+      "id": "PRO-LICENCE",
+      "unit": "C62",
+      "item_code": "Professional Licence",
+      "uom": "Nos",
+      "expense_account": "Licences - EB",
+      "cost_center": "Operations - EB"
+    }]
+  }]
+}
+```
+
+Set `scheme` to `null` only for an explicitly approved identifier with no
+scheme. The supplier identifier and scheme must match one entry, and every
+line must match one item and unit within that supplier. Optional ERPNext
+settings `uom`, `expense_account` and `cost_center` fix the corresponding
+destination values when supplied. The worker preserves an explicit due
+date and leaves it for ERPNext to determine when absent. It uses the SDK's
+simple CAD and USD profile, with no taxes or adjustments, and verifies the
+resulting amount and draft lines against ERPNext.
+
+The mapping does not establish that the supplier identifier printed in
+the UBL belongs to the organization that signed the invoice. For automatic
+posting, an authoritative issuer-to-supplier identity binding and approval
+are still required. This adapter prepares an unpaid draft for review.
 
 ## Calls
 
@@ -106,13 +149,15 @@ failure responses expose the status and, for duplicate recovery, an
 approved error category. Use `allow_loopback_http=True` for explicitly
 configured local tests on a numeric loopback address.
 
-With the verified original and the approved mapping already in memory,
-the destination call is:
+With the SDK result and installation profile in memory, prepare and import
+the draft:
 
 ```python
 from gudi_erpnext_import import import_invoice_draft
+from gudi_erpnext_mapping import map_erpnext_invoice_draft
 from gudi_erpnext_transport import ErpNextAccountingTransport
 
+approved_bill = map_erpnext_invoice_draft(profile, verified_source_organization, verified_invoice)
 transport = ErpNextAccountingTransport(erpnext_origin, accounting_credential)
 result = import_invoice_draft(
     transport.request,
@@ -120,7 +165,7 @@ result = import_invoice_draft(
     approved_bill,
     verified_manifest_version,
     exact_pdf_bytes,
-    expected_payable=verified_payable,
+    expected_payable=verified_invoice["payableAmount"],
     ubl=exact_ubl_bytes,
 )
 ```
