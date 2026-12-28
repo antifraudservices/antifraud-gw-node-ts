@@ -1,4 +1,4 @@
-// Flow contract: 1. Bind independent source and ERP tokens to their exact assignments. 2. Authenticate them in a replacement Gateway from protected Firestore rows. 3. Deny another binding, a remapped assignment and a revoked token during a pending authority read. 4. Reopen again and check expiry and revocation. The separate workload admission survives withdrawal of the employee admission for the same binding tuple. Persist neither bearer tokens nor clear workforce claims.
+// Flow contract: 1. Bind independent source and ERP tokens to their exact assignments. 2. Authenticate them in a replacement Gateway from protected Firestore rows. 3. Deny another binding, a remapped assignment and a revoked token during a pending authority read. 4. Reopen again and check expiry and revocation. The separate workload admission survives withdrawal of the employee admission for the same binding tuple. 5. A supplier token binds one verified organization and one approved delivery service. Its operations cannot expand when the live service changes. Withdrawal during authority lookup persists across clients and prevents readmission. Persist neither bearer tokens nor clear workforce or supplier claims.
 import assert from 'node:assert/strict'
 import {generateKeyPairSync, randomBytes, randomUUID, sign} from 'node:crypto'
 import test from 'node:test'
@@ -128,5 +128,84 @@ test('durably binds the signed token to current source and accounting authority'
     const raw = JSON.stringify(rows.docs.map(row => [row.id,row.data()]))
     for (const secret of [binding.tokenId,recipientBinding.tokenId,sourceIdentity.organizationReference,
       recipientIdentity.installationReference,recipientConnection,sourceToken,recipientToken]) assert.equal(raw.includes(secret),false)
+  }
+})
+
+test('durably binds supplier delivery authority and denies a revoked token on another Firestore client', {timeout: 15_000}, async t => {
+  assert.match(process.env.FIRESTORE_EMULATOR_HOST || '', /^127\.0\.0\.1:[0-9]+$/u)
+  const first = new Firestore({projectId: 'gudi-disclosures-emulator'})
+  const second = new Firestore({projectId: 'gudi-disclosures-emulator'})
+  t.after(async () => {await Promise.all([first.terminate(), second.terminate()])})
+  const prefix = 'antifraud_sender_' + randomUUID().replaceAll('-', '') + '_'
+  const keys = {encryptionKey: randomBytes(32), indexKey: randomBytes(32)}
+  const binding = {issuer: 'https://identity.example.invalid', subject: 'supplier-service', clientId: 'sender-client', tokenId: 'sender-token'}
+  const identity = {senderReference: 'did:example:supplier', serviceReference: 'service:invoice-delivery',
+    capabilities: ['confidential-artifact:write']}
+  let now = 1800000000
+  let live = {...identity, capabilities: [...identity.capabilities, 'linked-document:register']}
+  let pending
+  let started
+  const authority = {
+    now: () => now,
+    async resolveSourceAssignment() {},
+    async resolveDisclosureRecipient() {},
+    async resolveInvoiceSender(expected) {
+      assert.deepEqual(expected, {senderReference: identity.senderReference, serviceReference: identity.serviceReference})
+      if (pending) { started(); await pending }
+      return live
+    },
+  }
+  const writer = gateway.createFirestoreDocumentAccessAdmissions(first, prefix, keys, authority)
+  const reader = gateway.createFirestoreDocumentAccessAdmissions(second, prefix, keys, authority)
+  const admission = {binding, identity, expiresAt: now + 60}
+  assert.equal(await writer.admitInvoiceSender(admission), true)
+  assert.equal(await writer.admitInvoiceSender(admission), true)
+  assert.equal(await writer.admitInvoiceSender({...admission, identity: {...identity, capabilities: live.capabilities}}), false)
+  assert.deepEqual(await reader.resolveInvoiceSender(binding), {
+    senderReference: identity.senderReference, capabilities: identity.capabilities,
+  })
+  assert.equal(await reader.resolveSource(binding), undefined)
+  await writer.revoke('source', binding)
+  assert.ok(await reader.resolveInvoiceSender(binding))
+  assert.equal(await reader.resolveInvoiceSender({...binding, clientId: 'another-client'}), undefined)
+  live = {...live, serviceReference: 'service:replacement'}
+  assert.equal(await reader.resolveInvoiceSender(binding), undefined)
+  live = {...identity, senderReference: 'did:example:other-supplier'}
+  assert.equal(await reader.resolveInvoiceSender(binding), undefined)
+  live = {...identity, capabilities: ['linked-document:register']}
+  assert.equal(await reader.resolveInvoiceSender(binding), undefined)
+  live = identity
+
+  let release
+  pending = new Promise(resolve => { release = resolve })
+  const lookupEntered = new Promise(resolve => { started = resolve })
+  const inFlight = reader.resolveInvoiceSender(binding)
+  try {
+    await Promise.race([lookupEntered, inFlight.then(() => { throw new Error('Supplier lookup did not reach live authority.') })])
+    await writer.revoke('invoice-sender', binding)
+  } finally {
+    release()
+    await inFlight
+    pending = undefined
+  }
+  assert.equal(await inFlight, undefined)
+  assert.equal(await writer.admitInvoiceSender(admission), false)
+  const replacement = gateway.createFirestoreDocumentAccessAdmissions(second, prefix, keys, authority)
+  assert.equal(await replacement.resolveInvoiceSender(binding), undefined)
+  const renewed = {...admission, binding: {...binding, tokenId: 'sender-renewed'}}
+  assert.equal(await writer.admitInvoiceSender(renewed), true)
+  assert.deepEqual(await replacement.resolveInvoiceSender(renewed.binding), {
+    senderReference: identity.senderReference, capabilities: identity.capabilities,
+  })
+  now = renewed.expiresAt
+  assert.equal(await replacement.resolveInvoiceSender(renewed.binding), undefined)
+  for (const name of ['document_token_admissions', 'document_token_revocations']) {
+    const rows = await second.collection(prefix + name).get()
+    assert.ok(rows.size > 0)
+    assert.ok(rows.docs.every(row => Number.isSafeInteger(row.get('deleteAfter')?.seconds)))
+    const raw = JSON.stringify(rows.docs.map(row => [row.id, row.data()]))
+    for (const secret of [binding.tokenId, binding.subject, identity.senderReference, identity.serviceReference]) {
+      assert.equal(raw.includes(secret), false)
+    }
   }
 })

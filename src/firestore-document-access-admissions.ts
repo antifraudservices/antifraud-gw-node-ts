@@ -1,3 +1,4 @@
+import type {VerifiedInvoiceSender} from './addressed-invoice-intake.js'
 import {isDeepStrictEqual} from 'node:util'
 import type {Firestore} from '@google-cloud/firestore'
 import {maximumDocumentTokenLifetimeSeconds, type DocumentAccessTokenBinding} from './document-access-token-resolver.js'
@@ -9,7 +10,10 @@ type SourceIdentity = Required<Pick<WorkforceActor, 'tenantId' | 'organizationRe
 type AdmissionBase = Readonly<{binding: DocumentAccessTokenBinding; expiresAt: number}>
 type SourceAdmission = AdmissionBase & Readonly<{identity: SourceIdentity}>
 type RecipientAdmission = AdmissionBase & Readonly<{identity: DocumentDisclosureRecipient; connectionReference: string}>
+type InvoiceSenderIdentity = VerifiedInvoiceSender & Readonly<{serviceReference: string}>
+type InvoiceSenderAdmission = AdmissionBase & Readonly<{identity: InvoiceSenderIdentity}>
 type Admission = (SourceAdmission & {kind: 'source'}) | (RecipientAdmission & {kind: 'recipient' | 'workload'})
+  | (InvoiceSenderAdmission & {kind: 'invoice-sender'})
 type AdmissionKind = Admission['kind']
 type IndexScope = Readonly<{kind: AdmissionKind; binding: DocumentAccessTokenBinding}>
 type Revocation = Readonly<{tokenId: string; expiresAt: number}>
@@ -19,6 +23,8 @@ type AdmissionAuthority = Readonly<{
   resolveSourceAssignment(identity: SourceIdentity): Promise<WorkforceActor | undefined>
   /** Resolve the current verified accounting organization and its exact approved installation. */
   resolveDisclosureRecipient(reference: string): Promise<DocumentDisclosureRecipient | undefined>
+  /** Resolve current verification and delivery privileges for the exact supplier service. */
+  resolveInvoiceSender?(identity: Pick<InvoiceSenderIdentity, 'senderReference' | 'serviceReference'>): Promise<InvoiceSenderIdentity | undefined>
   /** Unix time in seconds. */
   now?: () => number
 }>
@@ -128,8 +134,20 @@ export function createFirestoreDocumentAccessAdmissions(
     },
     admitRecipient: (admission: RecipientAdmission) => admitAccounting(admission, 'recipient'),
     admitWorkload: (admission: RecipientAdmission) => admitAccounting(admission, 'workload'),
+    async admitInvoiceSender({binding, identity, expiresAt}: InvoiceSenderAdmission) {
+      const {senderReference, serviceReference, capabilities} = identity
+      if (typeof authority.resolveInvoiceSender !== 'function' || !isReference(senderReference) || !isReference(serviceReference)
+        || !Array.isArray(capabilities) || !capabilities.length
+        || capabilities.some(capability => capability !== 'confidential-artifact:write' && capability !== 'linked-document:register')) {
+        throw new TypeError('Invalid supplier service binding.')
+      }
+      return save({kind: 'invoice-sender', binding: safeBinding(binding), expiresAt,
+        identity: {senderReference, serviceReference, capabilities: [...new Set(capabilities)].sort()}})
+    },
     async revoke(kind: AdmissionKind, binding: DocumentAccessTokenBinding) {
-      if (kind !== 'source' && kind !== 'recipient' && kind !== 'workload') throw new TypeError('Invalid document token admission kind.')
+      if (kind !== 'source' && kind !== 'recipient' && kind !== 'workload' && kind !== 'invoice-sender') {
+        throw new TypeError('Invalid document token admission kind.')
+      }
       const scope = {kind, binding: safeBinding(binding)}
       const expiresAt = Math.min(lastFirestoreSecond, now() + maximumDocumentTokenLifetimeSeconds)
       await revocations.record(scope, {tokenId: scope.binding.tokenId, expiresAt})
@@ -143,6 +161,17 @@ export function createFirestoreDocumentAccessAdmissions(
       const current = structuredClone(live)
       if (!current.active || !isDeepStrictEqual(identityOf(current), entry.identity)) return undefined
       return current
+    },
+    async resolveInvoiceSender(binding: DocumentAccessTokenBinding): Promise<VerifiedInvoiceSender | undefined> {
+      const scope = {kind: 'invoice-sender' as const, binding: safeBinding(binding)}
+      const entry = await currentAdmission(scope)
+      if (entry?.kind !== 'invoice-sender') return undefined
+      const {senderReference, serviceReference, capabilities: admitted} = entry.identity
+      const live = await authority.resolveInvoiceSender?.({senderReference, serviceReference})
+      if (!live || live.senderReference !== senderReference || live.serviceReference !== serviceReference
+        || !Array.isArray(live.capabilities) || await isRevoked(scope) || entry.expiresAt <= now()) return undefined
+      const capabilities = admitted.filter(capability => live.capabilities.includes(capability))
+      if (capabilities.length) return {senderReference, capabilities}
     },
     resolveRecipient: (binding: DocumentAccessTokenBinding) => resolveAccounting(binding, 'recipient'),
     resolveWorkload: (binding: DocumentAccessTokenBinding) => resolveAccounting(binding, 'workload'),
