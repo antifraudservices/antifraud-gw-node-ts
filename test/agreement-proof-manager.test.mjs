@@ -1,4 +1,4 @@
-// Flow contract: an enrolled signer reviews immutable original bytes, signs the server-derived payload outside the Gateway and submits the detached proof. Ordered signing blocks the next signer until the predecessor has been preserved. Changed originals, stale authority and incorrect proofs never advance the agreement. The exact receipt survives authorized retry and audit data names its actor. Revocation during final storage or key checks withholds the result. The invitation index discloses only active addresses and shows current signing progress. A separate export grant allows a completed participant to download verified evidence and a printable QR annex while their exact assignment is still active. The inbox advertises the action only for a completed agreement and a current export grant.
+// Flow contract: an enrolled signer reviews immutable original bytes, signs the server-derived payload outside the Gateway and submits the detached proof. Ordered signing blocks the next signer until the predecessor has been preserved. Changed originals, stale authority and incorrect proofs never advance the agreement. The exact receipt survives authorized retry and audit data names its actor. Revocation during final storage or key checks withholds the result. The invitation index discloses only active addresses and shows current signing progress. A separate export grant allows a completed participant to download verified evidence and a printable QR annex while their exact assignment is still active. The inbox advertises both printable and package downloads only for a completed agreement and a current export grant.
 import assert from 'node:assert/strict'
 import {createHash, randomBytes, randomUUID} from 'node:crypto'
 import test from 'node:test'
@@ -202,6 +202,8 @@ test('authorizes the proper worker, verifies detached receipts and advances once
   assert.equal(complete.signedCount, 2)
   assert.equal((await (await inbox('farm')).json()).entries[0].status, 'complete')
   assert.equal((await (await inbox('farm')).json()).entries[0].canExportOffline, true)
+  assert.equal((await (await inbox('farm')).json()).entries[0].canExportProofAnnex, true)
+  assert.equal((await (await inbox('supplier')).json()).entries[0].canExportProofAnnex, undefined)
   assert.equal((await (await inbox('supplier')).json()).entries[0].canExportOffline, undefined)
 
   assert.equal((await download('supplier')).status, 403)

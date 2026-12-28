@@ -136,7 +136,8 @@ export class AgreementProofManager {
       || !sameParticipant(live, participant)) throw new AgreementProofError('unavailable')
     const canExportOffline = !!this.deps.buildVerifiedOfflinePackage && live.capabilities.includes(agreementOfflineExportCapability)
     return {
-      entries: entries.map(entry => canExportOffline && entry.status === 'complete' ? {...entry, canExportOffline: true as const} : entry),
+      entries: entries.map(entry => canExportOffline && entry.status === 'complete'
+        ? {...entry, canExportOffline: true as const, canExportProofAnnex: true as const} : entry),
       ...(page.nextCursor ? {nextCursor: page.nextCursor} : {}),
     }
   }
