@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Require a per-account upload quota adapter before opening the hosted document runtime.
+
 - Document physical paper and phone-camera acceptance for the offline QR verifier.
 
 - Preserve the audited Google transport versions when installing the document release dependencies and remove the affected transitive glob packages from the candidate production graph.

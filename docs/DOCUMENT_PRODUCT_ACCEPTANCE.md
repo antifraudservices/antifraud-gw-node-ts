@@ -2352,8 +2352,9 @@ allowed the PDF and its associated UBL XML. The same run confirmed
 authorized ERPNext imports on both profiles and zero imports after
 withdrawal. The issuer directory and enrollments were synthetic.
 
-A configured document source can supply `reserveDocumentUpload` using
-`createFirestoreDocumentUploadQuota`. Resolve byte and file-count limits
+Hosted Test Network and Production document sources must supply
+`reserveDocumentUpload`. Use `createFirestoreDocumentUploadQuota` to apply
+protected, transactional reservations. Resolve byte and file-count limits
 for the authenticated tenant, organization and uploading account in the
 trusted deployment. The same quota applies to uploads in the invoice
 index and general confidential document route, and to uploaded originals

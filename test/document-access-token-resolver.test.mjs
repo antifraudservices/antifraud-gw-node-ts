@@ -1,4 +1,4 @@
-// Flow contract: the normal Gateway HTTP entry points accept short-lived, correctly purposed OAuth access tokens for an individual controller, a workforce member and an ERP connection. Registered live assignments supply all authority. Stale assignments, wrong audiences, clients, keys and scopes fail before reading a provider. Agreement export requires its own scope and a live grant. An automated invoice workload uses its own audience, exact operation scopes and live service admission. Unapproved provider originals are denied by the configured runtime. Uploaded originals and disclosures bind the exact tenant even if two tenants have the same organization reference. Invalid configured verification keys prevent the document Gateway from opening. An indexed agreement source requires the runtime section index and closes its resources if startup fails. Hosted document intake requires a configured scanner. An education original from a trusted source adapter is scanned before a private download can leave the Gateway. An invoice supplier uses a distinct access token audience and a current supplier admission, scoped to inline or linked delivery. The readiness route performs a bounded clean scan and reports failures without including scanner diagnostics.
+// Flow contract: the normal Gateway HTTP entry points accept short-lived, correctly purposed OAuth access tokens for an individual controller, a workforce member and an ERP connection. Registered live assignments supply all authority. Stale assignments, wrong audiences, clients, keys and scopes fail before reading a provider. Agreement export requires its own scope and a live grant. An automated invoice workload uses its own audience, exact operation scopes and live service admission. Unapproved provider originals are denied by the configured runtime. Uploaded originals and disclosures bind the exact tenant even if two tenants have the same organization reference. Invalid configured verification keys prevent the document Gateway from opening. An indexed agreement source requires the runtime section index and closes its resources if startup fails. Hosted document intake requires a configured scanner and quota reservation. An education original from a trusted source adapter is scanned before a private download can leave the Gateway. An invoice supplier uses a distinct access token audience and a current supplier admission, scoped to inline or linked delivery. The readiness route performs a bounded clean scan and reports failures without including scanner diagnostics.
 import assert from 'node:assert/strict'
 import {createHash, generateKeyPairSync, sign} from 'node:crypto'
 import {NodeManagedWallet} from 'antifraud-sdk-node-ts'
@@ -556,6 +556,40 @@ test('requires explicit scanner configuration for hosted document processing', a
     await runtime.close()
   }, /Hosted document processing requires an explicitly configured scanner/u)
   assert.equal(closed, true)
+})
+
+test('requires a quota reservation before hosted document upload routes can open', async () => {
+  const {config} = fixture()
+  for (const networkKind of ['test-network', 'network']) {
+    const environment = {ANTIFRAUD_RUNTIME: 'documents', ANTIFRAUD_NETWORK_KIND: networkKind,
+      ANTIFRAUD_TEST_NETWORK_ENABLED: 'true', ANTIFRAUD_PRODUCTION_ENABLED: 'true',
+      ANTIFRAUD_DOCUMENT_SOURCE_MODULE: '/trusted/documents.mjs',
+      ANTIFRAUD_DOCUMENT_SCAN_SOCKET: '/trusted/scanner.sock'}
+    const artifacts = {async get() {}, async put() {}}
+    let closes = 0
+    const open = reserveDocumentUpload => createConfiguredAntifraudServer(environment, {
+      async openDocuments() {
+        return {
+          authentication: config, disclosureRepository: new InMemoryDocumentDisclosureRepository(),
+          artifacts, artifactsForTenant: () => artifacts, async resolveDisclosureRecipient() {},
+          async close() {closes++},
+          linkedDocuments: new LinkedDocumentManager({repository: new InMemoryLinkedDocumentRepository(),
+            resolveProvider: async () => undefined}),
+          reserveDocumentUpload,
+        }
+      },
+    })
+    await assert.rejects(async () => {
+      const runtime = await open(undefined)
+      await runtime.close()
+    }, /Hosted document processing requires a configured upload quota/u)
+    assert.equal(closes, 1)
+
+    const runtime = await open(async () => assert.fail('Startup must not reserve document capacity.'))
+    assert.equal(runtime.runtime, 'documents')
+    await runtime.close()
+    assert.equal(closes, 2)
+  }
 })
 
 test('scans exact education originals supplied by the configured source before export', async t => {
