@@ -59,6 +59,34 @@ The accounting worker selects its trusted installation profile for that
 source organization. The adapter runs under the accounting
 worker's existing, limited ERPNext credentials.
 
+### Run the connector
+
+Run `gudi_erpnext_worker.mjs` with the approved Node SDK, Python 3 and
+one authorized invoice manifest version. Supply the Gateway accounting
+bearer in `ANTIFRAUD_ACCOUNTING_BEARER` and the dedicated ERPNext API
+credential in `ERPNEXT_ACCOUNTING_CREDENTIAL` from the worker's server-side
+credential store. Use a trusted JSON configuration with `gatewayOrigin`,
+`erpnextOrigin` and `profile` set to the installation mapping below.
+Set `erpnextCaFile` when the installation uses a private CA.
+
+```bash
+node examples/erpnext/gudi_erpnext_worker.mjs /path/to/installation.json <verified-manifest-version>
+```
+
+The worker selects the exact invoice pair for that source organization.
+It rechecks both grants, the supplier proof, the required acceptance and
+the exact original bytes immediately before each ERPNext write. If access
+is withdrawn after a draft is created, the worker stops before adding
+attachments. A new authorized attempt can finish the same draft. The
+worker returns its ERPNext reference after authoritative readback of the
+draft and both private originals. Existing destination copies follow
+the destination's access and retention rules.
+
+The SDK installed for this command must export
+`discoverDisclosedInvoicePairs` and `readDisclosedInvoiceForDraft`.
+The product candidate provides these calls. The pinned release must
+include them before enabling this worker in the deployed installation.
+
 ## Destination fields
 
 Provision the following optional Data custom fields in the destination

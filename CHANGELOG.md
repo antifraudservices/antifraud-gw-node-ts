@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add a runnable ERPNext accounting worker that discovers a verified invoice pair and rechecks the exact originals and live approval before every draft or attachment write.
+
 - Read an approved QuickBooks Online invoice PDF through the governed linked document path, using the selected company and exact invoice ID.
 
 - Persist controller approval and withdrawal of the active document catalog per tenant and organization, tied to the exact catalog revision and protected by a revision check.
