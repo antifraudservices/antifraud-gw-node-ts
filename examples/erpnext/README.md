@@ -92,8 +92,12 @@ dedicated API key and secret in `key:secret` form, loaded from the
 server-side credential store. Supply `transport.request` and
 `transport.read_private` to the importer. The transport admits Purchase
 Invoice and File resource calls and exact private attachment paths.
-It checks HTTPS certificates using Python's configured trust store,
-ignores environment proxy settings and refuses redirects. It applies a
+It checks the HTTPS certificate and hostname and requires TLS 1.2 or
+higher. The transport uses Python's default trust store unless the
+installation supplies `ca_file` with an approved private CA bundle. When
+supplied, that bundle defines the trusted authorities for this ERPNext
+connection. The transport ignores environment proxy settings and refuses
+redirects. It applies a
 socket timeout and separate JSON and PDF response size limits. API
 failure responses expose the status and, for duplicate recovery, an
 approved error category. Use `allow_loopback_http=True` for explicitly
@@ -135,6 +139,7 @@ attempt stopped before uploading its attachment. Finalize the draft through
 the buyer's existing accounting workflow.
 
 Run the destination readback regression tests from the Gateway checkout.
+The TLS test uses the OpenSSL command line to generate a short-lived test CA.
 
 ```bash
 python3 -B -m unittest discover -s examples/erpnext -v

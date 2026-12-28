@@ -248,7 +248,7 @@ v5.0.0-11.6.1,2,Cryptography,Public Key Cryptography,REVIEW_REQUIRED,OPEN,PENDIN
 v5.0.0-11.6.2,3,Cryptography,Public Key Cryptography,REVIEW_REQUIRED,OPEN,PENDING,,
 v5.0.0-11.7.1,3,Cryptography,In-Use Data Cryptography,REVIEW_REQUIRED,OPEN,PENDING,,
 v5.0.0-11.7.2,3,Cryptography,In-Use Data Cryptography,REVIEW_REQUIRED,OPEN,PENDING,,
-v5.0.0-12.1.1,1,Secure Communication,General TLS Security Guidance,APPLICABLE,OPEN,PENDING,,"Inspect supported TLS at both portal endpoints, Gateway ingress and provider egress."
+v5.0.0-12.1.1,1,Secure Communication,General TLS Security Guidance,APPLICABLE,PARTIAL_EVIDENCE,PENDING,accounting-tls,"Inspect the allowed TLS versions on all deployed connections, including the ERP edge and intermediary hops, and repeat negotiation."
 v5.0.0-12.1.2,2,Secure Communication,General TLS Security Guidance,REVIEW_REQUIRED,OPEN,PENDING,,
 v5.0.0-12.1.3,2,Secure Communication,General TLS Security Guidance,REVIEW_REQUIRED,OPEN,PENDING,,
 v5.0.0-12.1.4,3,Secure Communication,General TLS Security Guidance,REVIEW_REQUIRED,OPEN,PENDING,,
@@ -256,9 +256,9 @@ v5.0.0-12.1.5,3,Secure Communication,General TLS Security Guidance,REVIEW_REQUIR
 v5.0.0-12.2.1,1,Secure Communication,HTTPS Communication with External Facing Services,REVIEW_REQUIRED,OPEN,PENDING,,
 v5.0.0-12.2.2,1,Secure Communication,HTTPS Communication with External Facing Services,REVIEW_REQUIRED,OPEN,PENDING,,
 v5.0.0-12.3.1,2,Secure Communication,General Service to Service Communication Security,REVIEW_REQUIRED,OPEN,PENDING,,
-v5.0.0-12.3.2,2,Secure Communication,General Service to Service Communication Security,REVIEW_REQUIRED,OPEN,PENDING,,
+v5.0.0-12.3.2,2,Secure Communication,General Service to Service Communication Security,APPLICABLE,PARTIAL_EVIDENCE,PENDING,accounting-tls,Repeat certificate and hostname rejection at the approved ERP endpoint and verify every other deployed TLS client independently.
 v5.0.0-12.3.3,2,Secure Communication,General Service to Service Communication Security,REVIEW_REQUIRED,OPEN,PENDING,,
-v5.0.0-12.3.4,2,Secure Communication,General Service to Service Communication Security,REVIEW_REQUIRED,OPEN,PENDING,,
+v5.0.0-12.3.4,2,Secure Communication,General Service to Service Communication Security,APPLICABLE,PARTIAL_EVIDENCE,PENDING,accounting-tls,"Review the enrolled private ERP CA, renewal and removal, and check trust settings for other deployed internal services."
 v5.0.0-12.3.5,3,Secure Communication,General Service to Service Communication Security,REVIEW_REQUIRED,OPEN,PENDING,,
 v5.0.0-13.1.1,2,Configuration,Configuration Documentation,REVIEW_REQUIRED,OPEN,PENDING,,
 v5.0.0-13.1.2,3,Configuration,Configuration Documentation,REVIEW_REQUIRED,OPEN,PENDING,,

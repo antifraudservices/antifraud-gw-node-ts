@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Verify ERPNext HTTPS hostnames with an installation-specific CA option and a TLS 1.2 minimum.
+
 - Map the invoice annex, protected key rotation and managed status signing evidence to the applicable ASVS verification rows.
 
 - Render a printable PDF with the exact issuer and acceptance QR pairs from an authorized offline invoice export.
