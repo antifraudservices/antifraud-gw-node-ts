@@ -1,5 +1,6 @@
 import type {AdmitDocumentUpload} from './document-upload-quota.js'
 import {createHash} from 'node:crypto'
+import {isDeepStrictEqual} from 'node:util'
 import {buildSha3_384EvidenceContentIdFromDigest} from 'antifraud-data-utils-ts'
 import type {ConfidentialArtifactRepository, WorkforceActor} from './index.js'
 import type {LinkedDocumentManager, LinkedDocumentSource} from './linked-document-manager.js'
@@ -62,11 +63,18 @@ const safeFileName = /^[A-Za-z0-9_(). -]{1,160}$/u
 export class SectionDocumentIndex {
   constructor(private readonly deps: SectionIndexDependencies) {}
 
-  async catalog(actor: WorkforceActor): Promise<readonly DocumentSection[]> {
+  async catalog(actor: WorkforceActor, refreshActor?: () => Promise<WorkforceActor>): Promise<readonly DocumentSection[]> {
     const read = authorized(actor, 'read')
     const write = authorized(actor, 'write')
     if (!read && !write) throw new SectionDocumentError('forbidden')
+    const groups = new Set(actor.groupReferences)
+    const capabilities = new Set(actor.capabilities)
     const sections = await this.deps.resolvePolicy(actor)
+    if (refreshActor) {
+      const current = await refreshActor()
+      if (!current.active || !isDeepStrictEqual(groups, new Set(current.groupReferences))
+        || !isDeepStrictEqual(capabilities, new Set(current.capabilities))) throw new SectionDocumentError('unavailable')
+    }
     return sections.map(section => ({
       id: section.id,
       ...(section.label === undefined ? {} : {label: section.label}),

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Recheck current account, assignment, groups and capabilities before releasing private document catalog labels.
+
 - Verify retained document quotas, exact upload retries and independent byte and file limits after restoring Firestore backups.
 
 - Require a per-account upload quota adapter before opening the hosted document runtime.

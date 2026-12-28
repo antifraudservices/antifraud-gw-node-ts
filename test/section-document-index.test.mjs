@@ -1,4 +1,4 @@
-// Flow contract: active holders file and reopen exact versions in sections supplied by trusted policy. Unknown classifications, cross-tenant requests and revoked access disclose no original. Provider links preserve the selected bytes. A page discloses no references when its assignment or section permission is withdrawn while storage is being read. Upload admission runs before a section file can be stored. Filing under a withdrawn assignment or section policy publishes neither an uploaded entry nor a provider link.
+// Flow contract: active holders file and reopen exact versions in sections supplied by trusted policy. Unknown classifications, cross-tenant requests and revoked access disclose no original. Provider links preserve the selected bytes. A page discloses no references when its assignment or section permission is withdrawn while storage is being read. Catalog discovery discloses no section or classification when the assignment, group or capabilities change during policy lookup. Upload admission runs before a section file can be stored. Filing under a withdrawn assignment or section policy publishes neither an uploaded entry nor a provider link.
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
 import test from 'node:test'
@@ -116,6 +116,7 @@ test('HTTP sections enforce their own scopes and publish only a governed origina
   const repository = new gateway.InMemorySectionDocumentIndexRepository()
   let onRecord
   let onList
+  let duringCatalogResolution
   let canReadSection = true
   let quotaAvailable = true
   let duringUploadAdmission
@@ -152,8 +153,11 @@ test('HTTP sections enforce their own scopes and publish only a governed origina
       if (!quotaAvailable) throw new gateway.DocumentUploadQuotaError('limit')
       duringUploadAdmission?.()
     },
-    resolvePolicy: async () => [{id: section, label: 'Signed agreements', classifications: [{id: classification, label: 'Signed business record', mediaTypes: ['application/pdf']}],
-      read: canReadSection, write: true}],
+    async resolvePolicy() {
+      duringCatalogResolution?.()
+      return [{id: section, label: 'Signed agreements', classifications: [{id: classification,
+        label: 'Signed business record', mediaTypes: ['application/pdf']}], read: canReadSection, write: true}]
+    },
   })
   let actor = holder
   const server = createServer(gateway.createAntifraudGatewayHttpHandler({
@@ -168,6 +172,25 @@ test('HTTP sections enforce their own scopes and publish only a governed origina
     ...(data && {body: JSON.stringify(data)}),
   })
   assert.equal((await request('')).status, 200)
+  for (const changed of [
+    undefined,
+    {...holder, assignmentReference: 'assignment:replacement'},
+    {...holder, groupReferences: ['group:other']},
+    {...holder, capabilities: ['document-section:read']},
+  ]) {
+    duringCatalogResolution = () => { actor = changed }
+    const denied = await request('')
+    assert.equal(denied.status, 404)
+    assert.equal(denied.headers.get('cache-control'), 'no-store')
+    const body = await denied.text()
+    assert.equal(body.includes('Signed agreements'), false)
+    assert.equal(body.includes(classification), false)
+    actor = holder
+  }
+  duringCatalogResolution = undefined
+  const currentCatalog = await request('')
+  assert.equal(currentCatalog.status, 200)
+  assert.equal((await currentCatalog.json()).sections[0].id, section)
   const file = upload(original)
   const attachmentId = 'urn:attachment:section-agreement'
   const body = {

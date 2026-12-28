@@ -1177,7 +1177,7 @@ The authenticated HTTP contract is under `/v1/document-index/sections`.
 
 | Method and relative path | Operation |
 | --- | --- |
-| `GET /` | Discover sections, currently permitted classifications and access. Use the base path without a trailing slash. |
+| `GET /` | Discover sections, currently permitted classifications and access. Use the base path without a trailing slash. Recheck the assignment, groups and capabilities after reading the approved catalog. |
 | `GET /{section}` | List the caller's indexed versions with an optional opaque `cursor`. The Gateway rechecks the assignment and classification policy after reading the page. Continue until the response omits `nextCursor`, including when a page contains only entries filtered by current classification policy. |
 | `POST /{section}/uploads` | File one Schema.org document graph, inline DIDComm attachment and safe file name. The document node's identifier is the logical reference. |
 | `POST /{section}/links` | File `documentReference` and `classification` using a server-approved `providerReference` and opaque `providerDocumentReference`. |
