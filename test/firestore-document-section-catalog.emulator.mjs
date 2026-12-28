@@ -1,4 +1,4 @@
-// Flow contract: a trusted deployment records immutable organization catalog revisions. A verified actor receives approved display labels and only sections allowed by their current groups and approved revision. Conflicts, unknown revisions and another tenant or organization never widen access.
+// Flow contract: a trusted deployment records immutable organization catalog revisions. A verified actor receives approved display labels and only sections allowed by their current groups and approved revision. Conflicts, unknown revisions and another tenant or organization never widen access. Protected selection survives restart, rejects stale controller decisions and fails closed when authorization changes during readback.
 import assert from 'node:assert/strict'
 import {randomBytes, randomUUID} from 'node:crypto'
 import test from 'node:test'
@@ -80,4 +80,77 @@ test('resolves the exact approved organization catalog after Firestore reconnect
       assert.equal(JSON.stringify(row.data()).includes(value), false)
     }
   }
+})
+
+test('persists only the currently authorized organization catalog selection', async t => {
+  assert.match(process.env.FIRESTORE_EMULATOR_HOST || '', /^127\.0\.0\.1:[0-9]+$/u)
+  const projectId = 'gudi-disclosures-emulator'
+  const prefix = 'antifraud_catalog_approval_' + randomUUID().replaceAll('-', '') + '_'
+  const keys = {encryptionKey: randomBytes(32), indexKey: randomBytes(32)}
+  const clients = []
+  const currentApprovals = new Set()
+  let duringAuthorityCheck
+  const open = () => {
+    const db = new Firestore({projectId})
+    clients.push(db)
+    const catalog = gateway.createFirestoreDocumentSectionCatalog(db, prefix, keys)
+    const approvals = gateway.createFirestoreDocumentSectionCatalogApprovals(db, prefix, keys, {
+      catalog,
+      async authorizeChange(change) { return change.decisionReference !== 'decision:unapproved' },
+      async isApprovalCurrent(change) {
+        await duringAuthorityCheck?.()
+        return currentApprovals.has(change.decisionReference)
+      },
+    })
+    return {catalog, approvals}
+  }
+  t.after(async () => {
+    try {
+      if (clients[0]) for (const name of ['document_section_catalog_approvals', 'document_section_catalog']) {
+        await clients[0].recursiveDelete(clients[0].collection(prefix + name))
+      }
+    } finally {
+      await Promise.all(clients.map(db => db.terminate()))
+    }
+  })
+
+  const first = open()
+  const reviewed = {revision: 'catalog:reviewed', sourceReference: 'urn:source:approved', sections: [activeSection]}
+  await first.catalog.record(owner, reviewed)
+  const initial = {scope: owner, expectedRevision: null, catalogRevision: reviewed.revision, decisionReference: 'decision:approve'}
+  currentApprovals.add(initial.decisionReference)
+  assert.equal(await first.approvals.change({...initial, catalogRevision: 'catalog:missing'}), undefined)
+  assert.equal(await first.approvals.change({...initial, decisionReference: 'decision:unapproved'}), undefined)
+  assert.equal(await first.approvals.change({...initial, scope: {...owner, tenantId: 'tenant:other'}}), undefined)
+  const approved = await first.approvals.change(initial)
+  assert.ok(approved)
+
+  const reopened = open()
+  const policy = gateway.createDocumentSectionPolicyResolver(reopened.catalog, reopened.approvals.resolveApprovedRevision)
+  assert.equal((await policy(actor))[0].id, activeSection.id)
+  assert.deepEqual(await policy({...actor, organizationReference: 'org:other'}), [])
+  currentApprovals.delete(initial.decisionReference)
+  assert.deepEqual(await policy(actor), [])
+  currentApprovals.add(initial.decisionReference)
+
+  const withdrawal = {...initial, expectedRevision: approved, catalogRevision: null, decisionReference: 'decision:withdraw'}
+  let revoked
+  duringAuthorityCheck = async () => {
+    duringAuthorityCheck = undefined
+    revoked = await first.approvals.change(withdrawal)
+  }
+  assert.deepEqual(await policy(actor), [])
+  assert.ok(revoked)
+  assert.equal(await reopened.approvals.change(withdrawal), revoked)
+  assert.equal(await reopened.approvals.change(initial), undefined)
+  assert.equal(await open().approvals.resolveApprovedRevision(owner), undefined)
+  const restored = {...initial, expectedRevision: revoked, decisionReference: 'decision:restore'}
+  currentApprovals.add(restored.decisionReference)
+  assert.ok(await reopened.approvals.change(restored))
+  assert.equal(await first.approvals.resolveApprovedRevision(owner), reviewed.revision)
+
+  const rows = await clients[0].collection(prefix + 'document_section_catalog_approvals').get()
+  assert.equal(rows.size, 1)
+  assert.deepEqual(Object.keys(rows.docs[0].data()).sort(), ['ciphertext', 'iv', 'scopeIndex', 'tag'])
+  assert.ok(!JSON.stringify(rows.docs[0].data()).includes(restored.decisionReference))
 })

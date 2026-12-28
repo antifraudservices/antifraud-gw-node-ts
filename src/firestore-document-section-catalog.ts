@@ -1,3 +1,4 @@
+import {randomUUID} from 'node:crypto'
 import {isDeepStrictEqual} from 'node:util'
 import type {Firestore} from '@google-cloud/firestore'
 import type {WorkforceActor} from './index.js'
@@ -54,6 +55,80 @@ export function createFirestoreDocumentSectionCatalog(
       const existing = await protectedIndex.record(owner, catalog)
       if (!isDeepStrictEqual(existing, catalog)) throw new SectionDocumentError('conflict')
       return existing
+    },
+  }
+}
+
+export type DocumentSectionCatalogApprovalChange = Readonly<{
+  scope: CatalogScope
+  expectedRevision: string | null
+  catalogRevision: string | null
+  decisionReference: string
+}>
+
+type CatalogApproval = Readonly<{
+  revision: string
+  decision: Omit<DocumentSectionCatalogApprovalChange, 'scope'>
+}>
+
+/** Only the trusted source changes the active catalog. Section readers see the current approved revision. */
+export function createFirestoreDocumentSectionCatalogApprovals(
+  firestore: Pick<Firestore, 'collection' | 'runTransaction'>, prefix: string, keys: ProtectedDocumentIndexKeys,
+  authority: Readonly<{
+    catalog: CatalogReader
+    authorizeChange(command: DocumentSectionCatalogApprovalChange): Promise<boolean>
+    isApprovalCurrent(command: DocumentSectionCatalogApprovalChange): Promise<boolean>
+  }>,
+) {
+  const entryId = 'selection'
+  const index = createFirestoreProtectedDocumentIndex<CatalogScope, CatalogApproval>(firestore, prefix, keys, {
+    collection: 'document_section_catalog_approvals', domain: 'antifraud.document-section-catalog-approval.v1',
+    scope: owner => [owner.tenantId, owner.organizationReference],
+    entryId: () => entryId,
+    pageSize: 1,
+    invalidCursor: () => new SectionDocumentError('invalid'),
+  })
+
+  function validateScope(scope: CatalogScope): CatalogScope | undefined {
+    if (!matches(reference, scope?.tenantId) || !matches(reference, scope.organizationReference)) return undefined
+    return {tenantId: scope.tenantId, organizationReference: scope.organizationReference}
+  }
+
+  return {
+    async readRevision(scope: CatalogScope): Promise<string | undefined> {
+      const owner = validateScope(scope)
+      return owner ? (await index.get(owner, entryId))?.revision : undefined
+    },
+
+    async resolveApprovedRevision(scope: CatalogScope): Promise<string | undefined> {
+      const owner = validateScope(scope)
+      if (!owner) return undefined
+      const stored = await index.get(owner, entryId)
+      if (!stored || stored.decision.catalogRevision === null
+        || !await authority.isApprovalCurrent({...stored.decision, scope: {...owner}})) return undefined
+      return (await index.get(owner, entryId))?.revision === stored.revision ? stored.decision.catalogRevision : undefined
+    },
+
+    async change(command: DocumentSectionCatalogApprovalChange): Promise<string | undefined> {
+      const scope = validateScope(command.scope)
+      const {expectedRevision, catalogRevision, decisionReference} = command
+      if (!scope || !matches(reference, decisionReference)
+        || (expectedRevision === null ? catalogRevision === null : !matches(reference, expectedRevision))
+        || (catalogRevision !== null && !matches(reference, catalogRevision))) throw new SectionDocumentError('invalid')
+
+      const decision = {expectedRevision, catalogRevision, decisionReference}
+      const approvedCommand = {...decision, scope: {...scope}}
+      if (!await authority.authorizeChange(approvedCommand)) return undefined
+      const current = await index.get(scope, entryId)
+      if (current && isDeepStrictEqual(current.decision, decision)) return current.revision
+      if ((current?.revision ?? null) !== expectedRevision) return undefined
+      if (catalogRevision !== null && ((await authority.catalog.get(scope, catalogRevision))?.revision !== catalogRevision
+        || !await authority.isApprovalCurrent(approvedCommand))) return undefined
+
+      const next = {revision: randomUUID(), decision}
+      if (await index.replaceIf(scope, next, row => (row?.revision ?? null) === expectedRevision)) return next.revision
+      const winner = await index.get(scope, entryId)
+      return winner && isDeepStrictEqual(winner.decision, decision) ? winner.revision : undefined
     },
   }
 }

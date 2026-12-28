@@ -799,6 +799,22 @@ The current portal contract exposes section and classification IDs, media
 types, approved display labels and effective read or write rights. The
 protected catalog retains the source reference for review.
 
+A deployment can back the approved-revision lookup with
+`createFirestoreDocumentSectionCatalogApprovals`. Its trusted enrollment
+service records a controller decision for a catalog that exists in the
+same tenant and organization. The selection is an encrypted row with its
+own revision. A withdrawal remains effective after restart and a retry
+against an older selection revision cannot restore access. The resolver
+checks that the selected approval is current and that the stored selection
+still matches after the authority lookup. Previously filed originals retain
+their exact bytes and become readable again if a new approval grants access.
+
+Browser run `261228-utc-021618` used this selection in Personal and
+Professional. A controller withdrawal during a section list prevented
+the response from revealing either document reference. A fresh Firestore
+client still refused original downloads. A new approval restored access.
+The catalog and controller authority were synthetic.
+
 The synthetic agreements catalog tests this mechanism. Both real portals
 loaded catalog revisions from Firestore through a fresh reader. Each
 opened its existing private originals after activating the review
