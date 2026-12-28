@@ -1614,7 +1614,7 @@ async function handleSectionDocumentIndex(
     rejectServerOwnedAuthority(body)
     const {document, ...file} = parseConfidentialArtifactInput(body)
     const documentReference = (body.document as SchemaOrgConfidentialDocumentGraphInput).documents[0].id
-    writeJson(response, 201, await index.upload(actor, section, {...file, documentReference}))
+    writeJson(response, 201, await index.upload(actor, section, {...file, documentReference}, refreshActor))
     return
   }
   if (request.method === 'POST' && section && action === 'links') {
@@ -1622,7 +1622,7 @@ async function handleSectionDocumentIndex(
     const {documentReference, classification, providerReference, providerDocumentReference} = body
     if (Object.keys(body).length !== 4 || typeof documentReference !== 'string' || typeof classification !== 'string'
       || typeof providerReference !== 'string' || typeof providerDocumentReference !== 'string') throw new SectionDocumentError('invalid')
-    writeJson(response, 201, await index.link(actor, section, {documentReference, classification, providerReference, providerDocumentReference}))
+    writeJson(response, 201, await index.link(actor, section, {documentReference, classification, providerReference, providerDocumentReference}, refreshActor))
     return
   }
   if (request.method === 'GET' && section && action?.endsWith('/file')) {

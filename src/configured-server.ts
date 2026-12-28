@@ -14,7 +14,7 @@ import {isAbsolute} from 'node:path'
 import {pathToFileURL} from 'node:url'
 import {Firestore} from '@google-cloud/firestore'
 import {createGatewayDemoServer} from './demo-server.js'
-import {ConfidentialArtifactMissingError, resolveGatewayPersistenceProfile, type GatewayPersistenceProfile} from './demo-persistence.js'
+import {ConfidentialArtifactMissingError, ConfidentialArtifactStore, resolveGatewayPersistenceProfile, type GatewayPersistenceProfile} from './demo-persistence.js'
 import {FirestorePresentationReplayStore} from './firestore-presentation-replay-store.js'
 import {createKmsReviewedWalletReceiptSigner} from './kms-reviewed-wallet-receipt.js'
 import {
@@ -63,7 +63,8 @@ export type DocumentServiceSource = Readonly<{
   reserveDocumentUpload?: ReserveDocumentUpload
   invoiceIndexRepository?: InvoiceDocumentIndexRepository
   addressableInvoiceIntake?: AddressedInvoiceIntakeSource
-  sectionDocuments?: Omit<SectionIndexDependencies, 'linkedDocuments' | 'admitDocumentUpload'>
+  sectionDocuments?: Omit<SectionIndexDependencies, 'linkedDocuments' | 'admitDocumentUpload' | 'artifactsForTenant'>
+    & Partial<Pick<SectionIndexDependencies, 'artifactsForTenant'>>
   invoiceProofs?: InvoiceProofDependencies
   invoiceIssuing?: InvoiceIssuingDependencies
   standingInvoiceDisclosures?: true
@@ -187,8 +188,11 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
       return scan ? withDocumentFileScan(admitted, scan, false) : admitted
     })
     const sections = source.sectionDocuments
+    const sectionStorage = sections?.artifactsForTenant?.bind(sections)
+      ?? (source.artifacts instanceof ConfidentialArtifactStore
+        ? source.artifacts.forSectionDocuments.bind(source.artifacts) : undefined)
     if (sections && (typeof linkedDocuments.registerInSection !== 'function'
-      || typeof sections.artifactsForTenant !== 'function'
+      || !sectionStorage
       || typeof sections.resolvePolicy !== 'function' || typeof sections.repository?.record !== 'function'
       || typeof sections.repository?.get !== 'function' || typeof sections.repository?.list !== 'function')) {
       throw new Error('Document sections require scoped storage, links and an authoritative policy.')
@@ -260,9 +264,9 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
     })
     const resolveRequest = requests ? requests.resolveRequest.bind(requests) : signing?.resolveRequest
     if (signing && !resolveRequest) throw new Error('Fulfillment signing requires an authoritative request source.')
-    const sectionIndex = sections && new SectionDocumentIndex({...sections, linkedDocuments, admitDocumentUpload,
+    const sectionIndex = sections && sectionStorage && new SectionDocumentIndex({...sections, linkedDocuments, admitDocumentUpload,
       artifactsForTenant: tenantId => {
-        const scoped = sections.artifactsForTenant(tenantId)
+        const scoped = sectionStorage(tenantId)
         return scan ? withDocumentFileScan(scoped, scan, false) : scoped
       },
     })

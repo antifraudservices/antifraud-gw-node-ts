@@ -806,8 +806,14 @@ for the selected company.
 ## Private document sections
 
 A deployment can enable private sections in the document runtime through
-`sectionDocuments`. The source module supplies current section policy,
-encrypted metadata storage and a tenant-scoped original store.
+`sectionDocuments`. The source module supplies current section policy and
+encrypted metadata storage. The built-in confidential artifact store uses
+a separate tenant-scoped namespace for section originals by default. A
+deployment with an existing independent store may supply
+`sectionDocuments.artifactsForTenant` explicitly. That adapter must keep
+section originals outside the general artifact and invoice namespace.
+Existing independent stores retain their current object identities through
+that explicit configuration.
 The Gateway scopes provider bindings to the exact section and supplies that
 section to the trusted provider resolver. The initial fixture
 contains an agreements section using Schema.org `DigitalDocument` PDFs.
@@ -876,6 +882,24 @@ new content identifier and can be filed as a separate version. A provider
 link whose bytes change stops serving the previous entry. Filing preserves
 provenance and exact bytes. A signature or issuer verification continues
 through its separate workflow.
+
+The Gateway rechecks the same assignment and catalog after upload
+admission or a provider fetch. A withdrawal detected at those checks
+stops the protected file write or provider binding. Before publishing
+the entry and after the index write completes, the Gateway confirms that
+the current classification still permits the exact media type and the
+actor still has filing permission. If authority changes while a protected
+write is already completing, the write can remain private. A withdrawn
+actor receives no filing receipt. An authorized retry can recover the same
+entry and original. Quota reservations and private staged bytes follow
+the existing retention and reconciliation rules.
+
+Browser run `261228-utc-030232` withdrew the protected catalog approval during
+upload admission and during the provider fetch in both portals. Neither
+attempt created an original or link in the selected section. Reapproving
+the catalog allowed the same original and link to be filed and reopened
+byte for byte. The configured Firestore test separately confirmed that
+the general artifact route could not release a section original.
 
 The Gateway derives scope from the current tenant and organization.
 Section metadata uses encrypted storage and keyed exact lookup. Uploaded

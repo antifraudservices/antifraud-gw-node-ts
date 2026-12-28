@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Recheck the current assignment and classification before publishing uploaded or linked section originals and returning a filing receipt. Keep built-in section originals in a separate tenant-scoped namespace.
+
 - Let an approved ERPNext installation discover and confirm its authorized invoice drafts without a manually supplied invoice version.
 
 - Prove Gateway readiness and protected education downloads during a real ClamAV outage and recovery.

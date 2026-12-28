@@ -283,6 +283,13 @@ export class ConfidentialArtifactStore {
     }
   }
 
+  forSectionDocuments(tenantId: string): ConfidentialArtifactRepository {
+    const sections = new ConfidentialArtifactStore({
+      objects: this.#objects, wallet: this.#wallet, objectPrefix: this.#objectPrefix + 'section-',
+    })
+    return sections.forTenant(tenantId)
+  }
+
   put(input: Parameters<ConfidentialArtifactRepository['put']>[0]) {
     return this.#put(input)
   }

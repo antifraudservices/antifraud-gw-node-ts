@@ -99,14 +99,14 @@ export class LinkedDocumentManager {
   }
 
   registerInSection(actor: WorkforceActor, reference: ProviderDocumentReference, section: string,
-    validate: (receipt: RegisteredLinkedDocument) => void,
+    validate: (receipt: RegisteredLinkedDocument) => void | Promise<void>,
   ): Promise<RegisteredLinkedDocument> {
     return this.#register(actor, reference, undefined, validate, section)
   }
 
   async #register(
     actor: WorkforceActor, reference: ProviderDocumentReference, expectedId?: string,
-    validate?: ValidateLinkedOriginal, section?: string,
+    validate?: (original: Readonly<Original & {artifactId: string}>) => void | Promise<void>, section?: string,
   ): Promise<RegisteredLinkedDocument> {
     if (!actor.active || !actor.groupReferences.length || !actor.capabilities.includes('linked-document:register')
       || typeof actor.tenantId !== 'string' || !scopeReferenceShape.test(actor.tenantId)
@@ -122,7 +122,7 @@ export class LinkedDocumentManager {
     const source = {tenantId: actor.tenantId, organizationReference: actor.organizationReference}
     const candidate = {providerReference, documentReference}
     const original = await this.#recover(source, candidate, expectedId, section)
-    validate?.(original)
+    if (validate) await validate(original)
     const {artifactId, mediaType, fileName} = original
     const receipt = Object.freeze({artifactId, mediaType, fileName})
     const bindingScope = section ? {...source, section} : source
