@@ -1,9 +1,10 @@
 """Origin-bound HTTP client for the ERPNext accounting destination example."""
 import json
 import re
+import ssl
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, unquote, urlsplit
-from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
+from urllib.request import HTTPRedirectHandler, HTTPSHandler, ProxyHandler, Request, build_opener
 
 
 _RESOURCES = ("/api/resource/Purchase%20Invoice", "/api/resource/File")
@@ -25,7 +26,7 @@ def _safe_segment(value):
 
 
 class ErpNextAccountingTransport:
-    def __init__(self, origin, credential, *, allow_loopback_http=False, timeout=20,
+    def __init__(self, origin, credential, *, ca_file=None, allow_loopback_http=False, timeout=20,
                  max_json_bytes=1024 * 1024, max_pdf_bytes=8 * 1024 * 1024):
         if _CONTROL.search(origin) or any(mark in origin for mark in ("\\", "?", "#")):
             raise ValueError("Configure one ERPNext origin.")
@@ -43,7 +44,14 @@ class ErpNextAccountingTransport:
         self._timeout = timeout
         self._max_json_bytes = max_json_bytes
         self._max_pdf_bytes = max_pdf_bytes
-        self._opener = build_opener(ProxyHandler({}), _NoRedirect())
+        handlers = [ProxyHandler({}), _NoRedirect()]
+        if parsed.scheme == "https":
+            context = ssl.create_default_context(cafile=ca_file)
+            context.minimum_version = max(context.minimum_version, ssl.TLSVersion.TLSv1_2)
+            handlers.append(HTTPSHandler(context=context))
+        elif ca_file is not None:
+            raise ValueError("An ERPNext certificate authority requires HTTPS.")
+        self._opener = build_opener(*handlers)
 
     def request(self, path, method="GET", payload=None):
         resource_path, _, query = path.partition("?")
