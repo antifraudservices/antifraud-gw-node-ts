@@ -780,6 +780,7 @@ type AntifraudGatewayHttpDependencies = {
   fulfillmentSigning?: FulfillmentSigningManager
   fulfillmentRequests?: FulfillmentRequestManager
   educationBooklets?: EducationBookletExportManager
+  checkDocumentReadiness?(): Promise<boolean>
   resolveActor: (bearerCredential: string) => Promise<WorkforceActor | undefined>
 }
 
@@ -798,6 +799,12 @@ async function handleGatewayRequest(
     const url = new URL(request.url ?? '/', 'http://gateway.invalid')
     if (request.method === 'GET' && (url.pathname === '/healthz' || url.pathname === '/health')) {
       writeJson(response, 200, { status: 'ok' })
+      return
+    }
+    if (request.method === 'GET' && request.url === '/readyz' && input.checkDocumentReadiness) {
+      response.setHeader('cache-control', 'no-store')
+      const ready = await input.checkDocumentReadiness()
+      writeJson(response, ready ? 200 : 503, {status: ready ? 'ok' : 'unavailable'})
       return
     }
     if (request.method === 'GET' && isPublicOrganizationCredentialRoute(url.pathname)) {

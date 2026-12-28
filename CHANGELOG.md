@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add document Gateway readiness that confirms a clean scanner verdict and exposes only an unavailable status during scanner failure.
+
 - Require scanner configuration in hosted document runtimes and scan exact originals supplied by invoice, acceptance, agreement and education evidence sources before use.
 
 - Render a private printable education booklet annex for the holder’s exact selected credentials after verification and a current authorization check.
