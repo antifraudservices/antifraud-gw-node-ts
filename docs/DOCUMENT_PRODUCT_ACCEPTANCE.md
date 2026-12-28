@@ -2217,23 +2217,36 @@ npm run build
 NODE_ENV=test node --test test/firestore-document-backup.restore.mjs
 ```
 
-The test files two synthetic invoice pairs and records access for an
-accounting installation. It withdraws one pair and revokes a token before
-exporting. After import, the owner still sees both invoice pairs in the
-index. The accounting installation receives only the retained PDF and XML,
-byte for byte. Withdrawn grants, the revoked token and another installation
-remain denied. Opening a protected grant with the wrong key fails with a
-generic error. The test checks the export files for the original contents
-and the synthetic bearer tokens.
+The test files two synthetic invoice pairs and records access for one
+accounting installation. It exports a snapshot, withdraws one pair and
+revokes an accounting token, then exports a second snapshot. An
+independent restore of the second snapshot preserves the withdrawals.
+It recovers the retained PDF and XML byte for byte and refuses access
+through a different installation. The owner can still recover both
+pairs. The files from both exports keep original contents and bearer credentials
+out of plaintext. The restored service returns a generic unavailable
+response if the operator supplies the wrong protection key.
 
-Restoration preserves the state captured in the snapshot. If the
-selected backup predates a withdrawal or a token revocation, keep the
-recovered document service private until the current authority and all
-intervening access changes have been reconciled. The deployment recovery
-test must cover that reconciliation, the actual key custody, the backup
-and object stores, and approved linked providers before access resumes.
-The emulator test covers uploaded originals and a snapshot taken after
-the two withdrawals. [Firestore emulator export and import](https://firebase.google.com/docs/emulator-suite/connect_firestore#import_and_export_data)
+The older snapshot is restored with the Gateway closed. The test reads
+back the affected grant IDs, their organization scope and the original
+versions, then reapplies the exact live decisions recorded outside the
+backup. It uses the protected disclosure and token admission repositories
+and checks the persisted withdrawal after each replay. A second replay
+keeps the same outcome. Only then does the replacement Gateway open.
+It confirms the same exact owner and accounting readback and denies both
+withdrawn grants and the revoked token.
+The isolated Firestore recovery run is recorded under `261228-utc-033011`.
+
+For a deployment, obtain the complete intervening authority decisions
+from independently retained records and reconcile them before serving
+the restored index. Unresolved decisions leave the restored service
+private. Apply the scope and exact-version checks to the record being
+changed, and confirm with an authorized read and an expected denial
+after reopening. The emulator run covers uploaded originals, direct
+accounting grants and recipient token revocation. Deployed key custody,
+backup and object stores, standing rules and current linked providers
+still need environment acceptance.
+[Firestore emulator export and import](https://firebase.google.com/docs/emulator-suite/connect_firestore#import_and_export_data)
 
 ### Cumulative clean checkout and local network
 
