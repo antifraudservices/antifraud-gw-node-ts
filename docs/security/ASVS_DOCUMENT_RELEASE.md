@@ -226,6 +226,17 @@ at revision `bd65ce6`.
 [Gateway settlement harness](../../test/firestore-invoice-settlement.emulator.mjs) ·
 [OWASP ASVS authorization](https://github.com/OWASP/ASVS/blob/v5.0.0/5.0/en/0x17-V8-Authorization.md)
 
+The configured encrypted invoice verification run also exercises ASVS 5.0.0
+V8.2.2 and V8.3.1 at the Gateway operation boundary. A signed source token
+with the wrong client, missing read scope or a withdrawn assignment cannot
+reach registered custody. The real local HTTPS and Firestore composition
+denies a foreign tenant and withholds a committed reply after revocation.
+The evidence covers the configured source runtime with synthetic
+enrollment. Hosted custody and enrollment still require their own
+acceptance. See the
+[configured source tests](../../test/document-access-token-resolver.test.mjs)
+and the [encrypted HTTPS composition](../../test/firestore-invoice-communication-http.emulator.mjs).
+
 ## Next release checks
 
 | Boundary | Evidence needed in Test Network |

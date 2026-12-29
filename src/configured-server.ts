@@ -2,6 +2,8 @@ import {AddressedInvoiceIntake, type AddressedInvoiceIntakeSource, type InvoiceD
 import type {AdmitDocumentUpload, ReserveDocumentUpload} from './document-upload-quota.js'
 import {createClamdDocumentScanner, requireCleanDocument, withDocumentFileScan} from './document-file-scanner.js'
 import {createFirestoreInvoiceSettlements} from './firestore-invoice-settlement.js'
+import {EncryptedInvoiceCommunicationExchange, type RegisteredInvoiceCommunicationEnrollment} from './encrypted-invoice-communication-exchange.js'
+import {FirestoreInvoiceCommunicationJobs} from './firestore-invoice-communication-jobs.js'
 import {InvoiceIssuingManager, type InvoiceIssuingDependencies} from './invoice-issuing-manager.js'
 import {FulfillmentRequestManager, type FulfillmentRequestDependencies} from './fulfillment-request-manager.js'
 import {FulfillmentSigningManager, type FulfillmentSigningDependencies} from './fulfillment-signing-manager.js'
@@ -20,9 +22,9 @@ import {FirestorePresentationReplayStore} from './firestore-presentation-replay-
 import {createKmsReviewedWalletReceiptSigner} from './kms-reviewed-wallet-receipt.js'
 import {
   createAntifraudGatewayHttpHandler, handleReviewedWalletApprovalRequest, resolveGatewayNetworkProfile,
-  type ConfidentialArtifactRepository,
+  type ConfidentialArtifactRepository, type WorkforceActor,
 } from './index.js'
-import {createDocumentAccessTokenResolvers} from './document-access-token-resolver.js'
+import {createDocumentAccessTokenResolvers, type DocumentAccessTokenBinding} from './document-access-token-resolver.js'
 import {DocumentDisclosureManager, type DocumentDisclosureRecipient, type DocumentDisclosureRepository} from './document-disclosure-manager.js'
 import {LinkedDocumentManager, type LinkedDocumentRepository} from './linked-document-manager.js'
 import {createAdmittedLinkedProviderResolver} from './firestore-linked-provider-admissions.js'
@@ -67,6 +69,11 @@ export type DocumentServiceSource = Readonly<{
   sectionDocuments?: Omit<SectionIndexDependencies, 'linkedDocuments' | 'admitDocumentUpload' | 'artifactsForTenant'>
     & Partial<Pick<SectionIndexDependencies, 'artifactsForTenant'>>
   invoiceProofs?: InvoiceProofDependencies
+  invoiceCommunications?: Readonly<{
+    firestore: ConstructorParameters<typeof FirestoreInvoiceCommunicationJobs>[0]
+    prefix: string
+    resolveEnrollment(binding: DocumentAccessTokenBinding, actor: WorkforceActor): Promise<RegisteredInvoiceCommunicationEnrollment | undefined>
+  }>
   invoiceIssuing?: InvoiceIssuingDependencies
   invoiceSettlements?: Readonly<{
     firestore: Parameters<typeof createFirestoreInvoiceSettlements>[0]
@@ -251,6 +258,26 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
         findCheckoutReceipt: intake?.repository.findCheckoutReceipt?.bind(intake.repository),
       })
       : undefined
+    const communicationSource = source.invoiceCommunications
+    if (communicationSource !== undefined && (!invoiceProofVerification
+      || typeof communicationSource?.resolveEnrollment !== 'function'
+      || typeof communicationSource.firestore?.collection !== 'function'
+      || typeof communicationSource.firestore?.runTransaction !== 'function')) {
+      throw new Error('Configured invoice Communications require protected invoice verification, durable jobs and registered custody.')
+    }
+    const invoiceCommunications = communicationSource && invoiceProofVerification && new EncryptedInvoiceCommunicationExchange({
+      jobs: new FirestoreInvoiceCommunicationJobs(communicationSource.firestore, communicationSource.prefix),
+      verification: invoiceProofVerification,
+      async authenticate(credential) {
+        const authorization = await auth.resolveSourceAuthorization(credential)
+        if (!authorization?.actor.capabilities.includes('confidential-artifact:read')) return undefined
+        const {actor, binding} = authorization
+        const enrollment = await communicationSource.resolveEnrollment(binding, actor)
+        if (!enrollment || typeof enrollment.open !== 'function' || typeof enrollment.seal !== 'function') return undefined
+        return {actor, clientId: binding.clientId, enrollmentVersion: enrollment.enrollmentVersion,
+          open: enrollment.open.bind(enrollment), seal: enrollment.seal.bind(enrollment)}
+      },
+    })
     const settlementSource = source.invoiceSettlements
     if (settlementSource && (!source.invoiceIndexRepository || !invoiceProofVerification
       || typeof settlementSource.authority?.resolveAuthorizedInvoice !== 'function'
@@ -354,7 +381,7 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
       artifacts, artifactsForTenant, linkedDocuments, invoiceIndex, addressedInvoiceIntake, invoiceProofVerification, admitDocumentUpload, sectionIndex,
       invoiceIssuing: invoiceIssuing && new InvoiceIssuingManager(invoiceIssuing,
         source.standingInvoiceDisclosures ? manager.applyStandingInvoiceRules.bind(manager) : undefined),
-      invoiceSettlements,
+      invoiceSettlements, invoiceCommunications,
       fulfillmentRequests: requests,
       fulfillmentSigning: signing && resolveRequest && new FulfillmentSigningManager({...signing, resolveRequest}),
       agreementProofs: scannedAgreement && new AgreementProofManager(scannedAgreement),

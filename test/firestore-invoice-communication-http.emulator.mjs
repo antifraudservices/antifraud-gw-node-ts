@@ -5,10 +5,10 @@
 // 4. A restarted Gateway returns the protected reply for the exact request. A concurrent retry cannot commit twice.
 // 5. A substituted envelope, a foreign scope and a revoked assignment cannot retrieve the committed invoice evidence.
 // 6. With the packed SDK candidate, drive the same HTTPS route from the SDK and reusable virtual BFF, and verify exact PDF bytes and withdrawal.
-// 7. With the CH Personal checkout and packed SOS SDK, exercise the normal portal PDF and FHIR routes with the registered authority.
+// 7. With the configured Gateway, signed OAuth source tokens, CH Personal checkout and packed SOS SDK, exercise the normal portal PDF and FHIR routes with the registered authority.
 import assert from 'node:assert/strict'
 import {execFileSync} from 'node:child_process'
-import {createHash, randomBytes, randomUUID} from 'node:crypto'
+import {createHash, generateKeyPairSync, randomBytes, randomUUID, sign} from 'node:crypto'
 import {once} from 'node:events'
 import {mkdtemp, readFile, rm, writeFile} from 'node:fs/promises'
 import {createServer, request} from 'node:https'
@@ -86,7 +86,7 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
     async get(artifactId) {return files.find(file => hash(file.bytes) === artifactId)},
   }, linkedDocuments: {}})
   for (const document of documents) await index.recordUploaded(buyer, document.contentId, document.mediaType)
-  const verification = new gateway.InvoiceProofVerification({index,
+  const invoiceProofs = {
     async resolveEvidence() {return {issuerReference: manifest.issuerReference, manifestBytes, proof,
       originals: documents.map(({contentId}) => ({artifactId: contentId, origin: 'uploaded'}))}},
     async resolveTrustedIssuer() {return {reference: manifest.issuerReference, key: issuer.publicJWKey}},
@@ -94,12 +94,13 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
       if (artifactId === checkoutId) return checkoutReceipt
       return files.find(file => hash(file.bytes) === artifactId)?.bytes
     },
-    async findCheckoutReceipt() {return checkoutAuthorized ? checkoutId : undefined},
     async verify(input) {
       await verifyPinnedDetachedJws(input.manifestBytes, input.proof, input.trustedIssuer.key, cryptography)
       return {manifest: JSON.parse(Buffer.from(input.manifestBytes).toString()), versionId: hash(input.manifestBytes)}
     },
-  })
+  }
+  const findCheckoutReceipt = async () => checkoutAuthorized ? checkoutId : undefined
+  const verification = new gateway.InvoiceProofVerification({...invoiceProofs, index, findCheckoutReceipt})
   const id = 'request-1'
   const payload = {id, jti: id, thid: 'invoice-thread', type: messageType, from, iss: from, to: [to], aud: audience,
     client_id: client, iat: now, exp: now + 90, body: {data: [{id: 'read', type: 'Communication', relationships: {
@@ -137,15 +138,83 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
     }
   }
   const gatewayRequests = []
+  const tokenIssuer = 'https://issuer.example.invalid/'
+  const tokenAudience = 'https://gateway.example.invalid/document-source'
+  const tokenKeys = chRoot && generateKeyPairSync('rsa', {modulusLength: 2048})
+  function issueToken(subject) {
+    if (!tokenKeys) return subject
+    const encoded = [{typ: 'at+jwt', alg: 'RS256', kid: 'oauth-source'},
+      {iss: tokenIssuer, aud: tokenAudience, sub: subject, client_id: client, jti: 'session:' + subject,
+        iat: now, exp: now + 120, scope: 'document:read-own'}]
+      .map(value => Buffer.from(JSON.stringify(value)).toString('base64url')).join('.')
+    return encoded + '.' + sign('sha256', Buffer.from(encoded), tokenKeys.privateKey).toString('base64url')
+  }
+  const buyerCredential = issueToken('buyer')
+  const foreignCredential = issueToken('foreign')
   async function listen(database) {
-    const server = createServer(tls, gateway.createAntifraudGatewayHttpHandler({invoiceIndex: index, invoiceProofVerification: verification,
-      resolveActor: async bearer => (await authenticate(bearer))?.actor, invoiceCommunications: new gateway.EncryptedInvoiceCommunicationExchange({
-        jobs: new gateway.FirestoreInvoiceCommunicationJobs(database, prefix), verification, authenticate, now: () => now,
-      })}))
+    const jobs = new gateway.FirestoreInvoiceCommunicationJobs(database, prefix)
+    let runtime
+    let handler
+    if (tokenKeys) {
+      const jwks = {keys: [{...tokenKeys.publicKey.export({format: 'jwk'}), kid: 'oauth-source', alg: 'RS256'}]}
+      const artifacts = {
+        async put() {assert.fail('Invoice verification cannot write an original.')},
+        async get(artifactId) {
+          if (artifactId === checkoutId) return {bytes: checkoutReceipt, mediaType: 'application/json'}
+          const file = files.find(item => hash(item.bytes) === artifactId)
+          if (!file) throw new gateway.ConfidentialArtifactMissingError()
+          return file
+        },
+      }
+      runtime = await gateway.createConfiguredAntifraudServer({
+        ANTIFRAUD_RUNTIME: 'documents', ANTIFRAUD_NETWORK_KIND: 'local-network',
+        ANTIFRAUD_TEST_NETWORK_ENABLED: 'true', ANTIFRAUD_DOCUMENT_SOURCE_MODULE: '/trusted/invoice-communications.mjs',
+      }, {async openDocuments() {
+        return {
+          authentication: {
+            source: {issuer: tokenIssuer, audience: tokenAudience, clients: [client], jwks},
+            recipient: {issuer: tokenIssuer, audience: 'urn:example:accounting-disclosure', clients: [client], jwks},
+            now: () => now,
+            async resolveSource(binding) {return (await authenticate(binding.subject))?.actor},
+            async resolveRecipient() {},
+          },
+          invoiceIndexRepository: repository, invoiceProofs,
+          invoiceCommunications: {firestore: database, prefix,
+            async resolveEnrollment(binding, actor) {
+              const enrollment = await authenticate(binding.subject)
+              assert.equal(actor.tenantId, enrollment.actor.tenantId)
+              assert.equal(binding.clientId, enrollment.clientId)
+              return enrollment
+            }},
+          addressableInvoiceIntake: {async authenticate() {}, repository: {
+            findCheckoutReceipt,
+            async reserve() {assert.fail('Invoice verification cannot reserve delivery.')},
+            async finish() {assert.fail('Invoice verification cannot finish delivery.')},
+          }},
+          artifacts, artifactsForTenant: () => artifacts,
+          disclosureRepository: new gateway.InMemoryDocumentDisclosureRepository(),
+          linkedDocuments: new gateway.LinkedDocumentManager({repository: new gateway.InMemoryLinkedDocumentRepository(),
+            async resolveProvider() {}}),
+          async resolveDisclosureRecipient() {}, async close() {},
+        }
+      }})
+      handler = runtime.server.listeners('request')[0]
+    } else {
+      handler = gateway.createAntifraudGatewayHttpHandler({invoiceIndex: index, invoiceProofVerification: verification,
+        resolveActor: async bearer => (await authenticate(bearer))?.actor,
+        invoiceCommunications: new gateway.EncryptedInvoiceCommunicationExchange({
+          jobs, verification, authenticate, now: () => now,
+        })})
+    }
+    assert.equal(typeof handler, 'function')
+    const server = createServer(tls, handler)
     if (chRoot) server.on('request', req => gatewayRequests.push([req.method, req.url]))
     server.listen(0, '127.0.0.1')
     await once(server, 'listening')
-    const close = () => new Promise(resolve => server.close(resolve))
+    const close = async () => {
+      if (server.listening) await new Promise(resolve => server.close(resolve))
+      await runtime?.close()
+    }
     t.after(close)
     const baseUrl = 'https://127.0.0.1:' + server.address().port
     const wire = (path, {method, headers, body}) => new Promise((resolve, reject) => {
@@ -158,7 +227,7 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
       req.setTimeout(12_000, () => req.destroy(new Error('Local invoice HTTPS request timed out.')))
       req.end(body)
     })
-    const post = async (path, encrypted = ciphertext, bearer = 'buyer') => {
+    const post = async (path, encrypted = ciphertext, bearer = buyerCredential) => {
       const {status, headers, bytes} = await wire(path, {method: 'POST', body: JSON.stringify({request: encrypted}),
         headers: {authorization: 'Bearer ' + bearer, 'content-type': 'application/json'}})
       return {status, headers, body: bytes.toString()}
@@ -203,7 +272,7 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
   assert.equal((await restarted.post(retrieve)).status, 404)
   checkoutAuthorized = true
   assert.equal((await restarted.post(retrieve, substituted)).status, 404)
-  assert.equal((await restarted.post(retrieve, ciphertext, 'foreign')).status, 404)
+  assert.equal((await restarted.post(retrieve, ciphertext, foreignCredential)).status, 404)
   enrollmentVersion = 'enrollment:2'
   assert.equal((await restarted.post(retrieve)).status, 404)
   enrollmentVersion = 'enrollment:1'
@@ -244,7 +313,7 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
       requests.push([options.method, new URL(url).pathname])
       return restarted.fetch(url, options)
     }
-    const sdk = new AntifraudGatewayClient({baseUrl: restarted.baseUrl, fetch, bearerCredential: async () => 'buyer', invoiceCommunication})
+    const sdk = new AntifraudGatewayClient({baseUrl: restarted.baseUrl, fetch, bearerCredential: async () => buyerCredential, invoiceCommunication})
     const prepared = await sdk.prepareIndexedInvoiceVerification(documents[0].contentId, version)
     if (chRoot === undefined) await Promise.all([prepared.submit(), prepared.submit()])
     else {
@@ -254,7 +323,7 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
     assert.equal((await prepared.readReply()).checkoutReceiptArtifactId, checkoutId)
     assert.equal(seals, 3)
     const selection = {kind: 'indexed', artifactId: documents[0].contentId, manifestVersion: version,
-      invoiceReference: manifest.invoiceReference, issuerReference: manifest.issuerReference, gatewayAccessToken: 'buyer'}
+      invoiceReference: manifest.invoiceReference, issuerReference: manifest.issuerReference, gatewayAccessToken: buyerCredential}
     const bff = createVerifiedInvoicePdfRoute({portalOrigin: 'https://portal.example.invalid', gatewayEndpoint: restarted.baseUrl,
       resolveSelection: async () => selection, resolveInvoiceCommunication: async () => invoiceCommunication, fetch})
     const download = () => bff(new Request('https://portal.example.invalid/api/invoices/pdf?' + new URLSearchParams({invoice: manifest.invoiceReference}),

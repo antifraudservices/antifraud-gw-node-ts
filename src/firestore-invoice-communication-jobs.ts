@@ -51,7 +51,7 @@ export class FirestoreInvoiceCommunicationJobs {
   readonly #collectionName: string
 
   constructor(private readonly firestore: Pick<Firestore, 'collection' | 'runTransaction'>, collectionPrefix: string) {
-    if (!/^[a-z][a-z0-9_]{0,127}$/u.test(collectionPrefix)) {
+    if (typeof collectionPrefix !== 'string' || !/^[a-z][a-z0-9_]{0,127}$/u.test(collectionPrefix)) {
       throw new TypeError('Invoice Communication jobs require a server-owned collection prefix.')
     }
     this.#collectionName = collectionPrefix + 'invoice_communication_jobs'
