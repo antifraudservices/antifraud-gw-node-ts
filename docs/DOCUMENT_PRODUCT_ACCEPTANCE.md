@@ -2759,6 +2759,32 @@ still requires configured identity and ERP enrollment evidence.
   the indexed original, document disclosure and issuer-proof contracts.
 
 
+### Professional licence purchase and accounting retrieval
+
+A composed local run started from a confirmed CAD 2.50 order in the SOS
+professional licence manager. The Checkout adapter returned synthetic
+sandbox responses. Repeated confirmation retained the issued PDF, UBL
+and separate checkout receipt. The shared FHIR reader recovered the
+exact stored inputs. The sender SDK delivered all three files to the
+configured document Gateway. A separately admitted seller signed the
+canonical invoice manifest with ML-DSA-65 and the Gateway validated
+and registered the detached proof for the PDF and UBL.
+
+The buyer read the three originals and granted both signed invoice
+representations to the accounting installation. Using its own signed
+credential, the installation discovered the invoice and recovered all
+three exact files. Real local ERPNext read back one CAD 2.50 draft with
+three private attachments. A second import returned the same draft.
+Another organization and another accounting installation were denied.
+Removing the UBL grant stopped receipt retrieval and a subsequent
+import by the original installation. The issued invoice and the
+checkout receipt retained separate evidence bindings.
+
+This run used an emulated Firestore document index, synthetic organization
+admissions and an explicit fixture policy with no separate receiving
+document for this licence order. Live Stripe sandbox confirmation,
+production enrollment and Test Network remain separate acceptance steps.
+
 ### Future invoice portal candidate
 
 Personal and Professional both use `StandingInvoiceAccessWorkspace` from
