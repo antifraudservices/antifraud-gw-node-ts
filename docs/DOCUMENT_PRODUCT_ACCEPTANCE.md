@@ -144,8 +144,37 @@ Withdrawing the professional disclosure leaves the holder's access available.
 Revoking the holder's token then blocks both download and settlement access.
 A changed PDF, another invoice, another owner index, a changed adjudication
 version or withdrawn issuer trust blocks access to the affected settlement.
-Connecting partner payment feeds and showing settlements in the personal and
-professional portals remain separate acceptance steps.
+Connecting a partner payment feed and proving the full Professional browser
+journey remain separate acceptance steps.
+
+### Veterinary demonstration in PetChain
+
+Use the PetChain flavour of Connect Health Personal for the owner and the
+veterinary workflow in Connect Health Professional for the clinic. The
+clinical encounter and any disclosures stay in the health data space.
+Antifraud holds the signed clinic invoice in the owner's commercial index
+and tracks payment against its exact version. Continue care when coverage or
+the payer is unavailable.
+
+For the first demonstration, use the locally verified reimbursement path:
+
+1. In PetChain, open **Clinic invoices** from Home and select the invoice.
+   Download the exact original PDF issued by the clinic. The demonstration
+   starts with a synthetic invoice already indexed by the Gateway.
+2. Show the settled clinic balance on a USD 100 invoice while the separate
+   USD 80 reimbursement is pending. After the synthetic payer confirms its
+   transfer, refresh and show the confirmed reimbursement. The USD 20
+   difference is the owner's final cost in this example.
+3. End the holder session and try opening the invoice list and payment
+   details again. The Gateway withholds both.
+
+The [local browser evidence](security/ASVS_DOCUMENT_RELEASE.md) covers this
+holder workflow. Direct payment to the clinic is also verified at the local
+Gateway boundary. A partner pilot must repeat the chosen path with the
+insurer's authorized sandbox, approved coverage and receipt access, and real
+portal authorities. A listing by a verified insurer can introduce the product
+to owners. A listing alone supplies no access to the pet's care records,
+invoice or payment details.
 
 ### Authorized access and delivered copies
 
