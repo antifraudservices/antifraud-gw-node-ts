@@ -2916,6 +2916,13 @@ Another organization and another accounting installation were denied.
 Removing the UBL grant stopped receipt retrieval and a subsequent
 import by the original installation. The issued invoice and the
 checkout receipt retained separate evidence bindings.
+The buyer's verification response can identify the checkout receipt through
+`GET /v1/document-index/invoices/{artifactId}/verification?originals=1`.
+When the current buyer can read both signed invoice representations and
+addressed intake has completed the matching receipt, the response adds
+`checkoutReceiptArtifactId`. The checkout receipt remains a separate
+artifact and can be downloaded through the protected artifact route with
+the buyer's own authorization.
 
 A later local run used the registered-request dispatcher with a synthetic
 confirmed FHIR collection and the actual invoice intake and signing routes.

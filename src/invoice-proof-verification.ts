@@ -9,6 +9,7 @@ import {
 import type {InvoiceProofRepository} from './firestore-invoice-proof-repository.js'
 import {InvoiceIndexError, type InvoiceDocumentIndex} from './invoice-document-index.js'
 import type {WorkforceActor} from './index.js'
+import {readSandboxCheckoutReference, type AddressedInvoiceIntakeSource} from './addressed-invoice-intake.js'
 
 export type ProofScope = Readonly<{tenantId: string; organizationReference: string}>
 type OriginalReference = Readonly<{artifactId: string; origin: 'uploaded' | 'linked'}>
@@ -95,6 +96,7 @@ export type InvoiceProofReceipt = Readonly<{artifactId: string}> & (
       acceptedFulfillmentOriginals?: number
       representation?: 'invoice-pdf' | 'invoice-ubl'
       invoiceOriginals?: Readonly<{pdfArtifactId: string; ublArtifactId: string}>
+      checkoutReceiptArtifactId?: string
       offlineExportAvailable?: true
     }>
 )
@@ -102,7 +104,10 @@ export type InvoiceProofReceipt = Readonly<{artifactId: string}> & (
 const maximumEvidenceBytes = 32 * 1024 * 1024
 
 export class InvoiceProofVerification {
-  constructor(private readonly deps: InvoiceProofDependencies & {index: Pick<InvoiceDocumentIndex, 'exactEntry'>}) {}
+  constructor(private readonly deps: InvoiceProofDependencies & {
+    index: Pick<InvoiceDocumentIndex, 'exactEntry'>
+    findCheckoutReceipt?: AddressedInvoiceIntakeSource['repository']['findCheckoutReceipt']
+  }) {}
 
   async check(actor: WorkforceActor, artifactId: string,
     refreshActor: () => Promise<WorkforceActor> = async () => actor,
@@ -110,11 +115,12 @@ export class InvoiceProofVerification {
     const invoice = await this.deps.index.exactEntry(actor, artifactId)
     const scope = {tenantId: actor.tenantId, organizationReference: actor.organizationReference}
     const receipt = await this.#checkOriginal(scope, artifactId, invoice.origin, {mediaType: invoice.mediaType, includeOriginals})
-    const current = await refreshActor()
+    let current = await refreshActor()
     if (current.tenantId !== scope.tenantId || current.organizationReference !== scope.organizationReference) {
       throw new InvoiceIndexError('unavailable')
     }
     await this.deps.index.exactEntry(current, artifactId)
+    let checkoutReceiptArtifactId: string | undefined
     if (receipt.status === 'verified' && receipt.invoiceOriginals) {
       const {pdfArtifactId, ublArtifactId} = receipt.invoiceOriginals
       const [pdf, ubl] = await Promise.all([
@@ -122,15 +128,39 @@ export class InvoiceProofVerification {
         this.deps.index.exactEntry(current, ublArtifactId),
       ])
       if (pdf.mediaType !== 'application/pdf' || ubl.mediaType !== 'application/xml') throw new InvoiceIndexError('unavailable')
-      const live = await refreshActor()
-      if (live.tenantId !== scope.tenantId || live.organizationReference !== scope.organizationReference) {
+      checkoutReceiptArtifactId = await this.#findVerifiedCheckoutReceipt(scope, receipt.invoiceOriginals, receipt.invoiceReference)
+      if (checkoutReceiptArtifactId) {
+        const fresh = await this.#checkOriginal(scope, artifactId, invoice.origin, {mediaType: invoice.mediaType})
+        if (fresh.status !== 'verified' || fresh.manifestVersion !== receipt.manifestVersion
+          || fresh.invoiceReference !== receipt.invoiceReference || fresh.issuerReference !== receipt.issuerReference) {
+          throw new InvoiceIndexError('unavailable')
+        }
+      }
+      current = await refreshActor()
+      if (current.tenantId !== scope.tenantId || current.organizationReference !== scope.organizationReference) {
         throw new InvoiceIndexError('unavailable')
       }
-      await this.deps.index.exactEntry(live, artifactId)
+      await Promise.all([
+        this.deps.index.exactEntry(current, pdfArtifactId),
+        this.deps.index.exactEntry(current, ublArtifactId),
+      ])
     }
-    return receipt.status === 'verified' && this.deps.readOfflineStatus && current.capabilities.includes(invoiceOfflineCapability)
-      ? {...receipt, offlineExportAvailable: true}
-      : receipt
+    if (receipt.status !== 'verified') return receipt
+    return {...receipt, ...(checkoutReceiptArtifactId ? {checkoutReceiptArtifactId} : {}),
+      ...(this.deps.readOfflineStatus && current.capabilities.includes(invoiceOfflineCapability)
+        ? {offlineExportAvailable: true as const} : {})}
+  }
+
+  async #findVerifiedCheckoutReceipt(scope: ProofScope, originals: {pdfArtifactId: string; ublArtifactId: string}, invoiceReference: string) {
+    try {
+      const artifactId = await this.deps.findCheckoutReceipt?.(scope, originals)
+      if (!artifactId) return
+      const receipt = await this.deps.readOriginal(scope, {artifactId, origin: 'uploaded'})
+      if (receipt && readSandboxCheckoutReference(receipt) === invoiceReference
+        && buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update(receipt).digest()) === artifactId) return artifactId
+    } catch {
+      // An unreadable checkout receipt does not change the invoice's independently verified proof.
+    }
   }
 
   /** The disclosure manager has already authorized this exact indexed origin. */
