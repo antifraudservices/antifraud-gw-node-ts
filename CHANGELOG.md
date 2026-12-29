@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Record the SOS billing Claim submission evidence and the remaining portal and payer enrollment acceptance for the human emergency journey.
+
 - Document the locally verified PetChain invoice and reimbursement demonstration and the remaining veterinary insurer pilot checks.
 
 - Record local evidence that an enrolled payer's decision applies only to the billing authority's selected signed invoice and that a payer outage preserves authorized original retrieval.
