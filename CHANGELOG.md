@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Record the local emergency settlement and invoice readback with the Antifraud Node 0.9.0 candidate.
+
 - Exercise both Antifraud portals against the registered invoice Communications in Chromium and verify exact download bytes and denied reuse.
 
 - Discover the current signed invoice version over registered encrypted Communications. Keep every original download version-pinned, and withhold a cached proof when the live result changes.

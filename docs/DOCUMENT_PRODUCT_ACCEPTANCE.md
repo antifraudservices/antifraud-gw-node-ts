@@ -3153,6 +3153,14 @@ The 2026-12-29 composition used Personal at `224cbe0` and Professional
 at `5d29d117`, with packed SOS Node `0.11.2` (`e315f24`), Antifraud Node
 `0.7.0` (`2ea812e`) and FHIR Data Utils `0.8.8` (`d9c3dec`) candidates.
 
+The 0.9.0 Antifraud Node candidate repeated this settlement composition
+using the persisted Task handoff from the local human emergency browser run.
+The test recovered the reimbursed invoice from the actual CH Personal and
+Professional handlers and separately checked direct payment and reimbursement
+against the configured local Gateway. The payer and payment evidence were
+synthetic. This is local composition evidence for the same candidate used
+to verify the registered Antifraud browser downloads.
+
 ### Professional licence purchase and accounting retrieval
 
 A composed local run started from a confirmed CAD 2.50 order in the SOS
