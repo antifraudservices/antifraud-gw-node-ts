@@ -1366,6 +1366,10 @@ async function handleGatewayRequest(
     const settlement = url.pathname.match(/^\/v1\/document-index\/invoice-settlements\/([A-Za-z0-9][A-Za-z0-9_.:-]{0,127})$/u)
     if (settlement && input.invoiceSettlements && (request.method === 'GET' || request.method === 'POST')) {
       response.setHeader('cache-control', 'no-store')
+      if (request.method === 'GET' && input.invoiceCommunications?.servesInvoiceSettlements) {
+        writeJson(response, 404, {error: 'Invoice settlement is unavailable.'})
+        return
+      }
       const capability = request.method === 'GET' ? invoiceSettlementReadCapability : invoiceSettlementRecordCapability
       if (!actor.active || !actor.capabilities.includes(capability)) {
         writeAuthRejection(response, 403, 'protected_request', 'source_not_authorized', 'Invoice settlement access is required.')

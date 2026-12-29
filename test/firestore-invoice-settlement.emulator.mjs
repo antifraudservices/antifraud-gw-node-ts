@@ -14,6 +14,7 @@
 // 13. Registered holder and delegated staff recover representations exclusively through encrypted POST. Direct invoice GET cannot disclose evidence.
 // 14. With the Personal browser gate enabled, open the invoice page and download each representation, including the original during payer outage.
 // 15. With the Professional browser gate enabled, use its deployed-style Next.js BFF and deny delegated invoice access after grant withdrawal.
+// 16. A registered settlement reader uses encrypted POST for the exact invoice balance. Direct GET, stale replies, other tenants and document-only scopes are denied.
 import assert from 'node:assert/strict'
 import {createHash, generateKeyPairSync, randomBytes, randomUUID, sign} from 'node:crypto'
 import test from 'node:test'
@@ -529,6 +530,69 @@ test('reconciles direct payment and reimbursement independently across Gateway c
   assert.equal(final.invoiceBalanceMinor, 0)
   assert.equal(final.ownerReimbursementBalanceMinor, 0)
   assert.deepEqual(await reopened.read(owner, reimbursement), final)
+  await t.test('reads the exact settlement through registered encrypted Communications', async child => {
+    const enroll = await createHealthInvoiceCustody(cryptography)
+    const subjects = ['owner', 'clinic', 'foreign', 'unscoped']
+    const credentials = new Map(await Promise.all(subjects.map(async subject => [subject, await enroll(tokenBinding(subject))])))
+    const registered = await gw.createConfiguredAntifraudServer(environment, {async openDocuments() {
+      return {...source, invoiceCommunications: {firestore: other, prefix, settlements: true,
+        async resolveEnrollment(binding) {
+          return credentials.get(binding.subject)?.enrollment
+        },
+      }}
+    }})
+    const {server: settlementServer} = registered
+    settlementServer.listen(0, '127.0.0.1')
+    child.after(() => {settlementServer.closeAllConnections(); return registered.close()})
+    await once(settlementServer, 'listening')
+    const origin = 'http://127.0.0.1:' + settlementServer.address().port
+    const path = '/v1/didcomm/communications'
+    const invoiceVersion = invoices.get(reimbursement).invoiceVersion
+    const legacy = await fetch(origin + '/v1/document-index/invoice-settlements/' + reimbursement,
+      {headers: {authorization: 'Bearer ' + token('owner')}})
+    assert.equal(legacy.status, 404)
+    const headers = subject => ({authorization: 'Bearer ' + token(subject), 'content-type': 'application/json'})
+    const exchange = (url, subject, request) => fetch(origin + url, {
+      method: 'POST', headers: headers(subject), body: JSON.stringify({request}),
+    })
+    async function prepare(subject, version = invoiceVersion) {
+      const {transport} = credentials.get(subject)
+      const id = randomUUID()
+      const envelope = await transport.seal({id, thid: id, body: {
+        data: [{id: 'balance', type: 'Communication', relationships: {
+          operationDocument: {data: {type: 'Attachment', id: 'work'}},
+        }}],
+      }, attachments: [{id: 'work', media_type: 'application/vnd.api+json', data: {json: {data: [{
+        type: 'Invoice', id: reimbursement,
+        meta: {request: {method: 'GET', operation: 'read-invoice-settlement'}, manifestVersion: version},
+      }]}}}]})
+      return {id, subject, transport, envelope}
+    }
+    const prepareOwner = await prepare('owner')
+    for (const prepared of [prepareOwner, await prepare('clinic')]) {
+      const {id, subject, transport, envelope} = prepared
+      assert.equal((await exchange(path, subject, envelope)).status, 202, subject)
+      assert.equal((await exchange(path, subject, envelope)).status, 202, 'Exact retry must retain the same job.')
+      const result = await exchange(path + '/_result', subject, envelope)
+      assert.equal(result.status, 200, subject)
+      const {inReplyTo, threadId, results} = await transport.openVerifiedReply((await result.json()).response)
+      assert.deepEqual({inReplyTo, threadId}, {inReplyTo: id, threadId: id})
+      const {receipts, adjudicationReference, ...publicBalance} = final
+      assert.deepEqual(results, [{communicationId: 'balance', settlement: publicBalance}])
+    }
+    for (const prepared of [await prepare('foreign'), await prepare('unscoped'), await prepare('owner', hash('other version'))]) {
+      assert.equal((await exchange(path, prepared.subject, prepared.envelope)).status, 404, prepared.subject)
+    }
+    try {
+      payerAvailable = false
+      assert.equal((await exchange(path + '/_result', 'owner', prepareOwner.envelope)).status, 404)
+    } finally {
+      payerAvailable = true
+    }
+    assert.equal((await exchange(path + '/_result', 'owner', prepareOwner.envelope)).status, 200)
+    credentials.delete('owner')
+    assert.equal((await exchange(path + '/_result', 'owner', prepareOwner.envelope)).status, 404)
+  })
   if (fixtureRoot) await t.test('both health portals recover the reimbursed invoice through the real Gateway', async child => {
     const {verifyHealthPortalInvoice} = await import('./helpers/health-portal-invoice.mjs')
     const {pdfArtifactId, invoiceVersion: manifestVersion} = invoices.get(reimbursement)

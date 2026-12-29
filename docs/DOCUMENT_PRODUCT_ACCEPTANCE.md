@@ -97,10 +97,11 @@ issuer identity.
 
 ### Settlement of an adjudicated invoice
 
-The optional document service source `invoiceSettlements` enables
-`GET /v1/document-index/invoice-settlements/{invoiceReference}` with
-`invoice:settlement:read` and a POST at the same path with
-`invoice:settlement:record`. The POST accepts only `receiptReference`.
+The optional document service source `invoiceSettlements` enables the
+compatibility GET at `/v1/document-index/invoice-settlements/{invoiceReference}`
+with `invoice:settlement:read`. It also enables the separately authorized
+POST at that path with `invoice:settlement:record`. The POST accepts only
+`receiptReference`.
 Both operations accept one `version` query parameter carrying the exact
 signed manifest content identifier. The Gateway passes it to the billing
 authority and checks the returned binding before reading a provider receipt.
@@ -181,6 +182,36 @@ its separate, unsigned FHIR R4 and R5 projections. They use registered
 encrypted Communications to obtain the invoice evidence. The settlement
 summary uses its separately authorized route. This run uses synthetic payer
 and payment evidence. [Gateway and payer composition](../test/firestore-invoice-settlement.emulator.mjs)
+
+### Registered settlement reads
+
+Set `invoiceCommunications.settlements: true` in the trusted document
+service source after its readers use the registered transport. The Gateway
+requires the configured settlement manager and a current source access token
+with the `invoice:settlement:read` scope and matching workforce capability.
+A delegated original download grant or an invoice read scope cannot authorize
+the balance. The existing proof and settlement authority must both confirm
+the exact indexed PDF, signed invoice version and current adjudication.
+
+Submit `read-invoice-settlement` through the registered Communications
+endpoint and fetch its reply through the same encrypted POST result
+endpoint. The JSON:API operation document uses type `Invoice`, the exact
+invoice reference as its ID, and `meta.manifestVersion` as the signed manifest
+content ID. `meta.request` contains method `GET` and the operation name.
+The read does not accept an invoice version inferred from another record,
+unrelated metadata or original file attachments. A settlement batch can
+contain up to 25 settlement reads. Each result identifies its Communication
+and contains the authorized totals. Provider receipt references and the
+adjudication reference stay with the billing authority.
+
+With this setting the direct settlement GET returns 404. The result POST
+rechecks the live admitted assignment, registered custody, invoice evidence
+and settlement before releasing a saved reply. A changed allocation,
+unavailable payer or revoked credential can make a previous result
+unavailable. An exact retry does not apply any payment. The current portal
+SDK still uses the legacy GET profile. Its registered read and the
+separately authorized receipt-recording operation remain separate migration
+work. [Encrypted settlement composition](../test/firestore-invoice-settlement.emulator.mjs)
 
 ### United States payer interoperability boundaries
 

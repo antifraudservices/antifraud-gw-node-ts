@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Read exact invoice settlement totals through registered encrypted Communications when enabled and deny direct settlement GET on that profile.
+
 - Exercise Professional browser requests for the emergency invoice and FHIR projections, with live delegated grant and session withdrawal.
 
 - Exercise the Personal emergency invoice page in Chromium over HTTPS, including exact PDF and linked FHIR downloads, reimbursement, payer outage and session withdrawal.
