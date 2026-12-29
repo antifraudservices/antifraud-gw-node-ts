@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Exercise the Professional licence worker’s exact buyer readback against the registered HTTPS Gateway and deny confirmation after withdrawal.
+
 - Verify committed qualification and global identity writes and peer block readback with the packed section-upload SDK candidate on isolated local Fabric.
 
 - Prove exact registered section upload, reload and download from the real Personal and Professional portal screens, including tenant denial and withdrawal.
