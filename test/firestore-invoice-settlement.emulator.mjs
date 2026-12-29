@@ -1,3 +1,4 @@
+// Flow contract: reuse shared test fixtures and canonical types; do not introduce duplicated literals.
 // Flow contract: 1. Reopen the exact signed PDF in the owner index and finalized synthetic adjudication under current owner/clinic authority.
 // 2. Record independently verified receipts for insurer-to-clinic and owner-to-clinic payments, using one protected row across retries and concurrent workers.
 // 3. In reimbursement mode, settle the clinic invoice with the owner's payment, then record the insurer-to-owner transfer without reducing the invoice balance again.
@@ -25,6 +26,29 @@ const reimbursement = 'invoice:reimbursement'
 const deductible = 'invoice:deductible'
 const outOfPocketMaximum = 'invoice:out-of-pocket-maximum'
 const allocations = new Map([[direct, 2000], [reimbursement, 2000], [deductible, 10000], [outOfPocketMaximum, 0]])
+
+function assertProtectedSettlementEnvelope(row) {
+  assert.deepEqual(Object.keys(row).sort(), ['ciphertext', 'iv', 'scopeIndex', 'tag'])
+  assert.match(row.scopeIndex, /^[0-9a-f]{64}$/u)
+  assert.match(row.iv, /^[A-Za-z0-9_-]{16}$/u)
+  assert.match(row.tag, /^[A-Za-z0-9_-]{22}$/u)
+  assert.match(row.ciphertext, /^[A-Za-z0-9_-]+$/u)
+  const bytes = Buffer.from(row.ciphertext, 'base64url')
+  assert.equal(bytes.toString('base64url'), row.ciphertext)
+  for (const marker of ['org:owner', 'invoice:direct', 'insurer-reimbursed', '"USD"']) {
+    assert.equal(bytes.includes(marker), false, 'Settlement data must be sealed.')
+  }
+}
+
+test('recognizes the sealed settlement envelope without treating ciphertext text as plaintext', () => {
+  // A representation containing these letters can still carry only opaque bytes.
+  const sealed = {ciphertext: 'rUVSUSD7', iv: Buffer.alloc(12).toString('base64url'),
+    tag: Buffer.alloc(16).toString('base64url'), scopeIndex: 'e'.repeat(64)}
+  assertProtectedSettlementEnvelope(sealed)
+  assert.throws(() => assertProtectedSettlementEnvelope({...sealed, currency: 'USD'}))
+  assert.throws(() => assertProtectedSettlementEnvelope({...sealed,
+    ciphertext: Buffer.from(JSON.stringify({invoiceReference: 'invoice:direct', currency: 'USD'})).toString('base64url')}))
+})
 
 test('reconciles direct payment and reimbursement independently across Gateway clients', {timeout: 45000}, async t => {
   assert.match(process.env.FIRESTORE_EMULATOR_HOST || '', /^127\.0\.0\.1:[0-9]+$/u)
@@ -426,7 +450,7 @@ test('reconciles direct payment and reimbursement independently across Gateway c
   assert.equal(await ledger.record(clinic, reimbursement, 'owner-paid'), undefined)
   const rows = await db.collection(prefix + 'invoice_settlements').get()
   assert.equal(rows.size, 4)
-  assert.doesNotMatch(JSON.stringify(rows.docs.map(row => row.data())), /org:owner|invoice:direct|insurer-reimbursed|USD/)
+  for (const row of rows.docs) assertProtectedSettlementEnvelope(row.data())
   const admitted = await db.collection(prefix + 'document_token_admissions').get()
   assert.doesNotMatch(JSON.stringify(admitted.docs.map(row => row.data())), /session:holder-fixture|session:professional-fixture/u)
 })
