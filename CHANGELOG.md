@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Record additive catalog revisions that preserve existing categories and access, with controller approval bound to the active base revision.
+
 - Confirm manual invoice upload on its POST after exact scoped storage readback, and protect indexed invoice files and checkout receipts from generic downloads.
 
 - Require registered document custody on hosted invoice, section and accounting profiles, and disable direct indexed invoice downloads on the registered Gateway profile.
