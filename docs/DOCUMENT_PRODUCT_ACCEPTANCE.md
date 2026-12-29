@@ -2894,10 +2894,17 @@ Antifraud Node and FHIR Data Utils candidates. Set
 `ANTIFRAUD_TEST_PERSONAL_PORTAL_ROOT` and
 `ANTIFRAUD_TEST_PROFESSIONAL_PORTAL_ROOT` to their source checkouts. Run
 `node --test test/firestore-invoice-settlement.emulator.mjs` after building
-the Gateway. The composed check starts with a synthetic billing authorization
-and an issued EHR invoice. The EHR, payer and receipt provider are fixtures.
-Browser acceptance must still connect the triage and start-of-care flow to
-the finalized encounter and invoice in this composition.
+the Gateway. For the browser composition, first run the registered emergency
+support Playwright profile with the synthetic payer in Connect Health
+Professional. Set `ANTIFRAUD_TEST_EMERGENCY_BILLING_SCOPE` to the resulting
+`emergency-billing-scope.json` test attachment. The file contains the clinic
+and exact patient and service request read back from the committed Task after
+starting care. The EHR fixture supplies a synthetic Encounter associated with
+that Task. Claim submission, issued invoice intake and both portal FHIR
+projections use that patient and clinic. The other source fixtures are the
+payer and the payment receipt provider. The final PDF and FHIR reads use the
+real portal handlers directly. Rendering those reads in the browser and
+the encrypted Communication migration remain separate acceptance checks.
 
 The 2026-12-29 composition used Personal at `224cbe0` and Professional
 at `5d29d117`, with packed SOS Node `0.11.2` (`e315f24`), Antifraud Node

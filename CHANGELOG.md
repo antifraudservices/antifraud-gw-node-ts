@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Compose the Chromium emergency Task readback with clinical billing. Use the same patient, clinic and service request in the Claim, the signed invoice intake and both FHIR projections.
+
 - Exercise the Professional Claim submission worker in the composed emergency invoice test. Require a finalized EHR encounter, reuse the committed receipt on retry and bind payer adjudication to that receipt.
 
 - Exercise emergency invoice delivery and payer adjudication for the same encounter. Refuse another visit of the same patient before storing originals or an issuer proof.
