@@ -4,6 +4,7 @@
 // 4. Read the same signed PDF using independently persisted holder and professional token admissions. Both paths recover identical bytes.
 // 5. Across independent clients, deny another tenant, changed evidence, excess amounts, withdrawn disclosure and revoked token. Preserve exact amount, participants and receipt identities.
 // 6. Expose the payer's final allocation separately from outstanding transfers, including all-owner and all-insurer allocations. An unavailable adjudication leaves the verified original readable.
+// 7. Bind the holder and professional tokens to different portal sessions. Closing either session removes its access while the signed token, assignment and any disclosure remain valid.
 import assert from 'node:assert/strict'
 import {createHash, generateKeyPairSync, randomBytes, randomUUID, sign} from 'node:crypto'
 import test from 'node:test'
@@ -141,6 +142,10 @@ test('reconciles direct payment and reimbursement independently across Gateway c
     capabilities: ['confidential-artifact:read']}}
   const recipient = {...assignment(clinic), roleReference: 'role:billing', installationReference: 'installation:professional'}
   const connection = 'connection:clinic-professional'
+  const holderSession = 'session:holder-fixture'
+  const staffSession = 'session:professional-fixture'
+  const activeSessions = new Set([holderSession, staffSession])
+  let withdrawStaffSessionDuringRead = false
   async function resolveRecipient(reference) {
     if (reference === connection && clinicAccess) return recipient
   }
@@ -151,17 +156,36 @@ test('reconciles direct payment and reimbursement independently across Gateway c
         && actor.employeeReference === identity.employeeReference && actor.assignmentReference === identity.assignmentReference)
     },
     resolveDisclosureRecipient: resolveRecipient,
+    async resolvePortalSession(admission) {
+      if (admission.kind === 'source') {
+        assert.equal(admission.sessionReference, holderSession)
+        assert.deepEqual(admission.binding, tokenBinding('owner'))
+        assert.deepEqual(admission.identity, assignment(owner))
+      } else {
+        assert.equal(admission.kind, 'recipient')
+        assert.equal(admission.sessionReference, staffSession)
+        assert.deepEqual(admission.binding, professionalBinding)
+        assert.deepEqual(admission.identity, recipient)
+        assert.equal(admission.connectionReference, connection)
+      }
+      return activeSessions.has(admission.sessionReference)
+    },
   }
   const admissionWriter = gw.createFirestoreDocumentAccessAdmissions(db, prefix, keys, admissionAuthority)
   const admissionReader = gw.createFirestoreDocumentAccessAdmissions(other, prefix, keys, admissionAuthority)
   const tokenBinding = (subject, clientId = 'settlement-demo') => ({issuer, subject, clientId, tokenId: clientId + ':' + subject})
-  for (const [subject, actor] of Object.entries(sourceActors)) {
-    assert.equal(await admissionWriter.admitSource({binding: tokenBinding(subject), identity: assignment(actor), expiresAt: epoch + 60}), true)
-  }
   const professionalBinding = tokenBinding('professional', 'veterinary-portal')
-  assert.equal(await admissionWriter.admitRecipient({
-    binding: professionalBinding, identity: recipient, connectionReference: connection, expiresAt: epoch + 60,
-  }), true)
+  for (const [subject, actor] of Object.entries(sourceActors)) {
+    const admission = {binding: tokenBinding(subject), identity: assignment(actor), expiresAt: epoch + 60}
+    const admitted = subject === 'owner'
+      ? await admissionWriter.admitPortalSource({...admission, sessionReference: holderSession})
+      : await admissionWriter.admitSource(admission)
+    assert.equal(admitted, true)
+  }
+  const staffAdmission = {binding: professionalBinding, identity: recipient, connectionReference: connection,
+    expiresAt: epoch + 60, sessionReference: staffSession}
+  assert.equal(await admissionWriter.admitPortalRecipient(staffAdmission), true)
+  assert.equal(await admissionWriter.admitRecipient(staffAdmission), false)
   const authentication = {
     source: {issuer, audience, clients: ['settlement-demo'], jwks},
     recipient: {issuer, audience: recipientAudience, clients: ['veterinary-portal'], jwks},
@@ -200,6 +224,10 @@ test('reconciles direct payment and reimbursement independently across Gateway c
         assert.equal(organizationReference, owner.organizationReference)
         const mediaType = mediaTypes.get(id)
         assert.ok(mediaType)
+        if (withdrawStaffSessionDuringRead) {
+          withdrawStaffSessionDuringRead = false
+          activeSessions.delete(staffSession)
+        }
         return {bytes: originals.get(id), mediaType, fileName: mediaType === 'application/pdf' ? 'clinic.pdf' : 'clinic.xml'}
       },
       async put() {assert.fail('No uploads.')}},
@@ -368,11 +396,24 @@ test('reconciles direct payment and reimbursement independently across Gateway c
     assert.deepEqual(result.receipts.map(receipt => receipt.receiptReference), [legitimate])
   }
 
+  withdrawStaffSessionDuringRead = true
+  const withheld = await request(grantPath + '/file', 'professional')
+  assert.equal(withheld.status, 404)
+  assert.doesNotMatch(await withheld.text(), /%PDF/u)
+  assert.equal((await request(grantPath + '/file', 'professional')).status, 401)
+  assert.equal((await request(invoicePath + '/file', 'owner')).status, 200)
+  assert.equal(await admissionWriter.admitPortalRecipient(staffAdmission), false)
+  activeSessions.add(staffSession)
+  assert.equal((await request(grantPath + '/file', 'professional')).status, 200)
   assert.equal((await request(invoicePath + '/disclosures/' + grant.id, 'owner', 'DELETE')).status, 204)
   assert.equal((await request(grantPath + '/file', 'professional')).status, 404)
   assert.equal((await request(invoicePath + '/file', 'owner')).status, 200)
-  await admissionWriter.revoke('source', tokenBinding('owner'))
+  activeSessions.delete(holderSession)
   assert.equal((await request(invoicePath + '/file', 'owner')).status, 401)
+  assert.equal((await send(direct, 'owner')).status, 401)
+  activeSessions.add(holderSession)
+  assert.equal((await send(direct, 'owner')).status, 200)
+  await admissionWriter.revoke('source', tokenBinding('owner'))
   assert.equal((await send(direct, 'owner')).status, 401)
   ownerAccess = false
   assert.equal(await reopened.read(owner, direct), undefined)
@@ -386,4 +427,6 @@ test('reconciles direct payment and reimbursement independently across Gateway c
   const rows = await db.collection(prefix + 'invoice_settlements').get()
   assert.equal(rows.size, 4)
   assert.doesNotMatch(JSON.stringify(rows.docs.map(row => row.data())), /org:owner|invoice:direct|insurer-reimbursed|USD/)
+  const admitted = await db.collection(prefix + 'document_token_admissions').get()
+  assert.doesNotMatch(JSON.stringify(admitted.docs.map(row => row.data())), /session:holder-fixture|session:professional-fixture/u)
 })
