@@ -237,6 +237,16 @@ acceptance. See the
 [configured source tests](../../test/document-access-token-resolver.test.mjs)
 and the [encrypted HTTPS composition](../../test/firestore-invoice-communication-http.emulator.mjs).
 
+The indexed original download extends that local ASVS 5.0.0 V8.2.2 and
+V8.3.1 evidence to the byte retrieval itself. The Gateway checks current
+authority for each encrypted attachment. The SDK binds each fragment to
+the exact manifest, representation, offset and content identifier.
+During the composed HTTPS run the buyer lost permission after the first
+PDF fragment. The BFF withheld the entire PDF. The same run reassembled
+an authorized multi-part PDF and recovered the exact UBL and checkout
+receipt. The retained proof and exact downloaded bytes were checked
+before an authorized PDF or derived FHIR view was returned.
+
 ## Next release checks
 
 | Boundary | Evidence needed in Test Network |

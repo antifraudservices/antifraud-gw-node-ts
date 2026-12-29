@@ -4,7 +4,7 @@
 // 3. The actual invoice proof manager verifies the signed manifest and exact indexed originals.
 // 4. A restarted Gateway returns the protected reply for the exact request. A concurrent retry cannot commit twice.
 // 5. A substituted envelope, a foreign scope and a revoked assignment cannot retrieve the committed invoice evidence.
-// 6. With the packed SDK candidate, drive the same HTTPS route from the SDK and reusable virtual BFF, and verify exact PDF bytes and withdrawal.
+// 6. With the packed SDK candidate, use only encrypted POST to recover the complete multi-chunk PDF, UBL and receipt. Revoke during PDF retrieval and verify no partial response.
 // 7. With the configured Gateway, signed OAuth source tokens, CH Personal checkout and packed SOS SDK, exercise the normal portal PDF and FHIR routes with the registered authority.
 import assert from 'node:assert/strict'
 import {execFileSync} from 'node:child_process'
@@ -67,7 +67,7 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
     typ: 'application/didcomm-encrypted+json', cty: 'JWS', enc: 'A256GCM',
   }, {...sealer.publicJWKey, dBytes: sealer.secretKeyBytes}, recipient.publicJWKey)
   const hash = value => buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update(value).digest())
-  const files = [{bytes: Buffer.from('%PDF-1.4\nfixture\n%%EOF'), role: 'invoice-pdf', mediaType: 'application/pdf', fileName: 'invoice.pdf'},
+  const files = [{bytes: Buffer.from('%PDF-1.4\n' + 'synthetic PDF fixture\n'.repeat(1750) + '\n%%EOF'), role: 'invoice-pdf', mediaType: 'application/pdf', fileName: 'invoice.pdf'},
     {bytes: Buffer.from('<Invoice/>'), role: 'invoice-ubl', mediaType: 'application/xml', fileName: 'invoice.xml'}]
   const documents = files.map(({bytes, role, mediaType}) => ({contentId: hash(bytes), role, mediaType}))
   const manifest = {issuerReference: 'org:supplier', invoiceReference: 'invoice:receipt', documents}
@@ -309,9 +309,16 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
       },
     }
     const requests = []
-    const fetch = (url, options) => {
-      requests.push([options.method, new URL(url).pathname])
-      return restarted.fetch(url, options)
+    let revokeAfterFirstChunk = false
+    const fetch = async (url, options) => {
+      const pathname = new URL(url).pathname
+      requests.push([options.method, pathname])
+      const response = await restarted.fetch(url, options)
+      if (revokeAfterFirstChunk && pathname === retrieve && response.ok) {
+        revokeAfterFirstChunk = false
+        current = {...buyer, active: false}
+      }
+      return response
     }
     const sdk = new AntifraudGatewayClient({baseUrl: restarted.baseUrl, fetch, bearerCredential: async () => buyerCredential, invoiceCommunication})
     const prepared = await sdk.prepareIndexedInvoiceVerification(documents[0].contentId, version)
@@ -332,9 +339,20 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
     const original = await download()
     assert.equal(original.status, 200)
     assert.deepEqual(Buffer.from(await original.arrayBuffer()), files[0].bytes)
-    assert.deepEqual(requests, [['POST', submit], ['POST', retrieve], ['GET', '/v1/document-index/invoices/' + selection.artifactId + '/file'],
-      ['POST', submit], ['POST', retrieve]])
-    current = {...buyer, active: false}
+    const secureRead = [['POST', submit], ['POST', retrieve], ['POST', submit], ['POST', retrieve]]
+    assert.deepEqual(requests, secureRead)
+    requests.length = 0
+    const ubl = await sdk.readVerifiedIndexedInvoiceOriginal({...selection, artifactId: documents[1].contentId, representation: 'invoice-ubl'})
+    const receipt = await sdk.readVerifiedIndexedInvoiceCheckoutReceipt(selection)
+    assert.deepEqual(Buffer.from(ubl.bytes), files[1].bytes)
+    assert.deepEqual(Buffer.from(receipt.bytes), checkoutReceipt)
+    assert.deepEqual(requests, secureRead)
+    requests.length = 0
+    revokeAfterFirstChunk = true
+    const interrupted = await download()
+    assert.equal(interrupted.status, 404)
+    assert.notEqual(interrupted.headers.get('content-type'), 'application/pdf')
+    assert.deepEqual(requests, secureRead.slice(0, 3))
     await assert.rejects(prepared.readReply(), {status: 404})
     assert.equal((await download()).status, 404)
 
@@ -390,8 +408,6 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
           assert.equal(document.content[0].attachment.url, portalOrigin + '/api/invoices/pdf?' +
             new URLSearchParams({invoice: selection.invoiceReference, version}))
         }
-        const secureRead = [['POST', submit], ['POST', retrieve],
-          ['GET', '/v1/document-index/invoices/' + selection.artifactId + '/file'], ['POST', submit], ['POST', retrieve]]
         assert.deepEqual(gatewayRequests, [...secureRead, ...secureRead, ...secureRead])
         gatewayRequests.length = 0
         current = {...buyer, active: false}

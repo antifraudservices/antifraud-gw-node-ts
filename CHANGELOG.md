@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Return bounded encrypted attachments for exact indexed PDF, UBL and checkout receipt reads over registered invoice Communications. Recheck the current buyer and issuer proof for each reply.
+
 - Pin the published Antifraud Node SDK 0.7.0 for exact invoice versions, receipts and registered verification.
 
 - Connect the configured document runtime to durable encrypted invoice verification through the verified source token and registered custody. Require protected issuer verification and a server-owned Firestore collection, and pin the published Antifraud Data Utils 0.9.0 contracts.
