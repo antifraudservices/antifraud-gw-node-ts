@@ -1,7 +1,7 @@
 import {AddressedInvoiceIntake, type AddressedInvoiceIntakeSource, type InvoiceDeliveryDirectory} from './addressed-invoice-intake.js'
 import type {AdmitDocumentUpload, ReserveDocumentUpload} from './document-upload-quota.js'
 import {createClamdDocumentScanner, requireCleanDocument, withDocumentFileScan} from './document-file-scanner.js'
-import type {createFirestoreInvoiceSettlements} from './firestore-invoice-settlement.js'
+import {createFirestoreInvoiceSettlements} from './firestore-invoice-settlement.js'
 import {InvoiceIssuingManager, type InvoiceIssuingDependencies} from './invoice-issuing-manager.js'
 import {FulfillmentRequestManager, type FulfillmentRequestDependencies} from './fulfillment-request-manager.js'
 import {FulfillmentSigningManager, type FulfillmentSigningDependencies} from './fulfillment-signing-manager.js'
@@ -68,7 +68,12 @@ export type DocumentServiceSource = Readonly<{
     & Partial<Pick<SectionIndexDependencies, 'artifactsForTenant'>>
   invoiceProofs?: InvoiceProofDependencies
   invoiceIssuing?: InvoiceIssuingDependencies
-  invoiceSettlements?: ReturnType<typeof createFirestoreInvoiceSettlements>
+  invoiceSettlements?: Readonly<{
+    firestore: Parameters<typeof createFirestoreInvoiceSettlements>[0]
+    prefix: Parameters<typeof createFirestoreInvoiceSettlements>[1]
+    keys: Parameters<typeof createFirestoreInvoiceSettlements>[2]
+    authority: Parameters<typeof createFirestoreInvoiceSettlements>[3]
+  }>
   standingInvoiceDisclosures?: true
   recordWorkloadAccess?: ConstructorParameters<typeof DocumentDisclosureManager>[0]['recordWorkloadAccess']
   agreementProofs?: AgreementProofDependencies | ((sections: SectionDocumentIndex) => AgreementProofDependencies)
@@ -244,6 +249,16 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
     const invoiceProofVerification = invoiceIndex && invoiceProofs
       ? new InvoiceProofVerification({...invoiceProofs, index: invoiceIndex})
       : undefined
+    const settlementSource = source.invoiceSettlements
+    if (settlementSource && (!source.invoiceIndexRepository || !invoiceProofVerification
+      || typeof settlementSource.authority?.resolveAuthorizedInvoice !== 'function'
+      || typeof settlementSource.authority?.readVerifiedReceipt !== 'function')) {
+      throw new Error('Invoice settlements require a protected invoice index, proof verification and authoritative adjudication and receipt readback.')
+    }
+    const invoiceSettlements = settlementSource && source.invoiceIndexRepository && invoiceProofVerification
+      ? createFirestoreInvoiceSettlements(settlementSource.firestore, settlementSource.prefix, settlementSource.keys,
+        settlementSource.authority, {invoiceIndexRepository: source.invoiceIndexRepository, verification: invoiceProofVerification})
+      : undefined
     if (source.standingInvoiceDisclosures && (!source.invoiceIndexRepository || !invoiceProofVerification
       || !source.invoiceIssuing || !source.disclosureRepository.createStandingInvoiceRule || !source.disclosureRepository.listStandingInvoiceRules
       || !source.disclosureRepository.createStandingInvoicePair)) {
@@ -337,7 +352,7 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
       artifacts, artifactsForTenant, linkedDocuments, invoiceIndex, addressedInvoiceIntake, invoiceProofVerification, admitDocumentUpload, sectionIndex,
       invoiceIssuing: invoiceIssuing && new InvoiceIssuingManager(invoiceIssuing,
         source.standingInvoiceDisclosures ? manager.applyStandingInvoiceRules.bind(manager) : undefined),
-      invoiceSettlements: source.invoiceSettlements,
+      invoiceSettlements,
       fulfillmentRequests: requests,
       fulfillmentSigning: signing && resolveRequest && new FulfillmentSigningManager({...signing, resolveRequest}),
       agreementProofs: scannedAgreement && new AgreementProofManager(scannedAgreement),

@@ -109,7 +109,7 @@ export class InvoiceProofVerification {
     includeOriginals = false): Promise<InvoiceProofReceipt> {
     const invoice = await this.deps.index.exactEntry(actor, artifactId)
     const scope = {tenantId: actor.tenantId, organizationReference: actor.organizationReference}
-    const receipt = await this.#checkOriginal(scope, artifactId, invoice.origin, invoice.mediaType, false, includeOriginals)
+    const receipt = await this.#checkOriginal(scope, artifactId, invoice.origin, {mediaType: invoice.mediaType, includeOriginals})
     const current = await refreshActor()
     if (current.tenantId !== scope.tenantId || current.organizationReference !== scope.organizationReference) {
       throw new InvoiceIndexError('unavailable')
@@ -135,11 +135,19 @@ export class InvoiceProofVerification {
 
   /** The disclosure manager has already authorized this exact indexed origin. */
   checkForGrant(scope: ProofScope, artifactId: string, origin: OriginalReference['origin']): Promise<InvoiceProofReceipt> {
-    return this.#checkOriginal(scope, artifactId, origin, undefined, true)
+    return this.#checkOriginal(scope, artifactId, origin, {includeRepresentation: true, accountingDisclosure: true})
+  }
+
+  /** The settlement manager has already authorized the adjudication and selected the indexed PDF. */
+  checkForSettlement(scope: ProofScope, artifactId: string, origin: OriginalReference['origin']): Promise<InvoiceProofReceipt> {
+    return this.#checkOriginal(scope, artifactId, origin, {mediaType: 'application/pdf', includeRepresentation: true})
   }
 
   async #checkOriginal(
-    scope: ProofScope, artifactId: string, origin: OriginalReference['origin'], mediaType?: string, includeRepresentation = false, includeOriginals = false,
+    scope: ProofScope, artifactId: string, origin: OriginalReference['origin'],
+    {mediaType, includeRepresentation, includeOriginals, accountingDisclosure}: {
+      mediaType?: string; includeRepresentation?: boolean; includeOriginals?: boolean; accountingDisclosure?: boolean
+    },
   ): Promise<InvoiceProofReceipt> {
     const result = await this.#resolve(scope, artifactId, origin, mediaType)
     if (result.status !== 'verified') return {status: result.status, artifactId}
@@ -156,7 +164,7 @@ export class InvoiceProofVerification {
         return {status: 'unavailable', artifactId}
       }
     }
-    const supplierPolicy = includeRepresentation ? this.deps.accountingSupplierIdentity : undefined
+    const supplierPolicy = accountingDisclosure ? this.deps.accountingSupplierIdentity : undefined
     if (supplierPolicy || this.deps.fulfillmentAcceptance) {
       try {
         if (supplierPolicy) {
