@@ -3032,6 +3032,45 @@ request and sealing the reply. Revoking the token or assignment withholds
 access. Changing the enrollment version invalidates the stored reply. Accounting installations with
 disclosure tokens retain their own authorization path.
 
+A host enables the delegated profile by supplying
+`invoiceCommunications.resolveDisclosureEnrollment(binding, recipient)` in
+the same deployment-owned source. The Gateway obtains the binding from the
+verified recipient or workload token and resolves its current assignment,
+role or service, installation, and approved source. The registered
+custody adapter cannot replace those values. The Gateway binds the
+recipient identity to the durable reply. Ordinary index credentials
+continue to use the independent source enrollment resolver.
+
+With the delegated profile, send `discover-disclosed-invoices` for the
+current installation page and `verify-disclosed-invoice` for the exact
+artifact and grant. `read-disclosed-invoice-chunk` adds the signed manifest
+version, representation and aligned offset. A checkout receipt requires
+both the PDF and UBL grants and their shared signed version. The Gateway
+checks the original under the existing disclosure manager, then rechecks
+the recipient, grant and issuer proof. The SDK verifies the returned
+attachment bindings and complete original digest before returning bytes.
+
+The delegated composition runs the actual CH Professional API handler
+with a registered clinic session and a separately enrolled accounting
+workload. Both use private grants stored in Firestore. The professional
+handler returns the exact PDF and unsigned FHIR R4/R5 projections under
+its grant and denies both after withdrawal. The accounting worker
+discovers and verifies the invoice, reads the exact PDF, UBL and checkout
+receipt solely over encrypted POST, and writes an unpaid draft in the
+local ERPNext sandbox. It reads all three private files back byte for
+byte. An exact retry returns the same draft. A different installation
+sees no grants and cannot fetch the original. Withdrawing the UBL grant
+withholds the receipt and prevents the accounting worker from confirming
+another import. This evidence uses synthetic parties and an invoice
+fixture. The ERPNext installation is real.
+
+Add `ANTIFRAUD_TEST_CH_PROFESSIONAL_ROOT` for the professional handler
+case and `ANTIFRAUD_TEST_REAL_ERPNEXT=true` for the local accounting
+installation case when running the HTTPS composition. The latter uses the
+existing loopback-only ERPNext sandbox and its dedicated fixture account.
+Neither case uses Test Network payer, commercial provider or ledger
+credentials.
+
 The local configured runtime proof uses actual signed OAuth tokens and a
 synthetic registered custody adapter over HTTPS and a loopback Firestore
 emulator. It exercises the ordinary document runtime with current exact
@@ -3058,8 +3097,8 @@ Generate a short-lived test certificate with IP subject alternative name
 certificate as `NODE_EXTRA_CA_CERTS` when starting Node. The application
 handler uses the ordinary HTTPS client and validates that certificate.
 
-Hosted enrollment and portal configuration, encrypted ERP disclosure,
-and retirement of the direct Gateway verification GET remain pending. The
+Hosted enrollment, portal configuration and retirement of the direct
+Gateway verification GET remain pending. The
 clinical run covers the CH Personal server handler. The rendered browser and
 the CH Professional encrypted disclosure path require separate acceptance.
 

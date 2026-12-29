@@ -7,6 +7,7 @@ export type InvoiceCommunicationJobScope = Readonly<{
   employeeReference: string
   assignmentReference: string
   clientId: string
+  recipientContext?: string
 }>
 
 type EncryptedRequest = Readonly<{messageId: string; ciphertext: string; expiresAt: number; enrollmentVersion: string}>
@@ -115,6 +116,10 @@ export class FirestoreInvoiceCommunicationJobs {
 
   #reference(scope: InvoiceCommunicationJobScope, messageId: string, now: number) {
     const fields = [scope.tenantId, scope.organizationReference, scope.employeeReference, scope.assignmentReference, scope.clientId, messageId]
+    if (scope.recipientContext !== undefined) {
+      if (!/^[a-f0-9]{64}$/u.test(scope.recipientContext)) throw new TypeError('Invalid invoice recipient job scope.')
+      fields.push(scope.recipientContext)
+    }
     if (!validTime(now) || fields.some(value => typeof value !== 'string' || !value.length || value.length > 256 || value !== value.trim())) {
       throw new TypeError('Invalid invoice Communication job scope.')
     }

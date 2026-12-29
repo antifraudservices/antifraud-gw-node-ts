@@ -1,16 +1,19 @@
 import {createHash} from 'node:crypto'
 import {decodeProtectedHeader} from 'jose'
-import {assertSha3_384EvidenceContentId, buildDidCommInlineBinaryAttachment, buildSha3_384EvidenceContentIdFromDigest} from 'antifraud-data-utils-ts'
+import {assertSha3_384EvidenceContentId, buildSha3_384EvidenceContentIdFromDigest} from 'antifraud-data-utils-ts'
 import type {PinnedVerificationKey} from 'antifraud-data-utils-ts/clearing-house'
 import {computeRfc7638JwkThumbprint} from 'antifraud-data-utils-ts/jwk-thumbprints'
 import {
   checkInvoiceFulfillment, type InvoiceFulfillmentAuthority, type InvoiceFulfillmentReference,
 } from './invoice-fulfillment-verification.js'
 import type {InvoiceProofRepository} from './firestore-invoice-proof-repository.js'
-import {InvoiceIndexError, invoicePdfLimit, type InvoiceDocumentIndex} from './invoice-document-index.js'
+import {InvoiceIndexError, type InvoiceDocumentIndex} from './invoice-document-index.js'
 import type {WorkforceActor} from './index.js'
-import {checkoutReceiptLimit, readSandboxCheckoutReference, type AddressedInvoiceIntakeSource} from './addressed-invoice-intake.js'
+import {readSandboxCheckoutReference, type AddressedInvoiceIntakeSource} from './addressed-invoice-intake.js'
 import {assertSameActor} from './credential-presentation-verification.js'
+
+import {encodeInvoiceCommunicationChunk, invoiceCommunicationMediaTypes, parseInvoiceChunkRequest,
+  type AdmittedInvoiceCommunicationBatch, type ChunkRequest} from './invoice-communication-attachment.js'
 
 export type ProofScope = Readonly<{tenantId: string; organizationReference: string}>
 type OriginalReference = Readonly<{artifactId: string; origin: 'uploaded' | 'linked'}>
@@ -102,31 +105,7 @@ export type InvoiceProofReceipt = Readonly<{artifactId: string}> & (
     }>
 )
 
-const invoiceCommunicationChunkSize = 32 * 1024
-const invoiceCommunicationMediaTypes = {
-  'invoice-pdf': 'application/pdf',
-  'invoice-ubl': 'application/xml',
-  'checkout-receipt': 'application/json',
-} as const
-type ChunkRepresentation = keyof typeof invoiceCommunicationMediaTypes
-type ChunkRequest = Readonly<{representation: ChunkRepresentation; offset: number}>
-
 const maximumEvidenceBytes = 32 * 1024 * 1024
-
-/** Execution view of a Communication batch already authenticated and admitted by the transport. */
-type AdmittedInvoiceVerificationBatch = Readonly<{
-  messageId: string
-  threadId: string
-  entries: readonly Readonly<{
-    communication: Readonly<{id: string}>
-    attachments: readonly unknown[]
-    operations: readonly Readonly<{
-      type: string
-      id: string
-      meta: Readonly<{request: Readonly<{method: string; operation: string}>; manifestVersion?: unknown; representation?: unknown; offset?: unknown}>
-    }>[]
-  }>[]
-}>
 
 export class InvoiceProofVerification {
   constructor(private readonly deps: InvoiceProofDependencies & {
@@ -135,7 +114,7 @@ export class InvoiceProofVerification {
   }) {}
 
   /** Produce an internal result for the admitted sender's authenticated reply transport. */
-  async executeCommunicationBatch(actor: WorkforceActor, batch: AdmittedInvoiceVerificationBatch,
+  async executeCommunicationBatch(actor: WorkforceActor, batch: AdmittedInvoiceCommunicationBatch,
     resolveCurrentActor: () => Promise<WorkforceActor | undefined>) {
     const jobs = batch.entries.flatMap(({communication, operations, attachments}) => {
       if (attachments.length || !operations.length) throw new InvoiceIndexError('invalid')
@@ -146,11 +125,7 @@ export class InvoiceProofVerification {
         }
         let chunk: ChunkRequest | undefined
         if (request.operation === 'read-invoice-chunk') {
-          if ((representation !== 'invoice-pdf' && representation !== 'invoice-ubl' && representation !== 'checkout-receipt')
-            || typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0
-            || offset >= invoicePdfLimit || offset % invoiceCommunicationChunkSize !== 0
-            || (representation === 'checkout-receipt' && offset !== 0)) throw new InvoiceIndexError('invalid')
-          chunk = {representation, offset}
+          chunk = parseInvoiceChunkRequest(representation, offset)
         } else if (request.operation !== 'verify-invoice' || representation !== undefined || offset !== undefined) {
           throw new InvoiceIndexError('invalid')
         }
@@ -189,12 +164,10 @@ export class InvoiceProofVerification {
           || fresh.issuerReference !== receipt.issuerReference || fresh.invoiceReference !== receipt.invoiceReference
           || fresh.invoiceOriginals?.pdfArtifactId !== receipt.invoiceOriginals.pdfArtifactId
           || fresh.invoiceOriginals?.ublArtifactId !== receipt.invoiceOriginals.ublArtifactId
-          || (job.chunk.representation === 'checkout-receipt' && fresh.checkoutReceiptArtifactId !== part.meta.artifactId)) {
+          || (job.chunk.representation === 'checkout-receipt' && fresh.checkoutReceiptArtifactId !== part.artifactId)) {
           throw new InvoiceIndexError('unavailable')
         }
-        chunkOutput = {body: {data: [{type: 'Communication', id: job.communicationId,
-          meta: part.meta, relationships: {attachments: {data: [{type: 'Attachment', id: part.attachment.id}]}}}]},
-        attachments: [part.attachment]}
+        chunkOutput = encodeInvoiceCommunicationChunk(job.communicationId, part.artifactId, part.bytes, job.chunk)
       }
       results.push({communicationId: job.communicationId, receipt: {...receipt, invoiceOriginals: receipt.invoiceOriginals}})
     }
@@ -207,7 +180,7 @@ export class InvoiceProofVerification {
     return {inReplyTo: batch.messageId, threadId: batch.threadId, results, ...chunkOutput}
   }
 
-  async #readCommunicationChunk(actor: WorkforceActor, selectedId: string, {representation, offset}: ChunkRequest,
+  async #readCommunicationChunk(actor: WorkforceActor, selectedId: string, {representation}: ChunkRequest,
     proof: Extract<InvoiceProofReceipt, {status: 'verified'}>) {
     const receipt = representation === 'checkout-receipt'
     const artifactId = receipt ? proof.checkoutReceiptArtifactId
@@ -218,13 +191,7 @@ export class InvoiceProofVerification {
     if (indexed && indexed.mediaType !== mediaType) throw new InvoiceIndexError('unavailable')
     const scope = {tenantId: actor.tenantId, organizationReference: actor.organizationReference}
     const bytes = await this.deps.readOriginal(scope, {artifactId, origin: indexed?.origin ?? 'uploaded'})
-    if (!bytes || bytes.byteLength <= offset || bytes.byteLength > (receipt ? checkoutReceiptLimit : invoicePdfLimit)
-      || buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update(bytes).digest()) !== artifactId) {
-      throw new InvoiceIndexError('unavailable')
-    }
-    return {meta: {artifactId, representation, offset, totalBytes: bytes.byteLength},
-      attachment: buildDidCommInlineBinaryAttachment({id: 'invoice-original-chunk', mediaType,
-        bytes: bytes.subarray(offset, offset + invoiceCommunicationChunkSize)})}
+    return {artifactId, bytes}
   }
 
   async check(actor: WorkforceActor, artifactId: string,

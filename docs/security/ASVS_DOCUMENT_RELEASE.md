@@ -247,6 +247,17 @@ an authorized multi-part PDF and recovered the exact UBL and checkout
 receipt. The retained proof and exact downloaded bytes were checked
 before an authorized PDF or derived FHIR view was returned.
 
+The delegated run extends local V8.2.2 and V8.3.1 evidence to the
+professional BFF and the accounting installation. One registered
+professional grant permits only its exact clinical invoice. The
+installation reads the PDF, UBL and related checkout receipt through
+encrypted Communications and recovers them from the private ERPNext draft. Another
+installation sees no grants. Withdrawal of the UBL grant removes the
+receipt and prevents repeat confirmation. The run checks the grants
+from the document authority in Firestore and the private files from
+ERPNext independently. It uses synthetic admissions and no hosted
+provider or ledger.
+
 ## Next release checks
 
 | Boundary | Evidence needed in Test Network |

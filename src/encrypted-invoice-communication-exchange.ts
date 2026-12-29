@@ -1,26 +1,28 @@
 import {canonicalRequestDigest} from 'antifraud-data-utils-ts/clearing-house'
 import {assertSameActor} from './credential-presentation-verification.js'
-import type {FirestoreInvoiceCommunicationJobs} from './firestore-invoice-communication-jobs.js'
+import type {FirestoreInvoiceCommunicationJobs, InvoiceCommunicationJobScope} from './firestore-invoice-communication-jobs.js'
 import type {WorkforceActor} from './index.js'
 import {InvoiceIndexError} from './invoice-document-index.js'
 import type {InvoiceProofVerification} from './invoice-proof-verification.js'
+import type {DocumentDisclosureManager} from './document-disclosure-manager.js'
+import {canPerformInvoiceOperation, sameDocumentRecipient, type DocumentDisclosureRecipient} from './document-disclosure-principal.js'
 
 export const invoiceCommunicationPath = '/v1/didcomm/communications'
 export const invoiceCommunicationResultPath = invoiceCommunicationPath + '/_result'
 
 type VerificationWorker = Pick<InvoiceProofVerification, 'executeCommunicationBatch'>
 type Batch = Parameters<VerificationWorker['executeCommunicationBatch']>[1] & Readonly<{expiresAt: number}>
-type Reply = Awaited<ReturnType<VerificationWorker['executeCommunicationBatch']>>
+type DisclosedWorker = Pick<DocumentDisclosureManager, 'executeInvoiceCommunicationBatch'>
+type Reply = Awaited<ReturnType<VerificationWorker['executeCommunicationBatch'] | DisclosedWorker['executeInvoiceCommunicationBatch']>>
 export type RegisteredInvoiceCommunicationEnrollment = Readonly<{
   /** Changes with registered keys or enrollment authority. */
   enrollmentVersion: string
   open(encrypted: string, now: number): Promise<Batch>
   seal(reply: Reply): Promise<string>
 }>
-type CurrentEnrollment = RegisteredInvoiceCommunicationEnrollment & Readonly<{
-  actor: WorkforceActor
-  clientId: string
-}>
+type SourceEnrollment = RegisteredInvoiceCommunicationEnrollment & Readonly<{actor: WorkforceActor; clientId: string}>
+type DisclosedEnrollment = RegisteredInvoiceCommunicationEnrollment & Readonly<{recipient: DocumentDisclosureRecipient; clientId: string}>
+type CurrentEnrollment = SourceEnrollment | DisclosedEnrollment
 
 type ReadEnvelope = () => Promise<string>
 
@@ -30,14 +32,19 @@ export class EncryptedInvoiceCommunicationExchange {
   constructor(private readonly ports: Readonly<{
     jobs: Pick<FirestoreInvoiceCommunicationJobs, 'admit' | 'claim' | 'complete' | 'readReply'>
     verification: VerificationWorker
-    authenticate(credential: string): Promise<CurrentEnrollment | undefined>
+    authenticate(credential: string): Promise<SourceEnrollment | undefined>
+    disclosures?: Readonly<{
+      manager: DisclosedWorker
+      verifier: Pick<InvoiceProofVerification, 'checkForGrant'>
+      authenticate(credential: string): Promise<DisclosedEnrollment | undefined>
+    }>
     now?: () => number
   }>) {
     this.#now = ports.now ?? (() => Math.floor(Date.now() / 1000))
   }
 
   async submit(credential: string, read: ReadEnvelope): Promise<void> {
-    const {scope, batch, request, refresh} = await this.#open(credential, read)
+    const {scope, batch, request, refresh, execute} = await this.#open(credential, read)
     await refresh()
     const admission = await this.ports.jobs.admit(scope, request, this.#now())
     if (admission === 'expired') throw new InvoiceIndexError('unavailable')
@@ -46,10 +53,9 @@ export class EncryptedInvoiceCommunicationExchange {
     const lease = await this.ports.jobs.claim(scope, batch.messageId, this.#now(), 30)
     if (!lease) return
     if (lease.ciphertext !== request.ciphertext) throw new InvoiceIndexError('unavailable')
-    const result = await this.ports.verification.executeCommunicationBatch(await refresh(), batch, refresh)
+    const result = await execute()
     const resultDigest = canonicalRequestDigest(result)
-    const enrollment = await this.#current(credential)
-    await refresh(enrollment)
+    const enrollment = await refresh()
     const ciphertext = await enrollment.seal(result)
     await refresh()
     if (!await this.ports.jobs.complete(scope, batch.messageId, lease.token, {ciphertext, resultDigest}, this.#now())) {
@@ -58,11 +64,11 @@ export class EncryptedInvoiceCommunicationExchange {
   }
 
   async retrieve(credential: string, read: ReadEnvelope): Promise<string> {
-    const {scope, batch, request, refresh} = await this.#open(credential, read)
+    const {scope, batch, request, refresh, execute} = await this.#open(credential, read)
     const reply = await this.ports.jobs.readReply(scope, request, this.#now())
     if (!reply) throw new InvoiceIndexError('unavailable')
     // A stored encrypted reply does not extend the original's current access or issuer trust.
-    const current = await this.ports.verification.executeCommunicationBatch(await refresh(), batch, refresh)
+    const current = await execute()
     await refresh()
     if (batch.expiresAt <= this.#now() || canonicalRequestDigest(current) !== reply.resultDigest) {
       throw new InvoiceIndexError('unavailable')
@@ -70,30 +76,55 @@ export class EncryptedInvoiceCommunicationExchange {
     return reply.ciphertext
   }
 
-  async #current(credential: string) {
-    const current = await this.ports.authenticate(credential)
-    if (!current?.actor.active || !current.actor.assignmentReference || !current.actor.groupReferences.length
-      || !current.actor.capabilities.includes('confidential-artifact:read') || !current.clientId || !current.enrollmentVersion) {
-      throw new InvoiceIndexError('unavailable')
-    }
-    return current
+  async #current(credential: string, plane?: 'source' | 'disclosed'): Promise<CurrentEnrollment> {
+    const source = plane === 'disclosed' ? undefined : await this.ports.authenticate(credential)
+    if (source?.actor.active && source.actor.assignmentReference && source.actor.groupReferences.length
+      && source.actor.capabilities.includes('confidential-artifact:read') && source.clientId && source.enrollmentVersion) return source
+    const disclosed = plane === 'source' ? undefined : await this.ports.disclosures?.authenticate(credential)
+    if (disclosed?.clientId && disclosed.enrollmentVersion && canPerformInvoiceOperation(disclosed.recipient, 'verify')) return disclosed
+    throw new InvoiceIndexError('unavailable')
   }
 
   async #open(credential: string, read: ReadEnvelope) {
     const enrolled = await this.#current(credential)
-    const {actor, clientId, enrollmentVersion} = enrolled
-    const {tenantId, organizationReference, employeeReference, assignmentReference} = actor
+    const {clientId, enrollmentVersion} = enrolled
+    const principal = 'actor' in enrolled ? enrolled.actor : enrolled.recipient
+    const {tenantId, organizationReference, assignmentReference} = principal
     if (!assignmentReference) throw new InvoiceIndexError('unavailable')
-    const scope = {tenantId, organizationReference, employeeReference, assignmentReference, clientId}
+    const scope: InvoiceCommunicationJobScope = {tenantId, organizationReference, assignmentReference, clientId,
+      employeeReference: 'serviceReference' in principal ? principal.serviceReference : principal.employeeReference,
+      ...('recipient' in enrolled ? {recipientContext: canonicalRequestDigest(enrolled.recipient)} : {})}
     const ciphertext = await read()
     const batch = await enrolled.open(ciphertext, this.#now()).catch(() => {throw new InvoiceIndexError('invalid')})
     const request = {messageId: batch.messageId, ciphertext, expiresAt: batch.expiresAt, enrollmentVersion}
-    const refresh = async (resolved?: CurrentEnrollment) => {
-      const current = resolved ?? await this.#current(credential)
+
+    const refresh = async () => {
+      const current = await this.#current(credential, 'actor' in enrolled ? 'source' : 'disclosed')
       if (current.clientId !== clientId || current.enrollmentVersion !== enrollmentVersion) throw new InvoiceIndexError('unavailable')
-      try {assertSameActor(current.actor, actor)} catch {throw new InvoiceIndexError('unavailable')}
-      return current.actor
+      if ('actor' in current && 'actor' in enrolled) {
+        try {assertSameActor(current.actor, enrolled.actor)} catch {throw new InvoiceIndexError('unavailable')}
+        return current
+      }
+      if ('recipient' in current && 'recipient' in enrolled && sameDocumentRecipient(current.recipient, enrolled.recipient)
+        && canonicalRequestDigest(current.recipient) === scope.recipientContext) return current
+      throw new InvoiceIndexError('unavailable')
     }
-    return {scope, batch, request, refresh}
+
+    const execute = async () => {
+      const current = await refresh()
+      if ('actor' in current) {
+        return this.ports.verification.executeCommunicationBatch(current.actor, batch, async () => {
+          const fresh = await refresh()
+          if ('actor' in fresh) return fresh.actor
+        })
+      }
+      const disclosure = this.ports.disclosures
+      if (!disclosure) throw new InvoiceIndexError('unavailable')
+      return disclosure.manager.executeInvoiceCommunicationBatch(current.recipient, batch, async () => {
+        const fresh = await refresh()
+        if ('recipient' in fresh) return fresh.recipient
+      }, disclosure.verifier)
+    }
+    return {scope, batch, request, refresh, execute}
   }
 }

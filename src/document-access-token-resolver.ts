@@ -85,11 +85,17 @@ type SourceAuthorization = Readonly<{
   actor: WorkforceActor
 }>
 
+type RecipientAuthorization = Readonly<{
+  binding: DocumentAccessTokenBinding
+  recipient: DocumentDisclosureRecipient
+}>
+
 /** Authenticate a Gateway access token and intersect its scope with live enrollment authority. */
 export function createDocumentAccessTokenResolvers(input: AccessTokenDependencies): Readonly<{
   resolveActor(credential: string): Promise<WorkforceActor | undefined>
   resolveSourceAuthorization(credential: string): Promise<SourceAuthorization | undefined>
   authenticateInvoiceSender(credential: string): Promise<VerifiedInvoiceSender | undefined>
+  resolveRecipientAuthorization(credential: string, operation?: InvoiceWorkloadOperation): Promise<RecipientAuthorization | undefined>
   authenticateRecipient(credential: string, operation?: InvoiceWorkloadOperation): Promise<DocumentDisclosureRecipient | undefined>
 }> {
   const now = input.now ?? (() => Math.floor(Date.now() / 1000))
@@ -134,6 +140,28 @@ export function createDocumentAccessTokenResolvers(input: AccessTokenDependencie
     }
   }
 
+  async function resolveRecipientAuthorization(credential: string, operation?: InvoiceWorkloadOperation): Promise<RecipientAuthorization | undefined> {
+    const recipient = await verifyDocumentToken(credential, recipientTrust, now(), 'recipient')
+    const workload = recipient || !workloadTrust || !operation
+      ? undefined : await verifyDocumentToken(credential, workloadTrust, now(), 'workload')
+    if (workload && (!operation || !workload.scopes.includes(workloadScope[operation]))) return undefined
+    const verified = recipient ?? workload
+    if (!verified) return undefined
+    try {
+      const current = recipient ? await input.resolveRecipient(verified.binding) : await input.resolveWorkload?.(verified.binding)
+      if (!current || verified.expiresAt <= now()) return undefined
+      const identity = normalizeDocumentRecipient(current)
+      if (!identity || (identity.principalType === 'workload') !== !!workload) return undefined
+      const binding = Object.freeze(verified.binding)
+      if (identity.principalType !== 'workload') return {binding, recipient: Object.freeze(identity)}
+      const operations = identity.operations.filter(action => verified.scopes.includes(workloadScope[action]))
+      if (!operation || !operations.includes(operation)) return undefined
+      return {binding, recipient: Object.freeze({...identity, operations: Object.freeze(operations)})}
+    } catch {
+      return undefined
+    }
+  }
+
   return Object.freeze({
     async authenticateInvoiceSender(credential: string): Promise<VerifiedInvoiceSender | undefined> {
       if (!invoiceSender || !invoiceSenderTrust) return undefined
@@ -158,25 +186,9 @@ export function createDocumentAccessTokenResolvers(input: AccessTokenDependencie
     async resolveActor(credential: string): Promise<WorkforceActor | undefined> {
       return (await resolveSourceAuthorization(credential))?.actor
     },
-    async authenticateRecipient(credential: string, operation?: InvoiceWorkloadOperation): Promise<DocumentDisclosureRecipient | undefined> {
-      const recipient = await verifyDocumentToken(credential, recipientTrust, now(), 'recipient')
-      const workload = recipient || !workloadTrust || !operation
-        ? undefined : await verifyDocumentToken(credential, workloadTrust, now(), 'workload')
-      if (workload && (!operation || !workload.scopes.includes(workloadScope[operation]))) return undefined
-      const verified = recipient ?? workload
-      if (!verified) return undefined
-      try {
-        const current = recipient ? await input.resolveRecipient(verified.binding) : await input.resolveWorkload?.(verified.binding)
-        if (!current || verified.expiresAt <= now()) return undefined
-        const identity = normalizeDocumentRecipient(current)
-        if (!identity || (identity.principalType === 'workload') !== !!workload) return undefined
-        if (identity.principalType !== 'workload') return Object.freeze(identity)
-        const operations = identity.operations.filter(action => verified.scopes.includes(workloadScope[action]))
-        if (!operation || !operations.includes(operation)) return undefined
-        return Object.freeze({...identity, operations: Object.freeze(operations)})
-      } catch {
-        return undefined
-      }
+    resolveRecipientAuthorization,
+    async authenticateRecipient(credential: string, operation?: InvoiceWorkloadOperation) {
+      return (await resolveRecipientAuthorization(credential, operation))?.recipient
     },
   })
 }

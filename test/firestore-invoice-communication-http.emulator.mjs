@@ -6,6 +6,8 @@
 // 5. A substituted envelope, a foreign scope and a revoked assignment cannot retrieve the committed invoice evidence.
 // 6. With the packed SDK candidate, use only encrypted POST to recover the complete multi-chunk PDF, UBL and receipt. Revoke during PDF retrieval and verify no partial response.
 // 7. With the configured Gateway, signed OAuth source tokens, CH Personal checkout and packed SOS SDK, exercise the normal portal PDF and FHIR routes with the registered authority.
+// 8. Bind CH Professional and the accounting workload to separate persisted grants and registered custody. Reuse the actual delegated routes and the ERPNext worker, deny a different installation or withdrawn grant, and keep plaintext originals off the Gateway HTTP transport.
+
 import assert from 'node:assert/strict'
 import {execFileSync} from 'node:child_process'
 import {createHash, generateKeyPairSync, randomBytes, randomUUID, sign} from 'node:crypto'
@@ -18,6 +20,7 @@ import {isAbsolute, join} from 'node:path'
 import test from 'node:test'
 import {pathToFileURL} from 'node:url'
 import {Firestore} from '@google-cloud/firestore'
+import {PDFDocument} from 'pdf-lib'
 import {buildSha3_384EvidenceContentIdFromDigest} from 'antifraud-data-utils-ts'
 import {verifyPinnedDetachedJws} from 'antifraud-data-utils-ts/clearing-house'
 import {CryptographyService} from 'antifraud-data-utils-ts/cryptography'
@@ -27,6 +30,9 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
   assert.match(process.env.FIRESTORE_EMULATOR_HOST || '', /^127\.0\.0\.1:[0-9]+$/u)
   const fixture = process.env.ANTIFRAUD_TEST_COMMUNICATION_CANDIDATE
   const chRoot = process.env.ANTIFRAUD_TEST_CH_PERSONAL_ROOT
+  const professionalRoot = process.env.ANTIFRAUD_TEST_CH_PROFESSIONAL_ROOT
+  const runAccounting = process.env.ANTIFRAUD_TEST_REAL_ERPNEXT === 'true'
+  if (professionalRoot || runAccounting) assert.ok(chRoot)
   assert.ok(fixture && isAbsolute(fixture))
   const load = createRequire(join(fixture, 'package.json'))
   const {openVerifiedDidCommCommunicationBatch} = load('antifraud-data-utils-ts/didcomm-contracts')
@@ -49,7 +55,7 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
     async digestString(data, algorithm) {return createHash(algorithm.replace('-', '').toLowerCase()).update(data).digest('hex')}, randomUUID,
   })
   const buyer = {tenantId: 'tenant:buyer', organizationReference: 'org:buyer', employeeReference: 'actor:buyer',
-    assignmentReference: 'assignment:buyer', groupReferences: ['group:billing'], capabilities: ['confidential-artifact:read', 'confidential-artifact:write'], active: true}
+    assignmentReference: 'assignment:buyer', groupReferences: ['group:billing'], capabilities: ['confidential-artifact:read', 'confidential-artifact:write', 'document-disclosure:manage'], active: true}
   let current = buyer
   const foreign = {...buyer, tenantId: 'tenant:foreign'}
   const client = 'client:accounting'
@@ -67,10 +73,34 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
     typ: 'application/didcomm-encrypted+json', cty: 'JWS', enc: 'A256GCM',
   }, {...sealer.publicJWKey, dBytes: sealer.secretKeyBytes}, recipient.publicJWKey)
   const hash = value => buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update(value).digest())
-  const files = [{bytes: Buffer.from('%PDF-1.4\n' + 'synthetic PDF fixture\n'.repeat(1750) + '\n%%EOF'), role: 'invoice-pdf', mediaType: 'application/pdf', fileName: 'invoice.pdf'},
-    {bytes: Buffer.from('<Invoice/>'), role: 'invoice-ubl', mediaType: 'application/xml', fileName: 'invoice.xml'}]
+  const invoiceReference = 'GUDI-SECURE-' + randomUUID().slice(0, 12)
+  const ubl = Buffer.from(`<?xml version="1.0"?>
+<Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2"
+ xmlns:c="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2"
+ xmlns:a="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2">
+ <c:ID>${invoiceReference}</c:ID><c:IssueDate>2026-12-29</c:IssueDate><c:DueDate>2027-01-29</c:DueDate>
+ <c:DocumentCurrencyCode>CAD</c:DocumentCurrencyCode>
+ <a:AccountingSupplierParty><a:Party><a:PartyIdentification><c:ID schemeID="gudi-synthetic">GUDI-SUPPLIER</c:ID></a:PartyIdentification></a:Party></a:AccountingSupplierParty>
+ <a:LegalMonetaryTotal><c:PayableAmount currencyID="CAD">2.50</c:PayableAmount></a:LegalMonetaryTotal>
+ <a:InvoiceLine><c:ID>1</c:ID><c:InvoicedQuantity unitCode="C62">1</c:InvoicedQuantity>
+ <c:LineExtensionAmount currencyID="CAD">2.50</c:LineExtensionAmount><a:Item>
+ <a:SellersItemIdentification><c:ID>GUDI-LICENCE</c:ID></a:SellersItemIdentification></a:Item>
+ <a:Price><c:PriceAmount currencyID="CAD">2.50</c:PriceAmount></a:Price></a:InvoiceLine>
+</Invoice>`)
+  const invoicePdf = await PDFDocument.create()
+  invoicePdf.addPage().drawText('Synthetic licence invoice ' + invoiceReference, {x: 60, y: 710})
+  for (let page = 0; page < 3; page++) {
+    const evidence = invoicePdf.addPage()
+    for (let line = 0; line < 35; line++) {
+      evidence.drawText(randomBytes(450).toString('hex'), {x: 56, y: 716 - line * 17, size: 7, maxWidth: 475})
+    }
+  }
+  const pdfBytes = Buffer.from(await invoicePdf.save())
+  assert.ok(pdfBytes.length > 32 * 1024)
+  const files = [{bytes: pdfBytes, role: 'invoice-pdf', mediaType: 'application/pdf', fileName: 'invoice.pdf'},
+    {bytes: ubl, role: 'invoice-ubl', mediaType: 'application/xml', fileName: 'invoice.xml'}]
   const documents = files.map(({bytes, role, mediaType}) => ({contentId: hash(bytes), role, mediaType}))
-  const manifest = {issuerReference: 'org:supplier', invoiceReference: 'invoice:receipt', documents}
+  const manifest = {issuerReference: 'org:supplier', invoiceReference, documents}
   const checkoutReceipt = Buffer.from(JSON.stringify({receiptReference: manifest.invoiceReference + '-payment-receipt',
     invoiceReference: manifest.invoiceReference, environment: 'sandbox', paymentStatus: 'paid', amountTotalMinor: 250,
     currency: 'CAD', verifiedAt: '2026-12-29T11:00:00Z'}))
@@ -87,6 +117,12 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
   }, linkedDocuments: {}})
   for (const document of documents) await index.recordUploaded(buyer, document.contentId, document.mediaType)
   const invoiceProofs = {
+    fulfillmentAcceptance: {
+      async resolveRequirements() {return []},
+      async resolveProof() {assert.fail('This synthetic licence requires no receiving document.')},
+      async resolveTrustedReceiver() {assert.fail('This synthetic licence requires no receiving document.')},
+      async verify() {assert.fail('This synthetic licence requires no receiving document.')},
+    },
     async resolveEvidence() {return {issuerReference: manifest.issuerReference, manifestBytes, proof,
       originals: documents.map(({contentId}) => ({artifactId: contentId, origin: 'uploaded'}))}},
     async resolveTrustedIssuer() {return {reference: manifest.issuerReference, key: issuer.publicJWKey}},
@@ -141,16 +177,32 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
   const tokenIssuer = 'https://issuer.example.invalid/'
   const tokenAudience = 'https://gateway.example.invalid/document-source'
   const tokenKeys = chRoot && generateKeyPairSync('rsa', {modulusLength: 2048})
-  function issueToken(subject) {
+  const professionalRecipient = {tenantId: 'tenant:professional', organizationReference: 'org:clinic',
+    employeeReference: 'employee:clinic', roleReference: 'role:clinician',
+    assignmentReference: 'assignment:clinic', installationReference: 'installation:clinical'};
+  const erpRecipient = {tenantId: 'tenant:accounting', organizationReference: 'org:accounting',
+    principalType: 'workload', serviceReference: 'service:erpnext', assignmentReference: 'assignment:accounting',
+    installationReference: 'installation:erpnext', sourceTenantId: buyer.tenantId, sourceOrganizationReference: buyer.organizationReference,
+    purpose: 'invoice-accounting', operations: ['discover', 'verify', 'download']};
+  const recipients = new Map([['professional', professionalRecipient], ['erp', erpRecipient],
+    ['different-installation', {...erpRecipient, installationReference: 'installation:different'}]]);
+  const recipientAudience = 'urn:example:professional-disclosure'
+  const workloadAudience = 'urn:example:accounting-disclosure'
+  const disclosureKeys = {encryptionKey: randomBytes(32), indexKey: randomBytes(32)}
+  function issueToken(subject, aud = tokenAudience, scope = 'document:read-own document:disclose') {
     if (!tokenKeys) return subject
     const encoded = [{typ: 'at+jwt', alg: 'RS256', kid: 'oauth-source'},
-      {iss: tokenIssuer, aud: tokenAudience, sub: subject, client_id: client, jti: 'session:' + subject,
-        iat: now, exp: now + 120, scope: 'document:read-own'}]
+      {iss: tokenIssuer, aud, sub: subject, client_id: client, jti: 'session:' + subject,
+        iat: now, exp: now + 120, scope}]
       .map(value => Buffer.from(JSON.stringify(value)).toString('base64url')).join('.')
     return encoded + '.' + sign('sha256', Buffer.from(encoded), tokenKeys.privateKey).toString('base64url')
   }
   const buyerCredential = issueToken('buyer')
   const foreignCredential = issueToken('foreign')
+  const professionalCredential = issueToken('professional', recipientAudience, 'document:retrieve')
+  const workloadScope = 'document:discover-invoices document:verify-invoices document:retrieve-invoices'
+  const erpCredential = issueToken('erp', workloadAudience, workloadScope)
+  const otherInstallationCredential = issueToken('different-installation', workloadAudience, workloadScope)
   async function listen(database) {
     const jobs = new gateway.FirestoreInvoiceCommunicationJobs(database, prefix)
     let runtime
@@ -173,10 +225,12 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
         return {
           authentication: {
             source: {issuer: tokenIssuer, audience: tokenAudience, clients: [client], jwks},
-            recipient: {issuer: tokenIssuer, audience: 'urn:example:accounting-disclosure', clients: [client], jwks},
+            recipient: {issuer: tokenIssuer, audience: recipientAudience, clients: [client], jwks},
+            workload: {issuer: tokenIssuer, audience: workloadAudience, clients: [client], jwks},
             now: () => now,
             async resolveSource(binding) {return (await authenticate(binding.subject))?.actor},
-            async resolveRecipient() {},
+            async resolveRecipient(binding) {return recipients.get(binding.subject)},
+            async resolveWorkload(binding) {return recipients.get(binding.subject)},
           },
           invoiceIndexRepository: repository, invoiceProofs,
           invoiceCommunications: {firestore: database, prefix,
@@ -185,6 +239,10 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
               assert.equal(actor.tenantId, enrollment.actor.tenantId)
               assert.equal(binding.clientId, enrollment.clientId)
               return enrollment
+            },
+            async resolveDisclosureEnrollment(binding, recipient) {
+              assert.deepEqual(recipient, recipients.get(binding.subject))
+              return authenticate('buyer')
             }},
           addressableInvoiceIntake: {async authenticate() {}, repository: {
             findCheckoutReceipt,
@@ -192,10 +250,11 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
             async finish() {assert.fail('Invoice verification cannot finish delivery.')},
           }},
           artifacts, artifactsForTenant: () => artifacts,
-          disclosureRepository: new gateway.InMemoryDocumentDisclosureRepository(),
+          disclosureRepository: gateway.createFirestoreDocumentDisclosureRepository(database, prefix, disclosureKeys),
+          async recordWorkloadAccess(event) {assert.ok(event.actor.installationReference.startsWith('installation:'))},
           linkedDocuments: new gateway.LinkedDocumentManager({repository: new gateway.InMemoryLinkedDocumentRepository(),
             async resolveProvider() {}}),
-          async resolveDisclosureRecipient() {}, async close() {},
+          async resolveDisclosureRecipient(reference) {return recipients.get(reference)}, async close() {},
         }
       }})
       handler = runtime.server.listeners('request')[0]
@@ -238,7 +297,7 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
       const {status, headers, bytes} = await wire(target.pathname + target.search, options)
       return new Response(bytes, {status, headers})
     }
-    return {post, close, baseUrl, fetch}
+    return {post, close, baseUrl, fetch, wire}
   }
   const submit = '/v1/didcomm/communications'
   const retrieve = submit + '/_result'
@@ -298,7 +357,7 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
     const invoiceCommunication = {
       async seal(message) {
         const application = {...message, jti: message.id, type: messageType, from, iss: from, to: [to], aud: audience,
-          client_id: client, iat: now, exp: now + 90}
+          client_id: client, iat: Math.floor(Date.now() / 1000), exp: Math.floor(Date.now() / 1000) + 90}
         return encrypt(await signRequest(application), sender, receiver)
       },
       async openVerifiedReply(encrypted) {
@@ -339,14 +398,15 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
     const original = await download()
     assert.equal(original.status, 200)
     assert.deepEqual(Buffer.from(await original.arrayBuffer()), files[0].bytes)
-    const secureRead = [['POST', submit], ['POST', retrieve], ['POST', submit], ['POST', retrieve]]
+    const secureRead = Array.from({length: Math.ceil(pdfBytes.length / (32 * 1024))},
+      () => [['POST', submit], ['POST', retrieve]]).flat()
     assert.deepEqual(requests, secureRead)
     requests.length = 0
     const ubl = await sdk.readVerifiedIndexedInvoiceOriginal({...selection, artifactId: documents[1].contentId, representation: 'invoice-ubl'})
     const receipt = await sdk.readVerifiedIndexedInvoiceCheckoutReceipt(selection)
     assert.deepEqual(Buffer.from(ubl.bytes), files[1].bytes)
     assert.deepEqual(Buffer.from(receipt.bytes), checkoutReceipt)
-    assert.deepEqual(requests, secureRead)
+    assert.deepEqual(requests, [['POST', submit], ['POST', retrieve], ['POST', submit], ['POST', retrieve]])
     requests.length = 0
     revokeAfterFirstChunk = true
     const interrupted = await download()
@@ -355,6 +415,115 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
     assert.deepEqual(requests, secureRead.slice(0, 3))
     await assert.rejects(prepared.readReply(), {status: 404})
     assert.equal((await download()).status, 404)
+
+    const grantPath = '/v1/document-index/invoices/'
+    async function addGrant(artifactId, recipientReference) {
+      const {status, bytes} = await restarted.wire(grantPath + artifactId + '/disclosures', {method: 'POST',
+        headers: {authorization: 'Bearer ' + buyerCredential, 'content-type': 'application/json'},
+        body: JSON.stringify({recipientReference, expiresAt: Date.now() + 3_600_000})})
+      assert.equal(status, 201)
+      return JSON.parse(bytes.toString())
+    }
+    async function revokeGrant(grant) {
+      const {status} = await restarted.wire(grantPath + grant.artifactId + '/disclosures/' + grant.id,
+        {method: 'DELETE', headers: {authorization: 'Bearer ' + buyerCredential}})
+      assert.equal(status, 204)
+    }
+
+    if (professionalRoot !== undefined) await sdkTest.test('loads the real CH Professional delegated PDF and unsigned FHIR views', async () => {
+      current = buyer
+      const grant = await addGrant(documents[0].contentId, 'professional')
+      const {InvoiceClaim} = loadSdk('fhir-data-utils-ts/claims')
+      const clinic = 'Organization/clinic'
+      const authorityDirectory = await mkdtemp(join(sdkFixture, 'professional-invoice-'))
+      const authorityPath = join(authorityDirectory, 'authority.cjs')
+      const authoritySymbol = 'invoice-authority-' + randomUUID()
+      const portalOrigin = 'https://ch-professional.example.invalid'
+      const selected = {kind: 'disclosed', grant: {id: grant.id, artifactId: grant.artifactId},
+        manifestVersion: version, invoiceReference, gatewayAccessToken: professionalCredential}
+      globalThis[Symbol.for(authoritySymbol)] = {
+        accessKind: 'disclosed', portalOrigin, gatewayEndpoint: restarted.baseUrl, exporterReference: 'Organization/exporter',
+        async resolveDocument(cookie, reference, manifestVersion) {
+          if (cookie !== 'session=professional' || reference !== invoiceReference || manifestVersion !== version) return
+          return {issuerReference: manifest.issuerReference, pdf: selected, projection: {
+            fhirIssuerReference: clinic, documentId: 'source-invoice-pdf', provenanceId: 'derived-invoice',
+            recorded: '2026-12-29T12:00:00Z',
+            invoice: {id: 'clinical-invoice', claims: {[InvoiceClaim.Status]: 'issued', [InvoiceClaim.Issuer]: clinic,
+              [InvoiceClaim.Recipient]: 'Patient/synthetic', [InvoiceClaim.TotalGrossValue]: '2.50',
+              [InvoiceClaim.TotalGrossCurrency]: 'CAD'}},
+          }}
+        },
+        async resolveInvoiceCommunication(cookie, pdf) {
+          assert.equal(cookie, 'session=professional')
+          assert.deepEqual(pdf, selected)
+          return invoiceCommunication
+        },
+      }
+      const previous = process.env.PROFESSIONAL_INVOICE_DOCUMENT_AUTHORITY_MODULE
+      try {
+        await writeFile(authorityPath, 'module.exports = globalThis[Symbol.for(' + JSON.stringify(authoritySymbol) + ')]', {mode: 0o600})
+        process.env.PROFESSIONAL_INVOICE_DOCUMENT_AUTHORITY_MODULE = authorityPath
+        const {GET} = await import(pathToFileURL(join(professionalRoot, 'src/app/api/invoices/[representation]/route.ts')).href)
+        const read = (representation, extra = {}) => GET(new Request(portalOrigin + '/api/invoices/' + representation + '?' +
+          new URLSearchParams({invoice: invoiceReference, version, ...extra}), {headers: {cookie: 'session=professional',
+            'sec-fetch-site': 'same-origin'}}), {params: Promise.resolve({representation})})
+        gatewayRequests.length = 0
+        const pdf = await read('pdf')
+        assert.equal(pdf.status, 200)
+        assert.deepEqual(Buffer.from(await pdf.arrayBuffer()), files[0].bytes)
+        for (const fhirVersion of ['4.0', '5.0']) {
+          const fhir = await read('fhir', {fhirVersion})
+          assert.equal(fhir.status, 200)
+          const bundle = await fhir.json()
+          assert.equal(bundle.signature, undefined)
+          assert.equal(bundle.entry[0].resource.issuer.reference, clinic)
+          assert.equal(bundle.entry[2].resource.signature, undefined)
+        }
+        assert.deepEqual(gatewayRequests, [...secureRead, ...secureRead, ...secureRead])
+        await revokeGrant(grant)
+        assert.equal((await read('pdf')).status, 404)
+        assert.equal((await read('fhir', {fhirVersion: '5.0'})).status, 404)
+      } finally {
+        if (previous === undefined) delete process.env.PROFESSIONAL_INVOICE_DOCUMENT_AUTHORITY_MODULE
+        else process.env.PROFESSIONAL_INVOICE_DOCUMENT_AUTHORITY_MODULE = previous
+        delete globalThis[Symbol.for(authoritySymbol)]
+        await rm(authorityDirectory, {recursive: true, force: true})
+      }
+    })
+
+    if (runAccounting) await sdkTest.test('an enrolled accounting worker imports the verified originals into real ERPNext', async () => {
+      current = buyer
+      const {createDisclosedInvoiceSource, importDisclosedInvoices} = await import('../examples/erpnext/gudi_erpnext_worker.mjs')
+      const published = loadSdk('antifraud-sdk-node-ts')
+      const workerClient = bearerCredential => new AntifraudGatewayClient({baseUrl: restarted.baseUrl, fetch,
+        bearerCredential: async () => bearerCredential, invoiceCommunication})
+      const erpClient = workerClient(erpCredential)
+      const pdfGrant = await addGrant(documents[0].contentId, 'erp')
+      const ublGrant = await addGrant(documents[1].contentId, 'erp')
+      assert.deepEqual((await workerClient(otherInstallationCredential).listDocumentDisclosurePage()).items, [])
+      await assert.rejects(workerClient(otherInstallationCredential).readVerifiedDisclosedInvoiceOriginal({
+        grant: pdfGrant, manifestVersion: version, representation: 'invoice-pdf'}), {status: 404})
+      const creds = JSON.parse(execFileSync('docker', ['exec', 'gudi-erpnext-sandbox-backend-1', 'cat',
+        '/home/frappe/frappe-bench/sites/.gudi-probe-credentials'], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']}))
+      const profile = {source_organization_reference: buyer.organizationReference, company: creds.company,
+        payable_accounts: {CAD: creds.payable}, require_checkout_receipt: true,
+        suppliers: [{scheme: 'gudi-synthetic', id: 'GUDI-SUPPLIER', supplier: creds.supplier,
+          items: [{id: 'GUDI-LICENCE', unit: 'C62', item_code: creds.item}]}]}
+      const authorized = createDisclosedInvoiceSource(published, erpClient, true)
+      const run = () => importDisclosedInvoices({...authorized, manifestVersion: version, profile, credential: creds.allowed,
+        erpnextOrigin: 'http://127.0.0.1:18084', allowLoopbackTest: true})
+      requests.length = 0
+      const imported = await run()
+      assert.ok(imported.draftReference)
+      assert.deepEqual(await run(), imported)
+      assert.ok(requests.length > 0)
+      assert.ok(requests.every(([method, path]) => method === 'POST' && [submit, retrieve].includes(path)))
+      await revokeGrant(ublGrant)
+      await assert.rejects(erpClient.readDisclosedCheckoutReceipt(pdfGrant.id, ublGrant.id,
+        {pdfArtifactId: pdfGrant.artifactId, manifestVersion: version}), {status: 404})
+      await assert.rejects(run(), /No verified invoice matches/)
+      sdkTest.diagnostic('The local ERPNext draft and private attachments were read back and the same draft was recovered on retry.')
+    })
 
     if (chRoot !== undefined) await sdkTest.test('configured CH Personal handler reopens the verified PDF and unsigned FHIR views', async () => {
       assert.ok(isAbsolute(chRoot))

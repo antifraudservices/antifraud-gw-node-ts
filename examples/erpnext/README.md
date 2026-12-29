@@ -67,6 +67,17 @@ bearer in `ANTIFRAUD_ACCOUNTING_BEARER` and the dedicated ERPNext API
 credential in `ERPNEXT_ACCOUNTING_CREDENTIAL` from the worker's server-side
 credential store. Use a trusted JSON configuration with `gatewayOrigin`,
 `erpnextOrigin` and `profile` set to the installation mapping below.
+
+To use encrypted Antifraud Communications, set
+`ANTIFRAUD_ACCOUNTING_COMMUNICATION_MODULE` to the absolute path of the
+installation's trusted Node module. It must export
+`openRegisteredInvoiceCommunication()` and return the existing registered
+`seal` and `openVerifiedReply` operations. The worker authenticates with
+its installation-scoped token and uses the delegated SDK for discovery,
+proof and exact PDF, UBL and checkout receipt retrieval. The Gateway
+requires its corresponding registered disclosure enrollment. A requested
+encrypted profile with an older SDK or an invalid custody module fails
+before the worker contacts the destination.
 Set `erpnextCaFile` when the installation uses a private CA.
 
 ```bash
