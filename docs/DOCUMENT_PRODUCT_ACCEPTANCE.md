@@ -1432,13 +1432,22 @@ or `list-document-section` with the section ID and optional
 The Gateway checks current section policy again before returning the saved
 reply. It refuses the reply if its authorized result has changed.
 
-The section read profile disables the direct Gateway catalog and page GET
-routes when enabled. The section upload, link filing and original download
-still use the compatibility contract. Enable the registered section read
-profile in a portal deployment only after its BFF supports the profile.
+The registered section profile disables all direct section routes when
+enabled, including upload, link filing and original download. Those three
+operations require their own registered Communications before a portal can
+enable the profile for general section use. The compatibility contract
+remains available in environments where the registered profile is disabled.
 The [local HTTP contract test](../test/registered-document-sections.test.mjs)
 sends a signed and encrypted batch, checks ordered catalog and page readback
 and exercises direct GET denial and scope withdrawal.
+The local shared BFF composition with the Node SDK candidate exercised one
+Personal and one Professional synthetic session with separate custody and
+tenant scope. It returned each catalog and page through encrypted POST,
+denied withdrawal and direct routes, and persisted four encrypted jobs in
+the Firestore emulator.
+Submission currently executes an admitted job before acknowledging it.
+Result retrieval is a separate correlated POST. A separately running job
+worker and its recovery behavior require their own acceptance.
 
 | Method and relative path | Operation |
 | --- | --- |

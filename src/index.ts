@@ -1142,7 +1142,7 @@ async function handleGatewayRequest(
 
     const sectionPath = url.pathname.match(/^\/v1\/document-index\/sections(?:\/([a-z][a-z0-9-]{0,63})(?:\/(uploads|links|[0-9a-f]{64}\/file))?)?$/u)
     if (input.sectionIndex && sectionPath) {
-      if (request.method === 'GET' && !sectionPath[2] && input.invoiceCommunications?.servesDocumentSectionReads) {
+      if (input.invoiceCommunications?.servesDocumentSectionReads) {
         response.setHeader('cache-control', 'no-store')
         writeJson(response, 404, {error: 'Not found.'})
         return

@@ -1,6 +1,7 @@
 // Flow contract: an enrolled reader submits ordered section catalog and page operations.
 // The exchange repeats the existing section authorization before releasing its saved reply.
 // A changed policy, foreign tenant or missing section scope cannot recover the earlier result.
+// Registered deployments reject every direct section route before handling its operation.
 import assert from 'node:assert/strict'
 import {createHash, randomBytes, randomUUID} from 'node:crypto'
 import {once} from 'node:events'
@@ -84,7 +85,7 @@ test('returns ordered catalog and page results only while the registered section
   assert.equal(pages, 2)
 })
 
-test('serves registered section reads over encrypted POST and disables direct GET for catalog and page', async t => {
+test('serves registered section reads over encrypted POST and disables direct section routes', async t => {
   const register = await createHealthInvoiceCustody(new CryptographyService({
     async getRandomBytes(length) {return randomBytes(length)},
     async digestString(value, algorithm) {return createHash(algorithm.replaceAll('-', '').toLowerCase()).update(value).digest('hex')},
@@ -131,8 +132,11 @@ test('serves registered section reads over encrypted POST and disables direct GE
   t.after(() => new Promise(resolve => server.close(resolve)))
   const origin = 'http://127.0.0.1:' + server.address().port
   const headers = {authorization: 'Bearer sections-reader', 'content-type': 'application/json'}
-  for (const path of ['/v1/document-index/sections', '/v1/document-index/sections/agreements']) {
-    const direct = await fetch(origin + path, {headers})
+  for (const [method, suffix] of [
+    ['GET', ''], ['GET', '/agreements'], ['GET', '/agreements/' + document.entryId + '/file'],
+    ['POST', '/agreements/uploads'], ['POST', '/agreements/links'],
+  ]) {
+    const direct = await fetch(origin + '/v1/document-index/sections' + suffix, {method, headers})
     assert.equal(direct.status, 404)
     assert.equal(direct.headers.get('cache-control'), 'no-store')
     assert.deepEqual(await direct.json(), {error: 'Not found.'})
