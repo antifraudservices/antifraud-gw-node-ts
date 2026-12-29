@@ -32,8 +32,10 @@ test('durably admits exact encrypted invoice work and fences reply commits acros
   const receiver = await crypto.generateKeyPairMlKem()
   const seal = content => crypto.encryptJweToCompact(content, {cty: 'JWS', enc: 'A256GCM'},
     {...sender.publicJWKey, dBytes: sender.secretKeyBytes}, receiver.publicJWKey)
-  const request = {messageId: 'invoice-verification-1', ciphertext: await seal('synthetic invoice selection'), expiresAt: now + 90}
-  const reply = await seal('synthetic invoice evidence')
+  const request = {messageId: 'invoice-verification-1', ciphertext: await seal('synthetic invoice selection'), expiresAt: now + 90,
+    enrollmentVersion: 'enrollment:1'}
+  const resultDigest = createHash('sha256').update('synthetic invoice evidence').digest('hex')
+  const reply = {ciphertext: await seal('synthetic invoice evidence'), resultDigest}
 
   assert.deepEqual((await Promise.all([first.admit(scope, request, now), second.admit(scope, request, now)])).sort(),
     ['accepted', 'duplicate'])
@@ -53,17 +55,18 @@ test('durably admits exact encrypted invoice work and fences reply commits acros
   assert.equal(lease.ciphertext, request.ciphertext)
   assert.notEqual(lease.token, original.token)
   assert.equal(await first.complete(scope, request.messageId, original.token, reply, now + 7), false)
-  await assert.rejects(() => recovered.complete(scope, request.messageId, lease.token, 'plaintext reply', now + 7), TypeError)
+  await assert.rejects(() => recovered.complete(scope, request.messageId, lease.token, {...reply, ciphertext: 'plaintext reply'}, now + 7), TypeError)
   assert.equal(await recovered.complete(scope, request.messageId, lease.token, reply, now + 7), true)
-  assert.equal(await recovered.complete(scope, request.messageId, lease.token, await seal('replacement'), now + 7), false)
+  assert.equal(await recovered.complete(scope, request.messageId, lease.token, {...reply, ciphertext: await seal('replacement')}, now + 7), false)
   assert.equal(await first.admit(scope, request, now + 7), 'duplicate')
   assert.equal(await first.claim(scope, request.messageId, now + 7, 5), undefined)
-  for (const other of wrongScopes) assert.equal(await second.readReply(other, request.messageId, now + 8), undefined)
+  for (const other of wrongScopes) assert.equal(await second.readReply(other, request, now + 8), undefined)
   const restartedDb = new Firestore({projectId})
   t.after(() => restartedDb.terminate())
   const restarted = new gateway.FirestoreInvoiceCommunicationJobs(restartedDb, prefix)
-  assert.equal(await restarted.readReply(scope, request.messageId, now + 89), reply)
-  assert.equal(await recovered.readReply(scope, request.messageId, now + 90), undefined)
+  assert.deepEqual(await restarted.readReply(scope, request, now + 89), reply)
+  assert.equal(await restarted.readReply(scope, {...request, enrollmentVersion: 'enrollment:2'}, now + 89), undefined)
+  assert.equal(await recovered.readReply(scope, request, now + 90), undefined)
   assert.equal(await second.admit(scope, request, now + 90), 'expired')
 
   const collections = await firstDb.listCollections()

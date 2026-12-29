@@ -2959,11 +2959,38 @@ request ciphertext. The worker can retry an interrupted read after its lease
 expires. It can commit only one result. These checks cover bounded request and
 result messages for invoice verification.
 
-The persistence adapter takes authority resolved by its caller. Public
-encrypted submission and protected reply delivery still need to connect the
-adapter to current enrollment, the invoice worker, and the shared portal and
-ERP clients. Reply delivery must recheck the recipient's current assignment
-and client even when the encrypted reply already exists.
+#### Encrypted HTTP exchange for invoice verification
+
+The HTTP handler enables this profile when an explicit registered-client
+authority, custody adapter, invoice verification manager and Firestore job
+store are supplied. The current profile handles exact invoice verification
+work. `POST /v1/didcomm/communications` accepts a JSON object with a single
+`request` containing the signed then encrypted compact message. The
+Gateway verifies the current enrollment and returns an empty HTTP 202 for
+an admitted submission. The request drives the bounded invoice work and
+one recoverable encrypted reply. Retrying the exact submission can resume
+work if the prior worker's lease expired.
+
+For protected retrieval, post the exact same envelope as `request` to
+`/v1/didcomm/communications/_result`. The separate response contains an
+encrypted `response` and uses `Cache-Control: no-store`. The enrollment
+version and exact request bind the durable reply. Before delivering it,
+the Gateway rechecks the current buyer, invoice and any associated
+checkout receipt. It withholds a stored reply if the currently permitted
+result has changed. The reply's transport signature identifies the
+Gateway. The original invoice signature still identifies its issuer.
+
+The [loopback HTTPS and Firestore test](../test/firestore-invoice-communication-http.emulator.mjs)
+uses the packed Antifraud Data Utils candidate at `c2a3efd`, separate
+Gateway and invoice signing keys, and a synthetic admitted accounting
+client. It verifies one encrypted reply across concurrent submissions and
+readback through a restarted Gateway handler. It covers different
+ciphertext with the same ID, tenant and enrollment changes, assignment
+withdrawal before delivery and during signing, and withdrawal of a linked
+checkout receipt. Set `ANTIFRAUD_TEST_COMMUNICATION_CANDIDATE` to the isolated
+candidate consumer and run the test with a loopback Firestore emulator.
+Hosted runtime enrollment, reusable portal and ERP SDK adoption, and
+retirement of the direct Gateway verification GET remain pending.
 
 The local healthcare composition exercises the actual Personal and
 Professional invoice handlers with independent portal sessions, the packed

@@ -13,6 +13,8 @@ import {SectionDocumentError, type SectionDocumentIndex} from './section-documen
 import {EducationBookletExportError, educationBookletMediaType, type EducationBookletExportManager} from './education-booklet-export.js'
 import {AgreementProofError, agreementOfflineMediaType, type AgreementProofManager} from './agreement-proof-manager.js'
 import {invoiceOfflineCapability, invoiceOfflineMediaType, type InvoiceProofVerification} from './invoice-proof-verification.js'
+import {invoiceCommunicationPath, invoiceCommunicationResultPath, type EncryptedInvoiceCommunicationExchange} from './encrypted-invoice-communication-exchange.js'
+import {maximumInvoiceCommunicationEnvelopeBytes} from './firestore-invoice-communication-jobs.js'
 import {InvoiceIndexError, invoiceClassification, invoicePdfLimit, validateInvoiceOriginal, type IndexedInvoice, type InvoiceDocumentIndex} from './invoice-document-index.js'
 import {LinkedDocumentError, type LinkedDocumentManager} from './linked-document-manager.js'
 import {
@@ -71,6 +73,7 @@ export * from './public-organization-credentials.js'
 export * from './credential-presentation-verification.js'
 export * from './firestore-presentation-replay-store.js'
 export * from './firestore-invoice-communication-jobs.js'
+export * from './encrypted-invoice-communication-exchange.js'
 export * from './firestore-wallet-offer-repository.js'
 export * from './kms-reviewed-wallet-receipt.js'
 export * from './controller-administration.js'
@@ -799,6 +802,7 @@ type AntifraudGatewayHttpDependencies = {
   invoiceIssuing?: InvoiceIssuingManager
   invoiceSettlements?: ReturnType<typeof createFirestoreInvoiceSettlements>
   invoiceProofVerification?: InvoiceProofVerification
+  invoiceCommunications?: EncryptedInvoiceCommunicationExchange
   agreementProofs?: AgreementProofManager
   fulfillmentSigning?: FulfillmentSigningManager
   fulfillmentRequests?: FulfillmentRequestManager
@@ -866,6 +870,29 @@ async function handleGatewayRequest(
         return undefined
       })
       writeJson(response, receipt ? 200 : 503, receipt ?? {error: 'Addressed invoice delivery is unavailable.'})
+      return
+    }
+    if (request.method === 'POST' && input.invoiceCommunications
+      && (url.pathname === invoiceCommunicationPath || url.pathname === invoiceCommunicationResultPath)) {
+      response.setHeader('cache-control', 'no-store')
+      const credential = readBearerCredential(request)
+      if (!credential) {
+        writeAuthRejection(response, 401, 'protected_request', 'bearer_required', 'Authentication is required.')
+        return
+      }
+      const readRequest = async () => {
+        if (url.search || request.headers['content-type']?.split(';')[0].trim() !== 'application/json') throw new InvoiceIndexError('invalid')
+        const body = await readJsonObject(request, maximumInvoiceCommunicationEnvelopeBytes + 32)
+        if (Object.keys(body).length !== 1 || typeof body.request !== 'string'
+          || body.request.length > maximumInvoiceCommunicationEnvelopeBytes) throw new InvoiceIndexError('invalid')
+        return body.request
+      }
+      if (url.pathname === invoiceCommunicationResultPath) {
+        writeJson(response, 200, {response: await input.invoiceCommunications.retrieve(credential, readRequest)})
+      } else {
+        await input.invoiceCommunications.submit(credential, readRequest)
+        response.writeHead(202).end()
+      }
       return
     }
     const disclosurePath = url.pathname.match(/^\/v1\/document-disclosures(?:\/([a-f0-9-]{36})(\/(?:file|verification|checkout-receipt))?)?$/u)
