@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Compose the Chromium emergency Task readback with clinical billing. Use the same patient, clinic and service request in the Claim, the signed invoice intake and both FHIR projections.
+
 - Specify the HL7 FHIR attachment adapter boundary and the iCalendar example for Communication delivery and index updates.
 
 - Document the current direct REST invoice verification path, the shared portal handlers and the migration acceptance for private Gateway requests over encrypted Communications.

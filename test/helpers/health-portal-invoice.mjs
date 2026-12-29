@@ -1,6 +1,6 @@
 // Flow contract: both local portal route handlers use installed SDKs to read the same signed invoice and committed reimbursement
 // from the authenticated Gateway. The derived R4 and R5 views link the exact original and use the enrolled issuer mapping.
-// Payer outage and withdrawal of the independent disclosure or portal session remove only the corresponding capabilities.
+// The payer and EHR selection supplies the FHIR patient and clinic. Payer outage and withdrawal remove only the affected capabilities.
 import assert from 'node:assert/strict'
 import {mkdtemp, rm, writeFile} from 'node:fs/promises'
 import {createRequire} from 'node:module'
@@ -8,7 +8,7 @@ import {isAbsolute, join} from 'node:path'
 import {pathToFileURL} from 'node:url'
 
 export async function verifyHealthPortalInvoice(t, {
-  fixtureRoot, gatewayEndpoint, invoiceReference, manifestVersion, differentVersion, pdfArtifactId, issuerReference, pdf,
+  fixtureRoot, gatewayEndpoint, invoiceReference, manifestVersion, differentVersion, pdfArtifactId, issuerReference, pdf, clinical,
   holderToken, disclosedToken, billingToken, grantId, withdrawDisclosure, setPayerAvailable,
 }) {
   assert.ok(isAbsolute(fixtureRoot) && process.env.NODE_ENV === 'test')
@@ -16,13 +16,13 @@ export async function verifyHealthPortalInvoice(t, {
   t.after(() => rm(directory, {recursive: true, force: true}))
   const load = createRequire(join(directory, 'fixture.cjs'))
   const {InvoiceClaim} = load('fhir-data-utils-ts/claims')
-  const fhirIssuerReference = 'Organization/clinic'
+  const {provider: fhirIssuerReference, patient: fhirRecipientReference} = clinical
   const exporterReference = 'Organization/exporter'
   const recorded = '2026-12-29T12:00:00Z'
   const projection = {fhirIssuerReference, documentId: 'clinic-pdf', provenanceId: 'verified-invoice-export', recorded,
     invoice: {id: 'clinic-invoice', claims: {
       [InvoiceClaim.Status]: 'issued', [InvoiceClaim.Issuer]: fhirIssuerReference,
-      [InvoiceClaim.Recipient]: 'Patient/synthetic', [InvoiceClaim.Date]: recorded,
+      [InvoiceClaim.Recipient]: fhirRecipientReference, [InvoiceClaim.Date]: recorded,
       [InvoiceClaim.TotalGrossValue]: '100.00', [InvoiceClaim.TotalGrossCurrency]: 'USD',
     }}}
   const document = {invoiceReference, manifestVersion}
@@ -49,7 +49,7 @@ export async function verifyHealthPortalInvoice(t, {
       assert.equal(invoice.resourceType, 'Invoice')
       assert.equal(invoice[dateField], recorded)
       assert.equal(invoice.issuer.reference, fhirIssuerReference)
-      assert.equal(invoice.recipient.reference, 'Patient/synthetic')
+      assert.equal(invoice.recipient.reference, fhirRecipientReference)
       assert.deepEqual(invoice.totalGross, {value: 100, currency: 'USD'})
       assert.equal(evidence.resourceType, 'DocumentReference')
       assert.equal(evidence.content[0].attachment.url, client.pdfUrl)

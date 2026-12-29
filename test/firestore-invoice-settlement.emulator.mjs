@@ -9,10 +9,12 @@
 // 8. A requested signed version must match before provider receipt access. Denial leaves the authorized settlement and original PDF unchanged.
 // 9. The healthcare composition submits a synthetic Claim through the actual Professional billing executable, reads back its committed receipt and uses the versioned payer decision for the exact invoice, and exercises both portal handlers against its committed reimbursement and original.
 // 10. The healthcare composition starts with an empty recipient index for this invoice and obtains the two originals and proof through the clinic billing worker. The Claim and invoice charges select the same encounter. A different patient or another encounter for the same patient leaves the recipient index empty.
+// 11. With browser evidence, both workers must use the exact patient, clinic and service request read back after care starts.
 import assert from 'node:assert/strict'
 import {createHash, generateKeyPairSync, randomBytes, randomUUID, sign} from 'node:crypto'
 import test from 'node:test'
 import {once} from 'node:events'
+import {readFile} from 'node:fs/promises'
 import {Firestore} from '@google-cloud/firestore'
 import {buildSha3_384EvidenceContentIdFromDigest} from 'antifraud-data-utils-ts'
 import {verifyPinnedDetachedJws} from 'antifraud-data-utils-ts/clearing-house'
@@ -56,6 +58,17 @@ test('recognizes the sealed settlement envelope without treating ciphertext text
 test('reconciles direct payment and reimbursement independently across Gateway clients', {timeout: 60000}, async t => {
   assert.match(process.env.FIRESTORE_EMULATOR_HOST || '', /^127\.0\.0\.1:[0-9]+$/u)
   const fixtureRoot = process.env.ANTIFRAUD_TEST_HEALTH_PORTAL_PACKAGES
+  const billingScopeFile = process.env.ANTIFRAUD_TEST_EMERGENCY_BILLING_SCOPE
+  const billingScope = billingScopeFile && JSON.parse(await readFile(billingScopeFile, 'utf8'))
+  if (billingScopeFile) {
+    assert.ok(fixtureRoot, 'Browser scope requires both health portals and billing workers')
+    assert.ok(billingScope && typeof billingScope === 'object' && !Array.isArray(billingScope))
+    assert.equal(billingScope.status, 'in-progress')
+    assert.match(billingScope.taskReference, /^Task\/[A-Za-z0-9.-]{1,64}$/u)
+    assert.match(billingScope.subjectReference, /^Patient\/[A-Za-z0-9.-]{1,64}$/u)
+    assert.match(billingScope.serviceRequestReference, /^ServiceRequest\/[A-Za-z0-9.-]{1,64}$/u)
+    assert.match(billingScope.clinicReference, /^Organization\/[A-Za-z0-9.-]{1,64}$/u)
+  }
   const clinicDelivery = fixtureRoot && await import('./helpers/health-clinic-invoice-delivery.mjs')
   const db = new Firestore({projectId: 'gudi-invoice-settlement-test'})
   const other = new Firestore({projectId: 'gudi-invoice-settlement-test'})
@@ -148,7 +161,10 @@ test('reconciles direct payment and reimbursement independently across Gateway c
     insurerResponsibilityMinor: 10000 - allocations.get(invoiceReference),
     mode: invoiceReference === reimbursement ? 'owner-reimbursement' : 'direct-payment',
   })
-  const clinical = {patient: 'Patient/synthetic', provider: 'Organization/clinic', encounter: 'Encounter/synthetic-closed',
+  const clinical = billingScope ? {
+    patient: billingScope.subjectReference, provider: billingScope.clinicReference,
+    encounter: billingScope.taskReference.replace(/^Task\//u, 'Encounter/'), serviceRequest: billingScope.serviceRequestReference,
+  } : {patient: 'Patient/synthetic', provider: 'Organization/clinic', encounter: 'Encounter/synthetic-closed',
     serviceRequest: 'ServiceRequest/synthetic-emergency-request'}
   let readHealthAdjudication
   if (fixtureRoot) {
@@ -499,7 +515,7 @@ test('reconciles direct payment and reimbursement independently across Gateway c
       await verifyHealthPortalInvoice(child, {
         fixtureRoot, gatewayEndpoint: 'http://127.0.0.1:' + server.address().port, invoiceReference: reimbursement,
         pdfArtifactId, manifestVersion, differentVersion: hash('another signed version'), grantId,
-        issuerReference: clinic.organizationReference, pdf: originals.get(pdfArtifactId),
+        issuerReference: clinic.organizationReference, pdf: originals.get(pdfArtifactId), clinical,
         holderToken: token('owner'), disclosedToken: token('professional'), billingToken: token('clinic'),
         setPayerAvailable(value) {payerAvailable = value},
         async withdrawDisclosure() {
