@@ -2946,8 +2946,24 @@ manifest and an in-memory document index. Pack Antifraud Data Utils at
 `c2a3efd` into an isolated consumer directory and point
 `ANTIFRAUD_TEST_COMMUNICATION_CANDIDATE` at that directory. Build the
 Gateway and run `node --test test/invoice-proof-verification.test.mjs`.
-The public encrypted ingress, durable replay admission, protected result
-delivery and portal and ERP changes remain separate acceptance steps.
+
+The [Firestore Communication job test](../test/firestore-invoice-communication-jobs.emulator.mjs)
+exercises the persistence adapter for invoice verification jobs. Within an
+authenticated tenant, organization, actor, assignment and client, an exact
+retry with the same encrypted bytes and message expiry reuses its admission.
+Different bytes for the same signed message ID conflict. Server-managed
+leases allow work recovery after interruption. A worker with an expired
+lease cannot commit or overwrite a reply. The completed row retains the
+request digest and encrypted reply through the signed expiry and releases the
+request ciphertext. The worker can retry an interrupted read after its lease
+expires. It can commit only one result. These checks cover bounded request and
+result messages for invoice verification.
+
+The persistence adapter takes authority resolved by its caller. Public
+encrypted submission and protected reply delivery still need to connect the
+adapter to current enrollment, the invoice worker, and the shared portal and
+ERP clients. Reply delivery must recheck the recipient's current assignment
+and client even when the encrypted reply already exists.
 
 The local healthcare composition exercises the actual Personal and
 Professional invoice handlers with independent portal sessions, the packed
