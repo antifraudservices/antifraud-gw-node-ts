@@ -159,6 +159,17 @@ authorized settlement has no new receipt. The same version-aware endpoint
 records and reads back the exact authorized reimbursement. This adds local
 operation-level coverage for ASVS 5.0.0 V8.2.2 and V8.3.1.
 
+The composed local run submitted a synthetic billing Claim, read the
+correlated versioned payer decision and used those amounts for one signed
+invoice. The health portal handlers used independent holder and professional
+sessions and read the same confirmed reimbursement. They retrieved the exact PDF and emitted unsigned
+R4 and R5 views linked to it. During payer outage the holder retained the PDF
+and derived view. Withdrawing the professional disclosure blocked both
+document representations while the separate finance grant still served
+the balance. Closing each portal session then withheld its reads. These
+checks extend local evidence for V8.2.2 and V8.3.1 to the portal handlers.
+[Healthcare portal acceptance fixture](../../test/helpers/health-portal-invoice.mjs)
+
 The health Node SDK regression `tests/payer-claim-submission.test.mjs` at
 revision `d1a431c` exercised conditional creation of an encounter-bound R4
 Claim over HTTP against a synthetic payer. An exact retry

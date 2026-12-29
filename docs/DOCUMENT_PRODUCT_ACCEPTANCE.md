@@ -2861,6 +2861,36 @@ current access. Default verification and the professional disclosure API
 retain their existing response shapes. A clinical portal remains responsible
 for checking its own subject authorization and producing a FHIR projection.
 
+The local healthcare composition exercises the actual Personal and
+Professional invoice handlers with independent portal sessions, the packed
+SDKs, the real document Gateway and the Firestore emulator. Both handlers
+recover the exact signed PDF and the confirmed reimbursement for the same
+version. The billing SDK submits the synthetic encounter Claim over HTTP.
+The payer issues a separate versioned response and the billing authority
+uses it to resolve responsibility amounts for that exact signed invoice.
+R4 and R5 collections use the authority's mapped clinical issuer
+and link the original without carrying an issuer signature on the projected
+data. The holder retains access to the original during payer outage. Removing
+the professional disclosure withholds the original and projection while a
+separate finance permission can still read the balance. Closing either
+portal session withholds its corresponding reads.
+
+To repeat the composition, set `NODE_ENV=test` and `FIRESTORE_EMULATOR_HOST`
+for an isolated loopback emulator. Set `ANTIFRAUD_TEST_HEALTH_PORTAL_PACKAGES`
+to the absolute fixture directory with exact installed health Node,
+Antifraud Node and FHIR Data Utils candidates. Set
+`ANTIFRAUD_TEST_PERSONAL_PORTAL_ROOT` and
+`ANTIFRAUD_TEST_PROFESSIONAL_PORTAL_ROOT` to their source checkouts. Run
+`node --test test/firestore-invoice-settlement.emulator.mjs` after building
+the Gateway. The composed check starts with a signed synthetic invoice and
+an approved synthetic billing Claim with simulated provider receipts.
+The browser and the complete encounter-to-invoice journey require their
+own acceptance.
+
+The 2026-12-29 composition used the Personal handler at `1583b57` and
+Professional at `5912d4e0`, with packed health Node `3c863e9`, Antifraud
+Node `eadcae9` and FHIR Data Utils `26b369c` candidates.
+
 ### Professional licence purchase and accounting retrieval
 
 A composed local run started from a confirmed CAD 2.50 order in the SOS
