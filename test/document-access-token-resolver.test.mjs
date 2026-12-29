@@ -1,4 +1,4 @@
-// Flow contract: the normal Gateway HTTP entry points accept short-lived, correctly purposed OAuth access tokens for an individual controller, a workforce member and an ERP connection. Registered live assignments supply all authority. Stale assignments, wrong audiences, clients, keys and scopes fail before reading a provider. Agreement export requires its own scope and a live grant. An automated invoice workload uses its own audience, exact operation scopes and live service admission. Unapproved provider originals are denied by the configured runtime. Uploaded originals and disclosures bind the exact tenant even if two tenants have the same organization reference. Invalid configured verification keys prevent the document Gateway from opening. An indexed agreement source requires the runtime section index and closes its resources if startup fails. Hosted document intake requires a configured scanner and quota reservation. An education original from a trusted source adapter is scanned before a private download can leave the Gateway. An invoice supplier uses a distinct access token audience and a current supplier admission, scoped to inline or linked delivery. The readiness route performs a bounded clean scan and reports failures without including scanner diagnostics. Configured invoice Communications bind the authenticated client and current assignment before calling registered custody.
+// Flow contract: the normal Gateway HTTP entry points accept short-lived, correctly purposed OAuth access tokens for an individual controller, a workforce member and an ERP connection. Registered live assignments supply all authority. Stale assignments, wrong audiences, clients, keys and scopes fail before reading a provider. Agreement export requires its own scope and a live grant. An automated invoice workload uses its own audience, exact operation scopes and live service admission. Unapproved provider originals are denied by the configured runtime. Uploaded originals and disclosures bind the exact tenant even if two tenants have the same organization reference. Invalid configured verification keys prevent the document Gateway from opening. An indexed agreement source requires the runtime section index and closes its resources if startup fails. Hosted document intake requires a configured scanner and quota reservation. An education original from a trusted source adapter is scanned before a private download can leave the Gateway. An invoice supplier uses a distinct access token audience and a current supplier admission, scoped to inline or linked delivery. The readiness route performs a bounded clean scan and reports failures without including scanner diagnostics. Configured invoice Communications bind the authenticated client and current assignment before calling registered custody. Hosted document indices require registered custody before enabling document routes.
 import assert from 'node:assert/strict'
 import {createHash, generateKeyPairSync, sign} from 'node:crypto'
 import {NodeManagedWallet} from 'antifraud-sdk-node-ts'
@@ -645,6 +645,33 @@ test('requires a quota reservation before hosted document upload routes can open
     await runtime.close()
     assert.equal(closes, 2)
   }
+})
+
+test('fails closed when a hosted invoice, document section or ERP workload lacks registered custody', async () => {
+  const {config} = fixture()
+  const artifacts = {async get() {}, async put() {}}
+  const environment = {ANTIFRAUD_RUNTIME: 'documents', ANTIFRAUD_NETWORK_KIND: 'test-network',
+    ANTIFRAUD_TEST_NETWORK_ENABLED: 'true', ANTIFRAUD_DOCUMENT_SOURCE_MODULE: '/trusted/documents.mjs',
+    ANTIFRAUD_DOCUMENT_SCAN_SOCKET: '/trusted/clamd.sock'}
+  let closed = 0
+  for (const [profile, failure] of [
+    [{invoiceIndexRepository: new InMemoryInvoiceDocumentIndexRepository()}, /Hosted invoice indices require registered/u],
+    [{sectionDocuments: {repository: {}, async resolvePolicy() {return []}}}, /Hosted document sections require registered/u],
+    [{authentication: {...config, workload: config.recipient}}, /Hosted accounting workloads require registered/u],
+  ]) {
+    await assert.rejects(createConfiguredAntifraudServer(environment, {async openDocuments() {
+      return {
+        authentication: config, artifacts, artifactsForTenant: () => artifacts,
+        reserveDocumentUpload: async () => assert.fail('Startup must not reserve upload capacity.'),
+        disclosureRepository: new InMemoryDocumentDisclosureRepository(), async resolveDisclosureRecipient() {},
+        linkedDocuments: new LinkedDocumentManager({repository: new InMemoryLinkedDocumentRepository(),
+          resolveProvider: async () => undefined}),
+        async close() {closed++},
+        ...profile,
+      }
+    }}), failure)
+  }
+  assert.equal(closed, 3)
 })
 
 test('scans exact education originals supplied by the configured source before export', async t => {

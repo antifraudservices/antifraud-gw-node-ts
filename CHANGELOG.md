@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Require registered document custody on hosted invoice, section and accounting profiles, and disable direct indexed invoice downloads on the registered Gateway profile.
+
 - Verify emergency invoice recipient readback and withdrawal using the Professional worker against the registered HTTPS Gateway.
 
 - Exercise the Professional licence worker’s exact buyer readback against the registered HTTPS Gateway and deny confirmation after withdrawal.
