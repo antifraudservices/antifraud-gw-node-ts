@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- File an exact sandbox checkout receipt as a related private artifact when both invoice originals were already delivered under the same sender and recipient binding. Preserve exact retries and reject changed receipt bytes.
+
 - Reconcile verified transfers against the exact adjudicated invoice through a scoped Gateway endpoint. Persist direct clinic payments and owner reimbursements with separate balances, repeatable receipt registration and live access checks.
 
 - Add a protected issuer approval source that binds invoice originals, seller assignment and buyer, with live authorization and durable withdrawal.

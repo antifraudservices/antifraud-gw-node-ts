@@ -8,6 +8,7 @@
 // 8. The sender delivers a 2 MiB PDF, but larger PDFs and oversized XML create no receipt or artifact. Reopen the Gateway and retrieve the exact PDF and receipt.
 // 9. Bootstrap the deployment intake profile with controller-approved supplier and destination records. Only the enrolled token delivers to the exact readable recipient. A withdrawn destination remains closed after reboot and a separately approved revision can recover the exact receipt.
 // 10. Read protected evidence for the completed receipt from an independent Firestore client. It binds the actual supplier service and recipient filing assignment without exposing the token, file or approval to the sender. A retry preserves the original evidence.
+// 11. File the exact sandbox checkout receipt only after both bound invoice representations reach the same recipient, and recover it under recipient authorization.
 // Persistence: confidential originals and encrypted delivery continuity are durable and distinct from issuer signature verification.
 import assert from 'node:assert/strict'
 import {createHash, generateKeyPairSync, randomBytes, randomUUID, sign} from 'node:crypto'
@@ -150,7 +151,7 @@ test('receives one exact supplier invoice through the SDK transport and recovers
   function sender(recipientReference = authority.recipientReference, credential = 'supplier-fixture', senderReference = authority.senderReference) {
     const receipts = new Map()
     return createTrustedDocumentDeliveryController({
-      bearerCredential: async () => credential, maxInlineBytes: 2 * 1024 * 1024 + 1, allowedMediaTypes: ['application/pdf', 'application/xml'],
+      bearerCredential: async () => credential, maxInlineBytes: 2 * 1024 * 1024 + 1, allowedMediaTypes: ['application/pdf', 'application/xml', 'application/json'],
       resolveTrustedContext: async () => ({senderReference, recipientReference, serviceReference: endpoint}),
       receipts: {get: async id => receipts.get(id), put: async (id, value) => {receipts.set(id, value)}},
       fetch: async (target, options) => {
@@ -496,6 +497,55 @@ test('receives one exact supplier invoice through the SDK transport and recovers
     assert.equal(response.status, 200)
     assert.deepEqual(Buffer.from(await response.arrayBuffer()), original)
   })
+  await t.test('preserves a sandbox checkout receipt only with the invoice originals delivered by the same sender', async () => {
+    admitted = true
+    inlineAllowed = true
+    baseUrl = (await start()).origin
+    const invoiceReference = 'professional-licence-test'
+    const pdf = Buffer.from('%PDF-1.4\nLicence purchase\n%%EOF')
+    const ubl = Buffer.from('<Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2"/>')
+    const record = {receiptReference: invoiceReference + '-payment-receipt', invoiceReference,
+      verifiedAt: '2026-12-29T11:00:00Z', environment: 'sandbox', paymentStatus: 'paid', amountTotalMinor: 387, currency: 'CAD'}
+    const original = Buffer.from(JSON.stringify(record) + '\n')
+    const deliveryKey = createHash('sha256').update(JSON.stringify([
+      authority.senderReference, authority.recipientReference, invoiceReference, contentId(pdf), contentId(ubl),
+    ])).digest('hex')
+    const part = (kind, contents, mediaType) => {
+      const ref = deliveryKey + ':' + kind
+      const input = submission(contents, 'urn:operation:' + ref)
+      return {...input, messageId: 'urn:message:' + ref,
+        manifest: {id: 'urn:invoice:set:' + deliveryKey, name: 'Issued invoice originals',
+          version: '1', additionalType: 'https://schema.org/DigitalDocument'},
+        document: {...input.document, id: 'urn:issued-invoice:' + ref,
+          additionalType: kind === 'payment-receipt' ? 'https://schema.org/DigitalDocument' : invoiceType},
+        attachment: {...input.attachment, mediaObject: {...input.attachment.mediaObject,
+          id: 'urn:attachment:' + ref, mediaType, contentUrl: 'urn:invoice:' + contentId(contents)}}}
+    }
+    const paymentReceipt = part('payment-receipt', original, 'application/json')
+    await assert.rejects(sender().deliver(paymentReceipt), /HTTP 404/)
+    await sender().deliver(part('pdf', pdf, 'application/pdf'))
+    await assert.rejects(sender().deliver(paymentReceipt), /HTTP 404/)
+    await sender().deliver(part('ubl', ubl, 'application/xml'))
+    const delivered = await sender().deliver(paymentReceipt)
+    assert.equal((await sender().deliver(paymentReceipt)).deliveryReference, delivered.deliveryReference)
+    await assert.rejects(sender().deliver(part('payment-receipt',
+      Buffer.from(JSON.stringify({...record, amountTotalMinor: 500})), 'application/json')), /HTTP 409/)
+    const path = '/v1/confidential-artifacts/' + contentId(original)
+    const read = subject => fetch(baseUrl + path, {headers: {authorization: 'Bearer ' + login().token(subject)}})
+    const ownerRead = await read('buyer')
+    assert.equal(ownerRead.status, 200)
+    assert.deepEqual(Buffer.from(await ownerRead.arrayBuffer()), original)
+    assert.equal((await read('other')).status, 404)
+    const store = gateway.createFirestoreAddressedInvoiceReceiptRepository(db, prefix, keys)
+    const scope = {...authority.actor, senderReference: authority.senderReference, recipientReference: authority.recipientReference}
+    assert.deepEqual((await store.readCompleted(scope, paymentReceipt.messageId)).invoiceOriginals, {
+      pdfArtifactId: contentId(pdf), ublArtifactId: contentId(ubl),
+    })
+    admitted = false
+    await assert.rejects(sender().deliver(paymentReceipt), /HTTP 401/)
+    admitted = true
+  })
+
 })
 
 const keys = generateKeyPairSync('rsa', {modulusLength: 2048})
