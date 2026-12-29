@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Exercise Professional browser requests for the emergency invoice and FHIR projections, with live delegated grant and session withdrawal.
+
 - Exercise the Personal emergency invoice page in Chromium over HTTPS, including exact PDF and linked FHIR downloads, reimbursement, payer outage and session withdrawal.
 
 - Verify the reimbursed emergency invoice and linked FHIR R4 and R5 projections through registered encrypted Communications in both Connect Health handlers.

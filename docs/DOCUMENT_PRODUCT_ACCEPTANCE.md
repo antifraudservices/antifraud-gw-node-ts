@@ -3270,8 +3270,19 @@ original PDF and both unsigned FHIR projections, verifies the original link,
 and checks that a payer outage still permits the PDF download. A separate
 browser session and the original session after withdrawal both receive a
 denial. The test uses a synthetic session authority and traces invoice reads
-through encrypted POST to the same configured Gateway. The Professional
-evidence for these downloads exercises its BFF route handlers directly.
+through encrypted POST to the same configured Gateway.
+
+Set `ANTIFRAUD_TEST_HEALTH_PROFESSIONAL_BROWSER=true` to run the
+Professional browser case against the same committed invoice. Chromium
+opens the real Professional portal and uses its same-origin invoice API.
+The delegated installation recovers the exact PDF and both linked,
+unsigned FHIR exports. A separate session is denied. After the holder
+withdraws the live grant, the same Professional session loses the documents
+while its independently authorized settlement summary remains available.
+Withdrawing that session removes the settlement read as well. This case
+covers browser requests to the Professional BFF with a synthetic session
+authority. An invoice control in the Professional workspace and hosted
+sign-in are separate acceptance work.
 
 ### Professional licence purchase and accounting retrieval
 
