@@ -3375,7 +3375,7 @@ authority. An invoice control in the Professional workspace and hosted
 sign-in are separate acceptance work.
 
 Set `ANTIFRAUD_TEST_HEALTH_REGISTERED_SETTLEMENT=true` with the published
-`antifraud-sdk-node-ts@0.10.0` in the authority fixture directory to test both
+`antifraud-sdk-node-ts@0.11.0` in the authority fixture directory to test both
 balance routes with direct settlement GET disabled. The Professional
 balance uses the clinic billing assignment and custody independently of
 the delegated document grant. The browser trace for each portal must
@@ -3383,6 +3383,10 @@ contain only encrypted Gateway submit and result POSTs for the PDF,
 FHIR projections and balance. The test checks the same persisted
 reimbursement, payer outage, withdrawal of the document grant and
 withdrawal of the browser session.
+
+Set `ANTIFRAUD_TEST_HEALTH_SETTLEMENT_WORKER=true` for the receipt worker.
+The authority fixture uses the same exact npm version to record the provider
+receipt, read it back and retry from a fresh Professional process.
 
 ### Professional licence purchase and accounting retrieval
 

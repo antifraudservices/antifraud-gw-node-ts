@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Pin the published Antifraud Node SDK 0.11.0 for registered settlement receipt recording and reads.
+
 - Explain the five United States Da Vinci workflows in plain language and identify where the emergency invoice and payment receipt fit.
 
 - Exercise the Professional receipt executable against the configured HTTPS Gateway with exact receipt readback and fresh-process retry.

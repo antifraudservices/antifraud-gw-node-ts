@@ -17,7 +17,7 @@
 // 16. A registered settlement reader uses encrypted POST for the exact invoice balance. Direct GET, stale replies, other tenants and document-only scopes are denied.
 // 17. The registered balance browser profile uses the same live Gateway with settlement GET disabled and separately enrolled billing custody.
 // 18. Record the provider-verified reimbursement over encrypted POST. Replay the committed result without another write.
-// 19. The deployed-style Professional receipt executable records the owner payment using the packed SDK. Fresh process replay and withdrawn billing jobs do not add another receipt.
+// 19. The deployed-style Professional receipt executable records the owner payment using the SDK installed in the authority fixture. Fresh process replay and withdrawn billing jobs do not add another receipt.
 import assert from 'node:assert/strict'
 import {createHash, generateKeyPairSync, randomBytes, randomUUID, sign} from 'node:crypto'
 import test from 'node:test'
