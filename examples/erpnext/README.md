@@ -87,8 +87,9 @@ ERPNext draft reference.
 Each import rechecks both grants, the supplier proof, the required
 acceptance and the exact original bytes immediately before each ERPNext
 write. If access is withdrawn after a draft is created, the worker
-stops before adding attachments. A new authorized attempt can finish
-the same draft. A draft counts as confirmed after authoritative
+stops before adding attachments. For an attachment write, the worker
+also rechecks the source after reading the current destination draft.
+An authorized retry can finish the same draft. A draft counts as confirmed after authoritative
 readback of the draft and its private originals, followed by a final
 authorization check at the source. Repeating a run can confirm the same
 eligible drafts without creating additional copies. Withdrawing access

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Recheck current invoice authority after the destination draft read, immediately before attaching an original in ERPNext. A withdrawal during that read withholds the attachment write and preserves the existing draft for an authorized retry.
+
 - Verify the exact block and successful peer validation status for each Gateway transaction in the isolated Fabric gate. Record the peer validation code alongside the transaction ID.
 
 - Record the local clinic invoice list, exact PDF, settlement and session withdrawal checks in the ASVS evidence register.

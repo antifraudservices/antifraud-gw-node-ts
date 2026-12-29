@@ -143,6 +143,8 @@ def import_invoice_draft(request, read_private, bill, manifest_version, pdf, bef
         def before_attachment():
             before_create(hook)
             read_approved_draft()
+            # Authority can be withdrawn while waiting for destination readback.
+            before_create(hook)
 
         payload = {
             "file_name": "invoice-" + key[:16] + "." + extension,
