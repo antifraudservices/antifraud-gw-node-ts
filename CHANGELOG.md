@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Reconcile verified transfers against the exact adjudicated invoice through a scoped Gateway endpoint. Persist direct clinic payments and owner reimbursements with separate balances, repeatable receipt registration and live access checks.
+
 - Add a protected issuer approval source that binds invoice originals, seller assignment and buyer, with live authorization and durable withdrawal.
 
 - Recheck current invoice issuance authority before activating standing disclosure and returning the durable issuance receipt. Preserve committed proof for an authorized retry.

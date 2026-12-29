@@ -1,6 +1,7 @@
 import {AddressedInvoiceIntake, type AddressedInvoiceIntakeSource, type InvoiceDeliveryDirectory} from './addressed-invoice-intake.js'
 import type {AdmitDocumentUpload, ReserveDocumentUpload} from './document-upload-quota.js'
 import {createClamdDocumentScanner, requireCleanDocument, withDocumentFileScan} from './document-file-scanner.js'
+import type {createFirestoreInvoiceSettlements} from './firestore-invoice-settlement.js'
 import {InvoiceIssuingManager, type InvoiceIssuingDependencies} from './invoice-issuing-manager.js'
 import {FulfillmentRequestManager, type FulfillmentRequestDependencies} from './fulfillment-request-manager.js'
 import {FulfillmentSigningManager, type FulfillmentSigningDependencies} from './fulfillment-signing-manager.js'
@@ -67,6 +68,7 @@ export type DocumentServiceSource = Readonly<{
     & Partial<Pick<SectionIndexDependencies, 'artifactsForTenant'>>
   invoiceProofs?: InvoiceProofDependencies
   invoiceIssuing?: InvoiceIssuingDependencies
+  invoiceSettlements?: ReturnType<typeof createFirestoreInvoiceSettlements>
   standingInvoiceDisclosures?: true
   recordWorkloadAccess?: ConstructorParameters<typeof DocumentDisclosureManager>[0]['recordWorkloadAccess']
   agreementProofs?: AgreementProofDependencies | ((sections: SectionDocumentIndex) => AgreementProofDependencies)
@@ -334,6 +336,7 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
       artifacts, artifactsForTenant, linkedDocuments, invoiceIndex, addressedInvoiceIntake, invoiceProofVerification, admitDocumentUpload, sectionIndex,
       invoiceIssuing: invoiceIssuing && new InvoiceIssuingManager(invoiceIssuing,
         source.standingInvoiceDisclosures ? manager.applyStandingInvoiceRules.bind(manager) : undefined),
+      invoiceSettlements: source.invoiceSettlements,
       fulfillmentRequests: requests,
       fulfillmentSigning: signing && resolveRequest && new FulfillmentSigningManager({...signing, resolveRequest}),
       agreementProofs: scannedAgreement && new AgreementProofManager(scannedAgreement),

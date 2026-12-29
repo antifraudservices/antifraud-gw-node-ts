@@ -95,6 +95,31 @@ issuer identity.
 | Education and international booklets | A training provider or educational institution signs a completion or qualification credential. The recipient can verify the original PDF and any structured credential, with exact versions and issuer provenance. A booklet assembles selected verified records under the owner's disclosure rules. It does not replace source records or their signatures. |
 | Reconstruct and promote | Read the same state after service restart. For a Fabric-backed release, record the real transaction reference and authoritative readback. Repeat the applicable positive and denial paths on the exact Test Network candidate before production promotion. |
 
+### Settlement of an adjudicated invoice
+
+The optional document service source `invoiceSettlements` enables
+`GET /v1/document-index/invoice-settlements/{invoiceReference}` with
+`invoice:settlement:read` and a POST at the same path with
+`invoice:settlement:record`. The POST accepts only `receiptReference`.
+The host resolves the current actor, verified invoice version, final
+adjudication and exact transfer from its authoritative providers. Amounts
+are integers in the selected currency's minor unit. Actor and authority are
+rechecked during the operation. Replies are private and non-cacheable.
+
+Direct payment records approved insurer-to-provider and owner-to-provider
+amounts. Reimbursement records the owner-to-provider payment against the
+invoice and an insurer-to-owner transfer against the reimbursement
+balance. The clinic balance is settled by payments to the clinic.
+Receipt retries preserve identity and amount. A changed verified receipt,
+over-allocation or a premature reimbursement causes a conflict. Pending
+transfers cannot settle an amount. The encrypted index preserves the receipts
+across independent clients. A revised invoice version has independent state.
+
+The local test uses pre-established synthetic adjudications and simulated
+provider receipts. It verifies the configured Gateway capability, storage,
+readback and withdrawal. The work to connect partner payment feeds and
+portal views is still pending.
+
 ### Authorized access and delivered copies
 
 A buyer can file a supplier invoice in the buyer's organization index or
