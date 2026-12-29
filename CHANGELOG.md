@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Prove the Professional browser can recover the three exact licence purchase documents from the configured local Gateway, with foreign-tenant and withdrawn-session denial.
+
 - Return the bound sandbox checkout receipt identifier when an authorized buyer verifies both signed invoice originals. Reject foreign, mismatched and withdrawn receipt selections.
 
 - Drive the composed healthcare settlement test through the clinic billing worker, addressed delivery and organization proof registration before reading the invoice in both portals.
