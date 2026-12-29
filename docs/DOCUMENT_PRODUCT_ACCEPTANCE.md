@@ -3771,6 +3771,20 @@ had validation code 0 on the peer and matched the orderer's blocks.
 | `qualification-education-na` | 5 | `9c6b5cb9a85a9e33250174a2e085585ee1129a4490a0b772cac7cdeed5c8431c` |
 | `identity-global` | 3 | `57438b2b965791df2b00d2f4b0d75d2a39e0915a967541ab986bf6f9979cb7fd` |
 
+The follow-up with the packed section-upload SDK candidate from
+`cb6b945` repeated the real local Fabric qualification lifecycle and
+global identity anchor. The verifier found each write in the orderer
+block and in the corresponding peer block, with validation code 0.
+This local evidence is for the qualification and identity contracts.
+The browser upload itself used protected Firestore storage.
+
+| Channel | Block | Committed transaction ID |
+| --- | ---: | --- |
+| `qualification-education-na` | 3 | `fe711078b02826df6a9be323b1e5a6d777541b20a41e377c53242a6f8c7731d3` |
+| `qualification-education-na` | 4 | `5d2522a19a0ab8852f60184faf61e6f6372afd39299bab1358fd349645109782` |
+| `qualification-education-na` | 5 | `d60d857d147835f3a3e2071d6aff30ed84425b6fe75b1409efc07204682fad45` |
+| `identity-global` | 3 | `27dd405be15504438c8c528bc6c26a12d02309d6343a150afdce0ce77e58d50d` |
+
 This evidence covers the local qualification and global identity adapters.
 Deployed Gateway identities, independent regional peer membership, and
 commercial invoice verification have separate acceptance gates.
