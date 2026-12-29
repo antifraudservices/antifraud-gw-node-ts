@@ -90,6 +90,29 @@ local trust lifecycle. Other signing operations, data-encryption key
 changes, secret stores and the deployed identity boundary retain their
 own review.
 
+### Issued invoice delivery and payment receipts
+
+The focused addressed delivery run used Node.js 26.15.1, the Gateway
+candidate at `2bc108e` and the Node SDK pair-delivery source merged at
+`c75390a`. Through a loopback Gateway backed by the Firestore emulator, a
+synthetic seller sent both invoice originals. A deliberately interrupted
+UBL delivery left the PDF receipt recoverable. The repeat returned stable
+receipts, the buyer retrieved the exact original PDF and UBL, and a different
+buyer received `404` for each document. This provides partial evidence for
+`v5.0.0-8.2.2` and `v5.0.0-8.4.1` at the addressed intake and retrieval
+boundary. The test did not enroll a real seller or validate a production
+network transport. See the [pair delivery contract tests](https://github.com/antifraudservices/antifraud-sdk-node-ts/blob/c75390a/test/issued-invoice-pair-delivery.test.mjs)
+and the [local Gateway intake harness](../../test/firestore-addressed-invoice-intake.emulator.mjs).
+
+The Gateway's [issuance receipt test](../../test/invoice-issuing.test.mjs)
+withholds a positive receipt when issuer authority changes during readback
+or disclosure synchronization. Authorized retries can recover the committed
+proof. This is partial operation-level authorization evidence under
+`v5.0.0-8.3.2`. SOS purchase confirmation and seller proof registration
+retain separate acceptance records. In Test Network, repeat the withdrawal
+cases using the actual admitted seller, buyer, accounting installation and
+signature provider before closing those controls.
+
 ## Next release checks
 
 | Boundary | Evidence needed in Test Network |
