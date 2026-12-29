@@ -117,6 +117,14 @@ Direct payment records approved insurer-to-provider and owner-to-provider
 amounts. Reimbursement records the owner-to-provider payment against the
 invoice and an insurer-to-owner transfer against the reimbursement
 balance. The clinic balance is settled by payments to the clinic.
+The response includes `invoiceTotalMinor`, `ownerResponsibilityMinor` and
+`insurerResponsibilityMinor` from the final adjudication. It also includes
+`ownerPayableToClinicMinor` and `insurerPayableToClinicMinor` for the
+outstanding amounts. In reimbursement mode the owner can owe the clinic
+the full invoice upfront even when the adjudicated owner responsibility is
+lower. The separate `ownerReimbursementBalanceMinor` tracks the amount
+the insurer still owes the owner. The existing `invoiceBalanceMinor`
+remains the total outstanding to the clinic.
 Receipt retries preserve identity and amount. A changed verified receipt,
 over-allocation or a premature reimbursement causes a conflict. Pending
 transfers cannot settle an amount. The encrypted index preserves the receipts
@@ -125,7 +133,11 @@ across independent clients. A revised invoice version has independent state.
 The [local veterinary test](../test/firestore-invoice-settlement.emulator.mjs)
 uses clinic-signed synthetic PDF and UBL files, pre-established adjudications
 and simulated provider receipts. It verifies both payment modes through the
-configured Gateway and protected Firestore storage. The holder and the
+configured Gateway and protected Firestore storage, including a split
+allocation, an all-owner deductible case and a fully covered invoice when
+the out-of-pocket maximum has been reached. If the authority cannot provide
+the final adjudication, the settlement is unavailable and the independently
+authorized holder can still download the verified PDF. The holder and the
 professional recover the same exact PDF using independently admitted OAuth
 access tokens. A second tenant with the same organization reference is denied.
 Withdrawing the professional disclosure leaves the holder's access available.
