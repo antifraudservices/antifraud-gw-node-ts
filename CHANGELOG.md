@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Store large encrypted section upload jobs in bounded Firestore rows and verify exact worker recovery, tamper rejection and atomic cleanup.
+
 - Preview and file exact governed section links through registered encrypted Communications, with read-only receipt recovery and live provider authorization.
 
 - Exercise the enrolled ERPNext worker with the exact licence invoice and receipt from a completed CAD 2.50 Stripe Sandbox Checkout.

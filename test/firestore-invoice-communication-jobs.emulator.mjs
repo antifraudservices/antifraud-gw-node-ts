@@ -4,6 +4,7 @@
 // 3. Only the owning tenant, organization, assignment and enrolled client can claim or recover the job.
 // 4. After worker loss, another worker takes the expired lease. A stale worker cannot commit a reply.
 // 5. Independent clients recover the exact committed encrypted reply. Duplicate processing and expired reads are denied.
+// 6. An admitted upload above a Firestore document's size limit is recovered without changing the ciphertext; completion clears its encrypted parts.
 import assert from 'node:assert/strict'
 import {createHash, randomBytes, randomUUID} from 'node:crypto'
 import test from 'node:test'
@@ -77,4 +78,30 @@ test('durably admits exact encrypted invoice work and fences reply commits acros
   const persisted = JSON.stringify(docs[0].data())
   for (const privateValue of [request.messageId, scope.tenantId, scope.employeeReference, lease.token,
     request.ciphertext, 'synthetic invoice selection', 'synthetic invoice evidence']) assert.ok(!persisted.includes(privateValue))
+
+  const upload = {...request, messageId: 'document-upload-1',
+    ciphertext: await seal('x'.repeat(1050 * 1024)), sectionUpload: true}
+  assert.ok(upload.ciphertext.length > 1024 * 1024, 'The encrypted fixture exceeds one Firestore document.')
+  await assert.rejects(first.admit(scope, {...upload, sectionUpload: false}, now + 1), TypeError)
+  assert.equal(await first.admit(scope, upload, now + 1), 'accepted')
+  assert.equal(await second.admit(scope, upload, now + 1), 'duplicate')
+  assert.equal(await second.claim({...scope, tenantId: 'tenant:foreign'}, upload.messageId, now + 2, 5), undefined)
+  const fragments = (await collection.get()).docs.filter(doc => doc.data().part !== undefined)
+  assert.ok(fragments.length > 1)
+  for (const fragment of fragments) {
+    const row = fragment.data()
+    assert.ok(row.ciphertext.length <= 512 * 1024)
+    assert.equal(row.deleteAfter.toMillis(), upload.expiresAt * 1000)
+  }
+  const fragment = fragments[0]
+  const originalPart = fragment.data().ciphertext
+  const firstCharacter = originalPart.startsWith('a') ? 'b' : 'a'
+  await fragment.ref.update({ciphertext: firstCharacter + originalPart.slice(1)})
+  assert.equal(await restarted.claim(scope, upload.messageId, now + 2, 5), undefined)
+  await fragment.ref.update({ciphertext: originalPart})
+  const uploadLease = await restarted.claim(scope, upload.messageId, now + 2, 5)
+  assert.equal(uploadLease.ciphertext, upload.ciphertext)
+  assert.equal(await first.complete(scope, upload.messageId, uploadLease.token, reply, now + 3), true)
+  assert.deepEqual(await second.readReply(scope, upload, now + 3), reply)
+  assert.equal((await collection.get()).docs.length, 2)
 })
