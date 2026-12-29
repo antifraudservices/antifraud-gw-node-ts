@@ -130,6 +130,26 @@ packed SOS and Antifraud SDKs also withheld the PDF and derived FHIR
 export after session loss. The deployed portal authorities still need
 verification. [OWASP ASVS authorization](https://github.com/OWASP/ASVS/blob/v5.0.0/5.0/en/0x17-V8-Authorization.md)
 
+The Antifraud Node SDK 0.7.0 package candidate also ran with the Personal
+portal in Chromium over local HTTPS. The holder opened a signed invoice
+from the list, downloaded the exact PDF and saw the confirmed reimbursement
+after refresh. The list withheld unsigned entries. A separately authorized
+foreign index returned no copy. Withdrawing the holder session denied a
+fresh list and settlement read. Separate local Personal and Professional
+API calls through the packed SDK withheld a wrong version and a foreign
+token, and returned the authorized amounts without internal receipt or
+adjudication references. The runtime used the real Gateway and Firestore
+emulator with synthetic admissions and provider results.
+
+This adds local evidence for ASVS 5.0.0 controls V8.2.1, V8.2.2, V8.2.3,
+V8.3.1, V8.3.2 and V8.4.1 on those invoice operations. The settlement
+persistence test checks the stored envelope and rejects visible business
+fields or document values encoded as plaintext. Hosted identity, payer
+enrollment, release-specific role checks and a complete browser journey
+in the deployed Professional portal remain acceptance items.
+[Settlement emulator test](../../test/firestore-invoice-settlement.emulator.mjs) ·
+[OWASP ASVS authorization](https://github.com/OWASP/ASVS/blob/v5.0.0/5.0/en/0x17-V8-Authorization.md)
+
 ## Next release checks
 
 | Boundary | Evidence needed in Test Network |

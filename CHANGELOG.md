@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Record the local clinic invoice list, exact PDF, settlement and session withdrawal checks in the ASVS evidence register.
+
 - Make the settlement persistence gate check the sealed envelope and reject exposed invoice data without false positives from the ciphertext encoding.
 
 - Bind protected holder and delegated professional document tokens to current portal sessions through trusted admission writers. Recheck the exact session on Gateway authorization and preserve separate assignment, disclosure and token revocation.
