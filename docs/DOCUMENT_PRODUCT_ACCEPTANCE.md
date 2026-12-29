@@ -2928,6 +2928,14 @@ JSON:API attachment carrying the inner operations. An inner
 Gateway GET route. The operation attachment and the file attachment have
 different roles. [DIDComm Messaging 2.1](https://identity.foundation/didcomm-messaging/spec/v2.1/)
 
+Use the same Antifraud attachment placement for ordinary document messages
+and for Communications that request index updates. Each message's primary
+`data[]` holds the Communication collection. Its separate operation document
+describes the requested index actions. A calendar invitation or other file
+can be delivered with no index operation at all. Select the wire profile at
+the trusted interoperability boundary and apply the relevant delivery or
+filing policy there.
+
 The proposed cross-space transformer belongs in a shared server-side
 interoperability adapter used by the BFFs or integrations. Apply it only to
 supported profiles and only after authorizing the exact message, requested
