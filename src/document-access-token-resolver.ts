@@ -1,3 +1,4 @@
+import {invoiceSettlementReadCapability, invoiceSettlementRecordCapability} from './firestore-invoice-settlement.js'
 import type {VerifiedInvoiceSender} from './addressed-invoice-intake.js'
 import {createPublicKey, type JsonWebKey} from 'node:crypto'
 import {verifyPinnedJwt, type PinnedVerificationKeySet} from 'antifraud-data-utils-ts/clearing-house'
@@ -44,6 +45,8 @@ const capabilitiesByScope: ReadonlyMap<string, readonly string[]> = new Map([
   [agreementInviteCapability, [agreementInviteCapability]],
   [agreementOfflineExportCapability, [agreementOfflineExportCapability]],
   ['invoice:issue-proof', ['invoice:issue-proof']],
+  [invoiceSettlementReadCapability, [invoiceSettlementReadCapability]],
+  [invoiceSettlementRecordCapability, [invoiceSettlementRecordCapability]],
   ['fulfillment:request', ['fulfillment:request']],
   ['fulfillment:accept', ['fulfillment:accept']],
   ['document:register', ['linked-document:register', 'confidential-artifact:write']],

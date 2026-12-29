@@ -4,6 +4,8 @@ import {readInlineDocumentAttachment} from './inline-document-attachment.js'
 import {ConfidentialArtifactMissingError} from './demo-persistence.js'
 import {DocumentUploadQuotaError, type AdmitDocumentUpload} from './document-upload-quota.js'
 import {DocumentFileScanError} from './document-file-scanner.js'
+import {InvoiceSettlementConflictError, invoiceSettlementReadCapability, invoiceSettlementRecordCapability,
+  type createFirestoreInvoiceSettlements} from './firestore-invoice-settlement.js'
 import {InvoiceIssuingError, type InvoiceIssuingManager} from './invoice-issuing-manager.js'
 import type {FulfillmentRequestManager} from './fulfillment-request-manager.js'
 import {FulfillmentSigningError, type FulfillmentSigningManager} from './fulfillment-signing-manager.js'
@@ -107,6 +109,7 @@ export * from './fulfillment-signing-manager.js'
 export * from './invoice-issuing-manager.js'
 export * from './firestore-invoice-issuance-request-repository.js'
 export * from './firestore-invoice-issuance-approvals.js'
+export * from './firestore-invoice-settlement.js'
 export * from './fulfillment-request-manager.js'
 export * from './firestore-fulfillment-request-repository.js'
 export type {FulfillmentProofSubject, InvoiceFulfillmentAuthority} from './invoice-fulfillment-verification.js'
@@ -792,6 +795,7 @@ type AntifraudGatewayHttpDependencies = {
   addressedInvoiceIntake?: AddressedInvoiceIntake
   sectionIndex?: SectionDocumentIndex
   invoiceIssuing?: InvoiceIssuingManager
+  invoiceSettlements?: ReturnType<typeof createFirestoreInvoiceSettlements>
   invoiceProofVerification?: InvoiceProofVerification
   agreementProofs?: AgreementProofManager
   fulfillmentSigning?: FulfillmentSigningManager
@@ -1323,6 +1327,38 @@ async function handleGatewayRequest(
         writeJson(response, 201, await input.fulfillmentRequests.issue(actor, body.orderReference, reauthenticate))
         return
       }
+    }
+
+    const settlement = url.pathname.match(/^\/v1\/document-index\/invoice-settlements\/([A-Za-z0-9][A-Za-z0-9_.:-]{0,127})$/u)
+    if (settlement && input.invoiceSettlements && (request.method === 'GET' || request.method === 'POST')) {
+      response.setHeader('cache-control', 'no-store')
+      const capability = request.method === 'GET' ? invoiceSettlementReadCapability : invoiceSettlementRecordCapability
+      if (!actor.active || !actor.capabilities.includes(capability)) {
+        writeAuthRejection(response, 403, 'protected_request', 'source_not_authorized', 'Invoice settlement access is required.')
+        return
+      }
+      if (url.search) throw new GatewayRequestError('Only an invoice reference is accepted in the resource path.')
+      const refresh = () => resolveCurrentDocumentActor(input.resolveActor, bearerCredential, actor)
+      const [, invoiceReference] = settlement
+      let result
+      if (request.method === 'GET') {
+        result = await input.invoiceSettlements.read(actor, invoiceReference, refresh)
+      } else {
+        const body = await readJsonObject(request, 1024)
+        if (Object.keys(body).length !== 1 || typeof body.receiptReference !== 'string') {
+          throw new GatewayRequestError('Only the receipt reference is accepted.')
+        }
+        try {
+          result = await input.invoiceSettlements.record(actor, invoiceReference, body.receiptReference, refresh)
+        } catch (error) {
+          if (!(error instanceof InvoiceSettlementConflictError)) throw error
+          writeJson(response, 409, {error: 'The receipt conflicts with the authorized invoice settlement.'})
+          return
+        }
+      }
+      if (!result) writeJson(response, 404, {error: 'Invoice settlement is unavailable.'})
+      else writeJson(response, 200, result)
+      return
     }
 
     if (url.pathname === '/v1/document-index/invoice-issuance/requests' && input.invoiceIssuing?.hasAddressedRequests) {
