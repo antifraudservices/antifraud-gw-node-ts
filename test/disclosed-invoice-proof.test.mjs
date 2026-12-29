@@ -1,4 +1,4 @@
-// Flow contract: an active grant from the invoice index permits an accounting installation to check the exact invoice proof. General file grants, different installations and withdrawn grants cannot obtain proof status. A withdrawal during verification suppresses an otherwise valid result. The legacy response includes no other original identifiers or issuer details. An explicit request for the signed representation authorizes the same exact proof and respects withdrawal.
+// Flow contract: an active grant from the invoice index permits an accounting installation to check the exact invoice proof. General file grants, different installations and withdrawn grants cannot obtain proof status. A withdrawal during verification suppresses an otherwise valid result. The legacy response includes no other original identifiers or issuer details. An explicit request for the signed representation authorizes the same exact proof and respects withdrawal. Two current installation grants for the exact signed invoice allow access to its checkout receipt, with revocation rechecked after reading.
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
 import {once} from 'node:events'
@@ -81,4 +81,88 @@ test('a scoped disclosure gives accounting a minimal proof receipt until withdra
   assert.equal((await pending).status, 404)
   assert.equal((await request(invoice.id)).status, 404)
   assert.equal(checks, 4)
+})
+
+test('the exact checkout receipt requires both signed invoice grants at the same installation', async t => {
+  const idFor = value => buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update(value).digest())
+  const receipt = Buffer.from(JSON.stringify({
+    invoiceReference: 'professional-licence', receiptReference: 'professional-licence-payment-receipt',
+    environment: 'sandbox', verifiedAt: '2026-12-29T10:00:00Z', paymentStatus: 'paid', amountTotalMinor: 387, currency: 'CAD',
+  }) + '\n')
+  const pdfArtifactId = idFor('pdf')
+  const ublArtifactId = idFor('ubl')
+  const receiptArtifactId = idFor(receipt)
+  const manifestVersion = idFor('manifest')
+  const owner = {tenantId: 'tenant:buyer', organizationReference: 'org:buyer'}
+  const actor = {...owner, employeeReference: 'employee:owner', active: true,
+    groupReferences: ['group:billing'], capabilities: ['document-disclosure:manage']}
+  const recipient = {tenantId: 'tenant:accountant', organizationReference: 'org:accountant',
+    employeeReference: 'employee:bookkeeper', assignmentReference: 'assignment:billing',
+    roleReference: 'role:accountant', installationReference: 'installation:erp'}
+  const entered = Promise.withResolvers()
+  const resume = Promise.withResolvers()
+  let hold = false
+  let reads = 0
+  let mismatch = false
+  const manager = new DocumentDisclosureManager({
+    repository: new InMemoryDocumentDisclosureRepository(),
+    resolveRecipient: async ref => ref === 'connection:erp' ? recipient : undefined,
+    artifacts: {async get(id) {
+      if (id === receiptArtifactId) {
+        reads++
+        if (hold) {
+          entered.resolve()
+          await resume.promise
+        }
+        return {bytes: receipt, mediaType: 'application/json', fileName: 'payment-receipt.json'}
+      }
+      return {bytes: Buffer.from(id === pdfArtifactId ? 'pdf' : 'ubl'), mediaType: 'application/pdf', fileName: 'invoice.pdf'}
+    }},
+    async findCheckoutReceipt(scope, originals) {
+      assert.deepEqual(scope, owner)
+      assert.deepEqual(originals, {pdfArtifactId, ublArtifactId})
+      return receiptArtifactId
+    },
+  })
+  const grant = artifactId => manager.createForInvoice(actor, {
+    artifactId, recipientReference: 'connection:erp', expiresAt: Date.now() + 60_000,
+  }, 'uploaded')
+  const pdf = await grant(pdfArtifactId)
+  const ubl = await grant(ublArtifactId)
+  const server = createServer(createAntifraudGatewayHttpHandler({
+    resolveActor: async () => undefined,
+    disclosures: {manager, authenticateRecipient: async token => token === 'erp' ? recipient
+      : token === 'other' ? {...recipient, installationReference: 'installation:wrong'} : undefined},
+    invoiceProofVerification: {async checkForGrant(_scope, artifactId) {
+      const isPdf = artifactId === pdfArtifactId
+      return {status: 'verified', artifactId, manifestVersion: mismatch && !isPdf ? idFor('other') : manifestVersion,
+        representation: isPdf ? 'invoice-pdf' : 'invoice-ubl', invoiceReference: 'professional-licence', issuerReference: 'org:seller'}
+    }},
+  }))
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => server.close())
+  const request = (token = 'erp', ublId = ubl.id) => fetch(
+    `http://127.0.0.1:${server.address().port}/v1/document-disclosures/${pdf.id}/checkout-receipt?ubl=${ublId}`,
+    {headers: {authorization: 'Bearer ' + token}},
+  )
+  assert.equal((await request('other')).status, 404)
+  assert.equal((await request('erp', pdf.id)).status, 404)
+  mismatch = true
+  assert.equal((await request()).status, 404)
+  mismatch = false
+  assert.equal(reads, 0)
+  const success = await request()
+  assert.equal(success.status, 200)
+  assert.equal(success.headers.get('cache-control'), 'no-store')
+  assert.equal(success.headers.get('x-antifraud-content-id'), receiptArtifactId)
+  assert.deepEqual(Buffer.from(await success.arrayBuffer()), receipt)
+  hold = true
+  const pending = request()
+  await entered.promise
+  await manager.revoke(actor, ubl.id)
+  resume.resolve()
+  assert.equal((await pending).status, 404)
+  assert.equal((await request()).status, 404)
+  assert.equal(reads, 2)
 })

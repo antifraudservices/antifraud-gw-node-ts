@@ -254,6 +254,7 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
     }
     const manager = new DocumentDisclosureManager({
       artifacts, artifactsForTenant, linkedDocuments, repository: source.disclosureRepository,
+      findCheckoutReceipt: intake?.repository.findCheckoutReceipt?.bind(intake.repository),
       resolveRecipient: reference => source.resolveDisclosureRecipient(reference),
       ...(source.authentication.workload && invoiceProofVerification && source.recordWorkloadAccess ? {
         verifyWorkloadInvoice: invoiceProofVerification.checkForGrant.bind(invoiceProofVerification),

@@ -174,9 +174,19 @@ invoice reference and exact original content IDs. It retains the receipt
 bytes as a separate confidential artifact and records the two original
 identifiers in the protected delivery index. The authorized recipient can
 recover the file by its content identifier with its existing private
-artifact permission. This delivery records evidence from the admitted
-issuer. Payment-provider confirmation, invoice signature verification and
-ERP access remain separate checks.
+artifact permission. The protected exact-pair index resolves the receipt
+after completed delivery. An authorized retry repairs an interrupted index
+write without replacing the first completed delivery.
+
+An accounting installation can call
+`GET /v1/document-disclosures/{pdfGrant}/checkout-receipt?ubl={ublGrant}`.
+Both grants must belong to the same source and still authorize that
+installation. The PDF and UBL must verify as the two originals of the same
+signed invoice. The Gateway reads the linked exact receipt and checks the
+invoice reference, current proof and both permissions before returning the
+file. The response includes its exact content identifier in the
+`x-antifraud-content-id` header. The receipt remains independent of the invoice proof. This delivery records evidence from the admitted
+issuer. Payment-provider confirmation and ERP import remain separate checks.
 
 An authorized audit or recovery component can use the protected
 repository's `readCompleted` method with the exact tenant, recipient,

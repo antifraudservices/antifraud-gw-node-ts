@@ -94,10 +94,19 @@ confirm the same eligible drafts without creating additional copies.
 The connector leaves drafts unpaid. Existing destination copies follow
 the destination's access and retention rules.
 
+A sandbox licence installation can set `require_checkout_receipt` to
+`true` in its trusted profile. It then reads and validates the receipt
+before importing the invoice and rechecks all three originals before each
+write. The worker stores the receipt as a separate private purchase invoice
+attachment and confirms its exact bytes on readback. A missing or withdrawn
+receipt stops the import. The accounting workflow still creates a draft
+and leaves payment reconciliation separate.
+
 The SDK installed for this command must export
 `discoverDisclosedInvoicePairs` and `readDisclosedInvoiceForDraft`.
 The product candidate provides these calls. The pinned release must
-include them before enabling this worker in the deployed installation.
+include them before enabling this worker in the deployed installation. A
+checkout installation also needs `readDisclosedCheckoutReceipt`.
 
 ## Destination fields
 

@@ -77,9 +77,11 @@ def matches_rows(actual, approved, fields, numeric_fields):
 
 
 def import_invoice_draft(request, read_private, bill, manifest_version, pdf, before_create=lambda _: None, *,
-                         expected_payable, ubl=None):
+                         expected_payable, ubl=None, checkout_receipt=None):
     if ubl is not None and (not isinstance(ubl, bytes) or not ubl):
         raise ValueError("The authorized UBL original must contain exact bytes.")
+    if checkout_receipt is not None and (not isinstance(checkout_receipt, bytes) or not 0 < len(checkout_receipt) <= 4096):
+        raise ValueError("The authorized checkout receipt must contain exact bytes.")
     payable = decimal_value(expected_payable)
     if payable is None:
         raise ValueError("The verified invoice payable amount is required.")
@@ -162,4 +164,7 @@ def import_invoice_draft(request, read_private, bill, manifest_version, pdf, bef
     files = {"file": attach_original("invoice-pdf", "pdf", pdf, "attachment", "PDF")}
     if ubl is not None:
         files["ubl_file"] = attach_original("invoice-ubl", "xml", ubl, "ubl-attachment", "UBL")
+    if checkout_receipt is not None:
+        files["checkout_receipt"] = attach_original(
+            "checkout-receipt", "json", checkout_receipt, "checkout-receipt-attachment", "checkout receipt")
     return {"draft": read_approved_draft(), **files}

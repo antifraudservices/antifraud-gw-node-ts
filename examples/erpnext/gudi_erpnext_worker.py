@@ -27,10 +27,12 @@ def main():
         request["erpnextOrigin"], request["credential"], ca_file=request.get("caFile"),
         allow_loopback_http=request["allowLoopbackTest"],
     )
+    checkout_receipt = request.get("checkoutReceipt")
     result = import_invoice_draft(
         transport.request, transport.read_private, bill, request["manifestVersion"],
         b64decode(request["pdf"], validate=True), require_approval,
         expected_payable=invoice["payableAmount"], ubl=b64decode(request["ubl"], validate=True),
+        checkout_receipt=b64decode(checkout_receipt, validate=True) if checkout_receipt is not None else None,
     )
     print(json.dumps({"draftReference": result["draft"]["name"]}), flush=True)
 

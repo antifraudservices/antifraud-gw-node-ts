@@ -4,7 +4,8 @@
 // 3. Withdraw the source grant after the draft write. No attachment may be sent until the same pair is authorized again.
 // 4. Retry the existing draft and independently read back both private originals. A different version cannot replace the draft.
 // 5. Discover invoice pairs for the configured source, continue after a withdrawn pair, and leave other sources untouched.
-// 6. Run the worker through a symlinked installation and reject missing configuration with a failing exit status.
+// 6. Preserve the exact private checkout receipt when the installation requires it.
+// 7. Run the worker through a symlinked installation and reject missing configuration with a failing exit status.
 import assert from 'node:assert/strict'
 import {spawnSync} from 'node:child_process'
 import {once} from 'node:events'
@@ -73,7 +74,7 @@ test('gates each ERPNext write on current authority and resumes the exact draft'
     delete row.decode
     attachments.set(row.custom_gudi_attachment_key, row)
     privateFiles.set(path, Buffer.from(payload.content, 'base64'))
-    writes.push(path.endsWith('.pdf') ? 'PDF' : 'UBL')
+    writes.push(path.endsWith('.pdf') ? 'PDF' : path.endsWith('.json') ? 'checkout receipt' : 'UBL')
     return respond(row, 201)
   })
   server.listen(0, '127.0.0.1')
@@ -126,7 +127,18 @@ test('gates each ERPNext write on current authority and resumes the exact draft'
     manifestVersion: 'manifest:exact',
   })
   assert.deepEqual(selected, completed)
+  const checkout = Buffer.from(JSON.stringify({
+    invoiceReference: source.invoice.invoiceId, receiptReference: source.invoice.invoiceId + '-payment-receipt',
+    environment: 'sandbox', verifiedAt: '2026-12-29T10:00:00Z', paymentStatus: 'paid', amountTotalMinor: 1900, currency: 'CAD',
+  }) + '\n')
+  const checkoutRun = () => importAuthorizedInvoice({...destination,
+    profile: {...profile, require_checkout_receipt: true}, read})
+  await assert.rejects(checkoutRun(), /checkout receipt is required/u)
+  source.checkoutReceipt = {bytes: checkout}
+  assert.deepEqual(await checkoutRun(), completed)
+  assert.deepEqual(await checkoutRun(), completed)
+  assert.deepEqual([...privateFiles.values()], [pdf, ubl, checkout])
   source.manifestVersion = 'manifest:other'
   await assert.rejects(run(), /could not confirm the draft/u)
-  assert.deepEqual(writes, ['draft', 'PDF', 'UBL'])
+  assert.deepEqual(writes, ['draft', 'PDF', 'UBL', 'checkout receipt'])
 })
