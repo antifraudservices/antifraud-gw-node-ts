@@ -6,15 +6,13 @@ import {createServer} from 'node:http'
 import {createRequire} from 'node:module'
 import {join} from 'node:path'
 
-export async function openHealthPortalPayer(t, {fixtureRoot, invoice, isAvailable}) {
+export async function openHealthPortalPayer(t, {fixtureRoot, invoice, isAvailable, clinical}) {
   const load = createRequire(join(fixtureRoot, 'package.json'))
   const {createPayerClaimSubmissionClient, createPayerClaimAdjudicationClient, readPayerInvoiceSettlement} = load('sos-sdk-node-ts')
   const {readCompletedClaimResponsibilitiesInMinorUnits} = load('fhir-data-utils-ts/converters')
   const insurer = 'Organization/synthetic-insurer'
-  const patient = 'Patient/synthetic'
-  const provider = 'Organization/clinic'
+  const {patient, provider, encounter} = clinical
   const coverage = 'Coverage/synthetic'
-  const encounter = 'Encounter/synthetic-closed'
   const identifier = {system: 'https://clinic.example.invalid/billing', value: 'synthetic-emergency'}
   const bearerToken = 'synthetic-health-portal-payer'
   const profile = {
