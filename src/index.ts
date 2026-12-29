@@ -31,6 +31,7 @@ import {
   IdentityAttestationCapability,
   assertSha3_384EvidenceContentId,
   buildSchemaOrgConfidentialDocumentGraph,
+  buildSha3_384EvidenceContentIdFromDigest,
   defineAuthorizedWorkforceIdentityEvidenceStatement,
   type DidCommInlineBinaryAttachment,
   type IdentityAttestationCapabilityValue,
@@ -866,7 +867,7 @@ async function handleGatewayRequest(
       writeJson(response, receipt ? 200 : 503, receipt ?? {error: 'Addressed invoice delivery is unavailable.'})
       return
     }
-    const disclosurePath = url.pathname.match(/^\/v1\/document-disclosures(?:\/([a-f0-9-]{36})(\/(?:file|verification))?)?$/u)
+    const disclosurePath = url.pathname.match(/^\/v1\/document-disclosures(?:\/([a-f0-9-]{36})(\/(?:file|verification|checkout-receipt))?)?$/u)
     if (disclosurePath && input.disclosures) {
       await handleDocumentDisclosure(input, input.disclosures, request, response, url, disclosurePath)
       return
@@ -1732,7 +1733,10 @@ async function handleDocumentDisclosure(
     const paged = request.method === 'GET' && !id && url.searchParams.getAll('page').length === 1
       && url.searchParams.get('page') === '1' && url.searchParams.getAll('cursor').length <= 1
       && [...url.searchParams.keys()].every(key => key === 'page' || key === 'cursor')
-    if (url.search && !includeRepresentation && !paged) throw new DocumentDisclosureError('invalid')
+    const checkout = request.method === 'GET' && action === '/checkout-receipt'
+    const ubl = checkout && url.searchParams.size === 1 && url.searchParams.get('ubl')
+    if (checkout && !ubl) throw new DocumentDisclosureError('invalid')
+    if (url.search && !includeRepresentation && !paged && !checkout) throw new DocumentDisclosureError('invalid')
     const bearer = readBearerCredential(request)
     const {manager} = disclosures
 
@@ -1755,12 +1759,15 @@ async function handleDocumentDisclosure(
         return
       }
       if (id) {
-        const artifact = await manager.read(recipient, id, reauthenticate)
+        const artifact = ubl
+          ? await manager.readCheckoutReceipt(recipient, id, ubl, reauthenticate, gateway.invoiceProofVerification)
+          : await manager.read(recipient, id, reauthenticate)
         response.writeHead(200, {
           'content-type': artifact.mediaType,
           'content-length': String(artifact.bytes.byteLength),
           'content-disposition': `attachment; filename="${safeAttachmentFileName(artifact.fileName)}"`,
           'x-content-type-options': 'nosniff',
+          ...(ubl ? {'x-antifraud-content-id': buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update(artifact.bytes).digest())} : {}),
         })
         response.end(Buffer.from(artifact.bytes))
         return

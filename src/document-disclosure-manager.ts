@@ -1,4 +1,5 @@
 import {isDeepStrictEqual} from 'node:util'
+import {readSandboxCheckoutReference} from './addressed-invoice-intake.js'
 import type {InvoiceProofReceipt, InvoiceProofVerification} from './invoice-proof-verification.js'
 import {createHash, createHmac, randomBytes, randomUUID, timingSafeEqual} from 'node:crypto'
 import {
@@ -175,6 +176,7 @@ type DocumentDisclosureDependencies = Readonly<{
   /** Resolve the current verified organization, workforce assignment and approved installation. */
   resolveRecipient(reference: string): Promise<DocumentDisclosureRecipient | undefined>
   recordWorkloadAccess?(event: InvoiceWorkloadAudit): Promise<void>
+  findCheckoutReceipt?(source: OrganizationScope, originals: {pdfArtifactId: string; ublArtifactId: string}): Promise<string | undefined>
   verifyWorkloadInvoice?: InvoiceProofVerification['checkForGrant']
   standingInvoices?: Readonly<{
     getIndexedInvoice(source: OrganizationScope, artifactId: string): Promise<Pick<IndexedInvoice, 'origin' | 'indexedAt'> | undefined>
@@ -426,6 +428,51 @@ export class DocumentDisclosureManager {
       if (!original) throw new DocumentDisclosureError('unavailable')
       return original
     })
+  }
+
+  async readCheckoutReceipt(
+    principal: DocumentDisclosureRecipient, pdfGrant: string, ublGrant: string, reauthenticate: ReauthenticateRecipient,
+    verifier?: Pick<InvoiceProofVerification, 'checkForGrant'>,
+  ): ReturnType<ConfidentialArtifactRepository['get']> {
+    const findReceipt = this.#dependencies.findCheckoutReceipt
+    if (!findReceipt || !verifier || pdfGrant === ublGrant) throw new DocumentDisclosureError('unavailable')
+    const result = await this.#withActiveRecord(principal, pdfGrant, reauthenticate, 'download', pdf =>
+      this.#withActiveRecord(principal, ublGrant, reauthenticate, 'download', async ubl => {
+        if (!pdf.indexedInvoice || !ubl.indexedInvoice || !sameOrganization(pdf.source, ubl.source)) {
+          throw new DocumentDisclosureError('unavailable')
+        }
+        const pdfArtifactId = pdf.entry.artifactId
+        const ublArtifactId = ubl.entry.artifactId
+        const verify = async () => {
+          const [pdfProof, ublProof] = await Promise.all([
+            verifier.checkForGrant(pdf.source, pdfArtifactId, pdf.origin ?? 'uploaded'),
+            verifier.checkForGrant(ubl.source, ublArtifactId, ubl.origin ?? 'uploaded'),
+          ])
+          if (pdfProof.status !== 'verified' || ublProof.status !== 'verified'
+            || pdfProof.representation !== 'invoice-pdf' || ublProof.representation !== 'invoice-ubl'
+            || pdfProof.manifestVersion !== ublProof.manifestVersion || pdfProof.issuerReference !== ublProof.issuerReference
+            || pdfProof.invoiceReference !== ublProof.invoiceReference) throw new DocumentDisclosureError('unavailable')
+          return {manifestVersion: pdfProof.manifestVersion, invoiceReference: pdfProof.invoiceReference}
+        }
+        const proof = await verify()
+        const artifactId = await findReceipt(pdf.source, {pdfArtifactId, ublArtifactId})
+        if (!artifactId) throw new DocumentDisclosureError('unavailable')
+        const receipt = await this.#readOriginal(artifactId, pdf.source)
+        let receiptInvoiceReference: string
+        try {
+          receiptInvoiceReference = readSandboxCheckoutReference(receipt.bytes)
+        } catch {
+          throw new DocumentDisclosureError('unavailable')
+        }
+        if (receipt.mediaType !== 'application/json' || receiptInvoiceReference !== proof.invoiceReference
+          || !isDeepStrictEqual(await verify(), proof)) throw new DocumentDisclosureError('unavailable')
+        return {receipt, records: [pdf, ubl]}
+      }))
+    await this.#requireSession(principal, reauthenticate, 'download')
+    if ((await this.#currentEntries(result.records, 'download')).length !== 2) {
+      throw new DocumentDisclosureError('unavailable')
+    }
+    return result.receipt
   }
 
   async checkInvoiceProof(

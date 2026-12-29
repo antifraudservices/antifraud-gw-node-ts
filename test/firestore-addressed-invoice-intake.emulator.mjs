@@ -8,7 +8,7 @@
 // 8. The sender delivers a 2 MiB PDF, but larger PDFs and oversized XML create no receipt or artifact. Reopen the Gateway and retrieve the exact PDF and receipt.
 // 9. Bootstrap the deployment intake profile with controller-approved supplier and destination records. Only the enrolled token delivers to the exact readable recipient. A withdrawn destination remains closed after reboot and a separately approved revision can recover the exact receipt.
 // 10. Read protected evidence for the completed receipt from an independent Firestore client. It binds the actual supplier service and recipient filing assignment without exposing the token, file or approval to the sender. A retry preserves the original evidence.
-// 11. File the exact sandbox checkout receipt only after both bound invoice representations reach the same recipient, and recover it under recipient authorization.
+// 11. File the exact sandbox checkout receipt only after both bound invoice representations reach the same recipient, and recover it under recipient authorization. A separate protected lookup resolves only the exact invoice pair in that organization.
 // Persistence: confidential originals and encrypted delivery continuity are durable and distinct from issuer signature verification.
 import assert from 'node:assert/strict'
 import {createHash, generateKeyPairSync, randomBytes, randomUUID, sign} from 'node:crypto'
@@ -541,6 +541,17 @@ test('receives one exact supplier invoice through the SDK transport and recovers
     assert.deepEqual((await store.readCompleted(scope, paymentReceipt.messageId)).invoiceOriginals, {
       pdfArtifactId: contentId(pdf), ublArtifactId: contentId(ubl),
     })
+    const pair = {pdfArtifactId: contentId(pdf), ublArtifactId: contentId(ubl)}
+    assert.equal(await store.findCheckoutReceipt(scope, pair), contentId(original))
+    assert.equal(await store.findCheckoutReceipt({...scope, tenantId: 'tenant:other'}, pair), undefined)
+    assert.equal(await store.findCheckoutReceipt(scope, {...pair, ublArtifactId: contentId(bytes)}), undefined)
+    const lookup = await db.collection(prefix + 'addressed_checkout_receipts').get()
+    assert.equal(lookup.size, 1)
+    assert.deepEqual(Object.keys(lookup.docs[0].data()).sort(), ['ciphertext', 'iv', 'scopeIndex', 'tag'])
+    await lookup.docs[0].ref.delete()
+    assert.equal(await store.findCheckoutReceipt(scope, pair), undefined)
+    assert.equal((await sender().deliver(paymentReceipt)).deliveryReference, delivered.deliveryReference)
+    assert.equal(await store.findCheckoutReceipt(scope, pair), contentId(original))
     admitted = false
     await assert.rejects(sender().deliver(paymentReceipt), /HTTP 401/)
     admitted = true

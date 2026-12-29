@@ -15,7 +15,8 @@ import {invoiceClassification, invoicePdfLimit, validateInvoiceOriginal, type In
 
 import type {LinkedDocumentManager} from './linked-document-manager.js'
 
-type DeliveryScope = Readonly<{tenantId: string; organizationReference: string; senderReference: string; recipientReference: string}>
+type InvoiceOwner = Readonly<{tenantId: string; organizationReference: string}>
+type DeliveryScope = InvoiceOwner & Readonly<{senderReference: string; recipientReference: string}>
 type InvoiceOriginals = Readonly<{pdfArtifactId: string; ublArtifactId: string}>
 type Binding = Readonly<{
   messageId: string; fingerprint: string; artifactId: string; documentReference: string; invoiceOriginals?: InvoiceOriginals
@@ -38,7 +39,11 @@ type FilingActor = WorkforceActor & Readonly<{assignmentReference: string}>
 export type AddressedInvoiceAuthority = Readonly<{senderReference: string; recipientReference: string; actor: WorkforceActor}>
 type ResolvedAddressedAuthority = AddressedInvoiceAuthority & Readonly<{actor: FilingActor; senderServiceReference?: string}>
 type RefreshAddressedAuthority = () => Promise<ResolvedAddressedAuthority>
+type CheckoutReceiptIndexEntry = InvoiceOriginals & Readonly<{
+  scope: DeliveryScope; messageId: string; artifactId: string
+}>
 type AddressedInvoiceReceiptRepository = Readonly<{
+  findCheckoutReceipt?(owner: InvoiceOwner, originals: InvoiceOriginals): Promise<string | undefined>
   reserve(scope: DeliveryScope, binding: Binding): Promise<DeliveryRecord>
   finish(scope: DeliveryScope, binding: Binding, completion: DeliveryCompletion): Promise<Receipt>
   readCompleted?(scope: DeliveryScope, messageId: string): Promise<Pick<Binding, 'artifactId' | 'documentReference'> & {completion?: DeliveryCompletion} | undefined>
@@ -101,6 +106,11 @@ export function createFirestoreAddressedInvoiceReceiptRepository(
     scope: scope => [scope.tenantId, scope.organizationReference, scope.senderReference, scope.recipientReference],
     entryId: row => row.messageId, pageSize: 1, invalidCursor: () => new AddressedInvoiceIntakeError('invalid'),
   })
+  const checkouts = createFirestoreProtectedDocumentIndex<InvoiceOwner, CheckoutReceiptIndexEntry>(firestore, prefix, keys, {
+    collection: 'addressed_checkout_receipts', domain: 'antifraud.addressed-checkout-receipt.v1',
+    scope: owner => [owner.tenantId, owner.organizationReference],
+    entryId: checkoutPairReference, pageSize: 1, invalidCursor: () => new AddressedInvoiceIntakeError('invalid'),
+  })
   return {
     reserve: (scope: DeliveryScope, binding: Binding) => ledger.record(scope, {...binding, senderReference: scope.senderReference, recipientReference: scope.recipientReference}),
     async finish(scope: DeliveryScope, binding: Binding, completion: DeliveryCompletion) {
@@ -108,10 +118,25 @@ export function createFirestoreAddressedInvoiceReceiptRepository(
       const saved = await ledger.replaceIf(scope,
         {...binding, senderReference: scope.senderReference, recipientReference: scope.recipientReference, receipt, completion},
         row => !!row && row.fingerprint === binding.fingerprint && !row.receipt)
-      if (saved) return receipt
-      const previous = await ledger.get(scope, binding.messageId)
-      if (previous?.fingerprint === binding.fingerprint && previous.receipt) return previous.receipt
-      throw new AddressedInvoiceIntakeError('unavailable')
+      const completed = saved ?? await ledger.get(scope, binding.messageId)
+      if (completed?.fingerprint !== binding.fingerprint || !completed.receipt) {
+        throw new AddressedInvoiceIntakeError('unavailable')
+      }
+      if (completed.invoiceOriginals) {
+        const {tenantId, organizationReference, senderReference, recipientReference} = scope
+        const association = {...completed.invoiceOriginals, artifactId: completed.artifactId,
+          messageId: completed.messageId, scope: {tenantId, organizationReference, senderReference, recipientReference}}
+        const indexed = await checkouts.record(scope, association)
+        if (!isDeepStrictEqual(indexed, association)) throw new AddressedInvoiceIntakeError('conflict')
+      }
+      return completed.receipt
+    },
+    async findCheckoutReceipt(owner: InvoiceOwner, originals: InvoiceOriginals) {
+      const entry = await checkouts.get(owner, checkoutPairReference(originals))
+      if (!entry) return undefined
+      const completed = await ledger.get({...entry.scope, ...owner}, entry.messageId)
+      if (completed?.receipt && completed.artifactId === entry.artifactId
+        && isDeepStrictEqual(completed.invoiceOriginals, originals)) return entry.artifactId
     },
     async readCompleted(scope: DeliveryScope, messageId: string) {
       const stored = await ledger.get(scope, messageId)
@@ -122,6 +147,10 @@ export function createFirestoreAddressedInvoiceReceiptRepository(
       }
     },
   }
+}
+
+function checkoutPairReference({pdfArtifactId, ublArtifactId}: InvoiceOriginals): string {
+  return JSON.stringify([pdfArtifactId, ublArtifactId])
 }
 
 export class AddressedInvoiceIntake {
@@ -181,7 +210,7 @@ export class AddressedInvoiceIntake {
       ? await this.#receiveLink(authority, scope, delivery, refreshAuthority)
       : await this.#receiveInline(authority, scope, delivery, refreshAuthority)
     const current = await refreshAuthority()
-    if (recorded.receipt) return recorded.receipt
+    if (recorded.receipt && !recorded.invoiceOriginals) return recorded.receipt
     const completion = {
       kind: delivery.kind,
       ...(current.senderServiceReference ? {senderServiceReference: current.senderServiceReference} : {}),
@@ -390,7 +419,7 @@ function readInvoiceDelivery(message: Record<string, unknown>, extendedEnvelope:
   }
 }
 
-function readSandboxCheckoutReference(bytes: Uint8Array): string {
+export function readSandboxCheckoutReference(bytes: Uint8Array): string {
   try {
     const payload = object(JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(bytes)))
     const {receiptReference, invoiceReference, environment, paymentStatus, amountTotalMinor, currency, verifiedAt} = payload

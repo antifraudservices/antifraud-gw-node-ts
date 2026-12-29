@@ -7,15 +7,34 @@ import {fileURLToPath} from 'node:url'
 import * as sdk from 'antifraud-sdk-node-ts'
 
 const destination = fileURLToPath(new URL('./gudi_erpnext_worker.py', import.meta.url))
-const steps = new Set(['draft', 'attachment', 'ubl-attachment'])
+const steps = new Set(['draft', 'attachment', 'ubl-attachment', 'checkout-receipt-attachment'])
+
+function exactCheckoutReceipt(original, invoice) {
+  if (!original?.bytes?.byteLength || original.bytes.byteLength > 4096) {
+    throw new Error('A verified checkout receipt is required for this installation.')
+  }
+  const bytes = Buffer.from(original.bytes)
+  const payload = JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(bytes))
+  const amount = /^(\d+)(?:\.(\d{1,2}))?$/u.exec(invoice.payableAmount)
+  const total = amount && BigInt(amount[1] + (amount[2] ?? '').padEnd(2, '0'))
+  if (!payload || payload.environment !== 'sandbox' || payload.invoiceReference !== invoice.invoiceId
+    || payload.currency !== invoice.currency || !Number.isSafeInteger(payload.amountTotalMinor) || payload.amountTotalMinor < 0
+    || BigInt(payload.amountTotalMinor) !== total
+    || payload.paymentStatus !== (payload.amountTotalMinor === 0 ? 'no-payment-required' : 'paid')) {
+    throw new Error('The checkout receipt does not match the authorized invoice.')
+  }
+  return bytes
+}
 
 export async function importAuthorizedInvoice({read, profile, erpnextOrigin, credential, caFile, allowLoopbackTest = false}) {
-  const {sourceOrganizationReference, manifestVersion, invoice, pdf: originalPdf, ubl: originalUbl} = await read()
+  const {sourceOrganizationReference, manifestVersion, invoice, pdf: originalPdf, ubl: originalUbl, checkoutReceipt: originalReceipt} = await read()
   const pdf = Buffer.from(originalPdf.bytes)
   const ubl = Buffer.from(originalUbl.bytes)
+  const checkoutReceipt = profile.require_checkout_receipt === true ? exactCheckoutReceipt(originalReceipt, invoice) : undefined
   const request = JSON.stringify({
     profile, erpnextOrigin, credential, caFile, allowLoopbackTest,
     sourceOrganizationReference, manifestVersion, invoice, pdf: pdf.toString('base64'), ubl: ubl.toString('base64'),
+    ...(checkoutReceipt ? {checkoutReceipt: checkoutReceipt.toString('base64')} : {}),
   })
   const child = spawn('python3', ['-u', '-B', destination], {
     stdio: ['pipe', 'pipe', 'ignore'],
@@ -37,7 +56,8 @@ export async function importAuthorizedInvoice({read, profile, erpnextOrigin, cre
       if (result || !steps.has(reply.check)) throw new Error('Invalid ERPNext worker response.')
       const current = await read()
       if (current.manifestVersion !== manifestVersion || current.sourceOrganizationReference !== sourceOrganizationReference
-        || !pdf.equals(current.pdf.bytes) || !ubl.equals(current.ubl.bytes)) {
+        || !pdf.equals(current.pdf.bytes) || !ubl.equals(current.ubl.bytes)
+        || (checkoutReceipt && !checkoutReceipt.equals(exactCheckoutReceipt(current.checkoutReceipt, current.invoice)))) {
         throw new Error('The verified invoice changed before the ERPNext write.')
       }
       child.stdin.write('approved\n')
@@ -93,7 +113,14 @@ async function run(configPath, manifestVersion) {
   })
   return importDisclosedInvoices({
     discover: () => sdk.discoverDisclosedInvoicePairs(client),
-    readInvoice: pair => sdk.readDisclosedInvoiceForDraft(client, pair),
+    async readInvoice(pair) {
+      const invoice = await sdk.readDisclosedInvoiceForDraft(client, pair)
+      if (config.profile?.require_checkout_receipt !== true) return invoice
+      if (typeof client.readDisclosedCheckoutReceipt !== 'function') {
+        throw new Error('Install the approved SDK with scoped checkout receipt downloads.')
+      }
+      return {...invoice, checkoutReceipt: await client.readDisclosedCheckoutReceipt(pair.pdf.id, pair.ubl.id)}
+    },
     manifestVersion,
     profile: config.profile, erpnextOrigin: config.erpnextOrigin, caFile: config.erpnextCaFile,
     allowLoopbackTest: config.allowLoopbackTest === true, credential,
