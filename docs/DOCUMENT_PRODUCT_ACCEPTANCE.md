@@ -1420,11 +1420,25 @@ revision, and a filing request from a previously open form was denied.
 The original investor classification remains pending as a source for a
 reviewed revision.
 
-The current section HTTP contract is under `/v1/document-index/sections`.
-It uses direct authenticated Gateway routes. The registered encrypted
-Communication profile below covers invoice operations. Section catalog,
-listing, upload, external link filing and original download still require
-their equivalent registered operations and portal acceptance.
+The compatibility section HTTP contract is under
+`/v1/document-index/sections`. The configured source can enable
+`invoiceCommunications.sectionReads` to route catalog and page reads only
+through the registered encrypted Communication submit and result POSTs.
+Enroll the reader with `document-section:read` and a current assignment
+and group. A logical `GET` operation in the operation document uses type
+`DocumentSection`. Use `read-document-section-catalog` with ID `catalog`,
+or `list-document-section` with the section ID and optional
+`meta.cursor`. The reply keeps request order and each Communication ID.
+The Gateway checks current section policy again before returning the saved
+reply. It refuses the reply if its authorized result has changed.
+
+The section read profile disables the direct Gateway catalog and page GET
+routes when enabled. The section upload, link filing and original download
+still use the compatibility contract. Enable the registered section read
+profile in a portal deployment only after its BFF supports the profile.
+The [local HTTP contract test](../test/registered-document-sections.test.mjs)
+sends a signed and encrypted batch, checks ordered catalog and page readback
+and exercises direct GET denial and scope withdrawal.
 
 | Method and relative path | Operation |
 | --- | --- |

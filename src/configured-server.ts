@@ -74,6 +74,7 @@ export type DocumentServiceSource = Readonly<{
     prefix: string
     settlements?: true
     receiptRecording?: true
+    sectionReads?: true
     resolveEnrollment(binding: DocumentAccessTokenBinding, actor: WorkforceActor): Promise<RegisteredInvoiceCommunicationEnrollment | undefined>
     resolveDisclosureEnrollment?(binding: DocumentAccessTokenBinding,
       recipient: DocumentDisclosureRecipient): Promise<RegisteredInvoiceCommunicationEnrollment | undefined>
@@ -223,6 +224,12 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
       || typeof sections.repository?.get !== 'function' || typeof sections.repository?.list !== 'function')) {
       throw new Error('Document sections require scoped storage, links and an authoritative policy.')
     }
+    const sectionIndex = sections && sectionStorage && new SectionDocumentIndex({...sections, linkedDocuments, admitDocumentUpload,
+      artifactsForTenant: tenantId => {
+        const scoped = sectionStorage(tenantId)
+        return scan ? withDocumentFileScan(scoped, scan, false) : scoped
+      },
+    })
     const auth = createDocumentAccessTokenResolvers(source.authentication)
     const invoiceIndex = source.invoiceIndexRepository && new InvoiceDocumentIndex({
       repository: source.invoiceIndexRepository, artifacts, artifactsForTenant, linkedDocuments,
@@ -263,6 +270,9 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
       })
       : undefined
     const communicationSource = source.invoiceCommunications
+    if (communicationSource?.sectionReads && !sectionIndex) {
+      throw new Error('Registered section reads require the authoritative document section index.')
+    }
     if (communicationSource !== undefined && (!invoiceProofVerification
       || typeof communicationSource?.resolveEnrollment !== 'function'
       || (communicationSource.resolveDisclosureEnrollment !== undefined
@@ -319,10 +329,12 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
       verification: invoiceProofVerification,
       settlements: communicationSource.settlements ? invoiceSettlements : undefined,
       settlementRecording: communicationSource.receiptRecording ? invoiceSettlements : undefined,
+      sections: communicationSource.sectionReads ? sectionIndex : undefined,
       async authenticate(credential) {
         const authorization = await auth.resolveSourceAuthorization(credential)
         if (!authorization || !canUseRegisteredInvoiceSource(authorization.actor,
-          communicationSource.settlements === true, communicationSource.receiptRecording === true)) {
+          communicationSource.settlements === true, communicationSource.receiptRecording === true,
+          communicationSource.sectionReads === true)) {
           return undefined
         }
         const {actor, binding} = authorization
@@ -362,12 +374,6 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
     })
     const resolveRequest = requests ? requests.resolveRequest.bind(requests) : signing?.resolveRequest
     if (signing && !resolveRequest) throw new Error('Fulfillment signing requires an authoritative request source.')
-    const sectionIndex = sections && sectionStorage && new SectionDocumentIndex({...sections, linkedDocuments, admitDocumentUpload,
-      artifactsForTenant: tenantId => {
-        const scoped = sectionStorage(tenantId)
-        return scan ? withDocumentFileScan(scoped, scan, false) : scoped
-      },
-    })
     let agreementProofs = source.agreementProofs
     if (typeof agreementProofs === 'function') {
       if (!sectionIndex) throw new Error('Indexed agreement proofs require governed document sections.')

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Support registered encrypted reads of the document section catalog and pages with current authorization on result retrieval. The opt-in profile disables direct Gateway GET for those reads.
+
 - Record local settlement authorization evidence for the released SDK and clarify the remaining section transport and Stripe sandbox acceptance.
 
 - Pin the published Antifraud Node SDK 0.11.0 for registered settlement receipt recording and reads.
