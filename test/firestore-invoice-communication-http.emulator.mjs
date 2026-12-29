@@ -9,7 +9,8 @@
 // 8. Bind CH Professional and the accounting workload to separate persisted grants and registered custody. Reuse the actual delegated routes and the ERPNext worker, deny a different installation or withdrawn grant, and keep plaintext originals off the Gateway HTTP transport. Direct legacy proof, file and receipt GETs fail for the same authorized worker.
 // 9. With an exact paid SOS Gateway collection, leave the provider-confirmed PDF, UBL and receipt unchanged through signing, disclosure and ERPNext import.
 // 9. Repeat with a zero-EUR sandbox Checkout fixture and preserve the no-payment-required receipt through the real ERP.
-// 10. With the Antifraud portal candidates, start both real Next.js apps and read the signed PDF, UBL and receipt in Chromium. The registered BFF uses only encrypted POST for proof and original bytes. A foreign tenant and a withdrawn session cannot reuse the download.
+// 10. With the Professional licence worker candidate, finish a filed licence order only after the registered buyer reads the exact PDF, UBL and checkout receipt. A withdrawn buyer read withholds confirmation.
+// 11. With the Antifraud portal candidates, start both real Next.js apps and read the signed PDF, UBL and receipt in Chromium. The registered BFF uses only encrypted POST for proof and original bytes. A foreign tenant and a withdrawn session cannot reuse the download.
 
 import assert from 'node:assert/strict'
 import {execFileSync, spawn} from 'node:child_process'
@@ -37,6 +38,8 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
   const professionalRoot = process.env.ANTIFRAUD_TEST_CH_PROFESSIONAL_ROOT
   const portals = [process.env.ANTIFRAUD_TEST_REGISTERED_PROFESSIONAL_ROOT, process.env.ANTIFRAUD_TEST_REGISTERED_PERSONAL_ROOT].filter(Boolean)
   if (portals.length) assert.ok(chRoot && portals.every(isAbsolute))
+  const licenceWorkerPath = process.env.ANTIFRAUD_TEST_PROFESSIONAL_LICENCE_WORKER
+  if (licenceWorkerPath !== undefined) assert.ok(isAbsolute(licenceWorkerPath) && process.env.ANTIFRAUD_TEST_NODE_SDK_CANDIDATE)
   const runAccounting = process.env.ANTIFRAUD_TEST_REAL_ERPNEXT === 'true'
   const zeroCheckout = process.env.ANTIFRAUD_TEST_ZERO_SANDBOX_CHECKOUT === 'true'
   const checkoutBundlePath = process.env.ANTIFRAUD_TEST_ZERO_CHECKOUT_INVOICE_BUNDLE
@@ -496,6 +499,44 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
     }
     await assert.rejects(prepared.readReply(), {status: 404})
     assert.equal((await download()).status, 404)
+
+    if (licenceWorkerPath !== undefined) await sdkTest.test('the Professional licence worker verifies registered buyer readback', async () => {
+      const {createProfessionalLicenseInvoiceWorker} = load(licenceWorkerPath)
+      const worker = createProfessionalLicenseInvoiceWorker({
+        buildAuthorityDidWeb: () => issuerReference,
+        readIssuedInvoiceCollection() {assert.fail('This case begins with an already filed invoice.')},
+        async dispatchConfirmedSandboxLicenseInvoice(_order, expected, {resolveDelivery}) {
+          const authority = await resolveDelivery({issuerReference: expected.issuerReference,
+            recipientReference: buyerReference, invoiceIdentifier: invoiceReference})
+          const binding = {invoiceReference, pdfContentId: documents[0].contentId,
+            ublContentId: documents[1].contentId, checkoutReceiptContentId: checkoutId}
+          return {delivery: await authority.send({binding, async readOriginals() {
+            return {pdf: pdfBytes, ubl, checkoutReceipt}
+          }})}
+        },
+        async resolveLicenseInvoiceDelivery(identity) {
+          return {...identity, recipientIndexReference: buyerReference,
+            destination: {recipientReference: buyerReference, serviceReference: restarted.baseUrl + '/v1/didcomm/invoice-intake'},
+            sellerGatewayOrigin: restarted.baseUrl,
+            async isCurrent() {return current.active},
+            readBuyerCredential: async () => buyerCredential,
+            buyerInvoiceCommunication: invoiceCommunication,
+          }
+        },
+        AntifraudGatewayClient: class extends AntifraudGatewayClient {
+          constructor(options) {super({...options, fetch})}
+        },
+        async deliverSignedInvoicePair() {return {proof: {status:'registered', manifestVersion:version}}},
+      })
+      current = buyer
+      const purchase = {gatewayBaseUrl: restarted.baseUrl, tenantId: 'verified-buyer',
+        checkoutSessionId: 'cs_test_synthetic_readback', order: {offerId: 'confirmed-order'}}
+      requests.length = 0
+      assert.deepEqual(await worker(purchase), {status: 'registered', invoiceReference, manifestVersion: version})
+      assert.deepEqual(requests, [...secureRead, ...Array.from({length: 2}, () => [['POST', submit], ['POST', retrieve]]).flat()])
+      revokeAfterFirstChunk = true
+      await assert.rejects(worker(purchase), /authorization|unavailable/u)
+    })
 
     if (portals.length) await sdkTest.test('both real Antifraud portals use the registered browser proof and downloads', async () => {
       current = buyer

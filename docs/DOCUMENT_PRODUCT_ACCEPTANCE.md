@@ -3487,6 +3487,20 @@ receipt, read it back and retry from a fresh Professional process.
 
 ### Professional licence purchase and accounting retrieval
 
+A separate worker readback test starts from an already filed invoice
+and its registered proof. Set
+`ANTIFRAUD_TEST_PROFESSIONAL_LICENCE_WORKER` to the absolute path of
+the Connect Health Professional worker module and use the configured
+SDK test input. The actual worker and buyer SDK read the signed PDF,
+UBL and separately bound receipt over the registered Gateway's encrypted
+HTTPS POSTs. Firestore emulation provides durable request and response
+storage. It compares the returned receipt to the issued bytes and
+withholds confirmation when the buyer's enrollment is withdrawn
+during the read. This case exercises readback after filing. Configure
+the live authority and repeat the full purchase with deployed custody
+to establish Test Network acceptance.
+
+
 The paid local composition used an actual Stripe Sandbox Checkout for
 CAD 2.50 and a synthetic tenant. SOS Gateway rejected the unpaid Checkout
 and a mismatched tenant. After payment, concurrent confirmation and
