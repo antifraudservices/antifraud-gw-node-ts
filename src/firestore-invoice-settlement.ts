@@ -103,6 +103,18 @@ export function createFirestoreInvoiceSettlements(
       const row = currentRecord(await index.get(binding.owner, initial.id), initial)
       if (isDeepStrictEqual(await authorize(actor, reference, 'read', refresh, invoiceVersion), binding)) return summarize(row)
     },
+    async readRecorded(actor: WorkforceActor, reference: string, receiptReference: string,
+      refresh?: RefreshActor, invoiceVersion?: string) {
+      const binding = await authorize(actor, reference, 'record', refresh, invoiceVersion)
+      if (!binding || !matches(filingReference, receiptReference)) return undefined
+      const initial = empty(binding)
+      const row = currentRecord(await index.get(binding.owner, initial.id), initial)
+      const stored = row.receipts.find(entry => entry.receiptReference === receiptReference)
+      if (!stored) return undefined
+      const verified = await authority.readVerifiedReceipt(structuredClone(binding), receiptReference)
+      if (!verified || !isDeepStrictEqual(normalizeReceipt(binding, verified, receiptReference), stored)) return undefined
+      if (isDeepStrictEqual(await authorize(actor, reference, 'record', refresh, invoiceVersion), binding)) return summarize(row)
+    },
     async record(actor: WorkforceActor, reference: string, receiptReference: string, refresh?: RefreshActor, invoiceVersion?: string) {
       const binding = await authorize(actor, reference, 'record', refresh, invoiceVersion)
       if (!binding || !matches(filingReference, receiptReference)) return undefined

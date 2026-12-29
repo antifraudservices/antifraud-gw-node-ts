@@ -312,6 +312,15 @@ The reply omitted receipt identities and the adjudication reference. This adds
 local Gateway evidence for ASVS 5.0.0 V8.2.1, V8.2.2, V8.3.1 and V8.4.1.
 [Registered settlement composition](../../test/firestore-invoice-settlement.emulator.mjs)
 
+Registered reimbursement recording uses a dedicated recording scope. The
+local composition denied a balance-only actor and a wrong signed version
+before provider read. Concurrent exact retries committed one receipt.
+The result endpoint confirmed the existing protected record and withheld
+the response after provider substitution or enrollment withdrawal. This
+adds local ASVS 5.0.0 V8.2.2 and V8.3.1 evidence for the registered
+recording boundary.
+[Registered receipt composition](../../test/firestore-invoice-settlement.emulator.mjs)
+
 The macOS verifier also tested the image-input path with networking denied.
 It verified the same authorized proof packages from rasterized A4 and US
 Letter annexes at 203 and 300 dpi. Missing, repeated and cross-document faces

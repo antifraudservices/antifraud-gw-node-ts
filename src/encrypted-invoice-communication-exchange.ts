@@ -6,8 +6,11 @@ import {InvoiceIndexError} from './invoice-document-index.js'
 import type {InvoiceProofVerification} from './invoice-proof-verification.js'
 import type {DocumentDisclosureManager} from './document-disclosure-manager.js'
 import {canPerformInvoiceOperation, sameDocumentRecipient, type DocumentDisclosureRecipient} from './document-disclosure-principal.js'
-import {executeInvoiceSettlementBatch, invoiceSettlementReadOperation} from './invoice-settlement-communication.js'
-import {invoiceSettlementReadCapability} from './firestore-invoice-settlement.js'
+import {
+  executeInvoiceSettlementBatch, executeInvoiceSettlementReceipt, invoiceSettlementReadOperation,
+  invoiceSettlementRecordOperation, type SettlementRecording,
+} from './invoice-settlement-communication.js'
+import {invoiceSettlementReadCapability, invoiceSettlementRecordCapability} from './firestore-invoice-settlement.js'
 
 export const invoiceCommunicationPath = '/v1/didcomm/communications'
 export const invoiceCommunicationResultPath = invoiceCommunicationPath + '/_result'
@@ -16,7 +19,7 @@ type VerificationWorker = Pick<InvoiceProofVerification, 'executeCommunicationBa
 type Batch = Parameters<VerificationWorker['executeCommunicationBatch']>[1] & Readonly<{expiresAt: number}>
 type DisclosedWorker = Pick<DocumentDisclosureManager, 'executeInvoiceCommunicationBatch'>
 type Reply = Awaited<ReturnType<VerificationWorker['executeCommunicationBatch']
-  | DisclosedWorker['executeInvoiceCommunicationBatch'] | typeof executeInvoiceSettlementBatch>>
+  | DisclosedWorker['executeInvoiceCommunicationBatch'] | typeof executeInvoiceSettlementBatch | typeof executeInvoiceSettlementReceipt>>
 export type RegisteredInvoiceCommunicationEnrollment = Readonly<{
   /** Changes with registered keys or enrollment authority. */
   enrollmentVersion: string
@@ -36,6 +39,7 @@ export class EncryptedInvoiceCommunicationExchange {
     jobs: Pick<FirestoreInvoiceCommunicationJobs, 'admit' | 'claim' | 'complete' | 'readReply'>
     verification: VerificationWorker
     settlements?: Parameters<typeof executeInvoiceSettlementBatch>[3]
+    settlementRecording?: SettlementRecording
     authenticate(credential: string): Promise<SourceEnrollment | undefined>
     disclosures?: Readonly<{
       manager: DisclosedWorker
@@ -55,6 +59,10 @@ export class EncryptedInvoiceCommunicationExchange {
     return this.ports.settlements !== undefined
   }
 
+  get servesInvoiceSettlementRecording(): boolean {
+    return this.ports.settlementRecording !== undefined
+  }
+
   async submit(credential: string, read: ReadEnvelope): Promise<void> {
     const {scope, batch, request, refresh, execute} = await this.#open(credential, read)
     await refresh()
@@ -65,7 +73,7 @@ export class EncryptedInvoiceCommunicationExchange {
     const lease = await this.ports.jobs.claim(scope, batch.messageId, this.#now(), 30)
     if (!lease) return
     if (lease.ciphertext !== request.ciphertext) throw new InvoiceIndexError('unavailable')
-    const result = await execute()
+    const result = await execute('submit')
     const resultDigest = canonicalRequestDigest(result)
     const enrollment = await refresh()
     const ciphertext = await enrollment.seal(result)
@@ -80,7 +88,7 @@ export class EncryptedInvoiceCommunicationExchange {
     const reply = await this.ports.jobs.readReply(scope, request, this.#now())
     if (!reply) throw new InvoiceIndexError('unavailable')
     // A stored encrypted reply does not extend the original's current access or issuer trust.
-    const current = await execute()
+    const current = await execute('retrieve')
     await refresh()
     if (batch.expiresAt <= this.#now() || canonicalRequestDigest(current) !== reply.resultDigest) {
       throw new InvoiceIndexError('unavailable')
@@ -91,8 +99,8 @@ export class EncryptedInvoiceCommunicationExchange {
   async #current(credential: string, plane?: 'source' | 'disclosed'): Promise<CurrentEnrollment> {
     const source = plane === 'disclosed' ? undefined : await this.ports.authenticate(credential)
     if (source?.actor.active && source.actor.assignmentReference && source.actor.groupReferences.length
-      && (source.actor.capabilities.includes('confidential-artifact:read')
-        || (this.servesInvoiceSettlements && source.actor.capabilities.includes(invoiceSettlementReadCapability))) && source.clientId && source.enrollmentVersion) return source
+      && canUseRegisteredInvoiceSource(source.actor, this.servesInvoiceSettlements, this.servesInvoiceSettlementRecording)
+      && source.clientId && source.enrollmentVersion) return source
     const disclosed = plane === 'source' ? undefined : await this.ports.disclosures?.authenticate(credential)
     if (disclosed?.clientId && disclosed.enrollmentVersion && canPerformInvoiceOperation(disclosed.recipient, 'verify')) return disclosed
     throw new InvoiceIndexError('unavailable')
@@ -110,11 +118,14 @@ export class EncryptedInvoiceCommunicationExchange {
     const ciphertext = await read()
     const batch = await enrolled.open(ciphertext, this.#now()).catch(() => {throw new InvoiceIndexError('invalid')})
     const request = {messageId: batch.messageId, ciphertext, expiresAt: batch.expiresAt, enrollmentVersion}
-    const settlementRequest = batch.entries.some(entry => entry.operations.some(job =>
-      job.meta.request.operation === invoiceSettlementReadOperation))
-    const sourceCapability = settlementRequest ? invoiceSettlementReadCapability : 'confidential-artifact:read'
-    const settlements = this.ports.settlements
-    if (settlementRequest && (!settlements || !('actor' in enrolled))) throw new InvoiceIndexError('unavailable')
+    const operations = new Set(batch.entries.flatMap(entry => entry.operations.map(job => job.meta.request.operation)))
+    const recordReceipt = operations.has(invoiceSettlementRecordOperation)
+    const readSettlement = operations.has(invoiceSettlementReadOperation)
+    const sourceCapability = recordReceipt ? invoiceSettlementRecordCapability
+      : readSettlement ? invoiceSettlementReadCapability : 'confidential-artifact:read'
+    const {settlements, settlementRecording} = this.ports
+    if ((recordReceipt && (!settlementRecording || !('actor' in enrolled)))
+      || (readSettlement && (!settlements || !('actor' in enrolled)))) throw new InvoiceIndexError('unavailable')
 
     const refresh = async () => {
       const current = await this.#current(credential, 'actor' in enrolled ? 'source' : 'disclosed')
@@ -128,14 +139,17 @@ export class EncryptedInvoiceCommunicationExchange {
       throw new InvoiceIndexError('unavailable')
     }
 
-    const execute = async () => {
+    const execute = async (phase: 'submit' | 'retrieve') => {
       const current = await refresh()
       if ('actor' in current) {
         const refreshActor = async () => {
           const fresh = await refresh()
           if ('actor' in fresh) return fresh.actor
         }
-        return settlementRequest && settlements
+        if (recordReceipt && settlementRecording) {
+          return executeInvoiceSettlementReceipt(batch, current.actor, refreshActor, settlementRecording, phase)
+        }
+        return readSettlement && settlements
           ? executeInvoiceSettlementBatch(batch, current.actor, refreshActor, settlements)
           : this.ports.verification.executeCommunicationBatch(current.actor, batch, refreshActor)
       }
@@ -148,4 +162,10 @@ export class EncryptedInvoiceCommunicationExchange {
     }
     return {scope, batch, request, refresh, execute}
   }
+}
+
+export function canUseRegisteredInvoiceSource(actor: WorkforceActor, readSettlement: boolean, recordReceipt: boolean) {
+  return actor.capabilities.includes('confidential-artifact:read')
+    || (readSettlement && actor.capabilities.includes(invoiceSettlementReadCapability))
+    || (recordReceipt && actor.capabilities.includes(invoiceSettlementRecordCapability))
 }

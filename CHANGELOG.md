@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Pin the published Antifraud Node SDK 0.10.0 for registered settlement reads.
+
+- Record the exact provider receipt through registered encrypted Communications and confirm its durable readback without repeating the write.
+
 - Exercise both health portal balance routes in Chromium using the registered settlement profile with Gateway GET disabled.
 
 - Read exact invoice settlement totals through registered encrypted Communications when enabled and deny direct settlement GET on that profile.
