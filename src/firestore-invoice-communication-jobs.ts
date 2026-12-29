@@ -9,17 +9,18 @@ export type InvoiceCommunicationJobScope = Readonly<{
   clientId: string
 }>
 
-type EncryptedRequest = Readonly<{messageId: string; ciphertext: string; expiresAt: number}>
+type EncryptedRequest = Readonly<{messageId: string; ciphertext: string; expiresAt: number; enrollmentVersion: string}>
+type EncryptedReply = Readonly<{ciphertext: string; resultDigest: string}>
 type Job = Readonly<{
   requestDigest: string
   expiresAt: number
   deleteAfter: Date
   ciphertext?: string
   lease?: Readonly<{tokenDigest: string; until: number}>
-  reply?: string
+  reply?: EncryptedReply
 }>
 
-const maximumEnvelopeBytes = 128 * 1024
+export const maximumInvoiceCommunicationEnvelopeBytes = 128 * 1024
 const lastFirestoreSecond = 253402300799
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex')
 
@@ -28,7 +29,17 @@ function validTime(value: number): boolean {
 }
 
 function isEncryptedEnvelope(value: unknown): value is string {
-  return typeof value === 'string' && value.length <= maximumEnvelopeBytes && /^(?:[A-Za-z0-9_-]+\.){4}[A-Za-z0-9_-]+$/u.test(value)
+  return typeof value === 'string' && value.length <= maximumInvoiceCommunicationEnvelopeBytes && /^(?:[A-Za-z0-9_-]+\.){4}[A-Za-z0-9_-]+$/u.test(value)
+}
+
+function validReply(reply: EncryptedReply | undefined): reply is EncryptedReply {
+  return !!reply && isEncryptedEnvelope(reply.ciphertext) && typeof reply.resultDigest === 'string' && /^[0-9a-f]{64}$/u.test(reply.resultDigest)
+}
+
+function requestDigest(request: EncryptedRequest) {
+  if (!isEncryptedEnvelope(request.ciphertext) || typeof request.enrollmentVersion !== 'string'
+    || !request.enrollmentVersion || request.enrollmentVersion.length > 256) throw new TypeError('Invalid encrypted invoice Communication request.')
+  return sha256(JSON.stringify([request.ciphertext, request.enrollmentVersion]))
 }
 
 function live(job: Job | undefined, now: number): job is Job {
@@ -49,18 +60,18 @@ export class FirestoreInvoiceCommunicationJobs {
   async admit(scope: InvoiceCommunicationJobScope, request: EncryptedRequest, now: number):
     Promise<'accepted' | 'duplicate' | 'conflict' | 'expired'> {
     const reference = this.#reference(scope, request.messageId, now)
-    if (!validTime(request.expiresAt) || !isEncryptedEnvelope(request.ciphertext)) {
+    if (!validTime(request.expiresAt)) {
       throw new TypeError('Invalid encrypted invoice Communication request.')
     }
     if (request.expiresAt <= now) return 'expired'
-    const requestDigest = sha256(request.ciphertext)
+    const digest = requestDigest(request)
     return this.firestore.runTransaction(async transaction => {
       const current = (await transaction.get(reference)).data() as Job | undefined
       if (current) {
         if (!live(current, now)) return 'expired'
-        return current.requestDigest === requestDigest && current.expiresAt === request.expiresAt ? 'duplicate' : 'conflict'
+        return current.requestDigest === digest && current.expiresAt === request.expiresAt ? 'duplicate' : 'conflict'
       }
-      transaction.create(reference, {requestDigest, expiresAt: request.expiresAt, ciphertext: request.ciphertext,
+      transaction.create(reference, {requestDigest: digest, expiresAt: request.expiresAt, ciphertext: request.ciphertext,
         deleteAfter: new Date(request.expiresAt * 1000)} satisfies Job)
       return 'accepted'
     })
@@ -80,9 +91,9 @@ export class FirestoreInvoiceCommunicationJobs {
     })
   }
 
-  async complete(scope: InvoiceCommunicationJobScope, messageId: string, token: string, reply: string, now: number): Promise<boolean> {
+  async complete(scope: InvoiceCommunicationJobScope, messageId: string, token: string, reply: EncryptedReply, now: number): Promise<boolean> {
     const reference = this.#reference(scope, messageId, now)
-    if (!isEncryptedEnvelope(reply) || typeof token !== 'string' || token.length !== 36) {
+    if (!validReply(reply) || typeof token !== 'string' || token.length !== 36) {
       throw new TypeError('Invalid encrypted invoice Communication reply.')
     }
     return this.firestore.runTransaction(async transaction => {
@@ -95,9 +106,11 @@ export class FirestoreInvoiceCommunicationJobs {
     })
   }
 
-  async readReply(scope: InvoiceCommunicationJobScope, messageId: string, now: number): Promise<string | undefined> {
-    const current = (await this.#reference(scope, messageId, now).get()).data() as Job | undefined
-    return live(current, now) && isEncryptedEnvelope(current.reply) ? current.reply : undefined
+  async readReply(scope: InvoiceCommunicationJobScope, request: EncryptedRequest, now: number): Promise<EncryptedReply | undefined> {
+    const digest = requestDigest(request)
+    const current = (await this.#reference(scope, request.messageId, now).get()).data() as Job | undefined
+    return live(current, now) && current.requestDigest === digest && current.expiresAt === request.expiresAt
+      && validReply(current.reply) ? current.reply : undefined
   }
 
   #reference(scope: InvoiceCommunicationJobScope, messageId: string, now: number) {

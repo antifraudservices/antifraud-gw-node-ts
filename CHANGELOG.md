@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add opt-in encrypted Communication submission and reply retrieval to the HTTP Gateway. Persist invoice work in Firestore and withhold a cached reply when its enrollment or currently authorized invoice evidence changes.
+
 - Persist admitted encrypted invoice Communication jobs in Firestore. Recognize exact retries, reject conflicting envelopes and allow only the current worker lease to commit the encrypted reply.
 
 - Execute exact-version invoice verification work from admitted Communications using the current buyer assignment. Correlate ordered results to the request and withhold them if any read loses authorization.

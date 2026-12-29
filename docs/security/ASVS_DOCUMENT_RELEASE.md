@@ -80,8 +80,16 @@ and exact-version checks for `v5.0.0-8.3.2`. With the packed encrypted-message
 reader and a signed manifest, the local test returns both original references
 to the assigned buyer and withholds the batch result after a tenant mismatch,
 a different manifest version or an in-flight replacement of the assignment.
-This covers the internal worker and leaves public ingress, durable replay and
-protected reply delivery open. [Invoice worker test](../../test/invoice-proof-verification.test.mjs)
+This result covers the internal execution step.
+[Invoice worker test](../../test/invoice-proof-verification.test.mjs)
+
+The opt-in HTTPS and Firestore composition adds partial local evidence for
+the encrypted submission and reply boundary. Two exact submissions
+produced one committed reply, which a restarted HTTP handler recovered
+only for the same request and current enrollment. It withheld the reply
+when the permitted checkout receipt changed and when access was withdrawn
+during reply sealing. Hosted client enrollment and the deployed access path
+still require separate evidence. [HTTPS Communication test](../../test/firestore-invoice-communication-http.emulator.mjs)
 
 The proof annex exercises exact invoice authorization and the protected
 download path. The Gateway and portal checks cover controlled download
