@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Verify the exact block and successful peer validation status for each Gateway transaction in the isolated Fabric gate. Record the peer validation code alongside the transaction ID.
+
 - Record the local clinic invoice list, exact PDF, settlement and session withdrawal checks in the ASVS evidence register.
 
 - Make the settlement persistence gate check the sealed envelope and reject exposed invoice data without false positives from the ciphertext encoding.

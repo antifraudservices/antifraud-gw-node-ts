@@ -1,9 +1,12 @@
 """Isolated single-peer Fabric gate with synthetic MSPs and canonical Antifraud chaincodes."""
 import argparse
+import base64
+from binascii import Error as Base64Error
 from copy import deepcopy
 from pathlib import Path
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -32,6 +35,30 @@ def main():
         with args.evidence.open('x') as evidence:
             json.dump(observed, evidence, indent=2)
             evidence.write('\n')
+
+
+def validated_peer_transactions(block, channel, number):
+    """Return only valid endorser transactions from an exact peer block."""
+    try:
+        if int(block['header']['number']) != number:
+            raise ValueError('Wrong peer block number')
+        entries = block['data']['data']
+        # Fabric BlockMetadataIndex.TRANSACTIONS_FILTER is a byte per entry.
+        codes = base64.b64decode(block['metadata']['metadata'][2], validate=True)
+        if not entries or len(codes) != len(entries):
+            raise ValueError('Missing or incomplete peer transaction validation')
+        records = []
+        for item, code in zip(entries, codes):
+            header = item['payload']['header']['channel_header']
+            tx_id = header['tx_id']
+            if header['channel_id'] != channel or header['type'] != 3:
+                raise ValueError('Unexpected transaction channel or type')
+            if code != 0 or not re.fullmatch(r'[0-9a-f]{64}', tx_id):
+                raise ValueError('Transaction was not validly committed by the peer')
+            records.append({'block': number, 'transactionId': tx_id, 'validationCode': code})
+        return records
+    except (KeyError, IndexError, TypeError, ValueError, Base64Error) as error:
+        raise RuntimeError('Invalid committed peer block evidence.') from error
 
 
 def prove(work, sample, infra):
@@ -207,7 +234,19 @@ def prove(work, sample, infra):
             positions.sort(key=lambda item: item['block'])
             if [item['transactionId'] for item in positions] != expected[channel]:
                 raise RuntimeError('Orderer blocks do not match the Gateway transaction IDs.')
-            observed[channel] = positions
+            validated = []
+            for number in sorted({item['block'] for item in positions}):
+                block_path = work / f'{channel}-{number}-peer.block'
+                # No orderer endpoint selects the configured peer's Deliver service.
+                run(['peer','channel','fetch',str(number),str(block_path),'-c',channel],overrides=cli)
+                decoded = block_path.with_suffix('.json')
+                run(['configtxlator','proto_decode','--type','common.Block','--input',str(block_path),'--output',str(decoded)],overrides=cli)
+                validated.extend(validated_peer_transactions(json.loads(decoded.read_text()), channel, number))
+            if [(item['block'], item['transactionId']) for item in validated] != [
+                (item['block'], item['transactionId']) for item in positions
+            ]:
+                raise RuntimeError('Committed peer blocks do not match the orderer evidence.')
+            observed[channel] = validated
         return observed
 
     except subprocess.CalledProcessError as e:

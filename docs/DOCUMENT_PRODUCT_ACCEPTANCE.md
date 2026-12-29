@@ -3026,9 +3026,23 @@ This creates a disposable one-peer, one-orderer network with synthetic
 MSPs and loopback-only listeners. The normal local-network test records the
 qualification, confirmation and revocation in the North American channel
 and an identity anchor in the global channel. It reads the committed state
-from the peer. The launcher matches all four transaction IDs against the
-orderer blocks in their respective channels. The optional evidence file contains the IDs
-and block numbers. The processes, enrollment keys and ledger files are
-removed at exit. The result covers the local ledger adapters. Deployed
-Test Network acceptance and commercial invoice verification have separate
-gates.
+from the peer. The launcher matches every Gateway transaction ID to the
+orderer's channel and block. It then fetches the same block from the peer
+and requires the same transactions with validation code 0. The optional
+evidence file contains the channel, transaction ID, block number and peer
+validation code. The processes, enrollment keys and ledger files are
+removed at exit. [Fabric block delivery](https://github.com/hyperledger/fabric/blob/v2.5.7/internal/peer/channel/fetch.go) · [Fabric block metadata](https://github.com/hyperledger/fabric-protos/blob/main/common/common.proto)
+
+The 2026-12-29 isolated run returned these synthetic transactions. All four
+had validation code 0 on the peer and matched the orderer's blocks.
+
+| Channel | Block | Committed transaction ID |
+| --- | ---: | --- |
+| `qualification-education-na` | 3 | `d51778d6abe790795b9388f493d43c80745b66620012a199fd7061c81141b476` |
+| `qualification-education-na` | 4 | `5f290ff17b85a0681ca5e3e7dd7e47daf1c442f82754cd6401e8dbe21ec7b570` |
+| `qualification-education-na` | 5 | `9c6b5cb9a85a9e33250174a2e085585ee1129a4490a0b772cac7cdeed5c8431c` |
+| `identity-global` | 3 | `57438b2b965791df2b00d2f4b0d75d2a39e0915a967541ab986bf6f9979cb7fd` |
+
+This evidence covers the local qualification and global identity adapters.
+Deployed Gateway identities, independent regional peer membership, and
+commercial invoice verification have separate acceptance gates.
