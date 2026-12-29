@@ -2861,6 +2861,16 @@ admissions and an explicit fixture policy with no separate receiving
 document for this licence order. Live Stripe sandbox confirmation,
 production enrollment and Test Network remain separate acceptance steps.
 
+On 2026-12-29 the accounting worker also exercised withdrawal during
+the final purchase draft read in the real local ERPNext installation.
+The source authority and licence documents were synthetic. The PDF and
+XML were already attached when that authority was withdrawn. The
+withdrawal withheld the JSON receipt write. After restoring permission,
+two runs recovered the same unpaid CAD 2.50 draft. The ERPNext readback
+returned the three exact private files with one draft creation and one
+write per file. A separate unassigned ERPNext account received HTTP 403
+when requesting the draft or any of its three private files.
+
 ### Future invoice portal candidate
 
 Personal and Professional both use `StandingInvoiceAccessWorkspace` from

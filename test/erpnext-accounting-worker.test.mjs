@@ -6,7 +6,8 @@
 // 5. Discover invoice pairs for the configured source, continue after a withdrawn pair, and leave other sources untouched.
 // 6. Preserve the exact private checkout receipt when the installation requires it.
 // 7. A fully written draft is confirmed only while the source remains authorized through final readback.
-// 8. Run the worker through a symlinked installation and reject missing configuration with a failing exit status.
+// 8. Withdraw the grant during the final ERPNext draft check and withhold the receipt write.
+// 9. Run the worker through a symlinked installation and reject missing configuration with a failing exit status.
 import assert from 'node:assert/strict'
 import {spawnSync} from 'node:child_process'
 import {once} from 'node:events'
@@ -42,6 +43,7 @@ test('gates each ERPNext write on current authority and resumes the exact draft'
   const writes = []
   let active = true
   let withdrawDuringCheckoutReadback = false
+  let draftReadsBeforeWithdrawal = 0
   const pdf = Buffer.from('%PDF-1.4 exact original')
   const ubl = Buffer.from('<?xml version="1.0"?><Invoice/>')
   const source = {manifestVersion: 'manifest:exact', sourceOrganizationReference: 'org:buyer',
@@ -58,7 +60,10 @@ test('gates each ERPNext write on current authority and resumes the exact draft'
     const respond = (data, code = 200) => response.writeHead(code, {'content-type': 'application/json'}).end(JSON.stringify({data}))
     const draftResource = url.pathname === '/api/resource/Purchase%20Invoice'
     if (request.method === 'GET') {
-      if (url.pathname === '/api/resource/Purchase%20Invoice/PI-1') return respond(draft)
+      if (url.pathname === '/api/resource/Purchase%20Invoice/PI-1') {
+        if (draftReadsBeforeWithdrawal > 0 && --draftReadsBeforeWithdrawal === 0) active = false
+        return respond(draft)
+      }
       if (draftResource) return respond(draft ? [draft] : [])
       const key = JSON.parse(url.searchParams.get('filters')).custom_gudi_attachment_key
       return respond(attachments.has(key) ? [attachments.get(key)] : [])
@@ -140,6 +145,11 @@ test('gates each ERPNext write on current authority and resumes the exact draft'
     profile: {...profile, require_checkout_receipt: true}, read})
   await assert.rejects(checkoutRun(), /checkout receipt is required/u)
   source.checkoutReceipt = {bytes: checkout}
+  draftReadsBeforeWithdrawal = 2
+  await assert.rejects(checkoutRun(), /disclosure was withdrawn/u)
+  assert.deepEqual(writes, ['draft', 'PDF', 'UBL'])
+  assert.deepEqual([...privateFiles.values()], [pdf, ubl])
+  active = true
   assert.deepEqual(await checkoutRun(), completed)
   assert.deepEqual(await checkoutRun(), completed)
   assert.deepEqual([...privateFiles.values()], [pdf, ubl, checkout])
