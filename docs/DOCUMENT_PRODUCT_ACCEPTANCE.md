@@ -2852,14 +2852,58 @@ still requires configured identity and ERP enrollment evidence.
 
 ### Verified invoice originals for healthcare presentation
 
-An authorized reader of the private invoice index may request
+The current direct HTTP implementation supports
 `GET /v1/document-index/invoices/{artifactId}/verification?originals=1`.
 A verified result supplies the exact PDF and UBL identifiers from the same
 issuer manifest only when both entries are currently readable in that
 organization's index. This returns references. Each later download requires
-current access. Default verification and the professional disclosure API
-retain their existing response shapes. A clinical portal remains responsible
-for checking its own subject authorization and producing a FHIR projection.
+current access. This path is an Antifraud Gateway route called by the Node
+SDK and tested as direct REST. It is outside the encrypted Communication
+contract required for private index operations.
+
+The browser calls its own backend for frontend (BFF). A download or FHIR
+projection can use HTTP GET at that boundary. A clinical BFF verifies its
+own subject authorization before serving either representation. The BFF or
+an authorized ERP installation must send private index work to the Gateway
+in an encrypted DIDComm message over HTTPS POST. Its `body` is the outer
+JSON:API primary document. Its `data[]` contains one or more Communication
+entries. Each Communication can carry text and reference an attached
+document, or reference an inner JSON:API batch that describes index work.
+An inner work entry carries the operation and exact protected reference,
+including any requested invoice version. Its logical `request.method` may
+be `GET` for a read. The Gateway creates its own execution jobs after
+authenticating and validating the Communications. An HTTP delivery
+acknowledgment is separate from the correlated result message.
+[DIDComm Messaging 2.1](https://identity.foundation/didcomm-messaging/spec/v2.1/)
+
+For Antifraud, the Communication and Schema.org `DigitalDocument` and
+`MediaObject` identify the document, exact version and attachment. The PDF
+or UBL bytes travel in the same DIDComm message's top-level `attachments[]`,
+outside `body.data[]` and covered by the envelope's encryption. A governed
+attachment may carry a protected reference and digest in place of inline
+bytes. In the native FHIR profile the inner document or Bundle can instead
+be carried in `Communication.payload.contentAttachment`.
+
+Both Connect Health portals already call the same injectable Node invoice
+document handler for their PDF and FHIR routes. It uses the shared Antifraud
+PDF handler and carries the FHIR projection in the health layer. The two
+Antifraud portals already share the SDK handlers for sections, standing
+invoice disclosures, fulfillment, agreements and education booklets. Each
+Antifraud portal still implements its own invoice intake and verification
+BFF handler. These handlers directly call Gateway REST routes for parts of
+that flow. The Professional checkout receipt path also calls those routes
+through the SDK. Reuse the shared framework-independent handlers for the
+portals and virtual BFF tests, with injected session and permission
+resolvers for each portal.
+
+Operational acceptance requires the real reusable BFF and ERP SDK to submit
+and recover the encrypted Communication batch. Verify multiple Communications
+and reject an attachment reference that crosses between entries. The Gateway must bind the sender
+to the current assignment and apply the existing exact-original and issuer
+verification checks. Test that foreign, expired and revoked grants withhold
+the result and that the retired direct Gateway route yields no private
+data. The current REST results below cover the business behavior before
+this transport migration.
 
 The local healthcare composition exercises the actual Personal and
 Professional invoice handlers with independent portal sessions, the packed
