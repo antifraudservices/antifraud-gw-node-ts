@@ -3,6 +3,7 @@
 // A changed policy, foreign tenant or missing section scope cannot recover the earlier result.
 // Registered deployments reject every direct section route before handling its operation.
 // An original is version pinned, and only its correlated binary attachment crosses the encrypted reply.
+// Filing an inline upload binds the exact bytes and returns its receipt only while write policy remains active.
 // Filing a governed link binds the previewed provider bytes; retrieving its receipt rechecks the binding without writing again.
 import assert from 'node:assert/strict'
 import {createHash, randomBytes, randomUUID} from 'node:crypto'
@@ -10,7 +11,7 @@ import {once} from 'node:events'
 import {createServer} from 'node:http'
 import test from 'node:test'
 import {CryptographyService} from 'antifraud-data-utils-ts/cryptography'
-import {buildSha3_384EvidenceContentIdFromDigest} from 'antifraud-data-utils-ts'
+import {buildDidCommInlineBinaryAttachment, buildSha3_384EvidenceContentIdFromDigest} from 'antifraud-data-utils-ts'
 import {readDidCommCommunicationBatch} from 'antifraud-data-utils-ts/didcomm-contracts'
 import {EncryptedInvoiceCommunicationExchange} from '../dist/encrypted-invoice-communication-exchange.js'
 import {createAntifraudGatewayHttpHandler} from '../dist/index.js'
@@ -36,6 +37,55 @@ const pageOperation = {type: 'DocumentSection', id: policy.id,
 const entry = (id, operation) => ({communication: {id}, attachments: [], operations: [operation]})
 const batch = {messageId: 'message:sections', threadId: 'thread:sections', expiresAt: 1800000060,
   entries: [entry('communication:catalog', catalogOperation), entry('communication:page', pageOperation)]}
+
+test('recovers the exact uploaded version without repeating quota admission or the write', async () => {
+  const writer = {...actor, capabilities: ['document-section:write', 'document-section:read']}
+  let active = true
+  let writes = 0
+  let admissions = 0
+  let stored
+  const sections = new SectionDocumentIndex({
+    resolvePolicy: async () => [{...policy, write: active}],
+    repository: new InMemorySectionDocumentIndexRepository(),
+    artifactsForTenant(tenant) {
+      assert.equal(tenant, writer.tenantId)
+      return {async put(file) {writes++; stored = file}, async get(id, owner) {
+        assert.equal(id, stored.artifactId)
+        assert.equal(owner, writer.organizationReference)
+        return stored
+      }}
+    },
+    async admitDocumentUpload() {admissions++},
+  })
+  const id = 'file:agreement'
+  const attachment = buildDidCommInlineBinaryAttachment({id, mediaType: document.mediaType, bytes})
+  const graph = {
+    manifest: {id: 'urn:manifest:agreement', name: 'Agreement', additionalType: classification.id, version: '1'},
+    documents: [{id: document.documentReference, name: 'Agreement', additionalType: classification.id, version: '1',
+      attachment: {id, mediaType: document.mediaType, contentSize: bytes.length,
+        contentUrl: '/v1/confidential-artifacts/' + document.artifactId, digestAlgorithm: 'sha3-384',
+        digest: createHash('sha3-384').update(bytes).digest('base64'), contentId: document.artifactId}}],
+  }
+  const receipt = () => sections.readFiledUpload(policy.id, {
+    documentReference: document.documentReference, classification: classification.id, mediaType: document.mediaType,
+    fileName: 'Agreement.pdf', artifactId: document.artifactId, bytes,
+  }, async () => writer)
+  await assert.rejects(receipt, {code: 'unavailable'})
+  const {executeSectionUpload} = await import('../dist/document-section-communication.js')
+  const upload = {...batch, entries: [{...entry('communication:upload', {
+    type: 'DocumentSection', id: policy.id, meta: {
+      request: {method: 'POST', operation: 'upload-document-section'}, document: graph, fileName: 'Agreement.pdf',
+    },
+  }), attachments: [attachment]}]}
+  const submitted = await executeSectionUpload(upload, async () => writer, sections, 'submit')
+  assert.deepEqual(stored.bytes, bytes)
+  assert.equal(submitted.results[0].entry.artifactId, document.artifactId)
+  assert.deepEqual(await executeSectionUpload(upload, async () => writer, sections, 'retrieve'), submitted)
+  active = false
+  await assert.rejects(executeSectionUpload(upload, async () => writer, sections, 'retrieve'), {code: 'unavailable'})
+  assert.equal(writes, 1)
+  assert.equal(admissions, 1)
+})
 
 test('pins a governed link to previewed bytes and reads its receipt without repeating the filing', async () => {
   const writer = {...actor, capabilities: ['document-section:write', 'linked-document:register']}
@@ -248,4 +298,106 @@ test('serves registered section reads over encrypted POST and disables direct se
   const revoked = await post('/_result')
   assert.equal(revoked.status, 404)
   assert.equal('response' in await revoked.json(), false)
+})
+
+test('admits a large encrypted upload only for the enrolled section writer', async t => {
+  const register = await createHealthInvoiceCustody(new CryptographyService({
+    async getRandomBytes(length) {return randomBytes(length)},
+    async digestString(value, algorithm) {return createHash(algorithm.replaceAll('-', '').toLowerCase()).update(value).digest('hex')},
+    randomUUID,
+  }))
+  const clientId = 'client:uploads'
+  const {enrollment, transport} = await register({subject: 'upload-holder', clientId})
+  const writer = {...actor, capabilities: ['document-section:write', 'document-section:read']}
+  let principal = writer
+  let active = true
+  let upload
+  let writes = 0
+  let admissions = 0
+  let reply
+  const sections = new SectionDocumentIndex({
+    resolvePolicy: async () => [{...policy, write: active}],
+    repository: new InMemorySectionDocumentIndexRepository(),
+    artifactsForTenant(tenant) {
+      assert.equal(tenant, actor.tenantId)
+      return {async put(file) {writes++; upload = file}, async get() {return upload}}
+    },
+  })
+  const authenticate = async credential => credential === 'sections-writer' ? principal : undefined
+  const exchange = new EncryptedInvoiceCommunicationExchange({
+    sections, sectionUploads: sections,
+    jobs: {
+      async admit(_scope, request) {
+        assert.equal(request.sectionUpload, true)
+        admissions++
+        return admissions === 1 ? 'accepted' : 'duplicate'
+      },
+      async claim() {return reply ? undefined : {ciphertext: encrypted, token: 'lease'}},
+      async complete(_scope, _id, _token, result) {reply = result; return true},
+      async readReply() {return reply},
+    },
+    verification: {async executeCommunicationBatch() {assert.fail('Section upload routed to invoices')}},
+    async authenticate(credential) {
+      const current = await authenticate(credential)
+      if (current) return {...enrollment, actor: current, clientId}
+    },
+  })
+  const original = Buffer.concat([bytes, Buffer.alloc(700 * 1024 - bytes.length, 32)])
+  const digest = createHash('sha3-384').update(original).digest()
+  const artifactId = buildSha3_384EvidenceContentIdFromDigest(digest)
+  const id = 'file:large-agreement'
+  const attachment = buildDidCommInlineBinaryAttachment({id, mediaType: document.mediaType, bytes: original})
+  const graph = {
+    manifest: {id: 'urn:manifest:large-agreement', name: 'Agreement', additionalType: classification.id, version: '1'},
+    documents: [{id: document.documentReference, name: 'Agreement', additionalType: classification.id, version: '1',
+      attachment: {id, mediaType: document.mediaType, contentSize: original.length, contentUrl: '/v1/confidential-artifacts/' + artifactId,
+        digestAlgorithm: 'sha3-384', digest: digest.toString('base64'), contentId: artifactId}}],
+  }
+  const message = async (messageId, operations) => transport.seal({
+    id: messageId, thid: batch.threadId,
+    body: {data: [{type: 'Communication', id: 'communication:upload', relationships: {
+      operationDocument: {data: {type: 'Attachment', id: 'operation'}},
+      attachments: {data: [{type: 'Attachment', id}]},
+    }}]},
+    attachments: [{id: 'operation', media_type: 'application/vnd.api+json', data: {json: {data: operations}}}, attachment],
+  })
+  const operation = {type: 'DocumentSection', id: policy.id, meta: {
+    request: {method: 'POST', operation: 'upload-document-section'}, document: graph, fileName: 'Agreement.pdf',
+  }}
+  let encrypted = await message('message:mixed-large-upload', [operation, pageOperation])
+  assert.ok(encrypted.length > 1024 * 1024)
+  const server = createServer(createAntifraudGatewayHttpHandler({
+    resolveActor: authenticate, sectionIndex: sections, invoiceCommunications: exchange,
+  }))
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => new Promise(resolve => server.close(resolve)))
+  const endpoint = 'http://127.0.0.1:' + server.address().port + '/v1/didcomm/communications'
+  const post = (suffix = '') => fetch(endpoint + suffix, {
+    method: 'POST', headers: {authorization: 'Bearer sections-writer', 'content-type': 'application/json'},
+    body: JSON.stringify({request: encrypted}),
+  })
+  assert.equal((await post()).status, 400)
+  assert.equal(admissions, 0)
+  principal = actor
+  let readerLimit
+  await assert.rejects(exchange.submit('sections-writer', async limit => {
+    readerLimit = limit
+    return encrypted
+  }), {code: 'invalid'})
+  assert.equal(readerLimit, 128 * 1024)
+  assert.equal(admissions, 0)
+  principal = writer
+  encrypted = await message('message:large-upload', [operation])
+  assert.equal((await post()).status, 202)
+  assert.equal((await post()).status, 202)
+  const result = await post('/_result')
+  assert.equal(result.status, 200)
+  const receipt = (await transport.openVerifiedReply((await result.json()).response)).results[0].entry
+  assert.equal(receipt.artifactId, artifactId)
+  assert.equal(receipt.origin, 'uploaded')
+  assert.deepEqual((await sections.read(writer, policy.id, receipt.entryId, artifactId)).bytes, original)
+  active = false
+  assert.equal((await post('/_result')).status, 404)
+  assert.equal(writes, 1)
 })

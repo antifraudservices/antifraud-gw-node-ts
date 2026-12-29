@@ -22,10 +22,10 @@ export async function createHealthInvoiceCustody(cryptography) {
     return {
       enrollment: {
         enrollmentVersion: 'fixture-enrollment:' + subject,
-        async open(envelope, now) {
+        async open(envelope, now, maximumEnvelopeBytes = 128 * 1024) {
           return openVerifiedDidCommCommunicationBatch(envelope, {sender, recipient, audience, clientId,
             messageType, now, senderSigningKey: senderSigning.publicJWKey, recipientKeyId: receiver.publicJWKey.kid,
-            maximumEnvelopeBytes: 128 * 1024, maximumLifetimeSeconds: 120}, {
+            maximumEnvelopeBytes, maximumLifetimeSeconds: 120}, {
             verifyJws: cryptography.verifyJws.bind(cryptography),
             async decryptForRecipient(value) {
               return (await cryptography.decryptJwe(value, privateKey(receiver))).decryptedBytes
