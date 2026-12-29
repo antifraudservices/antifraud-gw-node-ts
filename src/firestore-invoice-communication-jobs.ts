@@ -1,0 +1,110 @@
+import {createHash, randomUUID} from 'node:crypto'
+import type {Firestore} from '@google-cloud/firestore'
+
+export type InvoiceCommunicationJobScope = Readonly<{
+  tenantId: string
+  organizationReference: string
+  employeeReference: string
+  assignmentReference: string
+  clientId: string
+}>
+
+type EncryptedRequest = Readonly<{messageId: string; ciphertext: string; expiresAt: number}>
+type Job = Readonly<{
+  requestDigest: string
+  expiresAt: number
+  deleteAfter: Date
+  ciphertext?: string
+  lease?: Readonly<{tokenDigest: string; until: number}>
+  reply?: string
+}>
+
+const maximumEnvelopeBytes = 128 * 1024
+const lastFirestoreSecond = 253402300799
+const sha256 = (text: string) => createHash('sha256').update(text).digest('hex')
+
+function validTime(value: number): boolean {
+  return Number.isSafeInteger(value) && value >= 0 && value <= lastFirestoreSecond
+}
+
+function isEncryptedEnvelope(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= maximumEnvelopeBytes && /^(?:[A-Za-z0-9_-]+\.){4}[A-Za-z0-9_-]+$/u.test(value)
+}
+
+function live(job: Job | undefined, now: number): job is Job {
+  return job !== undefined && validTime(job.expiresAt) && job.expiresAt > now
+}
+
+/** Durable storage for verified invoice requests. Its caller owns authentication and current authorization. */
+export class FirestoreInvoiceCommunicationJobs {
+  readonly #collectionName: string
+
+  constructor(private readonly firestore: Pick<Firestore, 'collection' | 'runTransaction'>, collectionPrefix: string) {
+    if (!/^[a-z][a-z0-9_]{0,127}$/u.test(collectionPrefix)) {
+      throw new TypeError('Invoice Communication jobs require a server-owned collection prefix.')
+    }
+    this.#collectionName = collectionPrefix + 'invoice_communication_jobs'
+  }
+
+  async admit(scope: InvoiceCommunicationJobScope, request: EncryptedRequest, now: number):
+    Promise<'accepted' | 'duplicate' | 'conflict' | 'expired'> {
+    const reference = this.#reference(scope, request.messageId, now)
+    if (!validTime(request.expiresAt) || !isEncryptedEnvelope(request.ciphertext)) {
+      throw new TypeError('Invalid encrypted invoice Communication request.')
+    }
+    if (request.expiresAt <= now) return 'expired'
+    const requestDigest = sha256(request.ciphertext)
+    return this.firestore.runTransaction(async transaction => {
+      const current = (await transaction.get(reference)).data() as Job | undefined
+      if (current) {
+        if (!live(current, now)) return 'expired'
+        return current.requestDigest === requestDigest && current.expiresAt === request.expiresAt ? 'duplicate' : 'conflict'
+      }
+      transaction.create(reference, {requestDigest, expiresAt: request.expiresAt, ciphertext: request.ciphertext,
+        deleteAfter: new Date(request.expiresAt * 1000)} satisfies Job)
+      return 'accepted'
+    })
+  }
+
+  async claim(scope: InvoiceCommunicationJobScope, messageId: string, now: number, leaseSeconds: number):
+    Promise<Readonly<{ciphertext: string; token: string}> | undefined> {
+    const reference = this.#reference(scope, messageId, now)
+    if (!Number.isSafeInteger(leaseSeconds) || leaseSeconds < 1) throw new TypeError('Invalid invoice Communication lease.')
+    const token = randomUUID()
+    return this.firestore.runTransaction(async transaction => {
+      const current = (await transaction.get(reference)).data() as Job | undefined
+      if (!live(current, now) || current.reply !== undefined || !isEncryptedEnvelope(current.ciphertext)
+        || (current.lease && (!validTime(current.lease.until) || current.lease.until > now))) return undefined
+      transaction.update(reference, {lease: {tokenDigest: sha256(token), until: Math.min(now + leaseSeconds, current.expiresAt)}})
+      return {ciphertext: current.ciphertext, token}
+    })
+  }
+
+  async complete(scope: InvoiceCommunicationJobScope, messageId: string, token: string, reply: string, now: number): Promise<boolean> {
+    const reference = this.#reference(scope, messageId, now)
+    if (!isEncryptedEnvelope(reply) || typeof token !== 'string' || token.length !== 36) {
+      throw new TypeError('Invalid encrypted invoice Communication reply.')
+    }
+    return this.firestore.runTransaction(async transaction => {
+      const current = (await transaction.get(reference)).data() as Job | undefined
+      if (!live(current, now) || current.reply !== undefined || !current.lease || !validTime(current.lease.until)
+        || current.lease.until <= now || current.lease.tokenDigest !== sha256(token)) return false
+      transaction.set(reference, {requestDigest: current.requestDigest, expiresAt: current.expiresAt,
+        deleteAfter: new Date(current.expiresAt * 1000), reply} satisfies Job)
+      return true
+    })
+  }
+
+  async readReply(scope: InvoiceCommunicationJobScope, messageId: string, now: number): Promise<string | undefined> {
+    const current = (await this.#reference(scope, messageId, now).get()).data() as Job | undefined
+    return live(current, now) && isEncryptedEnvelope(current.reply) ? current.reply : undefined
+  }
+
+  #reference(scope: InvoiceCommunicationJobScope, messageId: string, now: number) {
+    const fields = [scope.tenantId, scope.organizationReference, scope.employeeReference, scope.assignmentReference, scope.clientId, messageId]
+    if (!validTime(now) || fields.some(value => typeof value !== 'string' || !value.length || value.length > 256 || value !== value.trim())) {
+      throw new TypeError('Invalid invoice Communication job scope.')
+    }
+    return this.firestore.collection(this.#collectionName).doc(sha256(JSON.stringify(fields)))
+  }
+}

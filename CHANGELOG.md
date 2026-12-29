@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Persist admitted encrypted invoice Communication jobs in Firestore. Recognize exact retries, reject conflicting envelopes and allow only the current worker lease to commit the encrypted reply.
+
 - Execute exact-version invoice verification work from admitted Communications using the current buyer assignment. Correlate ordered results to the request and withhold them if any read loses authorization.
 
 - Record partial ASVS evidence for cryptographic failure handling and rejection of changed Communication ciphertext in the shared receiver.
