@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Record the local SDK scope and remaining portal acceptance for CRD order-sign coverage requirements.
+
 - Require registered encrypted Communications for delegated invoice proof, indexed originals and the checkout receipt. Keep authorized ordinary file downloads available.
 
 - Disable direct invoice verification GET on gateways configured for registered DIDComm invoice Communications.
