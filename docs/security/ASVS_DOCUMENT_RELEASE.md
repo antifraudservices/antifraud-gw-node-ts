@@ -303,6 +303,15 @@ local evidence for V8.2.2 and V8.3.1 on browser requests to the Professional
 invoice BFF.
 [Browser composition](../../test/helpers/health-invoice-browser.mjs)
 
+The registered settlement read requires its own OAuth scope, current workforce
+authority and enrolled custody. The Firestore emulator composition exercised
+the holder and billing assignment with signed encrypted requests, denied
+direct GET, a foreign tenant, a document-only actor and an incorrect version,
+and withheld an already sealed reply after payer outage or custody withdrawal.
+The reply omitted receipt identities and the adjudication reference. This adds
+local Gateway evidence for ASVS 5.0.0 V8.2.1, V8.2.2, V8.3.1 and V8.4.1.
+[Registered settlement composition](../../test/firestore-invoice-settlement.emulator.mjs)
+
 The macOS verifier also tested the image-input path with networking denied.
 It verified the same authorized proof packages from rasterized A4 and US
 Letter annexes at 203 and 300 dpi. Missing, repeated and cross-document faces
