@@ -289,6 +289,7 @@ export class DocumentDisclosureManager {
   async applyStandingInvoiceRules(
     source: OrganizationScope, issuerReference: string, manifestVersion: string,
     originals: readonly Readonly<{artifactId: string; origin: IndexedInvoice['origin']}>[],
+    requireCurrentIssuance?: () => Promise<void>,
   ): Promise<number> {
     const {standingInvoices, repository} = this.#dependencies
     if (!standingInvoices || !repository.listStandingInvoiceRules || !repository.createStandingInvoicePair || originals.length !== 2
@@ -314,6 +315,7 @@ export class DocumentDisclosureManager {
         source, recipientReference: rule.recipientReference, recipient: rule.recipient, revoked: false, indexedInvoice: true,
         ...(origin === 'linked' ? {origin} : {}), standingBinding: {ruleId: rule.entry.id, manifestVersion},
       })
+      await requireCurrentIssuance?.()
       if (await repository.createStandingInvoicePair(rule, [buildChild(originals[0]), buildChild(originals[1])])) applied++
     }
     return applied

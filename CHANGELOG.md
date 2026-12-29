@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Recheck current invoice issuance authority before activating standing disclosure and returning the durable issuance receipt. Preserve committed proof for an authorized retry.
+
 - Recheck current account, assignment, groups and capabilities before releasing private document catalog labels.
 
 - Verify retained document quotas, exact upload retries and independent byte and file limits after restoring Firestore backups.

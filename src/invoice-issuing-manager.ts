@@ -71,7 +71,8 @@ export class InvoiceIssuingError extends Error {
 
 export class InvoiceIssuingManager {
   constructor(private readonly deps: InvoiceIssuingDependencies, private readonly synchronizeStandingAccess?:
-    (source: ProofScope, issuer: string, version: string, originals: InvoiceEvidence['originals']) => Promise<unknown>) {}
+    (source: ProofScope, issuer: string, version: string, originals: InvoiceEvidence['originals'],
+      requireCurrentIssuance: () => Promise<void>) => Promise<unknown>) {}
 
   get hasAddressedRequests(): boolean {
     return !!this.deps.requests
@@ -134,6 +135,7 @@ export class InvoiceIssuingManager {
     const request = await this.#resolve(actor, id)
     if (request.version !== manifestVersion) throw new InvoiceIssuingError('unavailable')
     const {recipient, issuerReference, manifestBytes, originals} = request
+    const requireCurrentIssuance = () => this.#requireCurrent(request, id, refresh)
     const originalBytes = new Map((await this.#readOriginals(request)).map(document => [document.contentId, document.bytes]))
     // Recipient trust and the operator's enrolled organization key must designate the same signing key.
     const result = await registerInvoiceProof({
@@ -143,7 +145,7 @@ export class InvoiceIssuingManager {
       repository: this.deps.repository,
     }, recipient, {issuerReference, manifestBytes, proof, originals}, async () => {
       await this.#readOriginals(request)
-      await this.#requireCurrent(request, id, refresh)
+      await requireCurrentIssuance()
     })
     if (result.status !== 'registered') {
       throw new InvoiceIssuingError(result.status === 'verification-failed' ? 'invalid' : result.status)
@@ -153,15 +155,17 @@ export class InvoiceIssuingManager {
       const readback = await Promise.all(lookupIds.map(entry => this.deps.repository.get(recipient, entry.contentId)))
       if (readback.length === 2 && readback.every(entry => entry?.issuerReference === issuerReference
         && entry.proof === proof && Buffer.from(entry.manifestBytes).equals(manifestBytes) && sameOriginals(entry.originals, originals))) {
+        await requireCurrentIssuance()
         if (this.synchronizeStandingAccess) {
           const representations = new Set(lookupIds.map(entry => entry.contentId))
           await this.synchronizeStandingAccess(recipient, issuerReference, result.manifestVersion,
-            originals.filter(original => representations.has(original.artifactId)))
+            originals.filter(original => representations.has(original.artifactId)), requireCurrentIssuance)
+          await requireCurrentIssuance()
         }
         return result
       }
     } catch {
-      // No positive receipt without both durable lookups.
+      // A committed proof survives a withheld receipt and can be recovered by an authorized retry.
     }
     throw new InvoiceIssuingError('unavailable')
   }
