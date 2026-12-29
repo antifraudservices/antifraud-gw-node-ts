@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Disable direct invoice verification GET on gateways configured for registered DIDComm invoice Communications.
+
 - Clarify the Antifraud attachment contract for both document delivery and index updates.
 
 - Verify photos of printed proof faces directly in the macOS offline example, with exact pair order and independent trust.

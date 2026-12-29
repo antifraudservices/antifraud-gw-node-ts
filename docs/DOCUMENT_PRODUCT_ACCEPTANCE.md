@@ -2984,17 +2984,27 @@ A foreign tenant and a withdrawn browser session could not reuse the
 receipt URL. The Gateway trace used encrypted POST for proof and download.
 Listing the index was a separate compatibility request.
 
-**Legacy compatibility path.**
-`GET /v1/document-index/invoices/{artifactId}/verification?originals=1`
-still exists in the Gateway as direct REST. It returns authorized references
-to the PDF and UBL from the same issuer manifest. Download is a separate
-authorization check. This GET is neither a BFF route nor part of the
-registered encrypted profile. Some Antifraud portal invoice handlers still
-use direct REST. Move those consumers to shared injectable SDK handlers and
-prove that the legacy route no longer exposes private data before retiring the
-compatibility path. Virtual BFF tests can mount the same handlers with
-injected trusted sessions and transport. They complement the real
-portal-to-Gateway acceptance.
+**Legacy compatibility path.** On a Gateway configured for registered
+invoice Communications, direct GET on
+`/v1/document-index/invoices/{artifactId}/verification` returns the same
+private 404 for a known or unknown artifact. This also applies to
+`?originals=1`. Registered consumers use the encrypted POST exchange even
+when the browser requests its own BFF download with GET.
+
+The HTTPS and Firestore acceptance test uses the same enrolled buyer to check
+both rejected direct GET requests and successful encrypted verification after
+a Gateway restart. With the published SDK pins, the local run also exercised
+the two Antifraud browser downloads, the CH Personal and Professional PDF and
+FHIR handlers, and ERPNext import of a synthetic CAD 2.50 licence invoice.
+ERPNext read back one draft with the three private originals and returned
+the same draft on retry. Withdrawing the UBL grant stopped new receipt
+retrieval and import through the same registered accounting installation.
+
+The direct verification endpoint remains available to compatibility profiles
+without registered invoice Communications. Separate legacy download and
+disclosure paths still require migration and acceptance. Virtual BFF tests can
+mount the shared handlers with injected sessions and transport alongside the
+real portal-to-Gateway acceptance.
 
 The invoice proof manager can execute the invoice work selected by the
 dispatcher from an authenticated and admitted Communication batch. The
@@ -3269,13 +3279,13 @@ Another organization and another accounting installation were denied.
 Removing the UBL grant stopped receipt retrieval and a subsequent
 import by the original installation. The issued invoice and the
 checkout receipt retained separate evidence bindings.
-The buyer's verification response can identify the checkout receipt through
-`GET /v1/document-index/invoices/{artifactId}/verification?originals=1`.
-When the current buyer can read both signed invoice representations and
-addressed intake has completed the matching receipt, the response adds
-`checkoutReceiptArtifactId`. The checkout receipt remains a separate
-artifact and can be downloaded through the protected artifact route with
-the buyer's own authorization.
+For a registered buyer, encrypted invoice verification can identify the
+checkout receipt when the buyer can read both signed representations and
+addressed intake has completed the matching receipt. Its
+`checkoutReceiptArtifactId` identifies a separate artifact. Registered
+consumers retrieve it through the version-pinned `checkout-receipt` chunk
+operation in a Communication. The Gateway rechecks access to the original
+pair and the receipt before releasing bytes.
 
 The [Professional browser harness](../test/firestore-addressed-invoice-intake.emulator.mjs)
 uses a signed licence invoice and protected receipt in the configured local

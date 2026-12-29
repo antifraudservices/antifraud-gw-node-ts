@@ -1,6 +1,6 @@
 // Flow contract:
 // 1. A registered accounting client seals an invoice-verification Communication to the Gateway.
-// 2. HTTPS submission acknowledges the admitted request without disclosing invoice data.
+// 2. HTTPS submission acknowledges the admitted request without disclosing invoice data. Direct GET cannot disclose proof, originals or receipt references to the same buyer.
 // 3. The actual invoice proof manager verifies the signed manifest and exact indexed originals.
 // 4. A restarted Gateway returns the protected reply for the exact request. A concurrent retry cannot commit twice.
 // 5. A substituted envelope, a foreign scope and a revoked assignment cannot retrieve the committed invoice evidence.
@@ -345,6 +345,15 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
   await first.close()
   const restarted = await listen(restartedDb)
   assert.equal((await restarted.post(submit)).status, 202)
+  const legacyPath = '/v1/document-index/invoices/'
+  for (const suffix of ['/verification', '/verification?originals=1']) {
+    const headers = {authorization: 'Bearer ' + buyerCredential}
+    const legacy = await restarted.wire(legacyPath + documents[0].contentId + suffix, {method: 'GET', headers})
+    assert.equal(legacy.status, 404)
+    assert.equal(legacy.headers['cache-control'], 'no-store')
+    const unknown = await restarted.wire(legacyPath + checkoutId + suffix, {method: 'GET', headers})
+    assert.deepEqual([unknown.status, unknown.bytes], [legacy.status, legacy.bytes])
+  }
   const retrieved = await restarted.post(retrieve)
   assert.equal(retrieved.status, 200)
   assert.equal(retrieved.headers['cache-control'], 'no-store')
