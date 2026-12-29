@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Verify committed qualification and global identity writes and peer block readback with the packed section-upload SDK candidate on isolated local Fabric.
+
 - Prove exact registered section upload, reload and download from the real Personal and Professional portal screens, including tenant denial and withdrawal.
 
 - Enable governed section upload over registered encrypted POST for enrolled writers and recover its exact filing receipt without rewriting the artifact.
