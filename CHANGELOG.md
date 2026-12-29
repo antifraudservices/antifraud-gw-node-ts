@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Exercise both health portal balance routes in Chromium using the registered settlement profile with Gateway GET disabled.
+
 - Read exact invoice settlement totals through registered encrypted Communications when enabled and deny direct settlement GET on that profile.
 
 - Exercise Professional browser requests for the emergency invoice and FHIR projections, with live delegated grant and session withdrawal.

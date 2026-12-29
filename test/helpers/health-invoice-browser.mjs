@@ -8,6 +8,7 @@
 // 7. Withdraw the Professional session and withhold both the documents and settlement from that browser.
 // Authorization: the browser holds only a fixture session cookie. The server-side authority resolves the version and holds the Gateway token.
 // Persistence: the browser uses the existing adjudication, payment receipts and invoice evidence in the configured Gateway.
+// For a registered settlement profile all BFF traffic for balances and invoice evidence uses only encrypted POST.
 import assert from 'node:assert/strict'
 import {execFileSync, spawn} from 'node:child_process'
 import {randomUUID} from 'node:crypto'
@@ -20,7 +21,7 @@ import {join} from 'node:path'
 import {setTimeout as delay} from 'node:timers/promises'
 
 export async function verifyHealthInvoiceBrowser({
-  root, directory, selection, settlementSelection, gatewayHandler, transport, pdf, setPayerAvailable, withdrawDisclosure,
+  root, directory, selection, settlementSelection, gatewayHandler, transport, pdf, setPayerAvailable, withdrawDisclosure, settlementTransport,
   browserDriver: {chromium, expect},
 }) {
   const kind = selection.pdf.kind
@@ -47,14 +48,16 @@ export async function verifyHealthInvoiceBrowser({
     requests.push([request.method, request.url])
     gatewayHandler(request, reply)
   })
+  const custodyActions = {'/seal': transport.seal, '/open': transport.openVerifiedReply,
+    ...(settlementTransport && {'/settlement/seal': settlementTransport.seal, '/settlement/open': settlementTransport.openVerifiedReply})}
   const custody = createServer(async (request, reply) => {
     if (request.method !== 'POST' || request.headers.authorization !== 'Bearer ' + clientKey
-      || !['/seal', '/open'].includes(request.url)) return reply.writeHead(404).end()
+      || !Object.hasOwn(custodyActions, request.url)) return reply.writeHead(404).end()
     try {
       const chunks = []
       for await (const chunk of request) chunks.push(chunk)
       const input = JSON.parse(Buffer.concat(chunks).toString())
-      const result = request.url === '/seal' ? await transport.seal(input) : await transport.openVerifiedReply(input)
+      const result = await custodyActions[request.url](input)
       reply.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify(result))
     } catch {
       reply.writeHead(400).end()
@@ -88,6 +91,9 @@ export async function verifyHealthInvoiceBrowser({
         resolveInvoiceCommunication: async (cookie, selected) => allowed(cookie, selected.invoiceReference,
           selected.manifestVersion) ? {seal: message => send('/seal', message), openVerifiedReply: reply => send('/open', reply)} : undefined,
         resolveSettlementSelection: async (...args) => allowed(...args) ? ${JSON.stringify(settlementSelection)} : undefined,
+        ${settlementTransport ? `resolveSettlementCommunication: async (cookie, selected) => allowed(cookie, selected.invoiceReference,
+          selected.invoiceVersion) ? {seal: message => send('/settlement/seal', message),
+            openVerifiedReply: reply => send('/settlement/open', reply)} : undefined,` : ''}
       }
     `, {mode: 0o600})
     next = spawn(process.execPath, ['node_modules/next/dist/bin/next', 'dev',
@@ -120,7 +126,8 @@ export async function verifyHealthInvoiceBrowser({
     const session = {owner, open, origin, query, pdf, selection, withdrawal}
     if (kind === 'indexed') await verifyPersonalBrowser({...session, expect, setPayerAvailable})
     else await verifyProfessionalBrowser({...session, withdrawDisclosure})
-    const invoiceRequests = requests.filter(([, url]) => !url.startsWith('/v1/document-index/invoice-settlements/'))
+    const invoiceRequests = settlementTransport ? requests
+      : requests.filter(([, url]) => !url.startsWith('/v1/document-index/invoice-settlements/'))
     assert.ok(invoiceRequests.length >= 8)
     assert.deepEqual(new Set(invoiceRequests.map(parts => parts.join(' '))),
       new Set(['POST /v1/didcomm/communications', 'POST /v1/didcomm/communications/_result']))

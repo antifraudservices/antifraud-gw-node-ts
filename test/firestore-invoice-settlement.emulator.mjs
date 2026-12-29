@@ -15,6 +15,7 @@
 // 14. With the Personal browser gate enabled, open the invoice page and download each representation, including the original during payer outage.
 // 15. With the Professional browser gate enabled, use its deployed-style Next.js BFF and deny delegated invoice access after grant withdrawal.
 // 16. A registered settlement reader uses encrypted POST for the exact invoice balance. Direct GET, stale replies, other tenants and document-only scopes are denied.
+// 17. The registered balance browser profile uses the same live Gateway with settlement GET disabled and separately enrolled billing custody.
 import assert from 'node:assert/strict'
 import {createHash, generateKeyPairSync, randomBytes, randomUUID, sign} from 'node:crypto'
 import test from 'node:test'
@@ -38,6 +39,7 @@ const outOfPocketMaximum = 'invoice:out-of-pocket-maximum'
 const personalBrowser = process.env.ANTIFRAUD_TEST_HEALTH_PERSONAL_BROWSER === 'true'
 const professionalBrowser = process.env.ANTIFRAUD_TEST_HEALTH_PROFESSIONAL_BROWSER === 'true'
 const browserAcceptance = personalBrowser || professionalBrowser
+const registeredSettlement = process.env.ANTIFRAUD_TEST_HEALTH_REGISTERED_SETTLEMENT === 'true'
 const allocations = new Map([[direct, 2000], [reimbursement, 2000], [deductible, 10000], [outOfPocketMaximum, 0]])
 
 function assertProtectedSettlementEnvelope(row) {
@@ -69,7 +71,9 @@ test('reconciles direct payment and reimbursement independently across Gateway c
   const insurer = fixtureRoot ? 'org:human-insurer' : 'org:animal-insurer'
   const billingScopeFile = process.env.ANTIFRAUD_TEST_EMERGENCY_BILLING_SCOPE
   const billingScope = billingScopeFile && JSON.parse(await readFile(billingScopeFile, 'utf8'))
-  if (browserAcceptance) assert.ok(fixtureRoot && billingScopeFile, 'The browser gate requires the real emergency Task handoff.')
+  if (browserAcceptance || registeredSettlement) {
+    assert.ok(fixtureRoot && billingScopeFile, 'The portal gate requires the real emergency Task handoff.')
+  }
   if (billingScopeFile) {
     assert.ok(fixtureRoot, 'Browser scope requires both health portals and billing workers')
     assert.ok(billingScope && typeof billingScope === 'object' && !Array.isArray(billingScope))
@@ -604,9 +608,15 @@ test('reconciles direct payment and reimbursement independently across Gateway c
     const {id: grantId} = await disclosure.json()
     const enroll = await createHealthInvoiceCustody(cryptography)
     const [holder, staff] = await Promise.all([enroll(tokenBinding('owner')), enroll(professionalBinding)])
+    const billing = registeredSettlement ? await enroll(tokenBinding('clinic')) : undefined
     const registered = await gw.createConfiguredAntifraudServer(environment, {async openDocuments() {
-      return {...source, invoiceCommunications: {firestore: other, prefix,
+      return {...source, invoiceCommunications: {firestore: other, prefix, ...(billing && {settlements: true}),
         async resolveEnrollment(binding, actor) {
+          if (binding.subject === 'clinic' && billing) {
+            assert.deepEqual(binding, tokenBinding('clinic'))
+            assert.equal(actor.assignmentReference, clinic.assignmentReference)
+            return billing.enrollment
+          }
           if (binding.subject !== 'owner') return
           assert.deepEqual(binding, tokenBinding('owner'))
           assert.equal(actor.assignmentReference, owner.assignmentReference)
@@ -633,6 +643,7 @@ test('reconciles direct payment and reimbursement independently across Gateway c
       await verifyHealthPortalInvoice(child, {
         fixtureRoot, gatewayEndpoint, invoiceReference: reimbursement,
         transports: {indexed: holder.transport, disclosed: staff.transport},
+        ...(billing && {settlementTransports: {indexed: holder.transport, disclosed: billing.transport}}),
         ...(browserAcceptance && {browserGatewayHandler: registeredServer.listeners('request')[0], personalBrowser, professionalBrowser}),
         pdfArtifactId, manifestVersion, differentVersion: hash('another signed version'), grantId,
         issuerReference: clinic.organizationReference, pdf: originals.get(pdfArtifactId), clinical,
@@ -642,7 +653,8 @@ test('reconciles direct payment and reimbursement independently across Gateway c
           assert.equal((await request(path + '/' + grantId, 'owner', 'DELETE')).status, 204)
         },
       })
-      const representationRequests = requests.filter(([, url]) => !url.startsWith('/v1/document-index/invoice-settlements/'))
+      const representationRequests = billing ? requests
+        : requests.filter(([, url]) => !url.startsWith('/v1/document-index/invoice-settlements/'))
       const paths = new Set(representationRequests.map(([method, url]) => method + ' ' + url))
       assert.deepEqual(paths, new Set(['POST /v1/didcomm/communications', 'POST /v1/didcomm/communications/_result']))
       assert.ok(representationRequests.length >= 12)
