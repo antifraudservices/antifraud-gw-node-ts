@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Verify a synthetic billing Claim and its versioned payer decision through one signed invoice, a committed reimbursement and both health portal handlers. Include separate disclosure and session revocation and unsigned original-linked FHIR R4 and R5 views.
+
 - Check the caller's exact signed invoice version on settlement reads and receipt writes. Deny a different version before contacting the payment receipt provider.
 
 - Record the SOS billing Claim submission evidence and the remaining portal and payer enrollment acceptance for the human emergency journey.

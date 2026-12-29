@@ -7,6 +7,7 @@
 // 6. Expose the payer's final allocation separately from outstanding transfers, including all-owner and all-insurer allocations. An unavailable adjudication leaves the verified original readable.
 // 7. Bind the holder and professional tokens to different portal sessions. Closing either session removes its access while the signed token, assignment and any disclosure remain valid.
 // 8. A requested signed version must match before provider receipt access. Denial leaves the authorized settlement and original PDF unchanged.
+// 9. The healthcare composition submits a synthetic Claim, reads the versioned payer decision for the exact invoice, and exercises both portal handlers against its committed reimbursement and original.
 import assert from 'node:assert/strict'
 import {createHash, generateKeyPairSync, randomBytes, randomUUID, sign} from 'node:crypto'
 import test from 'node:test'
@@ -138,12 +139,24 @@ test('reconciles direct payment and reimbursement independently across Gateway c
     insurerResponsibilityMinor: 10000 - allocations.get(invoiceReference),
     mode: invoiceReference === reimbursement ? 'owner-reimbursement' : 'direct-payment',
   })
+  const fixtureRoot = process.env.ANTIFRAUD_TEST_HEALTH_PORTAL_PACKAGES
+  let readHealthAdjudication
+  if (fixtureRoot) {
+    const {openHealthPortalPayer} = await import('./helpers/health-portal-payer.mjs')
+    readHealthAdjudication = await openHealthPortalPayer(t, {
+      fixtureRoot, invoice: binding(reimbursement), isAvailable: () => payerAvailable,
+    })
+  }
   const authority = {
     async resolveAuthorizedInvoice(actor, invoiceReference, operation, invoiceVersion) {
       if (invoiceVersion !== undefined) observedVersionRequests.push({invoiceReference, operation, invoiceVersion})
-      if (!payerAvailable || !allocations.has(invoiceReference)) return
+      if (!allocations.has(invoiceReference)) return
       if ((clinicAccess && actor.tenantId === clinic.tenantId) ||
-          (ownerAccess && actor.tenantId === owner.tenantId && operation === 'read')) return {...binding(invoiceReference), ...candidateOverride}
+          (ownerAccess && actor.tenantId === owner.tenantId && operation === 'read')) {
+        const candidate = {...binding(invoiceReference), ...candidateOverride}
+        if (readHealthAdjudication && invoiceReference === reimbursement) return readHealthAdjudication(candidate)
+        if (payerAvailable) return candidate
+      }
     },
     async readVerifiedReceipt(invoice, reference) {
       providerReads++
@@ -430,6 +443,28 @@ test('reconciles direct payment and reimbursement independently across Gateway c
   assert.equal(final.invoiceBalanceMinor, 0)
   assert.equal(final.ownerReimbursementBalanceMinor, 0)
   assert.deepEqual(await reopened.read(owner, reimbursement), final)
+  if (fixtureRoot) await t.test('both health portals recover the reimbursed invoice through the real Gateway', async child => {
+    const {verifyHealthPortalInvoice} = await import('./helpers/health-portal-invoice.mjs')
+    const {pdfArtifactId, invoiceVersion: manifestVersion} = invoices.get(reimbursement)
+    const path = '/v1/document-index/invoices/' + pdfArtifactId + '/disclosures'
+    const disclosure = await request(path, 'owner', 'POST', {recipientReference: connection, expiresAt: Date.now() + 60_000})
+    assert.equal(disclosure.status, 201)
+    const {id: grantId} = await disclosure.json()
+    try {
+      await verifyHealthPortalInvoice(child, {
+        fixtureRoot, gatewayEndpoint: 'http://127.0.0.1:' + server.address().port, invoiceReference: reimbursement,
+        pdfArtifactId, manifestVersion, differentVersion: hash('another signed version'), grantId,
+        issuerReference: clinic.organizationReference, pdf: originals.get(pdfArtifactId),
+        holderToken: token('owner'), disclosedToken: token('professional'), billingToken: token('clinic'),
+        setPayerAvailable(value) {payerAvailable = value},
+        async withdrawDisclosure() {
+          assert.equal((await request(path + '/' + grantId, 'owner', 'DELETE')).status, 204)
+        },
+      })
+    } finally {
+      await request(path + '/' + grantId, 'owner', 'DELETE')
+    }
+  })
   for (const [invoice, payer, otherPayer] of [
     [deductible, owner.organizationReference, insurer],
     [outOfPocketMaximum, insurer, owner.organizationReference],
