@@ -3427,6 +3427,19 @@ receipt, read it back and retry from a fresh Professional process.
 
 ### Professional licence purchase and accounting retrieval
 
+The paid local composition used an actual Stripe Sandbox Checkout for
+CAD 2.50 and a synthetic tenant. SOS Gateway rejected the unpaid Checkout
+and a mismatched tenant. After payment, concurrent confirmation and
+replay recovered one licence order, two seats and the same issued PDF,
+UBL and receipt in the local vault. The registered Communication test
+accepts that exact FHIR collection via
+`ANTIFRAUD_TEST_PAID_CHECKOUT_INVOICE_BUNDLE` and signs its invoice manifest
+with the enrolled local test issuer. The real ERPNext worker reads the
+private originals, recovers one unpaid accounting draft on retry, and loses
+access after withdrawal of the UBL grant. Deployed organization admission,
+licensed-seat persistence and target-network ERP enrollment remain separate
+acceptance steps. [Registered HTTPS and ERPNext composition](../test/firestore-invoice-communication-http.emulator.mjs)
+
 SOS Gateway supports a zero-EUR sandbox Checkout and a separately configured
 positive-price Professional sandbox Checkout. The positive-price path needs
 the approved sandbox key, live sandbox verification and the Professional
