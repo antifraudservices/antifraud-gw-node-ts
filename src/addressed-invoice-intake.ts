@@ -16,7 +16,10 @@ import {invoiceClassification, invoicePdfLimit, validateInvoiceOriginal, type In
 import type {LinkedDocumentManager} from './linked-document-manager.js'
 
 type DeliveryScope = Readonly<{tenantId: string; organizationReference: string; senderReference: string; recipientReference: string}>
-type Binding = Readonly<{messageId: string; fingerprint: string; artifactId: string; documentReference: string}>
+type InvoiceOriginals = Readonly<{pdfArtifactId: string; ublArtifactId: string}>
+type Binding = Readonly<{
+  messageId: string; fingerprint: string; artifactId: string; documentReference: string; invoiceOriginals?: InvoiceOriginals
+}>
 type Receipt = Readonly<{deliveryReference: string; deliveredAt: string}>
 type DeliveryCompletion = Readonly<{
   kind: 'inline' | 'linked'
@@ -38,6 +41,7 @@ type RefreshAddressedAuthority = () => Promise<ResolvedAddressedAuthority>
 type AddressedInvoiceReceiptRepository = Readonly<{
   reserve(scope: DeliveryScope, binding: Binding): Promise<DeliveryRecord>
   finish(scope: DeliveryScope, binding: Binding, completion: DeliveryCompletion): Promise<Receipt>
+  readCompleted?(scope: DeliveryScope, messageId: string): Promise<Pick<Binding, 'artifactId' | 'documentReference'> & {completion?: DeliveryCompletion} | undefined>
 }>
 
 type AddressedProviderLink = Readonly<{
@@ -73,6 +77,9 @@ export type AddressedInvoiceIntakeSource = Readonly<{
 
 export const addressedInvoiceIntakePath = '/v1/didcomm/invoice-intake'
 const reference = /^[^\s\p{Cc}]{1,256}$/u
+const checkoutReceiptLimit = 4096
+const digitalDocument = 'https://schema.org/DigitalDocument'
+const invoiceSet = /^urn:invoice:set:([a-f0-9]{64})$/u
 
 export class AddressedInvoiceIntakeError extends Error {
   constructor(readonly code: 'invalid' | 'forbidden' | 'unavailable' | 'conflict') {
@@ -111,6 +118,7 @@ export function createFirestoreAddressedInvoiceReceiptRepository(
       if (stored?.receipt) return {
         artifactId: stored.artifactId, documentReference: stored.documentReference,
         receipt: stored.receipt, ...(stored.completion ? {completion: stored.completion} : {}),
+        ...(stored.invoiceOriginals ? {invoiceOriginals: stored.invoiceOriginals} : {}),
       }
     },
   }
@@ -185,22 +193,58 @@ export class AddressedInvoiceIntake {
     return receipt
   }
 
-  async #receiveInline(authority: AddressedInvoiceAuthority, scope: DeliveryScope,
+  async #receiveInline(authority: ResolvedAddressedAuthority, scope: DeliveryScope,
     file: Binding & Readonly<{bytes: Uint8Array; fileName: string; mediaType: string}>, refreshAuthority: RefreshAddressedAuthority,
   ) {
     const {actor} = authority
-    this.deps.index.validateUpload(actor, file)
+    const artifacts = this.deps.artifactsForTenant(actor.tenantId)
+    const checkout = file.mediaType === 'application/json'
+      ? await this.#bindCheckoutReceipt(scope, authority, file, artifacts) : undefined
+    if (!checkout) this.deps.index.validateUpload(actor, file)
     await refreshAuthority()
     const {messageId, artifactId, documentReference, fingerprint, bytes, mediaType, fileName} = file
-    const recorded = await this.#reserve(scope, {messageId, artifactId, documentReference, fingerprint})
+    const recorded = await this.#reserve(scope, {messageId, artifactId, documentReference, fingerprint,
+      ...(checkout ? {invoiceOriginals: checkout} : {})})
     if (recorded.receipt) return recorded
     await this.deps.admitUpload?.(actor, 'organization', {artifactId, bytes})
     await refreshAuthority()
-    const artifacts = this.deps.artifactsForTenant(actor.tenantId)
     await artifacts.put({artifactId, bytes, mediaType, fileName, organizationReference: actor.organizationReference, retryExact: true})
     const current = await refreshAuthority()
-    await this.deps.index.recordUploaded(current.actor, artifactId, mediaType)
+    if (!checkout) await this.deps.index.recordUploaded(current.actor, artifactId, mediaType)
     return recorded
+  }
+
+  async #bindCheckoutReceipt(
+    scope: DeliveryScope, authority: ResolvedAddressedAuthority,
+    file: Binding & Readonly<{bytes: Uint8Array}>,
+    artifacts: ConfidentialArtifactRepository,
+  ): Promise<InvoiceOriginals> {
+    const match = /^urn:message:([a-f0-9]{64}):payment-receipt$/u.exec(file.messageId)
+    if (!match) throw new AddressedInvoiceIntakeError('invalid')
+    const [, setKey] = match
+    const invoiceReference = readSandboxCheckoutReference(file.bytes)
+    const related = await Promise.all((['pdf', 'ubl'] as const).map(async kind => {
+      const id = `${setKey}:${kind}`
+      const record = await this.deps.repository.readCompleted?.(scope, `urn:message:${id}`)
+      if (record?.documentReference !== `urn:issued-invoice:${id}` || record.completion?.kind !== 'inline'
+        || record.completion.senderServiceReference !== authority.senderServiceReference) {
+        throw new AddressedInvoiceIntakeError('unavailable')
+      }
+      const original = await artifacts.get(record.artifactId, scope.organizationReference)
+        .catch(() => { throw new AddressedInvoiceIntakeError('unavailable') })
+      const mediaType = kind === 'pdf' ? 'application/pdf' : 'application/xml'
+      if (!original || original.mediaType !== mediaType
+        || buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update(original.bytes).digest()) !== record.artifactId) {
+        throw new AddressedInvoiceIntakeError('unavailable')
+      }
+      return record.artifactId
+    }))
+    const [pdfArtifactId, ublArtifactId] = related
+    const expected = createHash('sha256').update(JSON.stringify([
+      scope.senderReference, scope.recipientReference, invoiceReference, pdfArtifactId, ublArtifactId,
+    ])).digest('hex')
+    if (expected !== setKey) throw new AddressedInvoiceIntakeError('unavailable')
+    return {pdfArtifactId, ublArtifactId}
   }
 
   async #reserve(scope: DeliveryScope, binding: Binding) {
@@ -301,7 +345,13 @@ function readInvoiceDelivery(message: Record<string, unknown>, extendedEnvelope:
   const document = descriptor(documentNode)
   const media = object(fileNode.attributes)
   const {encodingFormat: mediaType, contentSize, contentUrl} = media
-  if (document.additionalType !== invoiceClassification || (mediaType !== 'application/pdf' && mediaType !== 'application/xml')
+  const set = invoiceSet.exec(manifest.id)?.[1]
+  const checkout = mediaType === 'application/json' && !!set
+    && manifest.additionalType === digitalDocument && manifest.version === '1'
+    && document.additionalType === digitalDocument && document.version === '1'
+    && messageId === `urn:message:${set}:payment-receipt` && document.id === `urn:issued-invoice:${set}:payment-receipt`
+  const invoice = document.additionalType === invoiceClassification && (mediaType === 'application/pdf' || mediaType === 'application/xml')
+  if ((!invoice && !checkout)
     || !isReference(fileNode.id) || typeof contentSize !== 'string' || !/^[1-9][0-9]{0,8}$/u.test(contentSize)
     || typeof contentUrl !== 'string' || contentUrl.length > 2048) throw new AddressedInvoiceIntakeError('invalid')
   const metadata = {id: fileNode.id, mediaType, contentSize: Number(contentSize), contentUrl}
@@ -310,7 +360,8 @@ function readInvoiceDelivery(message: Record<string, unknown>, extendedEnvelope:
     const data = object(attachment.data)
     const inline = Object.hasOwn(data, 'base64')
     const inlinePdf = inline && mediaType === 'application/pdf'
-    if ((extendedEnvelope && !inlinePdf) || (inlinePdf && metadata.contentSize > invoicePdfLimit)) {
+    if ((extendedEnvelope && !inlinePdf) || (inlinePdf && metadata.contentSize > invoicePdfLimit)
+      || (checkout && (!inline || metadata.contentSize > checkoutReceiptLimit))) {
       throw new AddressedInvoiceIntakeError('invalid')
     }
     const decoded = inline ? readInlineDocumentAttachment(attachment as DidCommInlineBinaryAttachment, metadata) : undefined
@@ -332,8 +383,26 @@ function readInvoiceDelivery(message: Record<string, unknown>, extendedEnvelope:
     const fingerprint = createHash('sha256').update(JSON.stringify(canonical)).digest('hex')
     const binding = {messageId, artifactId, documentReference: document.id, fingerprint, mediaType}
     return decoded
-      ? {...binding, kind: 'inline' as const, bytes: decoded.bytes, fileName: mediaType === 'application/pdf' ? 'invoice.pdf' : 'invoice.xml'}
+      ? {...binding, kind: 'inline' as const, bytes: decoded.bytes, fileName: checkout ? 'payment-receipt.json' : inlinePdf ? 'invoice.pdf' : 'invoice.xml'}
       : {...binding, kind: 'linked' as const, locator: contentUrl, contentSize: metadata.contentSize}
+  } catch {
+    throw new AddressedInvoiceIntakeError('invalid')
+  }
+}
+
+function readSandboxCheckoutReference(bytes: Uint8Array): string {
+  try {
+    const payload = object(JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(bytes)))
+    const {receiptReference, invoiceReference, environment, paymentStatus, amountTotalMinor, currency, verifiedAt} = payload
+    if (Object.keys(payload).length !== 7 || !isReference(invoiceReference)
+      || receiptReference !== invoiceReference + '-payment-receipt' || environment !== 'sandbox'
+      || typeof amountTotalMinor !== 'number' || !Number.isSafeInteger(amountTotalMinor) || amountTotalMinor < 0
+      || paymentStatus !== (amountTotalMinor === 0 ? 'no-payment-required' : 'paid')
+      || typeof currency !== 'string' || !['CAD', 'USD', 'EUR'].includes(currency)
+      || typeof verifiedAt !== 'string' || !Number.isFinite(Date.parse(verifiedAt))) {
+      throw new AddressedInvoiceIntakeError('invalid')
+    }
+    return invoiceReference
   } catch {
     throw new AddressedInvoiceIntakeError('invalid')
   }

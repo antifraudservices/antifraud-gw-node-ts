@@ -165,6 +165,19 @@ completed delivery evidence. If a withdrawal is detected after the
 receipt commit, the Gateway withholds the receipt. An exact authorized
 retry preserves the original completion. Older receipts remain readable with their original fields.
 
+For a professional sandbox licence purchase, the sender may follow the PDF
+and UBL deliveries with a single inline JSON checkout receipt of at most
+4 KiB. The receipt is a DigitalDocument under the same invoice-set manifest.
+The Gateway must recover both completed originals for the same sender
+service and recipient and recalculate the set reference from the parties,
+invoice reference and exact original content IDs. It retains the receipt
+bytes as a separate confidential artifact and records the two original
+identifiers in the protected delivery index. The authorized recipient can
+recover the file by its content identifier with its existing private
+artifact permission. This delivery records evidence from the admitted
+issuer. Payment-provider confirmation, invoice signature verification and
+ERP access remain separate checks.
+
 An authorized audit or recovery component can use the protected
 repository's `readCompleted` method with the exact tenant, recipient,
 sender and message scope. The receipt sent to the supplier does not
