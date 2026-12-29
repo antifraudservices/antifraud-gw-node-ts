@@ -7,6 +7,7 @@
 // 6. Discover the current signed version over encrypted POST without a prior version. A changed receipt binding or foreign organization withholds it. With the packed SDK candidate, use only encrypted POST to recover the complete multi-chunk PDF, UBL and receipt. Revoke during PDF retrieval and verify no partial response.
 // 7. With the configured Gateway, signed OAuth source tokens, CH Personal checkout and packed SOS SDK, exercise the normal portal PDF and FHIR routes with the registered authority.
 // 8. Bind CH Professional and the accounting workload to separate persisted grants and registered custody. Reuse the actual delegated routes and the ERPNext worker, deny a different installation or withdrawn grant, and keep plaintext originals off the Gateway HTTP transport. Direct legacy proof, file and receipt GETs fail for the same authorized worker.
+// 9. With an exact paid SOS Gateway collection, leave the provider-confirmed PDF, UBL and receipt unchanged through signing, disclosure and ERPNext import.
 // 9. Repeat with a zero-EUR sandbox Checkout fixture and preserve the no-payment-required receipt through the real ERP.
 // 10. With the Antifraud portal candidates, start both real Next.js apps and read the signed PDF, UBL and receipt in Chromium. The registered BFF uses only encrypted POST for proof and original bytes. A foreign tenant and a withdrawn session cannot reuse the download.
 
@@ -39,10 +40,15 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
   const runAccounting = process.env.ANTIFRAUD_TEST_REAL_ERPNEXT === 'true'
   const zeroCheckout = process.env.ANTIFRAUD_TEST_ZERO_SANDBOX_CHECKOUT === 'true'
   const checkoutBundlePath = process.env.ANTIFRAUD_TEST_ZERO_CHECKOUT_INVOICE_BUNDLE
+  const paidCheckoutBundlePath = process.env.ANTIFRAUD_TEST_PAID_CHECKOUT_INVOICE_BUNDLE
   const erpEurPayableAccount = process.env.ANTIFRAUD_TEST_ERPNEXT_EUR_PAYABLE_ACCOUNT
   if (zeroCheckout) {
     assert.ok(runAccounting && portals.length === 2 && checkoutBundlePath && isAbsolute(checkoutBundlePath) && erpEurPayableAccount,
       'The zero-EUR journey requires a SOS Gateway invoice collection, an EUR payable account and both portals.')
+  }
+  if (paidCheckoutBundlePath !== undefined) {
+    assert.ok(!zeroCheckout && runAccounting && isAbsolute(paidCheckoutBundlePath),
+      'The paid sandbox journey requires its exact issued invoice collection and the real ERPNext worker.')
   }
   const currency = zeroCheckout ? 'EUR' : 'CAD'
   const amountTotalMinor = zeroCheckout ? 0 : 250
@@ -89,9 +95,10 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
     typ: 'application/didcomm-encrypted+json', cty: 'JWS', enc: 'A256GCM',
   }, {...sealer.publicJWKey, dBytes: sealer.secretKeyBytes}, recipient.publicJWKey)
   const hash = value => buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update(value).digest())
-  const issued = zeroCheckout ? JSON.parse(await readFile(checkoutBundlePath, 'utf8')) : undefined
-  const issuerReference = 'org:supplier'
-  const buyerReference = 'urn:tenant:checkout-fixture'
+  const issuedPath = zeroCheckout ? checkoutBundlePath : paidCheckoutBundlePath
+  const issued = issuedPath ? JSON.parse(await readFile(issuedPath, 'utf8')) : undefined
+  const issuerReference = paidCheckoutBundlePath ? 'did:web:gw.example.test' : 'org:supplier'
+  const buyerReference = paidCheckoutBundlePath ? 'urn:tenant:sandbox-sos-professional-local' : 'urn:tenant:checkout-fixture'
   const invoiceReference = issued ? issued.entry[0].resource.identifier[0].value : 'GUDI-SECURE-' + randomUUID().slice(0, 12)
   const exact = issued && load('fhir-data-utils-ts').readIssuedInvoiceCollection({
     invoiceIdentifier: invoiceReference, issuerReference, recipientReference: buyerReference, subjectReference: buyerReference,
@@ -647,9 +654,9 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
         '/home/frappe/frappe-bench/sites/.gudi-probe-credentials'], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']}))
       const profile = {source_organization_reference: buyer.organizationReference, company: creds.company,
         payable_accounts: {[currency]: zeroCheckout ? erpEurPayableAccount : creds.payable}, require_checkout_receipt: true,
-        suppliers: [{scheme: zeroCheckout ? null : 'gudi-synthetic',
-          id: zeroCheckout ? issuerReference : 'GUDI-SUPPLIER', supplier: creds.supplier,
-          items: [{id: zeroCheckout ? 'professional' : 'GUDI-LICENCE', unit: 'C62', item_code: creds.item}]}]}
+        suppliers: [{scheme: exact ? null : 'gudi-synthetic',
+          id: exact ? issuerReference : 'GUDI-SUPPLIER', supplier: creds.supplier,
+          items: [{id: exact ? 'professional' : 'GUDI-LICENCE', unit: 'C62', item_code: creds.item}]}]}
       const authorized = createDisclosedInvoiceSource(published, erpClient, true)
       const run = () => importDisclosedInvoices({...authorized, manifestVersion: version, profile, credential: creds.allowed,
         erpnextOrigin: 'http://127.0.0.1:18084', allowLoopbackTest: true})
