@@ -1254,6 +1254,10 @@ async function handleGatewayRequest(
       : undefined
     if (invoiceVerification && input.invoiceIndex) {
       response.setHeader('cache-control', 'no-store')
+      if (input.invoiceCommunications) {
+        writeJson(response, 404, {error: 'Route not found.'})
+        return
+      }
       const includeOriginals = url.search === '?originals=1'
       if (url.search && !includeOriginals) throw new InvoiceIndexError('invalid')
       const artifactId = decodeURIComponent(invoiceVerification[1])
