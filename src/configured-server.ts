@@ -247,7 +247,9 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
     const invoiceProofs = source.invoiceProofs && scopedInvoiceOriginals(source.invoiceProofs)
     const invoiceIssuing = source.invoiceIssuing && scopedInvoiceOriginals(source.invoiceIssuing)
     const invoiceProofVerification = invoiceIndex && invoiceProofs
-      ? new InvoiceProofVerification({...invoiceProofs, index: invoiceIndex})
+      ? new InvoiceProofVerification({...invoiceProofs, index: invoiceIndex,
+        findCheckoutReceipt: intake?.repository.findCheckoutReceipt?.bind(intake.repository),
+      })
       : undefined
     const settlementSource = source.invoiceSettlements
     if (settlementSource && (!source.invoiceIndexRepository || !invoiceProofVerification

@@ -8,14 +8,17 @@
 // 8. The sender delivers a 2 MiB PDF, but larger PDFs and oversized XML create no receipt or artifact. Reopen the Gateway and retrieve the exact PDF and receipt.
 // 9. Bootstrap the deployment intake profile with controller-approved supplier and destination records. Only the enrolled token delivers to the exact readable recipient. A withdrawn destination remains closed after reboot and a separately approved revision can recover the exact receipt.
 // 10. Read protected evidence for the completed receipt from an independent Firestore client. It binds the actual supplier service and recipient filing assignment without exposing the token, file or approval to the sender. A retry preserves the original evidence.
-// 11. File the exact sandbox checkout receipt only after both bound invoice representations reach the same recipient, and recover it under recipient authorization. A separate protected lookup resolves only the exact invoice pair in that organization.
+// 11. File the exact sandbox checkout receipt only after both bound invoice representations reach the same recipient, and recover it under recipient authorization. A separate protected lookup resolves only the exact invoice pair in that organization. The buyer verifies its signed invoice and resolves the matching receipt, including after replay, while a foreign or revoked buyer cannot.
 // Persistence: confidential originals and encrypted delivery continuity are durable and distinct from issuer signature verification.
 import assert from 'node:assert/strict'
 import {createHash, generateKeyPairSync, randomBytes, randomUUID, sign} from 'node:crypto'
 import {once} from 'node:events'
+import {pathToFileURL} from 'node:url'
 import test from 'node:test'
 import {Firestore} from '@google-cloud/firestore'
 import {buildSha3_384EvidenceContentIdFromDigest, SyntheticConfidentialDocumentFixture} from 'antifraud-data-utils-ts'
+import {verifyPinnedDetachedJws} from 'antifraud-data-utils-ts/clearing-house'
+import {CryptographyService} from 'antifraud-data-utils-ts/cryptography'
 import {createTrustedDocumentDeliveryController, NodeManagedWallet} from 'antifraud-sdk-node-ts'
 import * as gateway from '../dist/index.js'
 
@@ -500,7 +503,35 @@ test('receives one exact supplier invoice through the SDK transport and recovers
   await t.test('preserves a sandbox checkout receipt only with the invoice originals delivered by the same sender', async () => {
     admitted = true
     inlineAllowed = true
-    baseUrl = (await start()).origin
+    const actorScope = {tenantId: authority.actor.tenantId, organizationReference: authority.actor.organizationReference}
+    const issuer = authority.senderReference
+    const proofRepository = gateway.createFirestoreInvoiceProofRepository(db, prefix, keys)
+    const signer = generateKeyPairSync('ml-dsa-65')
+    const issuerKey = {...signer.publicKey.export({format: 'jwk'}), kid: 'synthetic-licence-seller'}
+    const cryptography = new CryptographyService({
+      async getRandomBytes(length) {return randomBytes(length)},
+      async digestString(value, algorithm) {return createHash(algorithm.replaceAll('-', '').toLowerCase()).update(value).digest('hex')},
+      randomUUID,
+    })
+    let buyerActive = true
+    const identity = login()
+    baseUrl = (await start(undefined, undefined, {
+      authentication: {...identity, async resolveSource(binding) {
+        if (binding.subject !== 'buyer' || buyerActive) return identity.resolveSource(binding)
+      }},
+      invoiceProofs: {
+        resolveEvidence: proofRepository.get,
+        async resolveTrustedIssuer(reference) {if (reference === issuer) return {reference, key: issuerKey}},
+        async readOriginal() {assert.fail('Configured uploaded evidence must be read from the protected store.')},
+        async verify({manifestBytes, proof, trustedIssuer, originals}) {
+          await verifyPinnedDetachedJws(manifestBytes, proof, trustedIssuer.key, cryptography)
+          const manifest = JSON.parse(Buffer.from(manifestBytes).toString())
+          assert.deepEqual(new Map(originals.map(original => [original.contentId, contentId(original.bytes)])),
+            new Map(manifest.documents.map(document => [document.contentId, document.contentId])))
+          return {manifest, versionId: contentId(manifestBytes)}
+        },
+      },
+    })).origin
     const invoiceReference = 'professional-licence-test'
     const pdf = Buffer.from('%PDF-1.4\nLicence purchase\n%%EOF')
     const ubl = Buffer.from('<Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2"/>')
@@ -552,6 +583,43 @@ test('receives one exact supplier invoice through the SDK transport and recovers
     assert.equal(await store.findCheckoutReceipt(scope, pair), undefined)
     assert.equal((await sender().deliver(paymentReceipt)).deliveryReference, delivered.deliveryReference)
     assert.equal(await store.findCheckoutReceipt(scope, pair), contentId(original))
+    const manifest = {invoiceReference, issuerReference: issuer, documents: [
+      {role: 'invoice-pdf', mediaType: 'application/pdf', contentId: pair.pdfArtifactId},
+      {role: 'invoice-ubl', mediaType: 'application/xml', contentId: pair.ublArtifactId},
+    ]}
+    const manifestBytes = Buffer.from(JSON.stringify(manifest))
+    const header = Buffer.from(JSON.stringify({alg: 'ML-DSA-65', kid: issuerKey.kid, b64: false, crit: ['b64']})).toString('base64url')
+    const proof = header + '..' + sign(null, Buffer.concat([Buffer.from(header + '.'), manifestBytes]), signer.privateKey).toString('base64url')
+    assert.equal(await proofRepository.bind(actorScope, [pair.pdfArtifactId, pair.ublArtifactId], {
+      issuerReference: issuer, proof, manifestBytes,
+      originals: manifest.documents.map(document => ({artifactId: document.contentId, origin: 'uploaded'})),
+    }), true)
+    const indexPath = '/v1/document-index/invoices/' + pair.pdfArtifactId + '/verification?originals=1'
+    const readProof = subject => fetch(baseUrl + indexPath, {headers: {authorization: 'Bearer ' + identity.token(subject)}})
+    const verified = await readProof('buyer')
+    assert.equal(verified.status, 200)
+    assert.equal(verified.headers.get('cache-control'), 'no-store')
+    const receiptEvidence = await verified.json()
+    assert.equal(receiptEvidence.status, 'verified')
+    assert.equal(receiptEvidence.checkoutReceiptArtifactId, contentId(original))
+    assert.equal((await readProof('other')).status, 404)
+    const sdkModule = process.env.ANTIFRAUD_TEST_CHECKOUT_SDK_MODULE
+    if (sdkModule) {
+      const {AntifraudGatewayClient} = await import(pathToFileURL(sdkModule).href)
+      const buyer = new AntifraudGatewayClient({baseUrl: 'https://buyer.example.invalid',
+        bearerCredential: async () => identity.token('buyer'),
+        fetch: (url, options) => fetch(baseUrl + new URL(url).pathname + new URL(url).search, options),
+      })
+      const selected = {artifactId: pair.pdfArtifactId, invoiceReference, issuerReference: issuer, manifestVersion: contentId(manifestBytes)}
+      assert.deepEqual(Buffer.from((await buyer.readVerifiedIndexedInvoiceCheckoutReceipt(selected)).bytes), original)
+      await assert.rejects(buyer.readVerifiedIndexedInvoiceCheckoutReceipt({...selected, manifestVersion: contentId(bytes)}))
+      buyerActive = false
+      await assert.rejects(buyer.readVerifiedIndexedInvoiceCheckoutReceipt(selected))
+      buyerActive = true
+    }
+    buyerActive = false
+    assert.equal((await readProof('buyer')).status, 401)
+    buyerActive = true
     admitted = false
     await assert.rejects(sender().deliver(paymentReceipt), /HTTP 401/)
     admitted = true

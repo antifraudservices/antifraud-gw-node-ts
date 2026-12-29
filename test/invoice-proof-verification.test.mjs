@@ -1,4 +1,4 @@
-// Flow contract: the owner requests verification for the exact indexed original. An issuer key comes only from the current authority directory, and the proof must cover the selected invoice and all declared originals. Trusted registration writes both representations only after verification. Untrusted, revoked, missing or unrelated proofs never produce a verified receipt or registration. Live verification suppresses the receipt after an in-flight withdrawal and uses current rights for the export hint. Offline export has a separate current privilege, includes only verified source material and stops on withdrawal. The printable PDF is an alternative export of those same detached proofs and respects that authorization. Already registered proofs remain verifiable after rotation only while their exact historical issuer key is trusted. Historical trust does not register new invoices. A verified invoice can identify both original representations only when they are present in the same current index.
+// Flow contract: the owner requests verification for the exact indexed original. An issuer key comes only from the current authority directory, and the proof must cover the selected invoice and all declared originals. Trusted registration writes both representations only after verification. Untrusted, revoked, missing or unrelated proofs never produce a verified receipt or registration. Live verification suppresses the receipt after an in-flight withdrawal and uses current rights for the export hint. Offline export has a separate current privilege, includes only verified source material and stops on withdrawal. The printable PDF is an alternative export of those same detached proofs and respects that authorization. Already registered proofs remain verifiable after rotation only while their exact historical issuer key is trusted. Historical trust does not register new invoices. A verified invoice can identify both original representations only when they are present in the same current index. A checkout receipt is disclosed only for the exact signed pair in the current owner index.
 import assert from 'node:assert/strict'
 import {createHash, generateKeyPairSync, sign} from 'node:crypto'
 import {once} from 'node:events'
@@ -27,6 +27,85 @@ const docs = [
 ]
 const stored = new Map([['pdf', selected], ['xml', docs[1].contentId], ['receipt', docs[2].contentId], ['other', other]]
   .map(([part, contentId]) => [contentId, bytes(part)]))
+
+test('returns the checkout receipt identifier only for the verified pair and current buyer', async t => {
+  const invoiceReference = 'inv:checkout'
+  const receiptBytes = Buffer.from(JSON.stringify({
+    receiptReference: invoiceReference + '-payment-receipt', invoiceReference, environment: 'sandbox',
+    paymentStatus: 'paid', amountTotalMinor: 387, currency: 'CAD', verifiedAt: '2026-12-29T11:00:00Z',
+  }))
+  const checkoutId = buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update(receiptBytes).digest())
+  const pair = {pdfArtifactId: selected, ublArtifactId: docs[1].contentId}
+  const scope = {tenantId: actor.tenantId, organizationReference: actor.organizationReference}
+  const artifacts = {async get(id) {return {bytes: stored.get(id), mediaType: 'application/pdf'}}}
+  const index = new InvoiceDocumentIndex({
+    repository: new InMemoryInvoiceDocumentIndexRepository(), artifacts, linkedDocuments: {async read() {}},
+  })
+  await index.recordUploaded(actor, selected, 'application/pdf')
+  await index.recordUploaded(actor, docs[1].contentId, 'application/xml')
+  let available = true
+  let allowed = true
+  let withdrawDuringRead = false
+  let trusted = true
+  let invoice = invoiceReference
+  const readActor = async () => allowed ? actor : {...actor, active: false}
+  const verification = new InvoiceProofVerification({
+    index,
+    async resolveEvidence() {
+      return {issuerReference: issuer, manifestBytes: bytes('manifest'), proof: 'synthetic-proof',
+        originals: docs.map(document => ({artifactId: document.contentId, origin: 'uploaded'}))}
+    },
+    async resolveTrustedIssuer() {return trusted ? {reference: issuer, key} : undefined},
+    async verify() {
+      return {versionId: cid('manifest'), manifest: {issuerReference: issuer, invoiceReference: invoice, documents: docs}}
+    },
+    async readOriginal(owner, {artifactId}) {
+      assert.deepEqual(owner, scope)
+      if (artifactId === checkoutId) {
+        if (withdrawDuringRead) allowed = false
+        return receiptBytes
+      }
+      return stored.get(artifactId)
+    },
+    async findCheckoutReceipt(owner, originals) {
+      assert.deepEqual(owner, scope)
+      assert.deepEqual(originals, pair)
+      return available ? checkoutId : undefined
+    },
+  })
+  assert.equal((await verification.check(actor, selected, readActor)).checkoutReceiptArtifactId, undefined)
+  const readSelected = () => verification.check(actor, selected, readActor, true)
+  assert.equal((await readSelected()).checkoutReceiptArtifactId, checkoutId)
+  const server = createServer(createAntifraudGatewayHttpHandler({
+    invoiceIndex: index, invoiceProofVerification: verification,
+    resolveActor: async token => token === 'buyer' ? readActor() : {...actor, tenantId: 'tenant:other'},
+  }))
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => server.close())
+  const request = token => fetch(
+    `http://127.0.0.1:${server.address().port}/v1/document-index/invoices/${selected}/verification?originals=1`,
+    {headers: {authorization: 'Bearer ' + token}},
+  )
+  const authorized = await request('buyer')
+  assert.equal(authorized.status, 200)
+  assert.equal(authorized.headers.get('cache-control'), 'no-store')
+  assert.equal((await authorized.json()).checkoutReceiptArtifactId, checkoutId)
+  const foreign = await request('other')
+  assert.equal(foreign.status, 404)
+  assert.ok(!(await foreign.text()).includes(checkoutId))
+  available = false
+  assert.equal((await readSelected()).checkoutReceiptArtifactId, undefined)
+  available = true
+  invoice = 'inv:other'
+  assert.equal((await readSelected()).checkoutReceiptArtifactId, undefined)
+  invoice = invoiceReference
+  trusted = false
+  assert.equal((await readSelected()).checkoutReceiptArtifactId, undefined)
+  trusted = true
+  withdrawDuringRead = true
+  await assert.rejects(readSelected(), {code: 'forbidden'})
+})
 
 test('reports proof status for the scoped invoice without leaking signer keys or proof bytes', async t => {
   const artifacts = {async get(contentId) {return {bytes: stored.get(contentId), mediaType: 'application/pdf', fileName: 'invoice.pdf'}}}

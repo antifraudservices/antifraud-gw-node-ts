@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Return the bound sandbox checkout receipt identifier when an authorized buyer verifies both signed invoice originals. Reject foreign, mismatched and withdrawn receipt selections.
+
 - Drive the composed healthcare settlement test through the clinic billing worker, addressed delivery and organization proof registration before reading the invoice in both portals.
 
 - Verify a synthetic billing Claim and its versioned payer decision through one signed invoice, a committed reimbursement and both health portal handlers. Include separate disclosure and session revocation and unsigned original-linked FHIR R4 and R5 views.
