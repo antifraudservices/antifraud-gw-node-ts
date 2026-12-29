@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Connect the configured document runtime to durable encrypted invoice verification through the verified source token and registered custody. Require protected issuer verification and a server-owned Firestore collection, and pin the published Antifraud Data Utils 0.9.0 contracts.
+
 - Exercise the CH Personal invoice handler through registered encrypted verification over HTTPS. Check exact PDF readback, unsigned R4 and R5 projections and denial before file access after withdrawal.
 - Clarify the encrypted Antifraud Communication batch and top-level file attachments, with the matching HL7 FHIR appointment attachment profile at the clinical boundary.
 

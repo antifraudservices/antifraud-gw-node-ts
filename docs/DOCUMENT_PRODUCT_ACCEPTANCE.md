@@ -2981,16 +2981,15 @@ result has changed. The reply's transport signature identifies the
 Gateway. The original invoice signature still identifies its issuer.
 
 The [loopback HTTPS and Firestore test](../test/firestore-invoice-communication-http.emulator.mjs)
-uses the packed Antifraud Data Utils candidate at `c2a3efd`, separate
-Gateway and invoice signing keys, and a synthetic admitted accounting
-client. It verifies one encrypted reply across concurrent submissions and
+uses the published Antifraud Data Utils `0.9.0` contracts, separate
+Gateway and invoice signing keys, and a synthetic registered source client. It verifies one encrypted reply across concurrent submissions and
 readback through a restarted Gateway handler. It covers different
 ciphertext with the same ID, tenant and enrollment changes, assignment
 withdrawal before delivery and during signing, and withdrawal of a linked
 checkout receipt. Set `ANTIFRAUD_TEST_COMMUNICATION_CANDIDATE` to the isolated
 candidate consumer and run the test with a loopback Firestore emulator.
 
-The same local test used the Node SDK candidate at `6dfedee`. Install
+The same local test used the Antifraud Node SDK `0.7.0` candidate. Install
 its tarball in the isolated consumer and set
 `ANTIFRAUD_TEST_NODE_SDK_CANDIDATE` to that directory. The SDK resent the
 same prepared envelope and recovered the matched checkout receipt
@@ -2999,8 +2998,27 @@ PDF handler. It verified the invoice over encrypted POST, downloaded the
 exact indexed PDF, and rechecked the proof before returning the bytes.
 Withdrawing the buyer assignment denied the SDK reply and the BFF download.
 
+The configured document Gateway enables the encrypted verification endpoints
+when its trusted `ANTIFRAUD_DOCUMENT_SOURCE_MODULE` supplies
+`invoiceCommunications`. This option requires the protected invoice index,
+issuer proof verification, a Firestore client and server-owned collection
+prefix, and a registered custody resolver. The Gateway verifies the source
+access token, intersects its scope with the current assignment, and sends
+only the verified token binding and actor to the custody resolver. The
+resolver returns the enrollment version and operations for opening the
+request and sealing the reply. Revoking the token or assignment withholds
+access. Changing the enrollment version invalidates the stored reply. Accounting installations with
+disclosure tokens retain their own authorization path.
+
+The local configured runtime proof uses actual signed OAuth tokens and a
+synthetic registered custody adapter over HTTPS and a loopback Firestore
+emulator. It exercises the ordinary document runtime with current exact
+proofs, retries across Gateway restart, a substituted ciphertext, a foreign
+tenant and revocation. The hosted source must still be configured with
+its actual enrollment and custody adapters.
+
 The CH Personal composition also opens its normal invoice API handler with a
-synthetic current portal session and the packed SOS Node SDK at `4cb37b7`.
+synthetic current portal session and the packed SOS Node SDK at `00a330d`.
 The handler obtains the registered transport binding from the configured
 authority for the exact invoice version. It recovers the signed PDF byte for
 byte and projects the same invoice as unsigned FHIR R4 and R5 collections
@@ -3011,8 +3029,8 @@ existing private file GET for the exact PDF. The clinical handler run uses
 serial exact replays. The separate Firestore job-store test exercises two
 concurrent clients.
 
-To repeat the clinical handler run, also install the SOS Node SDK and FHIR
-Data Utils `0.8.8` candidates in the isolated consumer. Set
+To repeat the clinical handler run, also install the SOS Node SDK candidate
+and published FHIR Data Utils `0.8.8` in the isolated consumer. Set
 `ANTIFRAUD_TEST_CH_PERSONAL_ROOT` to the absolute CH Personal source checkout.
 Generate a short-lived test certificate with IP subject alternative name
 `127.0.0.1`. Pass the test key as `ANTIFRAUD_TEST_CH_TLS_KEY` and the

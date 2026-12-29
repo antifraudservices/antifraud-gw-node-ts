@@ -80,9 +80,15 @@ type VerifiedDocumentToken = Readonly<{
   expiresAt: number
 }>
 
+type SourceAuthorization = Readonly<{
+  binding: DocumentAccessTokenBinding
+  actor: WorkforceActor
+}>
+
 /** Authenticate a Gateway access token and intersect its scope with live enrollment authority. */
 export function createDocumentAccessTokenResolvers(input: AccessTokenDependencies): Readonly<{
   resolveActor(credential: string): Promise<WorkforceActor | undefined>
+  resolveSourceAuthorization(credential: string): Promise<SourceAuthorization | undefined>
   authenticateInvoiceSender(credential: string): Promise<VerifiedInvoiceSender | undefined>
   authenticateRecipient(credential: string, operation?: InvoiceWorkloadOperation): Promise<DocumentDisclosureRecipient | undefined>
 }> {
@@ -105,6 +111,29 @@ export function createDocumentAccessTokenResolvers(input: AccessTokenDependencie
     throw new TypeError('Invoice sender access requires an independent admission resolver.')
   }
 
+  async function resolveSourceAuthorization(credential: string): Promise<SourceAuthorization | undefined> {
+    const verified = await verifyDocumentToken(credential, sourceTrust, now(), 'source')
+    if (!verified) return undefined
+    try {
+      const current = await input.resolveSource(verified.binding)
+      if (!current?.active || verified.expiresAt <= now() || !isReference(current.tenantId)
+        || !isReference(current.organizationReference) || !isReference(current.employeeReference)
+        || !isReference(current.assignmentReference) || !current.groupReferences.length
+        || !current.groupReferences.every(isReference)) return undefined
+      const capabilities = current.capabilities.filter(capability => verified.capabilities.includes(capability))
+      if (!capabilities.length) return undefined
+      const actor = Object.freeze({
+        tenantId: current.tenantId, organizationReference: current.organizationReference,
+        employeeReference: current.employeeReference, assignmentReference: current.assignmentReference,
+        active: true, groupReferences: Object.freeze([...current.groupReferences]),
+        capabilities: Object.freeze(capabilities),
+      })
+      return Object.freeze({binding: Object.freeze(verified.binding), actor})
+    } catch {
+      return undefined
+    }
+  }
+
   return Object.freeze({
     async authenticateInvoiceSender(credential: string): Promise<VerifiedInvoiceSender | undefined> {
       if (!invoiceSender || !invoiceSenderTrust) return undefined
@@ -125,26 +154,9 @@ export function createDocumentAccessTokenResolvers(input: AccessTokenDependencie
         return undefined
       }
     },
+    resolveSourceAuthorization,
     async resolveActor(credential: string): Promise<WorkforceActor | undefined> {
-      const verified = await verifyDocumentToken(credential, sourceTrust, now(), 'source')
-      if (!verified) return undefined
-      try {
-        const current = await input.resolveSource(verified.binding)
-        if (!current?.active || verified.expiresAt <= now() || !isReference(current.tenantId)
-          || !isReference(current.organizationReference) || !isReference(current.employeeReference)
-          || !isReference(current.assignmentReference) || !current.groupReferences.length
-          || !current.groupReferences.every(isReference)) return undefined
-        const capabilities = current.capabilities.filter(capability => verified.capabilities.includes(capability))
-        if (!capabilities.length) return undefined
-        return Object.freeze({
-          tenantId: current.tenantId, organizationReference: current.organizationReference,
-          employeeReference: current.employeeReference, assignmentReference: current.assignmentReference,
-          active: true, groupReferences: Object.freeze([...current.groupReferences]),
-          capabilities: Object.freeze(capabilities),
-        })
-      } catch {
-        return undefined
-      }
+      return (await resolveSourceAuthorization(credential))?.actor
     },
     async authenticateRecipient(credential: string, operation?: InvoiceWorkloadOperation): Promise<DocumentDisclosureRecipient | undefined> {
       const recipient = await verifyDocumentToken(credential, recipientTrust, now(), 'recipient')

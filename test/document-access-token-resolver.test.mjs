@@ -1,4 +1,4 @@
-// Flow contract: the normal Gateway HTTP entry points accept short-lived, correctly purposed OAuth access tokens for an individual controller, a workforce member and an ERP connection. Registered live assignments supply all authority. Stale assignments, wrong audiences, clients, keys and scopes fail before reading a provider. Agreement export requires its own scope and a live grant. An automated invoice workload uses its own audience, exact operation scopes and live service admission. Unapproved provider originals are denied by the configured runtime. Uploaded originals and disclosures bind the exact tenant even if two tenants have the same organization reference. Invalid configured verification keys prevent the document Gateway from opening. An indexed agreement source requires the runtime section index and closes its resources if startup fails. Hosted document intake requires a configured scanner and quota reservation. An education original from a trusted source adapter is scanned before a private download can leave the Gateway. An invoice supplier uses a distinct access token audience and a current supplier admission, scoped to inline or linked delivery. The readiness route performs a bounded clean scan and reports failures without including scanner diagnostics.
+// Flow contract: the normal Gateway HTTP entry points accept short-lived, correctly purposed OAuth access tokens for an individual controller, a workforce member and an ERP connection. Registered live assignments supply all authority. Stale assignments, wrong audiences, clients, keys and scopes fail before reading a provider. Agreement export requires its own scope and a live grant. An automated invoice workload uses its own audience, exact operation scopes and live service admission. Unapproved provider originals are denied by the configured runtime. Uploaded originals and disclosures bind the exact tenant even if two tenants have the same organization reference. Invalid configured verification keys prevent the document Gateway from opening. An indexed agreement source requires the runtime section index and closes its resources if startup fails. Hosted document intake requires a configured scanner and quota reservation. An education original from a trusted source adapter is scanned before a private download can leave the Gateway. An invoice supplier uses a distinct access token audience and a current supplier admission, scoped to inline or linked delivery. The readiness route performs a bounded clean scan and reports failures without including scanner diagnostics. Configured invoice Communications bind the authenticated client and current assignment before calling registered custody.
 import assert from 'node:assert/strict'
 import {createHash, generateKeyPairSync, sign} from 'node:crypto'
 import {NodeManagedWallet} from 'antifraud-sdk-node-ts'
@@ -267,6 +267,61 @@ test('rejects missing, incomplete or competing linked provider authority at star
     }), /requires linked document authority|invalid or ambiguous/u)
   }
   assert.equal(closed, 3)
+})
+
+test('configured invoice Communications require proof and bind enrolled custody to the live document token', async t => {
+  const {config, live} = fixture()
+  const environment = {ANTIFRAUD_RUNTIME: 'documents', ANTIFRAUD_NETWORK_KIND: 'local-network',
+    ANTIFRAUD_TEST_NETWORK_ENABLED: 'true', ANTIFRAUD_DOCUMENT_SOURCE_MODULE: '/trusted/documents.mjs'}
+  const repository = new InMemoryInvoiceDocumentIndexRepository()
+  const linkedDocuments = new LinkedDocumentManager({repository: new InMemoryLinkedDocumentRepository(), async resolveProvider() {}})
+  const bindings = []
+  const invoiceCommunications = {
+    firestore: {collection() {assert.fail('An invalid envelope must not reach storage.')},
+      runTransaction() {assert.fail('An invalid envelope must not reach storage.')}},
+    prefix: 'configured_invoice_',
+    async resolveEnrollment(binding) {
+      bindings.push(binding)
+      return {enrollmentVersion: 'registered:one',
+        async open() {throw new Error('Invalid test envelope.')},
+        async seal() {assert.fail('An invalid envelope must not reach signing.')}}
+    },
+  }
+  let closed = 0
+  const source = {
+    authentication: {...config, async resolveSource(binding) {
+      const actor = await config.resolveSource(binding)
+      return actor && {...actor, capabilities: [...actor.capabilities, 'confidential-artifact:read']}
+    }},
+    artifacts: {async get() {}, async put() {}}, linkedDocuments, invoiceIndexRepository: repository,
+    disclosureRepository: new InMemoryDocumentDisclosureRepository(),
+    async resolveDisclosureRecipient() {}, async close() {closed++},
+  }
+  const start = overrides => createConfiguredAntifraudServer(environment, {async openDocuments() {
+    return {...source, invoiceCommunications, ...overrides}
+  }})
+  await assert.rejects(start({}), /invoice Communications require protected invoice verification/u)
+  const invoiceProofs = {async resolveEvidence() {}, async resolveTrustedIssuer() {}, async readOriginal() {}, async verify() {}}
+  await assert.rejects(start({invoiceProofs, invoiceCommunications: {...invoiceCommunications, prefix: undefined}}),
+    /server-owned collection prefix/u)
+  assert.equal(closed, 2)
+  const runtime = await start({invoiceProofs})
+  t.after(() => runtime.close())
+  runtime.server.listen(0, '127.0.0.1')
+  await once(runtime.server, 'listening')
+  const url = 'http://127.0.0.1:' + runtime.server.address().port + '/v1/didcomm/communications'
+  const submit = bearer => fetch(url, {method: 'POST',
+    headers: {authorization: 'Bearer ' + bearer, 'content-type': 'application/json'},
+    body: JSON.stringify({request: 'invalid-envelope'})})
+  const reader = token({scope: 'document:read-own'})
+  assert.equal((await submit(token())).status, 404)
+  assert.equal((await submit(token({scope: 'document:read-own', client_id: 'foreign-client'}))).status, 404)
+  assert.deepEqual(bindings, [])
+  assert.equal((await submit(reader)).status, 400)
+  assert.deepEqual(bindings, [{issuer, subject: 'user:individual', clientId: 'portal-personal', tokenId: 'token:personal'}])
+  live.person = false
+  assert.equal((await submit(reader)).status, 404)
+  assert.equal(bindings.length, 1)
 })
 
 test('refuses to combine managed invoice sender tokens with another sender authority', async () => {

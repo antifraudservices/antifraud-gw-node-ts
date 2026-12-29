@@ -11,13 +11,15 @@ export const invoiceCommunicationResultPath = invoiceCommunicationPath + '/_resu
 type VerificationWorker = Pick<InvoiceProofVerification, 'executeCommunicationBatch'>
 type Batch = Parameters<VerificationWorker['executeCommunicationBatch']>[1] & Readonly<{expiresAt: number}>
 type Reply = Awaited<ReturnType<VerificationWorker['executeCommunicationBatch']>>
-type CurrentEnrollment = Readonly<{
-  actor: WorkforceActor
-  clientId: string
+export type RegisteredInvoiceCommunicationEnrollment = Readonly<{
   /** Changes with registered keys or enrollment authority. */
   enrollmentVersion: string
   open(encrypted: string, now: number): Promise<Batch>
   seal(reply: Reply): Promise<string>
+}>
+type CurrentEnrollment = RegisteredInvoiceCommunicationEnrollment & Readonly<{
+  actor: WorkforceActor
+  clientId: string
 }>
 
 type ReadEnvelope = () => Promise<string>
