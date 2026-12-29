@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Exercise both Antifraud portals against the registered invoice Communications in Chromium and verify exact download bytes and denied reuse.
+
 - Discover the current signed invoice version over registered encrypted Communications. Keep every original download version-pinned, and withhold a cached proof when the live result changes.
 
 - Pin the published Antifraud Node SDK 0.8.0 for registered encrypted invoice proof and original retrieval.

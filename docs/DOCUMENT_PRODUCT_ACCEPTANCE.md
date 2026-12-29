@@ -2909,6 +2909,16 @@ registered path when configured. CH Personal and Professional recovered the
 exact PDF through that path in the local composition. They also served
 separate, unsigned R4 and R5 Invoice projections linked to the original.
 
+The registered Antifraud Personal and Professional BFFs use a deployment-owned
+session custody resolver. After verification they offer version-pinned
+downloads of the selected PDF or UBL and the linked checkout receipt when
+present. The browser receives only the safe proof summary or exact bytes.
+Both real Next.js apps exercised this path in Chromium against the local
+configured Gateway, using synthetic portal sessions and stored originals.
+A foreign tenant and a withdrawn browser session could not reuse the
+receipt URL. The Gateway trace used encrypted POST for proof and download.
+Listing the index was a separate compatibility request.
+
 **Legacy compatibility path.**
 `GET /v1/document-index/invoices/{artifactId}/verification?originals=1`
 still exists in the Gateway as direct REST. It returns authorized references

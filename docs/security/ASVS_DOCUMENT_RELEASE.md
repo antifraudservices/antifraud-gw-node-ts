@@ -265,6 +265,14 @@ verified checkout receipt binding changes. File reads still require the exact
 manifest version. This evidence applies to ASVS 5.0.0 V8.2.2 and V8.3.1. See the
 [HTTPS and Firestore test](../../test/firestore-invoice-communication-http.emulator.mjs).
 
+The registered Chromium runs exercised the real Antifraud Personal and
+Professional BFFs, then matched the downloaded PDF, UBL and receipt to the
+stored bytes. A foreign tenant and a withdrawn BFF session could not reuse
+the checkout download. Proof and file exchanges used only encrypted POST
+between each BFF and the configured local Gateway. This extends the local
+evidence for V8.2.2 and V8.3.1 to the browser path. The session and custody
+admissions were synthetic. [Browser composition](../../test/firestore-invoice-communication-http.emulator.mjs)
+
 ## Next release checks
 
 | Boundary | Evidence needed in Test Network |

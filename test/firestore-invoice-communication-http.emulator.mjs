@@ -7,9 +7,11 @@
 // 6. Discover the current signed version over encrypted POST without a prior version. A changed receipt binding or foreign organization withholds it. With the packed SDK candidate, use only encrypted POST to recover the complete multi-chunk PDF, UBL and receipt. Revoke during PDF retrieval and verify no partial response.
 // 7. With the configured Gateway, signed OAuth source tokens, CH Personal checkout and packed SOS SDK, exercise the normal portal PDF and FHIR routes with the registered authority.
 // 8. Bind CH Professional and the accounting workload to separate persisted grants and registered custody. Reuse the actual delegated routes and the ERPNext worker, deny a different installation or withdrawn grant, and keep plaintext originals off the Gateway HTTP transport.
+// 9. With the Antifraud portal candidates, start both real Next.js apps and read the signed PDF, UBL and receipt in Chromium. The registered BFF uses only encrypted POST for proof and original bytes. A foreign tenant and a withdrawn session cannot reuse the download.
 
 import assert from 'node:assert/strict'
-import {execFileSync} from 'node:child_process'
+import {execFileSync, spawn} from 'node:child_process'
+import {createServer as createHttpServer} from 'node:http'
 import {createHash, generateKeyPairSync, randomBytes, randomUUID, sign} from 'node:crypto'
 import {once} from 'node:events'
 import {mkdtemp, readFile, rm, writeFile} from 'node:fs/promises'
@@ -26,11 +28,13 @@ import {verifyPinnedDetachedJws} from 'antifraud-data-utils-ts/clearing-house'
 import {CryptographyService} from 'antifraud-data-utils-ts/cryptography'
 import * as gateway from '../dist/index.js'
 
-test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS and Firestore', {timeout: 150_000}, async t => {
+test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS and Firestore', {timeout: 240_000}, async t => {
   assert.match(process.env.FIRESTORE_EMULATOR_HOST || '', /^127\.0\.0\.1:[0-9]+$/u)
   const fixture = process.env.ANTIFRAUD_TEST_COMMUNICATION_CANDIDATE
   const chRoot = process.env.ANTIFRAUD_TEST_CH_PERSONAL_ROOT
   const professionalRoot = process.env.ANTIFRAUD_TEST_CH_PROFESSIONAL_ROOT
+  const portals = [process.env.ANTIFRAUD_TEST_REGISTERED_PROFESSIONAL_ROOT, process.env.ANTIFRAUD_TEST_REGISTERED_PERSONAL_ROOT].filter(Boolean)
+  if (portals.length) assert.ok(chRoot && portals.every(isAbsolute))
   const runAccounting = process.env.ANTIFRAUD_TEST_REAL_ERPNEXT === 'true'
   if (professionalRoot || runAccounting) assert.ok(chRoot)
   assert.ok(fixture && isAbsolute(fixture))
@@ -440,6 +444,49 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
     assert.deepEqual(requests, secureRead.slice(0, 3))
     await assert.rejects(prepared.readReply(), {status: 404})
     assert.equal((await download()).status, 404)
+
+    if (portals.length) await sdkTest.test('both real Antifraud portals use the registered browser proof and downloads', async () => {
+      current = buyer
+      const bridgeKey = randomUUID()
+      const custody = createHttpServer(async (request, response) => {
+        if (request.method !== 'POST' || request.headers.authorization !== 'Bearer ' + bridgeKey) {
+          response.writeHead(404).end()
+          return
+        }
+        try {
+          const chunks = []
+          for await (const chunk of request) chunks.push(chunk)
+          const value = JSON.parse(Buffer.concat(chunks).toString())
+          const result = request.url === '/seal' ? await invoiceCommunication.seal(value) : await invoiceCommunication.openVerifiedReply(value)
+          response.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify(result))
+        } catch {
+          response.writeHead(400).end()
+        }
+      })
+      custody.listen(0, '127.0.0.1')
+      await once(custody, 'listening')
+      try {
+        for (const portal of portals) {
+          gatewayRequests.length = 0
+          const script = join(portals[0], 'tests/professional-checkout-receipt.browser.mjs')
+          const browser = spawn(process.execPath, [script], {cwd: portal, stdio: ['pipe', 'inherit', 'inherit'], timeout: 75_000})
+          browser.stdin.end(JSON.stringify({gatewayOrigin: restarted.baseUrl,
+            artifactId: documents[0].contentId, ublArtifactId: documents[1].contentId,
+            pdfBytes: pdfBytes.toString('base64'), ublBytes: files[1].bytes.toString('base64'), expectedBytes: checkoutReceipt.toString('base64'),
+            buyerToken: buyerCredential, foreignToken: foreignCredential,
+            custodyOrigin: 'http://127.0.0.1:' + custody.address().port, custodyKey: bridgeKey}))
+          const [code, signal] = await once(browser, 'exit')
+          assert.equal(signal, null)
+          assert.equal(code, 0)
+          assert.ok(gatewayRequests.filter(([method, path]) => method === 'POST' && path === submit).length >= 7)
+          assert.ok(gatewayRequests.every(([method, path]) => (method === 'GET' && path === '/v1/document-index/invoices')
+            || (method === 'POST' && [submit, retrieve].includes(path))), JSON.stringify(gatewayRequests))
+        }
+      } finally {
+        custody.closeAllConnections()
+        await new Promise(resolve => custody.close(resolve))
+      }
+    })
 
     const grantPath = '/v1/document-index/invoices/'
     async function addGrant(artifactId, recipientReference) {
