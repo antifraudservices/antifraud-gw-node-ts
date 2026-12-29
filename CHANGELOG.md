@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Reject direct section uploads, external links and original downloads when the registered document section profile is enabled.
+
 - Support registered encrypted reads of the document section catalog and pages with current authorization on result retrieval. The opt-in profile disables direct Gateway GET for those reads.
 
 - Record local settlement authorization evidence for the released SDK and clarify the remaining section transport and Stripe sandbox acceptance.
