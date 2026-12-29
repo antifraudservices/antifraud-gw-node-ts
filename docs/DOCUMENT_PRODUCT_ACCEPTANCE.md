@@ -101,10 +101,17 @@ The optional document service source `invoiceSettlements` enables
 `GET /v1/document-index/invoice-settlements/{invoiceReference}` with
 `invoice:settlement:read` and a POST at the same path with
 `invoice:settlement:record`. The POST accepts only `receiptReference`.
-The host resolves the current actor, verified invoice version, final
-adjudication and exact transfer from its authoritative providers. Amounts
-are integers in the selected currency's minor unit. Actor and authority are
-rechecked during the operation. Replies are private and non-cacheable.
+The configured source supplies Firestore, protected index keys, a collection
+prefix and an authority for the current actor, final adjudication and
+provider receipt. The authority resolves the final decision against the exact
+clinic PDF in the recipient's index, with separate read and record authority.
+The Gateway opens that indexed original and verifies its proof using the
+current issuer trust. The issuer, invoice reference and signed manifest
+version must match the adjudication before the Gateway requests a provider
+receipt. Antifraud uses commercial references. The clinical or payer adapter
+owns its native data format and authorization. Amounts are integers in the
+selected currency's minor unit. Actor and authority are rechecked during the
+operation. Replies are private and non-cacheable.
 
 Direct payment records approved insurer-to-provider and owner-to-provider
 amounts. Reimbursement records the owner-to-provider payment against the
@@ -115,10 +122,14 @@ over-allocation or a premature reimbursement causes a conflict. Pending
 transfers cannot settle an amount. The encrypted index preserves the receipts
 across independent clients. A revised invoice version has independent state.
 
-The local test uses pre-established synthetic adjudications and simulated
-provider receipts. It verifies the configured Gateway capability, storage,
-readback and withdrawal. The work to connect partner payment feeds and
-portal views is still pending.
+The [local veterinary test](../test/firestore-invoice-settlement.emulator.mjs)
+uses clinic-signed synthetic PDF and UBL files, pre-established adjudications
+and simulated provider receipts. It verifies both payment modes through the
+configured Gateway and protected Firestore storage. A changed PDF, another
+invoice, another owner index, a changed adjudication version or withdrawn
+issuer trust blocks access to the affected settlement. Connecting partner
+payment feeds and showing settlements in the personal and
+professional portals remain separate acceptance steps.
 
 ### Authorized access and delivered copies
 

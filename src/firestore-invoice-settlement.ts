@@ -4,7 +4,8 @@ import {assertSha3_384EvidenceContentId} from 'antifraud-data-utils-ts'
 import type {WorkforceActor} from './index.js'
 import {createFirestoreProtectedDocumentIndex, type ProtectedDocumentIndexKeys} from './firestore-protected-document-index.js'
 import {filingReference, matches} from './governed-section-original.js'
-import type {ProofScope} from './invoice-proof-verification.js'
+import type {InvoiceProofVerification, ProofScope} from './invoice-proof-verification.js'
+import type {InvoiceDocumentIndexRepository} from './invoice-document-index.js'
 
 export type InvoiceSettlementBinding = Readonly<{
   owner: ProofScope
@@ -33,11 +34,16 @@ export type SettledInvoiceReceipt = Readonly<{
 }>
 
 export type InvoiceSettlementAuthority = Readonly<{
-  /** Resolve current actor authority and the exact verified invoice and final adjudication. */
+  /** Resolve current actor authority and the final adjudication for the indexed clinic PDF. */
   resolveAuthorizedInvoice(actor: WorkforceActor, invoiceReference: string, operation: 'read' | 'record'):
-    Promise<InvoiceSettlementBinding | undefined>
+    Promise<(InvoiceSettlementBinding & {pdfArtifactId: string}) | undefined>
   /** Authoritative provider readback, scoped to this invoice and allocation. */
   readVerifiedReceipt(invoice: InvoiceSettlementBinding, receiptReference: string): Promise<SettledInvoiceReceipt | undefined>
+}>
+
+type InvoiceSettlementEvidence = Readonly<{
+  invoiceIndexRepository: Pick<InvoiceDocumentIndexRepository, 'get'>
+  verification: Pick<InvoiceProofVerification, 'checkForSettlement'>
 }>
 
 type RefreshActor = () => Promise<WorkforceActor | undefined>
@@ -51,7 +57,7 @@ type SettlementRecord = Readonly<{id: string; binding: InvoiceSettlementBinding;
 /** Accounts for settled transfers without initiating a payment or modifying invoice originals. */
 export function createFirestoreInvoiceSettlements(
   firestore: Pick<Firestore, 'collection' | 'runTransaction'>, prefix: string, keys: ProtectedDocumentIndexKeys,
-  authority: InvoiceSettlementAuthority,
+  authority: InvoiceSettlementAuthority, evidence: InvoiceSettlementEvidence,
 ) {
   const index = createFirestoreProtectedDocumentIndex<ProofScope, SettlementRecord>(firestore, prefix, keys, {
     collection: 'invoice_settlements', domain: 'antifraud.invoice-settlement.v1',
@@ -63,8 +69,18 @@ export function createFirestoreInvoiceSettlements(
     const current = refresh ? await refresh() : actor
     const capability = operation === 'read' ? invoiceSettlementReadCapability : invoiceSettlementRecordCapability
     if (!current?.active || !current.capabilities.includes(capability) || !matches(filingReference, reference)) return undefined
-    const binding = await authority.resolveAuthorizedInvoice(structuredClone(current), reference, operation)
-    return binding && normalizeBinding(binding, reference)
+    const candidate = await authority.resolveAuthorizedInvoice(structuredClone(current), reference, operation)
+    if (!candidate) return undefined
+    const binding = normalizeBinding(candidate, reference)
+    const {pdfArtifactId} = candidate
+    assertSha3_384EvidenceContentId(pdfArtifactId)
+    const indexed = await evidence.invoiceIndexRepository.get(binding.owner, pdfArtifactId)
+    if (indexed?.artifactId !== pdfArtifactId || indexed.mediaType !== 'application/pdf') return undefined
+    const proof = await evidence.verification.checkForSettlement(binding.owner, pdfArtifactId, indexed.origin)
+    if (proof.status !== 'verified' || proof.representation !== 'invoice-pdf' ||
+      proof.invoiceReference !== binding.invoiceReference || proof.issuerReference !== binding.clinicReference ||
+      proof.manifestVersion !== binding.invoiceVersion) return undefined
+    return binding
   }
 
   function empty(binding: InvoiceSettlementBinding): SettlementRecord {

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Require the configured settlement endpoint to verify the exact indexed clinic PDF, its current issuer and signed version before reconciling a payer receipt.
+
 - Resolve the PDF and UBL identifiers for one verified invoice under current access to both originals in the same private index.
 
 - Record the composed local professional licence journey through organization proof, scoped retrieval, idempotent ERPNext import and revoked access.
