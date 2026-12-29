@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Exercise four distinct human emergency claim decisions, exact invoice allocations and payer outage through the local billing and document composition. Document the applicable United States payer protocol boundaries.
+
 - Pin the published 0.9.1 accounting SDK for EUR invoice and checkout receipt reconciliation.
 
 - Verify the zero-EUR SOS licence invoice and no-payment-required receipt in both Antifraud browsers and real local ERPNext.

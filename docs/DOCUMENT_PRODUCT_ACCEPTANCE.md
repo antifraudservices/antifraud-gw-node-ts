@@ -153,6 +153,52 @@ version or withdrawn issuer trust blocks access to the affected settlement.
 Connecting a partner payment feed and proving the full Professional browser
 journey remain separate acceptance steps.
 
+### Human emergency adjudication matrix
+
+The local test submits four independent synthetic Claims through the same
+Professional billing executable. The reimbursement case uses the human
+emergency Task read back from the Gateway after care started during the
+browser test's payer outage. The coinsurance, deductible and out-of-pocket
+maximum cases use separate synthetic encounter and patient references.
+The worker reads each Encounter from an HTTPS EHR fixture, withholds
+submission while the Encounter is open and recovers the same committed
+Claim receipt on retry. The payer issues the versioned response for the
+exact Claim. The billing authority binds that decision to the exact
+clinic-signed invoice in the recipient's index.
+
+| USD 100 example | Patient responsibility | Insurer responsibility | Expected settlement |
+| --- | ---: | ---: | --- |
+| Coinsurance | USD 20 | USD 80 | The patient and insurer separately pay the clinic. |
+| Deductible | USD 100 | USD 0 | The patient pays the clinic. An insurer receipt cannot settle the invoice. |
+| Out-of-pocket maximum reached | USD 0 | USD 100 | The insurer pays the clinic. A patient receipt cannot settle the invoice. |
+| Owner reimbursement | USD 20 | USD 80 | The patient pays the clinic USD 100. The insurer reimburses the patient USD 80 separately. |
+
+The payer fixture supplies each final amount. The Gateway does not derive
+these allocations from the eligibility balances. An unavailable payer
+withholds all four settlements and leaves a separately authorized original
+readable. Both Connect Health handlers recover the reimbursed original and
+its separate, unsigned FHIR R4 and R5 projections. This run uses synthetic
+payer and payment evidence. [Gateway and payer composition](../test/firestore-invoice-settlement.emulator.mjs)
+
+### United States payer interoperability boundaries
+
+The clinical Task records that care started under the assigned responder.
+Eligibility and prior authorization are separate reads. A payer outage or
+a pending prior authorization leaves the transition to in-progress
+available. Billing uses the finalized Encounter, a submitted Claim and
+the payer's versioned ClaimResponse. Antifraud retains the clinic-signed
+original invoice and applies independent payment receipts to the exact
+adjudicated version.
+
+| Boundary | Current scope and remaining acceptance |
+| --- | --- |
+| Coverage eligibility | The local browser sends FHIR coverage eligibility to a synthetic enrolled payer and presents the returned deductible, coinsurance and out-of-pocket data. The balances are payer-reported and carry no adjudicated payment amount. |
+| Coverage Requirements Discovery (CRD) | A CRD integration requires the payer's configured CDS Hooks workflow and discovery response. The coverage eligibility endpoint does not exercise that workflow. [HL7 CRD foundation](https://hl7.org/fhir/us/davinci-crd/en/foundation.html) |
+| Documentation Templates and Rules (DTR) | When the payer requests additional documentation, its DTR workflow uses computable questionnaires. Local emergency acceptance supplies no questionnaire or response for a payer. [HL7 DTR guide](https://hl7.org/fhir/us/davinci-dtr/) |
+| Prior Authorization Support (PAS) | The local browser exercises the inquiry for an existing authorization and its pending status. A live authorization submission and partner conformance are separate acceptance steps. The ordinary claim and its adjudication follow their own workflow. [HL7 PAS inquiry](https://hl7.org/fhir/us/davinci-pas/en/OperationDefinition-Claim-inquiry.html) |
+| Patient Cost Transparency (PCT) | Use the estimate workflow when applicable to the selected service. A good faith estimate and advanced explanation of benefits belong to that workflow. The signed invoice and its settlement are separate records. [HL7 PCT guide](https://hl7.org/fhir/us/davinci-pct/en/index.html) |
+| Payer Data Exchange (PDex) | Provider or payer access to member data follows its own enrolled API and purpose. The local eligibility, claim and invoice fixtures do not exercise a PDex API. [HL7 PDex guide](https://hl7.org/fhir/us/davinci-pdex/) |
+
 ### Veterinary demonstration in PetChain
 
 Use the PetChain flavour of Connect Health Personal for the owner and the
