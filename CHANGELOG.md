@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Expose the final owner and insurer responsibilities alongside the remaining clinic and reimbursement balances on the protected invoice settlement endpoint.
+
 - Recheck invoice access after ERPNext draft and attachment readback. Withhold draft confirmation if either disclosure or the required checkout receipt was withdrawn during reconciliation.
 
 - Prove the veterinary settlement and original download journeys with independent protected token admissions and verify that disclosure withdrawal and token revocation prevent subsequent downloads.

@@ -115,6 +115,13 @@ retain separate acceptance records. In Test Network, repeat the withdrawal
 cases using the actual admitted seller, buyer, accounting installation and
 signature provider before closing those controls.
 
+The settlement emulator also exercises final allocations where only the owner
+or only the insurer owes the clinic. A receipt from a payer with zero
+allocated responsibility conflicts without changing the ledger. When the final
+allocation is unavailable, the local API withholds settlement data and
+continues to verify document access independently. See the
+[settlement emulator test](../../test/firestore-invoice-settlement.emulator.mjs).
+
 ## Next release checks
 
 | Boundary | Evidence needed in Test Network |

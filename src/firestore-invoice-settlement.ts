@@ -167,12 +167,20 @@ function normalizeReceipt(binding: InvoiceSettlementBinding, receipt: SettledInv
     payerReference, payeeReference, amountMinor, status}
 }
 
-function checkAllocation({binding, receipts}: SettlementRecord, receipt: SettledInvoiceReceipt) {
+function paymentsByPayer({binding, receipts}: SettlementRecord) {
+  let paidByOwner = 0
+  let paidByInsurer = 0
+  for (const receipt of receipts) {
+    if (receipt.payerReference === binding.owner.organizationReference) paidByOwner += receipt.amountMinor
+    if (receipt.payerReference === binding.insurerReference) paidByInsurer += receipt.amountMinor
+  }
+  return {paidByOwner, paidByInsurer}
+}
+
+function checkAllocation(settlement: SettlementRecord, receipt: SettledInvoiceReceipt) {
+  const {binding, receipts} = settlement
   if (receipts.length >= 64) throw new InvoiceSettlementConflictError('The invoice settlement receipt limit was reached.')
-  const paidByOwner = receipts.filter(entry => entry.payerReference === binding.owner.organizationReference)
-    .reduce((sum, entry) => sum + entry.amountMinor, 0)
-  const paidByInsurer = receipts.filter(entry => entry.payerReference === binding.insurerReference)
-    .reduce((sum, entry) => sum + entry.amountMinor, 0)
+  const {paidByOwner, paidByInsurer} = paymentsByPayer(settlement)
   const fromOwner = receipt.payerReference === binding.owner.organizationReference
   const reimbursement = binding.mode === 'owner-reimbursement'
   if (!fromOwner && reimbursement && paidByOwner !== binding.invoiceTotalMinor) {
@@ -184,17 +192,22 @@ function checkAllocation({binding, receipts}: SettlementRecord, receipt: Settled
   if (receipt.amountMinor > remaining) throw new InvoiceSettlementConflictError('The receipt exceeds the authorized payment allocation.')
 }
 
-function summarize({binding, receipts}: SettlementRecord) {
-  const clinicPaidMinor = receipts.filter(entry => entry.payeeReference === binding.clinicReference)
-    .reduce((sum, entry) => sum + entry.amountMinor, 0)
-  const ownerReimbursedMinor = receipts.filter(entry => entry.payeeReference === binding.owner.organizationReference)
-    .reduce((sum, entry) => sum + entry.amountMinor, 0)
+function summarize(settlement: SettlementRecord) {
+  const {binding, receipts} = settlement
+  const {paidByOwner, paidByInsurer} = paymentsByPayer(settlement)
+  const reimbursement = binding.mode === 'owner-reimbursement'
+  const ownerPayableToClinicMinor = (reimbursement ? binding.invoiceTotalMinor : binding.ownerResponsibilityMinor) - paidByOwner
+  const insurerPayableToClinicMinor = reimbursement ? 0 : binding.insurerResponsibilityMinor - paidByInsurer
   return {
     invoiceReference: binding.invoiceReference, invoiceVersion: binding.invoiceVersion,
     adjudicationReference: binding.adjudicationReference, currency: binding.currency, mode: binding.mode,
-    invoiceBalanceMinor: binding.invoiceTotalMinor - clinicPaidMinor,
-    ownerReimbursementBalanceMinor: binding.mode === 'owner-reimbursement'
-      ? binding.insurerResponsibilityMinor - ownerReimbursedMinor : 0,
+    invoiceTotalMinor: binding.invoiceTotalMinor,
+    ownerResponsibilityMinor: binding.ownerResponsibilityMinor,
+    insurerResponsibilityMinor: binding.insurerResponsibilityMinor,
+    ownerPayableToClinicMinor,
+    insurerPayableToClinicMinor,
+    invoiceBalanceMinor: ownerPayableToClinicMinor + insurerPayableToClinicMinor,
+    ownerReimbursementBalanceMinor: reimbursement ? binding.insurerResponsibilityMinor - paidByInsurer : 0,
     receipts: structuredClone(receipts),
   }
 }

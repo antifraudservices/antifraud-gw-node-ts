@@ -3,6 +3,7 @@
 // 3. In reimbursement mode, settle the clinic invoice with the owner's payment, then record the insurer-to-owner transfer without reducing the invoice balance again.
 // 4. Read the same signed PDF using independently persisted holder and professional token admissions. Both paths recover identical bytes.
 // 5. Across independent clients, deny another tenant, changed evidence, excess amounts, withdrawn disclosure and revoked token. Preserve exact amount, participants and receipt identities.
+// 6. Expose the payer's final allocation separately from outstanding transfers, including all-owner and all-insurer allocations. An unavailable adjudication leaves the verified original readable.
 import assert from 'node:assert/strict'
 import {createHash, generateKeyPairSync, randomBytes, randomUUID, sign} from 'node:crypto'
 import test from 'node:test'
@@ -20,6 +21,9 @@ const foreign = {...owner, tenantId: 'tenant:foreign'}
 const insurer = 'org:animal-insurer'
 const direct = 'invoice:direct'
 const reimbursement = 'invoice:reimbursement'
+const deductible = 'invoice:deductible'
+const outOfPocketMaximum = 'invoice:out-of-pocket-maximum'
+const allocations = new Map([[direct, 2000], [reimbursement, 2000], [deductible, 10000], [outOfPocketMaximum, 0]])
 
 test('reconciles direct payment and reimbursement independently across Gateway clients', {timeout: 45000}, async t => {
   assert.match(process.env.FIRESTORE_EMULATOR_HOST || '', /^127\.0\.0\.1:[0-9]+$/u)
@@ -33,6 +37,7 @@ test('reconciles direct payment and reimbursement independently across Gateway c
   let activeVersion = 'current'
   const receipts = new Map()
   let issuerTrusted = true
+  let payerAvailable = true
   let candidateOverride = {}
   let providerReads = 0
   const invoiceScope = {tenantId: owner.tenantId, organizationReference: owner.organizationReference}
@@ -50,7 +55,7 @@ test('reconciles direct payment and reimbursement independently across Gateway c
   })
   const header = Buffer.from(JSON.stringify({alg: 'ML-DSA-65', kid: key.kid, b64: false, crit: ['b64']})).toString('base64url')
   const signingInput = manifest => Buffer.concat([Buffer.from(header + '.'), manifest])
-  for (const reference of [direct, reimbursement]) {
+  for (const reference of allocations.keys()) {
     const files = [
       {bytes: Buffer.from('%PDF-1.4\n' + reference + '\n%%EOF'), role: 'invoice-pdf', mediaType: 'application/pdf'},
       {bytes: Buffer.from('<Invoice>' + reference + '</Invoice>'), role: 'invoice-ubl', mediaType: 'application/xml'},
@@ -88,7 +93,8 @@ test('reconciles direct payment and reimbursement independently across Gateway c
     async verify({manifestBytes, proof, originals, trustedIssuer}) {
       await verifyPinnedDetachedJws(manifestBytes, proof, trustedIssuer.key, cryptography)
       const manifest = JSON.parse(Buffer.from(manifestBytes).toString())
-      assert.deepEqual(originals.map(original => hash(original.bytes)), manifest.documents.map(document => document.contentId))
+      assert.deepEqual(new Map(originals.map(original => [original.contentId, hash(original.bytes)])),
+        new Map(manifest.documents.map(document => [document.contentId, document.contentId])))
       return {manifest, versionId: hash(manifestBytes)}
     },
   }
@@ -101,12 +107,13 @@ test('reconciles direct payment and reimbursement independently across Gateway c
     ...(version === 'current' ? {} : {invoiceVersion: hash(invoiceReference + ':' + version)}),
     adjudicationReference: 'claim-decision:' + invoiceReference, clinicReference: clinic.organizationReference,
     insurerReference: insurer, currency: 'USD', invoiceTotalMinor: 10000,
-    ownerResponsibilityMinor: 2000, insurerResponsibilityMinor: 8000,
-    mode: invoiceReference === direct ? 'direct-payment' : 'owner-reimbursement',
+    ownerResponsibilityMinor: allocations.get(invoiceReference),
+    insurerResponsibilityMinor: 10000 - allocations.get(invoiceReference),
+    mode: invoiceReference === reimbursement ? 'owner-reimbursement' : 'direct-payment',
   })
   const authority = {
     async resolveAuthorizedInvoice(actor, invoiceReference, operation) {
-      if (![direct, reimbursement].includes(invoiceReference)) return
+      if (!payerAvailable || !allocations.has(invoiceReference)) return
       if ((clinicAccess && actor.tenantId === clinic.tenantId) ||
           (ownerAccess && actor.tenantId === owner.tenantId && operation === 'read')) return {...binding(invoiceReference), ...candidateOverride}
     },
@@ -214,6 +221,42 @@ test('reconciles direct payment and reimbursement independently across Gateway c
   })
   const send = (invoice, subject, body) => request('/v1/document-index/invoice-settlements/' + invoice,
     subject, body ? 'POST' : 'GET', body)
+  async function readSettlement(invoice) {
+    const response = await send(invoice, 'owner')
+    const body = await response.json()
+    assert.equal(response.status, 200, `${invoice}: ${JSON.stringify(body)}`)
+    return body
+  }
+  function assertAllocation(result, [total, ownerShare, insurerShare, ownerDue, insurerDue, reimbursementDue]) {
+    assert.equal(result.invoiceTotalMinor, total)
+    assert.equal(result.ownerResponsibilityMinor, ownerShare)
+    assert.equal(result.insurerResponsibilityMinor, insurerShare)
+    assert.equal(result.ownerPayableToClinicMinor, ownerDue)
+    assert.equal(result.insurerPayableToClinicMinor, insurerDue)
+    assert.equal(result.ownerReimbursementBalanceMinor, reimbursementDue)
+  }
+
+  for (const [invoice, ownerShare] of allocations) {
+    const {pdfArtifactId} = invoices.get(invoice)
+    const proofResponse = await request('/v1/document-index/invoices/' + pdfArtifactId + '/verification?originals=1', 'owner')
+    assert.equal(proofResponse.status, 200, invoice)
+    const verifiedInvoice = await proofResponse.json()
+    assert.equal(verifiedInvoice.status, 'verified', invoice)
+    assert.equal(verifiedInvoice.invoiceReference, invoice)
+    const insurerShare = 10000 - ownerShare
+    const ownerUpfront = invoice === reimbursement ? 10000 : ownerShare
+    const insurerDue = invoice === reimbursement ? 0 : insurerShare
+    assertAllocation(await readSettlement(invoice), [
+      10000, ownerShare, insurerShare, ownerUpfront, insurerDue, insurerShare - insurerDue,
+    ])
+  }
+  payerAvailable = false
+  assert.equal((await send(outOfPocketMaximum, 'owner')).status, 404)
+  const availablePdf = invoices.get(outOfPocketMaximum).pdfArtifactId
+  const availableOriginal = await request('/v1/document-index/invoices/' + availablePdf + '/file', 'owner')
+  assert.equal(availableOriginal.status, 200)
+  assert.deepEqual(Buffer.from(await availableOriginal.arrayBuffer()), originals.get(availablePdf))
+  payerAvailable = true
 
   register(direct, 'direct-insurer', insurer, clinic.organizationReference, 8000)
   register(direct, 'direct-owner', owner.organizationReference, clinic.organizationReference, 2000)
@@ -285,6 +328,7 @@ test('reconciles direct payment and reimbursement independently across Gateway c
   assert.equal(response.status, 200)
   assert.equal(response.headers.get('cache-control'), 'no-store')
   const directResult = await response.json()
+  assertAllocation(directResult, [10000, 2000, 8000, 0, 0, 0])
   assert.equal(directResult.invoiceBalanceMinor, 0)
   assert.equal(directResult.ownerReimbursementBalanceMinor, 0)
   assert.deepEqual(directResult.receipts.map(row => row.receiptReference).sort(), ['direct-insurer', 'direct-owner'])
@@ -298,14 +342,31 @@ test('reconciles direct payment and reimbursement independently across Gateway c
   assert.equal(await ledger.record(clinic, reimbursement, 'wrong-payee'), undefined)
   await assert.rejects(() => ledger.record(clinic, reimbursement, 'insurer-reimbursed'), /owner.*payment/i)
   const ownerPaid = await ledger.record(clinic, reimbursement, 'owner-paid')
+  assertAllocation(ownerPaid, [10000, 2000, 8000, 0, 0, 8000])
   assert.equal(ownerPaid.invoiceBalanceMinor, 0)
   assert.equal(ownerPaid.ownerReimbursementBalanceMinor, 8000)
   const reimbursementResponse = await send(reimbursement, 'clinic', {receiptReference: 'insurer-reimbursed'})
   assert.equal(reimbursementResponse.status, 200)
   const final = await reimbursementResponse.json()
+  assertAllocation(final, [10000, 2000, 8000, 0, 0, 0])
   assert.equal(final.invoiceBalanceMinor, 0)
   assert.equal(final.ownerReimbursementBalanceMinor, 0)
   assert.deepEqual(await reopened.read(owner, reimbursement), final)
+  for (const [invoice, payer, otherPayer] of [
+    [deductible, owner.organizationReference, insurer],
+    [outOfPocketMaximum, insurer, owner.organizationReference],
+  ]) {
+    const legitimate = invoice + ':settled'
+    const incorrect = invoice + ':incorrect-payer'
+    register(invoice, legitimate, payer, clinic.organizationReference, 10000)
+    register(invoice, incorrect, otherPayer, clinic.organizationReference, 1)
+    assert.equal((await send(invoice, 'clinic', {receiptReference: incorrect})).status, 409)
+    assert.equal((await send(invoice, 'clinic', {receiptReference: legitimate})).status, 200)
+    const result = await readSettlement(invoice)
+    const share = allocations.get(invoice)
+    assertAllocation(result, [10000, share, 10000 - share, 0, 0, 0])
+    assert.deepEqual(result.receipts.map(receipt => receipt.receiptReference), [legitimate])
+  }
 
   assert.equal((await request(invoicePath + '/disclosures/' + grant.id, 'owner', 'DELETE')).status, 204)
   assert.equal((await request(grantPath + '/file', 'professional')).status, 404)
@@ -323,6 +384,6 @@ test('reconciles direct payment and reimbursement independently across Gateway c
   activeVersion = 'revised'
   assert.equal(await ledger.record(clinic, reimbursement, 'owner-paid'), undefined)
   const rows = await db.collection(prefix + 'invoice_settlements').get()
-  assert.equal(rows.size, 2)
+  assert.equal(rows.size, 4)
   assert.doesNotMatch(JSON.stringify(rows.docs.map(row => row.data())), /org:owner|invoice:direct|insurer-reimbursed|USD/)
 })
