@@ -94,6 +94,7 @@ export type InvoiceProofReceipt = Readonly<{artifactId: string}> & (
       fulfillmentOriginals: number
       acceptedFulfillmentOriginals?: number
       representation?: 'invoice-pdf' | 'invoice-ubl'
+      invoiceOriginals?: Readonly<{pdfArtifactId: string; ublArtifactId: string}>
       offlineExportAvailable?: true
     }>
 )
@@ -104,12 +105,29 @@ export class InvoiceProofVerification {
   constructor(private readonly deps: InvoiceProofDependencies & {index: Pick<InvoiceDocumentIndex, 'exactEntry'>}) {}
 
   async check(actor: WorkforceActor, artifactId: string,
-    refreshActor: () => Promise<WorkforceActor> = async () => actor): Promise<InvoiceProofReceipt> {
+    refreshActor: () => Promise<WorkforceActor> = async () => actor,
+    includeOriginals = false): Promise<InvoiceProofReceipt> {
     const invoice = await this.deps.index.exactEntry(actor, artifactId)
     const scope = {tenantId: actor.tenantId, organizationReference: actor.organizationReference}
-    const receipt = await this.#checkOriginal(scope, artifactId, invoice.origin, invoice.mediaType)
+    const receipt = await this.#checkOriginal(scope, artifactId, invoice.origin, invoice.mediaType, false, includeOriginals)
     const current = await refreshActor()
+    if (current.tenantId !== scope.tenantId || current.organizationReference !== scope.organizationReference) {
+      throw new InvoiceIndexError('unavailable')
+    }
     await this.deps.index.exactEntry(current, artifactId)
+    if (receipt.status === 'verified' && receipt.invoiceOriginals) {
+      const {pdfArtifactId, ublArtifactId} = receipt.invoiceOriginals
+      const [pdf, ubl] = await Promise.all([
+        this.deps.index.exactEntry(current, pdfArtifactId),
+        this.deps.index.exactEntry(current, ublArtifactId),
+      ])
+      if (pdf.mediaType !== 'application/pdf' || ubl.mediaType !== 'application/xml') throw new InvoiceIndexError('unavailable')
+      const live = await refreshActor()
+      if (live.tenantId !== scope.tenantId || live.organizationReference !== scope.organizationReference) {
+        throw new InvoiceIndexError('unavailable')
+      }
+      await this.deps.index.exactEntry(live, artifactId)
+    }
     return receipt.status === 'verified' && this.deps.readOfflineStatus && current.capabilities.includes(invoiceOfflineCapability)
       ? {...receipt, offlineExportAvailable: true}
       : receipt
@@ -121,7 +139,7 @@ export class InvoiceProofVerification {
   }
 
   async #checkOriginal(
-    scope: ProofScope, artifactId: string, origin: OriginalReference['origin'], mediaType?: string, includeRepresentation = false,
+    scope: ProofScope, artifactId: string, origin: OriginalReference['origin'], mediaType?: string, includeRepresentation = false, includeOriginals = false,
   ): Promise<InvoiceProofReceipt> {
     const result = await this.#resolve(scope, artifactId, origin, mediaType)
     if (result.status !== 'verified') return {status: result.status, artifactId}
@@ -150,10 +168,17 @@ export class InvoiceProofVerification {
         return {status: 'unavailable', artifactId}
       }
     }
+    const pdf = includeOriginals ? manifest.documents.find(document => document.role === 'invoice-pdf') : undefined
+    const ubl = includeOriginals ? manifest.documents.find(document => document.role === 'invoice-ubl') : undefined
+    if (includeOriginals && (!pdf || !ubl || pdf.contentId === ubl.contentId
+      || pdf.mediaType !== 'application/pdf' || ubl.mediaType !== 'application/xml')) {
+      return {status: 'verification-failed', artifactId}
+    }
     return {
       status: 'verified', artifactId, issuerReference: manifest.issuerReference, invoiceReference: manifest.invoiceReference,
       manifestVersion: versionId, verifiedOriginals: manifest.documents.length,
       ...(includeRepresentation ? {representation} : {}),
+      ...(pdf && ubl ? {invoiceOriginals: {pdfArtifactId: pdf.contentId, ublArtifactId: ubl.contentId}} : {}),
       fulfillmentOriginals: manifest.documents.filter(document => !isInvoiceRepresentation(document)).length,
       ...(acceptedFulfillmentOriginals === undefined ? {} : {acceptedFulfillmentOriginals}),
     }

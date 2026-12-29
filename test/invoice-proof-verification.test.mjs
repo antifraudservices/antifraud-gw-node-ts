@@ -1,4 +1,4 @@
-// Flow contract: the owner requests verification for the exact indexed original. An issuer key comes only from the current authority directory, and the proof must cover the selected invoice and all declared originals. Trusted registration writes both representations only after verification. Untrusted, revoked, missing or unrelated proofs never produce a verified receipt or registration. Live verification suppresses the receipt after an in-flight withdrawal and uses current rights for the export hint. Offline export has a separate current privilege, includes only verified source material and stops on withdrawal. The printable PDF is an alternative export of those same detached proofs and respects that authorization. Already registered proofs remain verifiable after rotation only while their exact historical issuer key is trusted. Historical trust does not register new invoices.
+// Flow contract: the owner requests verification for the exact indexed original. An issuer key comes only from the current authority directory, and the proof must cover the selected invoice and all declared originals. Trusted registration writes both representations only after verification. Untrusted, revoked, missing or unrelated proofs never produce a verified receipt or registration. Live verification suppresses the receipt after an in-flight withdrawal and uses current rights for the export hint. Offline export has a separate current privilege, includes only verified source material and stops on withdrawal. The printable PDF is an alternative export of those same detached proofs and respects that authorization. Already registered proofs remain verifiable after rotation only while their exact historical issuer key is trusted. Historical trust does not register new invoices. A verified invoice can identify both original representations only when they are present in the same current index.
 import assert from 'node:assert/strict'
 import {createHash, generateKeyPairSync, sign} from 'node:crypto'
 import {once} from 'node:events'
@@ -90,8 +90,8 @@ test('reports proof status for the scoped invoice without leaking signer keys or
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   t.after(() => server.close())
-  const get = (artifactId = selected, token = 'owner') => fetch(
-    `http://127.0.0.1:${server.address().port}/v1/document-index/invoices/${artifactId}/verification`,
+  const get = (artifactId = selected, token = 'owner', suffix = '') => fetch(
+    `http://127.0.0.1:${server.address().port}/v1/document-index/invoices/${artifactId}/verification${suffix}`,
     {headers: {authorization: `Bearer ${token}`}},
   )
   assert.equal((await get(selected, 'other')).status, 404)
@@ -167,6 +167,21 @@ test('reports proof status for the scoped invoice without leaking signer keys or
     trusted = true
     exportAllowed = true
   }
+
+  const includeOriginals = '?originals=1'
+  assert.equal((await get(selected, 'owner', includeOriginals)).status, 404)
+  await invoiceIndex.recordUploaded(actor, docs[1].contentId, 'application/xml')
+  const pair = await get(selected, 'owner', includeOriginals)
+  assert.equal(pair.status, 200)
+  assert.deepEqual((await pair.json()).invoiceOriginals, {
+    pdfArtifactId: selected, ublArtifactId: docs[1].contentId,
+  })
+  assert.equal((await get(selected, 'other', includeOriginals)).status, 404)
+  assert.equal((await get(selected, 'owner', '?originals=1&originals=1')).status, 400)
+  afterVerification = () => { verifier = undefined }
+  assert.equal((await get(selected, 'owner', includeOriginals)).status, 404)
+  afterVerification = undefined
+  verifier = actor
 
   for (const [state, expected] of [['none', 'no-proof'], ['missing', 'unavailable'], ['bad-signature', 'verification-failed'],
     ['withdrawn', 'unavailable']]) {
