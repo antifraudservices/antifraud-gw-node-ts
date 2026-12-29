@@ -1487,8 +1487,22 @@ Synthetic Personal and Professional assignments filed and recovered
 700 KiB and 40 KiB originals respectively, with exact byte comparison.
 Both were denied the other assignment's version, and the Professional
 assignment lost access after withdrawal. Firestore retained 26 completed
-encrypted replies and no upload fragments. Rendered portal, pinned SDK
-and deployed acceptance are separate gates.
+encrypted replies and no upload fragments.
+
+The 2026-12-29 browser run used the real Personal and Professional Next.js
+screens from commits `1976307` and `d5d0fd6`. Both temporary checkouts
+used the immutable Node SDK candidate from `cb6b945` and resolved its exact
+`antifraud-data-utils-ts@0.9.0` dependency. In Chrome, a synthetic user
+selected Agreements, uploaded an original PDF, reloaded the page, reopened
+the section and downloaded the exact bytes. Personal used 700 KiB and
+Professional used 42 KiB. Professional was denied the exact Personal
+download URL, and both existing URLs were denied after withdrawal of the
+respective assignments. The loopback Gateway received only the registered
+encrypted POSTs over HTTPS. The Firestore emulator returned 34 completed
+encrypted replies and no upload fragments. This run used synthetic
+enrollment and proved the real browser through the shared BFF. Registry
+pins and the deployed provider's authentication, custody and persistence
+remain separate acceptance gates.
 
 The [local HTTP contract test](../test/registered-document-sections.test.mjs)
 sends a signed and encrypted batch, checks ordered catalog and page readback
