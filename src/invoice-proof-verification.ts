@@ -120,18 +120,20 @@ export class InvoiceProofVerification {
       if (attachments.length || !operations.length) throw new InvoiceIndexError('invalid')
       return operations.map(({type, id, meta}) => {
         const {manifestVersion, request, representation, offset} = meta
-        if (type !== 'DigitalDocument' || request.method !== 'GET' || typeof manifestVersion !== 'string') {
+        if (type !== 'DigitalDocument' || request.method !== 'GET'
+          || (manifestVersion !== undefined && typeof manifestVersion !== 'string')) {
           throw new InvoiceIndexError('invalid')
         }
         let chunk: ChunkRequest | undefined
         if (request.operation === 'read-invoice-chunk') {
+          if (manifestVersion === undefined) throw new InvoiceIndexError('invalid')
           chunk = parseInvoiceChunkRequest(representation, offset)
         } else if (request.operation !== 'verify-invoice' || representation !== undefined || offset !== undefined) {
           throw new InvoiceIndexError('invalid')
         }
         try {
           assertSha3_384EvidenceContentId(id)
-          assertSha3_384EvidenceContentId(manifestVersion)
+          if (manifestVersion !== undefined) assertSha3_384EvidenceContentId(manifestVersion)
         } catch {
           throw new InvoiceIndexError('invalid')
         }
@@ -154,7 +156,8 @@ export class InvoiceProofVerification {
     let chunkOutput
     for (const job of jobs) {
       const receipt = await this.check(await refreshActor(), job.artifactId, refreshActor, true)
-      if (receipt.status !== 'verified' || receipt.manifestVersion !== job.manifestVersion || !receipt.invoiceOriginals) {
+      if (receipt.status !== 'verified' || !receipt.invoiceOriginals
+        || (job.manifestVersion !== undefined && receipt.manifestVersion !== job.manifestVersion)) {
         throw new InvoiceIndexError('unavailable')
       }
       if (job.chunk) {

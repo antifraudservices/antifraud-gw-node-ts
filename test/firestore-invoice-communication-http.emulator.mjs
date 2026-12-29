@@ -4,7 +4,7 @@
 // 3. The actual invoice proof manager verifies the signed manifest and exact indexed originals.
 // 4. A restarted Gateway returns the protected reply for the exact request. A concurrent retry cannot commit twice.
 // 5. A substituted envelope, a foreign scope and a revoked assignment cannot retrieve the committed invoice evidence.
-// 6. With the packed SDK candidate, use only encrypted POST to recover the complete multi-chunk PDF, UBL and receipt. Revoke during PDF retrieval and verify no partial response.
+// 6. Discover the current signed version over encrypted POST without a prior version. A changed receipt binding or foreign organization withholds it. With the packed SDK candidate, use only encrypted POST to recover the complete multi-chunk PDF, UBL and receipt. Revoke during PDF retrieval and verify no partial response.
 // 7. With the configured Gateway, signed OAuth source tokens, CH Personal checkout and packed SOS SDK, exercise the normal portal PDF and FHIR routes with the registered authority.
 // 8. Bind CH Professional and the accounting workload to separate persisted grants and registered custody. Reuse the actual delegated routes and the ERPNext worker, deny a different installation or withdrawn grant, and keep plaintext originals off the Gateway HTTP transport.
 
@@ -347,6 +347,26 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
   current = buyer
   assert.equal((await restarted.post(retrieve, interrupted)).status, 404)
   assert.equal(seals, 2)
+  withdrawDuringSealing = false
+
+  const discovery = structuredClone({...payload, id: 'request-discovery', jti: 'request-discovery'})
+  delete discovery.attachments[0].data.json.data[0].meta.manifestVersion
+  const unknownVersion = await encrypt(await signRequest(discovery), sender, receiver)
+  assert.equal((await restarted.post(submit, unknownVersion)).status, 202)
+  const discovered = await restarted.post(retrieve, unknownVersion)
+  assert.equal(discovered.status, 200)
+  const discoveryReply = await cryptography.decryptJwe(JSON.parse(discovered.body).response,
+    {...sender.publicJWKey, dBytes: sender.secretKeyBytes})
+  const signedDiscovery = Buffer.from(discoveryReply.decryptedBytes).toString()
+  assert.equal(await cryptography.verifyJws(signedDiscovery, gatewaySigning.publicJWKey), true)
+  const {payload: discoveryResult} = cryptography.parseCompactJws(signedDiscovery)
+  assert.equal(discoveryResult.inReplyTo, discovery.id)
+  assert.deepEqual(discoveryResult.results[0].receipt, result.results[0].receipt)
+  assert.equal(discoveryResult.attachments, undefined)
+  assert.equal((await restarted.post(retrieve, unknownVersion, foreignCredential)).status, 404)
+  checkoutAuthorized = false
+  assert.equal((await restarted.post(retrieve, unknownVersion)).status, 404)
+  checkoutAuthorized = true
 
   const sdkFixture = process.env.ANTIFRAUD_TEST_NODE_SDK_CANDIDATE
   if (sdkFixture !== undefined) await t.test('packed SDK and reusable BFF recover the exact PDF through the HTTPS Gateway', async sdkTest => {
@@ -387,7 +407,12 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
       await prepared.submit()
     }
     assert.equal((await prepared.readReply()).checkoutReceiptArtifactId, checkoutId)
-    assert.equal(seals, 3)
+    assert.equal(seals, 4)
+    requests.length = 0
+    const discovered = await sdk.readVerifiedIndexedInvoiceRepresentations(documents[0].contentId)
+    assert.equal(discovered.manifestVersion, version)
+    assert.equal(discovered.checkoutReceiptArtifactId, checkoutId)
+    assert.deepEqual(requests, [['POST', submit], ['POST', retrieve]])
     const selection = {kind: 'indexed', artifactId: documents[0].contentId, manifestVersion: version,
       invoiceReference: manifest.invoiceReference, issuerReference: manifest.issuerReference, gatewayAccessToken: buyerCredential}
     const bff = createVerifiedInvoicePdfRoute({portalOrigin: 'https://portal.example.invalid', gatewayEndpoint: restarted.baseUrl,
