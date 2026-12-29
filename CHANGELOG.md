@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Verify the zero-EUR SOS licence invoice and no-payment-required receipt in both Antifraud browsers and real local ERPNext.
+
 - Record the local emergency settlement and invoice readback with the Antifraud Node 0.9.0 candidate.
 
 - Exercise both Antifraud portals against the registered invoice Communications in Chromium and verify exact download bytes and denied reuse.

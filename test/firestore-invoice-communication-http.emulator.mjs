@@ -7,7 +7,8 @@
 // 6. Discover the current signed version over encrypted POST without a prior version. A changed receipt binding or foreign organization withholds it. With the packed SDK candidate, use only encrypted POST to recover the complete multi-chunk PDF, UBL and receipt. Revoke during PDF retrieval and verify no partial response.
 // 7. With the configured Gateway, signed OAuth source tokens, CH Personal checkout and packed SOS SDK, exercise the normal portal PDF and FHIR routes with the registered authority.
 // 8. Bind CH Professional and the accounting workload to separate persisted grants and registered custody. Reuse the actual delegated routes and the ERPNext worker, deny a different installation or withdrawn grant, and keep plaintext originals off the Gateway HTTP transport.
-// 9. With the Antifraud portal candidates, start both real Next.js apps and read the signed PDF, UBL and receipt in Chromium. The registered BFF uses only encrypted POST for proof and original bytes. A foreign tenant and a withdrawn session cannot reuse the download.
+// 9. Repeat with a zero-EUR sandbox Checkout fixture and preserve the no-payment-required receipt through the real ERP.
+// 10. With the Antifraud portal candidates, start both real Next.js apps and read the signed PDF, UBL and receipt in Chromium. The registered BFF uses only encrypted POST for proof and original bytes. A foreign tenant and a withdrawn session cannot reuse the download.
 
 import assert from 'node:assert/strict'
 import {execFileSync, spawn} from 'node:child_process'
@@ -36,6 +37,17 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
   const portals = [process.env.ANTIFRAUD_TEST_REGISTERED_PROFESSIONAL_ROOT, process.env.ANTIFRAUD_TEST_REGISTERED_PERSONAL_ROOT].filter(Boolean)
   if (portals.length) assert.ok(chRoot && portals.every(isAbsolute))
   const runAccounting = process.env.ANTIFRAUD_TEST_REAL_ERPNEXT === 'true'
+  const zeroCheckout = process.env.ANTIFRAUD_TEST_ZERO_SANDBOX_CHECKOUT === 'true'
+  const checkoutBundlePath = process.env.ANTIFRAUD_TEST_ZERO_CHECKOUT_INVOICE_BUNDLE
+  const erpEurPayableAccount = process.env.ANTIFRAUD_TEST_ERPNEXT_EUR_PAYABLE_ACCOUNT
+  if (zeroCheckout) {
+    assert.ok(runAccounting && portals.length === 2 && checkoutBundlePath && isAbsolute(checkoutBundlePath) && erpEurPayableAccount,
+      'The zero-EUR journey requires a SOS Gateway invoice collection, an EUR payable account and both portals.')
+  }
+  const currency = zeroCheckout ? 'EUR' : 'CAD'
+  const amountTotalMinor = zeroCheckout ? 0 : 250
+  const amount = (amountTotalMinor / 100).toFixed(2)
+  const paymentStatus = zeroCheckout ? 'no-payment-required' : 'paid'
   if (professionalRoot || runAccounting) assert.ok(chRoot)
   assert.ok(fixture && isAbsolute(fixture))
   const load = createRequire(join(fixture, 'package.json'))
@@ -77,37 +89,55 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
     typ: 'application/didcomm-encrypted+json', cty: 'JWS', enc: 'A256GCM',
   }, {...sealer.publicJWKey, dBytes: sealer.secretKeyBytes}, recipient.publicJWKey)
   const hash = value => buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update(value).digest())
-  const invoiceReference = 'GUDI-SECURE-' + randomUUID().slice(0, 12)
-  const ubl = Buffer.from(`<?xml version="1.0"?>
+  const issued = zeroCheckout ? JSON.parse(await readFile(checkoutBundlePath, 'utf8')) : undefined
+  const issuerReference = 'org:supplier'
+  const buyerReference = 'urn:tenant:checkout-fixture'
+  const invoiceReference = issued ? issued.entry[0].resource.identifier[0].value : 'GUDI-SECURE-' + randomUUID().slice(0, 12)
+  const exact = issued && load('fhir-data-utils-ts').readIssuedInvoiceCollection({
+    invoiceIdentifier: invoiceReference, issuerReference, recipientReference: buyerReference, subjectReference: buyerReference,
+    pdfIdentifier: invoiceReference + '-pdf', ublIdentifier: invoiceReference + '-json',
+    appendedDocument: {identifier: invoiceReference + '-payment-receipt', mediaType: 'application/json'},
+  }, issued)
+  const ubl = exact ? Buffer.from(exact.ubl) : Buffer.from(`<?xml version="1.0"?>
 <Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2"
  xmlns:c="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2"
  xmlns:a="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2">
  <c:ID>${invoiceReference}</c:ID><c:IssueDate>2026-12-29</c:IssueDate><c:DueDate>2027-01-29</c:DueDate>
- <c:DocumentCurrencyCode>CAD</c:DocumentCurrencyCode>
+ <c:DocumentCurrencyCode>${currency}</c:DocumentCurrencyCode>
  <a:AccountingSupplierParty><a:Party><a:PartyIdentification><c:ID schemeID="gudi-synthetic">GUDI-SUPPLIER</c:ID></a:PartyIdentification></a:Party></a:AccountingSupplierParty>
- <a:LegalMonetaryTotal><c:PayableAmount currencyID="CAD">2.50</c:PayableAmount></a:LegalMonetaryTotal>
+ <a:LegalMonetaryTotal><c:PayableAmount currencyID="${currency}">${amount}</c:PayableAmount></a:LegalMonetaryTotal>
  <a:InvoiceLine><c:ID>1</c:ID><c:InvoicedQuantity unitCode="C62">1</c:InvoicedQuantity>
- <c:LineExtensionAmount currencyID="CAD">2.50</c:LineExtensionAmount><a:Item>
+ <c:LineExtensionAmount currencyID="${currency}">${amount}</c:LineExtensionAmount><a:Item>
  <a:SellersItemIdentification><c:ID>GUDI-LICENCE</c:ID></a:SellersItemIdentification></a:Item>
- <a:Price><c:PriceAmount currencyID="CAD">2.50</c:PriceAmount></a:Price></a:InvoiceLine>
+ <a:Price><c:PriceAmount currencyID="${currency}">${amount}</c:PriceAmount></a:Price></a:InvoiceLine>
 </Invoice>`)
-  const invoicePdf = await PDFDocument.create()
-  invoicePdf.addPage().drawText('Synthetic licence invoice ' + invoiceReference, {x: 60, y: 710})
-  for (let page = 0; page < 3; page++) {
-    const evidence = invoicePdf.addPage()
-    for (let line = 0; line < 35; line++) {
-      evidence.drawText(randomBytes(450).toString('hex'), {x: 56, y: 716 - line * 17, size: 7, maxWidth: 475})
+  let pdfBytes
+  if (exact) {
+    pdfBytes = Buffer.from(exact.pdf)
+    assert.ok(await PDFDocument.load(pdfBytes))
+  } else {
+    const invoicePdf = await PDFDocument.create()
+    invoicePdf.addPage().drawText('Synthetic licence invoice ' + invoiceReference, {x: 60, y: 710})
+    for (let page = 0; page < 3; page++) {
+      const evidence = invoicePdf.addPage()
+      for (let line = 0; line < 35; line++) {
+        evidence.drawText(randomBytes(450).toString('hex'), {x: 56, y: 716 - line * 17, size: 7, maxWidth: 475})
+      }
     }
+    pdfBytes = Buffer.from(await invoicePdf.save())
+    assert.ok(pdfBytes.length > 32 * 1024)
   }
-  const pdfBytes = Buffer.from(await invoicePdf.save())
-  assert.ok(pdfBytes.length > 32 * 1024)
   const files = [{bytes: pdfBytes, role: 'invoice-pdf', mediaType: 'application/pdf', fileName: 'invoice.pdf'},
     {bytes: ubl, role: 'invoice-ubl', mediaType: 'application/xml', fileName: 'invoice.xml'}]
   const documents = files.map(({bytes, role, mediaType}) => ({contentId: hash(bytes), role, mediaType}))
-  const manifest = {issuerReference: 'org:supplier', invoiceReference, documents}
-  const checkoutReceipt = Buffer.from(JSON.stringify({receiptReference: manifest.invoiceReference + '-payment-receipt',
-    invoiceReference: manifest.invoiceReference, environment: 'sandbox', paymentStatus: 'paid', amountTotalMinor: 250,
-    currency: 'CAD', verifiedAt: '2026-12-29T11:00:00Z'}))
+  const manifest = {issuerReference, invoiceReference, documents}
+  const checkoutReceipt = exact ? Buffer.from(exact.appendedDocument) : Buffer.from(JSON.stringify({receiptReference: manifest.invoiceReference + '-payment-receipt',
+    invoiceReference: manifest.invoiceReference, environment: 'sandbox', paymentStatus, amountTotalMinor,
+    currency, verifiedAt: '2026-12-29T11:00:00Z'}))
+  const checkout = JSON.parse(checkoutReceipt.toString())
+  assert.deepEqual({environment: checkout.environment, invoiceReference: checkout.invoiceReference,
+    currency: checkout.currency, amountTotalMinor: checkout.amountTotalMinor, paymentStatus: checkout.paymentStatus},
+  {environment: 'sandbox', invoiceReference, currency, amountTotalMinor, paymentStatus})
   const checkoutId = hash(checkoutReceipt)
   let checkoutAuthorized = true
   const manifestBytes = Buffer.from(JSON.stringify(manifest))
@@ -437,11 +467,15 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
     assert.deepEqual(Buffer.from(receipt.bytes), checkoutReceipt)
     assert.deepEqual(requests, [['POST', submit], ['POST', retrieve], ['POST', submit], ['POST', retrieve]])
     requests.length = 0
-    revokeAfterFirstChunk = true
-    const interrupted = await download()
-    assert.equal(interrupted.status, 404)
-    assert.notEqual(interrupted.headers.get('content-type'), 'application/pdf')
-    assert.deepEqual(requests, secureRead.slice(0, 3))
+    if (secureRead.length > 2) {
+      revokeAfterFirstChunk = true
+      const interrupted = await download()
+      assert.equal(interrupted.status, 404)
+      assert.notEqual(interrupted.headers.get('content-type'), 'application/pdf')
+      assert.deepEqual(requests, secureRead.slice(0, 3))
+    } else {
+      current = {...buyer, active: false}
+    }
     await assert.rejects(prepared.readReply(), {status: 404})
     assert.equal((await download()).status, 404)
 
@@ -521,8 +555,8 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
             fhirIssuerReference: clinic, documentId: 'source-invoice-pdf', provenanceId: 'derived-invoice',
             recorded: '2026-12-29T12:00:00Z',
             invoice: {id: 'clinical-invoice', claims: {[InvoiceClaim.Status]: 'issued', [InvoiceClaim.Issuer]: clinic,
-              [InvoiceClaim.Recipient]: 'Patient/synthetic', [InvoiceClaim.TotalGrossValue]: '2.50',
-              [InvoiceClaim.TotalGrossCurrency]: 'CAD'}},
+              [InvoiceClaim.Recipient]: 'Patient/synthetic', [InvoiceClaim.TotalGrossValue]: amount,
+              [InvoiceClaim.TotalGrossCurrency]: currency}},
           }}
         },
         async resolveInvoiceCommunication(cookie, pdf) {
@@ -578,9 +612,10 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
       const creds = JSON.parse(execFileSync('docker', ['exec', 'gudi-erpnext-sandbox-backend-1', 'cat',
         '/home/frappe/frappe-bench/sites/.gudi-probe-credentials'], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']}))
       const profile = {source_organization_reference: buyer.organizationReference, company: creds.company,
-        payable_accounts: {CAD: creds.payable}, require_checkout_receipt: true,
-        suppliers: [{scheme: 'gudi-synthetic', id: 'GUDI-SUPPLIER', supplier: creds.supplier,
-          items: [{id: 'GUDI-LICENCE', unit: 'C62', item_code: creds.item}]}]}
+        payable_accounts: {[currency]: zeroCheckout ? erpEurPayableAccount : creds.payable}, require_checkout_receipt: true,
+        suppliers: [{scheme: zeroCheckout ? null : 'gudi-synthetic',
+          id: zeroCheckout ? issuerReference : 'GUDI-SUPPLIER', supplier: creds.supplier,
+          items: [{id: zeroCheckout ? 'professional' : 'GUDI-LICENCE', unit: 'C62', item_code: creds.item}]}]}
       const authorized = createDisclosedInvoiceSource(published, erpClient, true)
       const run = () => importDisclosedInvoices({...authorized, manifestVersion: version, profile, credential: creds.allowed,
         erpnextOrigin: 'http://127.0.0.1:18084', allowLoopbackTest: true})
@@ -594,7 +629,8 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
       await assert.rejects(erpClient.readDisclosedCheckoutReceipt(pdfGrant.id, ublGrant.id,
         {pdfArtifactId: pdfGrant.artifactId, manifestVersion: version}), {status: 404})
       await assert.rejects(run(), /No verified invoice matches/)
-      sdkTest.diagnostic('The local ERPNext draft and private attachments were read back and the same draft was recovered on retry.')
+      sdkTest.diagnostic('ERPNext read back a ' + amount + ' ' + currency + ' draft with private originals and its ' + paymentStatus
+        + ' receipt. A retry returned the same draft.')
     })
 
     if (chRoot !== undefined) await sdkTest.test('configured CH Personal handler reopens the verified PDF and unsigned FHIR views', async () => {

@@ -3163,6 +3163,29 @@ to verify the registered Antifraud browser downloads.
 
 ### Professional licence purchase and accounting retrieval
 
+The authorised Stripe Test Network offer uses a zero-EUR Checkout. The
+local regression used the current SOS Gateway invoice builder
+(`0768efa25c0d0422bf4246dddfa5bbdba4c3700c`) with a synthetic
+completed Checkout. The resulting FHIR collection supplied the exact PDF,
+UBL and `no-payment-required` receipt through the shared FHIR reader.
+The Antifraud browsers recovered all three originals. ERPNext required an
+explicit EUR payable account and read back a EUR 0.00 draft with all three
+private attachments. A retry returned the same draft and withdrawal of the
+UBL authorization blocked receipt retrieval and another import. The fixture
+did not contact Stripe or create a payment.
+
+For this case, point `ANTIFRAUD_TEST_ZERO_CHECKOUT_INVOICE_BUNDLE`
+to a synthetic FHIR collection emitted by the SOS Gateway licence invoice
+builder for issuer `org:supplier` and recipient
+`urn:tenant:checkout-fixture`. Use a confirmed zero total and the
+`professional` item. Set `ANTIFRAUD_TEST_ZERO_SANDBOX_CHECKOUT=true` and
+`ANTIFRAUD_TEST_ERPNEXT_EUR_PAYABLE_ACCOUNT` to the isolated ERPNext
+installation's approved EUR account. Configure the test exchange rate in
+ERPNext when the company uses another base currency. Enable both browser
+portals and the real local accounting worker in the encrypted HTTPS
+composition. This shares the standard paid CAD case's trust checks.
+
+
 A composed local run started from a confirmed CAD 2.50 order in the SOS
 professional licence manager. The Checkout adapter returned synthetic
 sandbox responses. Repeated confirmation retained the issued PDF, UBL
