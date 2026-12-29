@@ -2998,8 +2998,31 @@ identifier with one committed response. The virtual BFF used the shared
 PDF handler. It verified the invoice over encrypted POST, downloaded the
 exact indexed PDF, and rechecked the proof before returning the bytes.
 Withdrawing the buyer assignment denied the SDK reply and the BFF download.
+
+The CH Personal composition also opens its normal invoice API handler with a
+synthetic current portal session and the packed SOS Node SDK at `4cb37b7`.
+The handler obtains the registered transport binding from the configured
+authority for the exact invoice version. It recovers the signed PDF byte for
+byte and projects the same invoice as unsigned FHIR R4 and R5 collections
+with the mapped clinical issuer and a link to the original. Withdrawing the
+buyer assignment denies both portal representations before the file read.
+The Gateway trace shows only encrypted POST for verification and the
+existing private file GET for the exact PDF. The clinical handler run uses
+serial exact replays. The separate Firestore job-store test exercises two
+concurrent clients.
+
+To repeat the clinical handler run, also install the SOS Node SDK and FHIR
+Data Utils `0.8.8` candidates in the isolated consumer. Set
+`ANTIFRAUD_TEST_CH_PERSONAL_ROOT` to the absolute CH Personal source checkout.
+Generate a short-lived test certificate with IP subject alternative name
+`127.0.0.1`. Pass the test key as `ANTIFRAUD_TEST_CH_TLS_KEY` and the
+certificate as `NODE_EXTRA_CA_CERTS` when starting Node. The application
+handler uses the ordinary HTTPS client and validates that certificate.
+
 Hosted enrollment and portal configuration, encrypted ERP disclosure,
-and retirement of the direct Gateway verification GET remain pending.
+and retirement of the direct Gateway verification GET remain pending. The
+clinical run covers the CH Personal server handler. The rendered browser and
+the CH Professional encrypted disclosure path require separate acceptance.
 
 The local healthcare composition exercises the actual Personal and
 Professional invoice handlers with independent portal sessions, the packed
