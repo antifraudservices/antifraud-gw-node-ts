@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Verify manual PDF and XML invoice uploads from the real portals with a single Gateway POST, exact retained originals and scope withdrawal.
+
 - Record additive catalog revisions that preserve existing categories and access, with controller approval bound to the active base revision.
 
 - Confirm manual invoice upload on its POST after exact scoped storage readback, and protect indexed invoice files and checkout receipts from generic downloads.
