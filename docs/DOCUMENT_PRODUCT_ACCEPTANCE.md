@@ -1432,11 +1432,18 @@ or `list-document-section` with the section ID and optional
 The Gateway checks current section policy again before returning the saved
 reply. It refuses the reply if its authorized result has changed.
 
+For an exact original, use `read-document-section-original` with the section
+ID, `meta.entryId`, `meta.artifactId` and a 32 KiB-aligned `meta.offset`.
+Each Communication requests one fragment. The correlated reply identifies
+the version and references one top-level DIDComm binary attachment. The
+Gateway revalidates current section access and the indexed original on both
+submission and result retrieval. The SDK verifies the full content digest
+before releasing the assembled file.
+
 The registered section profile disables all direct section routes when
-enabled, including upload, link filing and original download. Those three
-operations require their own registered Communications before a portal can
-enable the profile for general section use. The compatibility contract
-remains available in environments where the registered profile is disabled.
+enabled. Upload and external link filing require registered Communications
+before a portal can enable the profile for general section use. The
+compatibility contract is available where the registered profile is disabled.
 The [local HTTP contract test](../test/registered-document-sections.test.mjs)
 sends a signed and encrypted batch, checks ordered catalog and page readback
 and exercises direct GET denial and scope withdrawal.
@@ -1445,6 +1452,9 @@ Personal and one Professional synthetic session with separate custody and
 tenant scope. It returned each catalog and page through encrypted POST,
 denied withdrawal and direct routes, and persisted four encrypted jobs in
 the Firestore emulator.
+The original-download follow-up used two fragments for each of the two
+sessions. Both reconstructed exact bytes, rejected withdrawn access and
+retained eight encrypted jobs across catalog, page and original reads.
 Submission currently executes an admitted job before acknowledging it.
 Result retrieval is a separate correlated POST. A separately running job
 worker and its recovery behavior require their own acceptance.

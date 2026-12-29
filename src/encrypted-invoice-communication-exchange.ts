@@ -11,7 +11,8 @@ import {
   invoiceSettlementRecordOperation, type SettlementRecording,
 } from './invoice-settlement-communication.js'
 import {invoiceSettlementReadCapability, invoiceSettlementRecordCapability} from './firestore-invoice-settlement.js'
-import {executeSectionReadBatch, sectionCatalogOperation, sectionListOperation, sectionReadCapability} from './document-section-communication.js'
+import {executeSectionOriginalRead, executeSectionReadBatch, sectionCatalogOperation, sectionListOperation,
+  sectionOriginalOperation, sectionReadCapability} from './document-section-communication.js'
 
 export const invoiceCommunicationPath = '/v1/didcomm/communications'
 export const invoiceCommunicationResultPath = invoiceCommunicationPath + '/_result'
@@ -21,7 +22,7 @@ type Batch = Parameters<VerificationWorker['executeCommunicationBatch']>[1] & Re
 type DisclosedWorker = Pick<DocumentDisclosureManager, 'executeInvoiceCommunicationBatch'>
 type Reply = Awaited<ReturnType<VerificationWorker['executeCommunicationBatch']
   | DisclosedWorker['executeInvoiceCommunicationBatch'] | typeof executeInvoiceSettlementBatch | typeof executeInvoiceSettlementReceipt
-  | typeof executeSectionReadBatch>>
+  | typeof executeSectionReadBatch | typeof executeSectionOriginalRead>>
 export type RegisteredInvoiceCommunicationEnrollment = Readonly<{
   /** Changes with registered keys or enrollment authority. */
   enrollmentVersion: string
@@ -42,7 +43,7 @@ export class EncryptedInvoiceCommunicationExchange {
     verification: VerificationWorker
     settlements?: Parameters<typeof executeInvoiceSettlementBatch>[3]
     settlementRecording?: SettlementRecording
-    sections?: Parameters<typeof executeSectionReadBatch>[2]
+    sections?: Parameters<typeof executeSectionReadBatch>[2] & Parameters<typeof executeSectionOriginalRead>[2]
     authenticate(credential: string): Promise<SourceEnrollment | undefined>
     disclosures?: Readonly<{
       manager: DisclosedWorker
@@ -129,7 +130,8 @@ export class EncryptedInvoiceCommunicationExchange {
     const operations = new Set(batch.entries.flatMap(entry => entry.operations.map(job => job.meta.request.operation)))
     const recordReceipt = operations.has(invoiceSettlementRecordOperation)
     const readSettlement = operations.has(invoiceSettlementReadOperation)
-    const readSections = operations.has(sectionCatalogOperation) || operations.has(sectionListOperation)
+    const readSectionOriginal = operations.has(sectionOriginalOperation)
+    const readSections = readSectionOriginal || operations.has(sectionCatalogOperation) || operations.has(sectionListOperation)
     const sourceCapability = recordReceipt ? invoiceSettlementRecordCapability
       : readSettlement ? invoiceSettlementReadCapability : readSections ? sectionReadCapability : 'confidential-artifact:read'
     const {settlements, settlementRecording, sections} = this.ports
@@ -159,7 +161,8 @@ export class EncryptedInvoiceCommunicationExchange {
         if (recordReceipt && settlementRecording) {
           return executeInvoiceSettlementReceipt(batch, current.actor, refreshActor, settlementRecording, phase)
         }
-        if (readSections && sections && !readSettlement) return executeSectionReadBatch(batch, refreshActor, sections)
+        if (readSections && sections && !readSettlement) return readSectionOriginal
+          ? executeSectionOriginalRead(batch, refreshActor, sections) : executeSectionReadBatch(batch, refreshActor, sections)
         return readSettlement && settlements
           ? executeInvoiceSettlementBatch(batch, current.actor, refreshActor, settlements)
           : this.ports.verification.executeCommunicationBatch(current.actor, batch, refreshActor)

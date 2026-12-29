@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Recover version-pinned section originals as bounded DIDComm attachments with current authorization on each encrypted result retrieval.
+
 - Reject direct section uploads, external links and original downloads when the registered document section profile is enabled.
 
 - Support registered encrypted reads of the document section catalog and pages with current authorization on result retrieval. The opt-in profile disables direct Gateway GET for those reads.
