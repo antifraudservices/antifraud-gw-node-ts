@@ -179,6 +179,7 @@ type DocumentDisclosureDependencies = Readonly<{
   resolveRecipient(reference: string): Promise<DocumentDisclosureRecipient | undefined>
   recordWorkloadAccess?(event: InvoiceWorkloadAudit): Promise<void>
   findCheckoutReceipt?(source: OrganizationScope, originals: {pdfArtifactId: string; ublArtifactId: string}): Promise<string | undefined>
+  isIndexedInvoice?(source: OrganizationScope, artifactId: string): Promise<boolean>
   verifyWorkloadInvoice?: InvoiceProofVerification['checkForGrant']
   standingInvoices?: Readonly<{
     getIndexedInvoice(source: OrganizationScope, artifactId: string): Promise<Pick<IndexedInvoice, 'origin' | 'indexedAt'> | undefined>
@@ -423,13 +424,38 @@ export class DocumentDisclosureManager {
     id: string,
     reauthenticate?: ReauthenticateRecipient,
   ): ReturnType<ConfidentialArtifactRepository['get']> {
+    return this.#readGrantedFile(principal, id, reauthenticate)
+  }
+
+  /** Compatibility file downloads cannot release an invoice through a generic grant. */
+  async readUnindexed(
+    principal: DocumentDisclosureRecipient,
+    id: string,
+    reauthenticate?: ReauthenticateRecipient,
+  ): ReturnType<ConfidentialArtifactRepository['get']> {
+    const {isIndexedInvoice} = this.#dependencies
+    if (!isIndexedInvoice) throw new DocumentDisclosureError('unavailable')
+    return this.#readGrantedFile(principal, id, reauthenticate, async record => {
+      if (record.indexedInvoice || await isIndexedInvoice(record.source, record.entry.artifactId)) {
+        throw new DocumentDisclosureError('unavailable')
+      }
+    })
+  }
+
+  #readGrantedFile(
+    principal: DocumentDisclosureRecipient,
+    id: string,
+    reauthenticate: ReauthenticateRecipient | undefined,
+    checkFile?: (record: DocumentDisclosureRecord) => Promise<void>,
+  ): ReturnType<ConfidentialArtifactRepository['get']> {
     return this.#withActiveRecord(principal, id, reauthenticate, 'download', async record => {
+      await checkFile?.(record)
       const original = record.origin === 'linked'
         ? await this.#readLinkedOriginal(record.entry.artifactId, record.source)
         : await this.#readOriginal(record.entry.artifactId, record.source)
       if (!original) throw new DocumentDisclosureError('unavailable')
       return original
-    })
+    }, checkFile)
   }
 
   async readCheckoutReceipt(
@@ -567,6 +593,7 @@ export class DocumentDisclosureManager {
     reauthenticate: ReauthenticateRecipient | undefined,
     operation: 'download' | 'verify',
     action: (record: DocumentDisclosureRecord) => Promise<T>,
+    checkBeforeRelease?: (record: DocumentDisclosureRecord) => Promise<void>,
   ): Promise<T> {
     const record = await this.#activeRecord(id, principal, operation)
     if (!record) throw new DocumentDisclosureError('unavailable')
@@ -575,6 +602,7 @@ export class DocumentDisclosureManager {
         disclosureId: record.entry.id, artifactId: record.entry.artifactId})
     }
     const result = await action(record)
+    await checkBeforeRelease?.(record)
     await this.#requireSession(principal, reauthenticate, operation)
     if (!await this.#activeRecord(id, principal, operation, record)) throw new DocumentDisclosureError('unavailable')
     await this.#requireSession(principal, reauthenticate, operation)

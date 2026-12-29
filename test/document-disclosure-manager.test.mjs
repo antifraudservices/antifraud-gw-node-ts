@@ -1,4 +1,4 @@
-// Flow contract: the authenticated source grants an exact original to a verified accounting assignment and installation. The same connection discovers and reads it until expiry, assignment suspension or owner revocation. A different source, employee, role or installation cannot discover or read it. In-flight discovery and reads are checked again before metadata or bytes leave. Grant creation rechecks both assignments after the original read and before persistence. Encrypted downloads check the exact signed grant and deny a different installation or an in-flight withdrawal.
+// Flow contract: the authenticated source grants an exact original to a verified accounting assignment and installation. The same connection discovers and reads it until expiry, assignment suspension or owner revocation. A different source, employee, role or installation cannot discover or read it. In-flight discovery and reads are checked again before metadata or bytes leave. Grant creation rechecks both assignments after the original read and before persistence. Encrypted downloads check the exact signed grant and deny a different installation or an in-flight withdrawal. Compatibility file access checks the canonical source invoice index even for generic grants.
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
 import test from 'node:test'
@@ -16,12 +16,12 @@ const recipient = {
 const bytes = Buffer.from('synthetic original invoice')
 const artifactId = buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update(bytes).digest())
 
-function fixture({beforeRead = async () => {}, storedBytes = bytes} = {}) {
+function fixture({beforeRead = async () => {}, storedBytes = bytes, isIndexedInvoice} = {}) {
   let now = 100
   let enabled = true
   const repository = new InMemoryDocumentDisclosureRepository()
   const manager = new DocumentDisclosureManager({
-    repository,
+    repository, isIndexedInvoice,
     resolveRecipient: async reference => enabled && reference === 'connection:erpnext' ? recipient : undefined,
     artifacts: {async get(id, organization) {
       assert.equal(id, artifactId)
@@ -181,4 +181,26 @@ test('binds a delegated encrypted invoice chunk to the exact signed grant and li
   await assert.rejects(() => execute({...operation, id: manifestVersion}), {code: 'unavailable'})
   revokeOnRead = true
   await assert.rejects(execute, {code: 'unavailable'})
+})
+
+test('direct file access keeps ordinary grants and denies invoice originals regardless of grant type', async () => {
+  let indexed = false
+  let indexedDuringRead = false
+  const {manager, create} = fixture({
+    async beforeRead() {if (indexedDuringRead) indexed = true},
+    async isIndexedInvoice(scope, id) {
+      assert.deepEqual(scope, {tenantId: owner.tenantId, organizationReference: owner.organizationReference})
+      assert.equal(id, artifactId)
+      return indexed
+    },
+  })
+  const generic = await create()
+  const tagged = await manager.createForInvoice(owner, {artifactId, recipientReference: 'connection:erpnext', expiresAt: 200}, 'uploaded')
+  assert.deepEqual((await manager.readUnindexed(recipient, generic.id)).bytes, bytes)
+  await assert.rejects(manager.readUnindexed(recipient, tagged.id), {code: 'unavailable'})
+  indexed = true
+  await assert.rejects(manager.readUnindexed(recipient, generic.id), {code: 'unavailable'})
+  indexed = false
+  indexedDuringRead = true
+  await assert.rejects(manager.readUnindexed(recipient, generic.id), {code: 'unavailable'})
 })

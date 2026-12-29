@@ -6,7 +6,7 @@
 // 5. A substituted envelope, a foreign scope and a revoked assignment cannot retrieve the committed invoice evidence.
 // 6. Discover the current signed version over encrypted POST without a prior version. A changed receipt binding or foreign organization withholds it. With the packed SDK candidate, use only encrypted POST to recover the complete multi-chunk PDF, UBL and receipt. Revoke during PDF retrieval and verify no partial response.
 // 7. With the configured Gateway, signed OAuth source tokens, CH Personal checkout and packed SOS SDK, exercise the normal portal PDF and FHIR routes with the registered authority.
-// 8. Bind CH Professional and the accounting workload to separate persisted grants and registered custody. Reuse the actual delegated routes and the ERPNext worker, deny a different installation or withdrawn grant, and keep plaintext originals off the Gateway HTTP transport.
+// 8. Bind CH Professional and the accounting workload to separate persisted grants and registered custody. Reuse the actual delegated routes and the ERPNext worker, deny a different installation or withdrawn grant, and keep plaintext originals off the Gateway HTTP transport. Direct legacy proof, file and receipt GETs fail for the same authorized worker.
 // 9. Repeat with a zero-EUR sandbox Checkout fixture and preserve the no-payment-required receipt through the real ERP.
 // 10. With the Antifraud portal candidates, start both real Next.js apps and read the signed PDF, UBL and receipt in Chromium. The registered BFF uses only encrypted POST for proof and original bytes. A foreign tenant and a withdrawn session cannot reuse the download.
 
@@ -129,6 +129,8 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
   }
   const files = [{bytes: pdfBytes, role: 'invoice-pdf', mediaType: 'application/pdf', fileName: 'invoice.pdf'},
     {bytes: ubl, role: 'invoice-ubl', mediaType: 'application/xml', fileName: 'invoice.xml'}]
+  const ordinaryFile = {bytes: Buffer.from('Synthetic quote sent separately from the invoice'),
+    mediaType: 'text/plain', fileName: 'quote.txt'}
   const documents = files.map(({bytes, role, mediaType}) => ({contentId: hash(bytes), role, mediaType}))
   const manifest = {issuerReference, invoiceReference, documents}
   const checkoutReceipt = exact ? Buffer.from(exact.appendedDocument) : Buffer.from(JSON.stringify({receiptReference: manifest.invoiceReference + '-payment-receipt',
@@ -246,8 +248,8 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
       const artifacts = {
         async put() {assert.fail('Invoice verification cannot write an original.')},
         async get(artifactId) {
-          if (artifactId === checkoutId) return {bytes: checkoutReceipt, mediaType: 'application/json'}
-          const file = files.find(item => hash(item.bytes) === artifactId)
+          if (artifactId === checkoutId) return {bytes: checkoutReceipt, mediaType: 'application/json', fileName: 'payment.json'}
+          const file = [...files, ordinaryFile].find(item => hash(item.bytes) === artifactId)
           if (!file) throw new gateway.ConfidentialArtifactMissingError()
           return file
         },
@@ -548,6 +550,20 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
     if (professionalRoot !== undefined) await sdkTest.test('loads the real CH Professional delegated PDF and unsigned FHIR views', async () => {
       current = buyer
       const grant = await addGrant(documents[0].contentId, 'professional')
+      const generalGrant = async artifactId => {
+        const {status, bytes} = await restarted.wire('/v1/document-disclosures', {method: 'POST',
+          headers: {authorization: 'Bearer ' + buyerCredential, 'content-type': 'application/json'},
+          body: JSON.stringify({artifactId, recipientReference: 'professional', expiresAt: Date.now() + 3_600_000})})
+        assert.equal(status, 201)
+        return JSON.parse(bytes.toString()).id
+      }
+      const directFile = id => restarted.wire('/v1/document-disclosures/' + id + '/file', {method: 'GET',
+        headers: {authorization: 'Bearer ' + professionalCredential}})
+      const ordinary = await directFile(await generalGrant(hash(ordinaryFile.bytes)))
+      assert.deepEqual([ordinary.status, ordinary.bytes], [200, ordinaryFile.bytes])
+      const downgrade = await directFile(await generalGrant(documents[0].contentId))
+      assert.equal(downgrade.status, 404)
+      assert.equal(downgrade.headers['cache-control'], 'no-store')
       const {InvoiceClaim} = loadSdk('fhir-data-utils-ts/claims')
       const clinic = 'Organization/clinic'
       const authorityDirectory = await mkdtemp(join(sdkFixture, 'professional-invoice-'))
@@ -615,6 +631,15 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
       const erpClient = workerClient(erpCredential)
       const pdfGrant = await addGrant(documents[0].contentId, 'erp')
       const ublGrant = await addGrant(documents[1].contentId, 'erp')
+      const direct = '/v1/document-disclosures/' + pdfGrant.id
+      for (const path of [direct + '/verification?representation=1', direct + '/file',
+        direct + '/checkout-receipt?ubl=' + ublGrant.id]) {
+        const reply = await restarted.wire(path, {method: 'GET', headers: {authorization: 'Bearer ' + erpCredential}})
+        assert.equal(reply.status, 404)
+        assert.equal(reply.headers['cache-control'], 'no-store')
+        assert.equal(reply.headers['x-antifraud-content-id'], undefined)
+        assert.equal(reply.bytes.includes(Buffer.from(manifest.invoiceReference)), false)
+      }
       assert.deepEqual((await workerClient(otherInstallationCredential).listDocumentDisclosurePage()).items, [])
       await assert.rejects(workerClient(otherInstallationCredential).readVerifiedDisclosedInvoiceOriginal({
         grant: pdfGrant, manifestVersion: version, representation: 'invoice-pdf'}), {status: 404})

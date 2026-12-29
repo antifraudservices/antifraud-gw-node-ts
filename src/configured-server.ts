@@ -287,9 +287,15 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
     if (source.authentication.workload && (!invoiceProofVerification || typeof source.recordWorkloadAccess !== 'function')) {
       throw new Error('Invoice workload access requires current proof verification and protected audit.')
     }
+    const indexedInvoiceRepository = source.invoiceIndexRepository
     const manager = new DocumentDisclosureManager({
       artifacts, artifactsForTenant, linkedDocuments, repository: source.disclosureRepository,
       findCheckoutReceipt: intake?.repository.findCheckoutReceipt?.bind(intake.repository),
+      ...(indexedInvoiceRepository && communicationSource?.resolveDisclosureEnrollment ? {
+        async isIndexedInvoice(scope, artifactId) {
+          return (await indexedInvoiceRepository.get(scope, artifactId)) !== undefined
+        },
+      } : {}),
       resolveRecipient: reference => source.resolveDisclosureRecipient(reference),
       ...(source.authentication.workload && invoiceProofVerification && source.recordWorkloadAccess ? {
         verifyWorkloadInvoice: invoiceProofVerification.checkForGrant.bind(invoiceProofVerification),

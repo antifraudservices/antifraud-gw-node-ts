@@ -43,6 +43,10 @@ export class EncryptedInvoiceCommunicationExchange {
     this.#now = ports.now ?? (() => Math.floor(Date.now() / 1000))
   }
 
+  get servesDisclosedInvoices(): boolean {
+    return this.ports.disclosures !== undefined
+  }
+
   async submit(credential: string, read: ReadEnvelope): Promise<void> {
     const {scope, batch, request, refresh, execute} = await this.#open(credential, read)
     await refresh()

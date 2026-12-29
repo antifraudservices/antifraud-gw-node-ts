@@ -1771,6 +1771,11 @@ async function handleDocumentDisclosure(
 ): Promise<void> {
   response.setHeader('cache-control', 'no-store')
   const [, id, action] = path
+  const registeredInvoices = gateway.invoiceCommunications?.servesDisclosedInvoices === true
+  if (registeredInvoices && request.method === 'GET' && (action === '/verification' || action === '/checkout-receipt')) {
+    writeJson(response, 404, {error: 'Route not found.'})
+    return
+  }
   try {
     const includeRepresentation = request.method === 'GET' && action === '/verification' && url.search === '?representation=1'
     const paged = request.method === 'GET' && !id && url.searchParams.getAll('page').length === 1
@@ -1804,7 +1809,9 @@ async function handleDocumentDisclosure(
       if (id) {
         const artifact = ubl
           ? await manager.readCheckoutReceipt(recipient, id, ubl, reauthenticate, gateway.invoiceProofVerification)
-          : await manager.read(recipient, id, reauthenticate)
+          : registeredInvoices
+            ? await manager.readUnindexed(recipient, id, reauthenticate)
+            : await manager.read(recipient, id, reauthenticate)
         response.writeHead(200, {
           'content-type': artifact.mediaType,
           'content-length': String(artifact.bytes.byteLength),
