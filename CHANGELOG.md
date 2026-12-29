@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Exercise the Personal emergency invoice page in Chromium over HTTPS, including exact PDF and linked FHIR downloads, reimbursement, payer outage and session withdrawal.
+
 - Verify the reimbursed emergency invoice and linked FHIR R4 and R5 projections through registered encrypted Communications in both Connect Health handlers.
 
 - Record the local SDK and CH Professional browser evidence for CRD order-sign coverage requirements.

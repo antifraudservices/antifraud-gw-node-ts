@@ -3238,8 +3238,7 @@ request the signed invoice evidence over encrypted DIDComm POST. The patient
 and delegated clinic have independent registered credentials and keys.
 Direct invoice verification GET is denied on the registered Gateway. Grant
 withdrawal removes the clinic's invoice access and preserves the patient's
-access and the clinic's separately authorized settlement summary. Rendering
-the invoice reads in the browser remains a separate acceptance check.
+access and the clinic's separately authorized settlement summary.
 
 The 2026-12-29 composition used Personal at `224cbe0` and Professional
 at `5d29d117`, with packed SOS Node `0.11.2` (`e315f24`), Antifraud Node
@@ -3261,6 +3260,18 @@ for admitted sessions, grants and Communication jobs. The test traced both
 portal handlers to the submit and result POST routes on the loopback
 Gateway and compared the recovered PDF byte for byte. The synthetic payer
 and payment evidence remained independent of the signed document.
+
+Set `ANTIFRAUD_TEST_HEALTH_PERSONAL_BROWSER=true` to extend the same
+composition through Chromium on the real Personal invoice page. Use a
+clean Personal checkout with its locked Next.js and Playwright dependencies
+installed. The test runs the committed checkout in a temporary directory over
+local HTTPS. It reads the committed reimbursement, downloads the exact
+original PDF and both unsigned FHIR projections, verifies the original link,
+and checks that a payer outage still permits the PDF download. A separate
+browser session and the original session after withdrawal both receive a
+denial. The test uses a synthetic session authority and traces invoice reads
+through encrypted POST to the same configured Gateway. The Professional
+evidence for these downloads exercises its BFF route handlers directly.
 
 ### Professional licence purchase and accounting retrieval
 

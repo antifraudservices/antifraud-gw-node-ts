@@ -1,0 +1,197 @@
+// Flow contract:
+// 1. Open the real Personal invoice page in Chromium for the exact signed invoice delivered during the emergency composition.
+// 2. Read the committed reimbursement through the Personal BFF and download the original PDF plus both linked FHIR projections.
+// 3. During a synthetic payer outage the payment status becomes unavailable and the original PDF still downloads unchanged.
+// 4. A second browser session and the original session after withdrawal cannot download the PDF or obtain payment data.
+// Authorization: the browser holds only a fixture session cookie. The server-side authority resolves the version and holds the Gateway token.
+// Persistence: the browser uses the existing adjudication, payment receipts and invoice evidence in the configured Gateway.
+import assert from 'node:assert/strict'
+import {execFileSync, spawn} from 'node:child_process'
+import {randomUUID} from 'node:crypto'
+import {once} from 'node:events'
+import {mkdir, readFile, rm, symlink, writeFile} from 'node:fs/promises'
+import {createServer} from 'node:http'
+import {createServer as createHttpsServer} from 'node:https'
+import {createRequire} from 'node:module'
+import {connect} from 'node:net'
+import {join} from 'node:path'
+import {setTimeout as delay} from 'node:timers/promises'
+
+export async function verifyHealthPersonalInvoiceBrowser({
+  root, directory, selection, settlementSelection, gatewayHandler, transport, pdf, setPayerAvailable,
+}) {
+  const {chromium, expect} = createRequire(join(root, 'package.json'))('@playwright/test')
+  const clientKey = randomUUID()
+  const withdrawal = join(directory, 'browser-session-withdrawn')
+  const key = join(directory, 'browser.key')
+  const cert = join(directory, 'browser.pem')
+  const authority = join(directory, 'browser.cjs')
+  const checkout = join(directory, 'personal-source')
+  const archive = join(directory, 'personal-source.tar')
+  assert.equal(execFileSync('git', ['status', '--porcelain', '--untracked-files=no'], {cwd: root, encoding: 'utf8'}), '',
+    'The browser portal checkout must match its committed source.')
+  await mkdir(checkout)
+  execFileSync('git', ['archive', '--output', archive, 'HEAD'], {cwd: root})
+  execFileSync('tar', ['-xf', archive, '-C', checkout])
+  await rm(archive)
+  await symlink(join(root, 'node_modules'), join(checkout, 'node_modules'), 'dir')
+  execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=127.0.0.1',
+    '-addext', 'subjectAltName=DNS:localhost,IP:127.0.0.1', '-keyout', key, '-out', cert], {stdio: 'ignore'})
+  const requests = []
+  const gateway = createHttpsServer({key: await readFile(key), cert: await readFile(cert)}, (request, reply) => {
+    requests.push([request.method, request.url])
+    gatewayHandler(request, reply)
+  })
+  const custody = createServer(async (request, reply) => {
+    if (request.method !== 'POST' || request.headers.authorization !== 'Bearer ' + clientKey
+      || !['/seal', '/open'].includes(request.url)) return reply.writeHead(404).end()
+    try {
+      const chunks = []
+      for await (const chunk of request) chunks.push(chunk)
+      const input = JSON.parse(Buffer.concat(chunks).toString())
+      const result = request.url === '/seal' ? await transport.seal(input) : await transport.openVerifiedReply(input)
+      reply.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify(result))
+    } catch {
+      reply.writeHead(400).end()
+    }
+  })
+  let next, browser
+  try {
+    const [gatewayPort, custodyPort] = await Promise.all([listen(gateway), listen(custody)])
+    const reservation = createServer()
+    const port = await listen(reservation)
+    await close(reservation)
+    const origin = 'https://localhost:' + port
+    const {invoiceReference, manifestVersion} = selection.pdf
+    await writeFile(authority, `
+      const {existsSync} = require('node:fs')
+      const allowed = (cookie, reference, version) => typeof cookie === 'string'
+        && cookie.split(';').map(part => part.trim()).filter(part => part.startsWith('session=')).join() === 'session=synthetic-active'
+        && reference === ${JSON.stringify(invoiceReference)} && version === ${JSON.stringify(manifestVersion)}
+        && !existsSync(${JSON.stringify(withdrawal)})
+      async function send(path, value) {
+        const result = await fetch('http://127.0.0.1:${custodyPort}' + path, {
+          method: 'POST', headers: {authorization: 'Bearer ' + process.env.TEST_INVOICE_CUSTODY}, body: JSON.stringify(value),
+        })
+        if (!result.ok) throw new Error('The browser fixture custody rejected the request.')
+        return result.json()
+      }
+      module.exports = {
+        accessKind: 'indexed', portalOrigin: ${JSON.stringify(origin)}, gatewayEndpoint: 'https://127.0.0.1:${gatewayPort}',
+        exporterReference: 'Organization/exporter',
+        resolveDocument: async (...args) => allowed(...args) ? ${JSON.stringify(selection)} : undefined,
+        resolveInvoiceCommunication: async (cookie, selected) => allowed(cookie, selected.invoiceReference,
+          selected.manifestVersion) ? {seal: message => send('/seal', message), openVerifiedReply: reply => send('/open', reply)} : undefined,
+        resolveSettlementSelection: async (...args) => allowed(...args) ? ${JSON.stringify(settlementSelection)} : undefined,
+      }
+    `, {mode: 0o600})
+    next = spawn(process.execPath, ['node_modules/next/dist/bin/next', 'dev', '--hostname', 'localhost',
+      '--port', String(port), '--experimental-https', '--experimental-https-key', key, '--experimental-https-cert', cert, '--experimental-https-ca', cert], {
+      cwd: checkout, stdio: 'inherit', env: {...process.env, NODE_ENV: 'development', NODE_EXTRA_CA_CERTS: cert,
+        NEXT_DIST_DIR: '.next', NEXT_TELEMETRY_DISABLED: '1', PORTAL_DEV_DISK_CACHE: 'false',
+        PERSONAL_INVOICE_DOCUMENT_AUTHORITY_MODULE: authority, TEST_INVOICE_CUSTODY: clientKey},
+    })
+    setPayerAvailable(true)
+    const query = new URLSearchParams({invoice: invoiceReference, version: manifestVersion})
+    const pagePath = '/en/home/invoice?' + query
+    await awaitPortal(port, next)
+    browser = await chromium.launch()
+    const open = async cookie => {
+      const context = await browser.newContext({acceptDownloads: true, ignoreHTTPSErrors: true})
+      await context.addCookies([{url: origin, name: 'session', value: cookie, httpOnly: true, secure: true}])
+      const page = await context.newPage()
+      const balance = page.waitForResponse(response => new URL(response.url()).pathname === '/api/invoices/settlement',
+        {timeout: 90_000})
+      assert.equal((await page.goto(origin + pagePath, {timeout: 90_000})).status(), 200)
+      assert.equal((await balance).status(), cookie === 'synthetic-active' ? 200 : 404)
+      return page
+    }
+    const owner = await open('synthetic-active')
+    await expect(owner.getByRole('heading', {name: 'Clinic invoice'})).toBeVisible()
+    const payments = owner.getByRole('group', {name: 'Payments and reimbursement'})
+    await expect(payments.getByText('Insurer reimbursed you', {exact: true})).toBeVisible({timeout: 45_000})
+    await expect(payments.getByText(/USD\s+80\.00/u)).toBeVisible()
+
+    const pdfLink = owner.getByRole('link', {name: 'Download original PDF'})
+    const pdfPath = await pdfLink.getAttribute('href')
+    assert.ok(pdfPath)
+    assert.deepEqual(await download(owner, pdfLink, 'invoice.pdf'), pdf)
+    await owner.getByText('Downloads for health software', {exact: true}).click()
+    for (const version of ['4', '5']) {
+      const link = owner.getByRole('link', {name: 'Download FHIR R' + version})
+      const bundle = JSON.parse((await download(owner, link)).toString())
+      assert.equal(bundle.signature, undefined)
+      const [invoice, evidence, provenance] = bundle.entry.map(entry => entry.resource)
+      assert.equal(invoice.resourceType, 'Invoice')
+      assert.equal(invoice[version === '4' ? 'date' : 'creation'], selection.projection.recorded)
+      assert.equal(evidence.content[0].attachment.url, origin + pdfPath)
+      assert.equal(provenance.signature, undefined)
+    }
+
+    try {
+      setPayerAvailable(false)
+      await owner.getByRole('button', {name: 'Refresh payment status'}).click()
+      await expect(owner.getByText('Payment status is unavailable for this invoice.')).toBeVisible()
+      assert.deepEqual(await download(owner, pdfLink, 'invoice.pdf'), pdf)
+    } finally {
+      setPayerAvailable(true)
+    }
+    await deny(await open('synthetic-other'), pdfPath, query)
+    await writeFile(withdrawal, '', {mode: 0o600})
+    await deny(owner, pdfPath, query)
+    const invoiceRequests = requests.filter(([, url]) => !url.startsWith('/v1/document-index/invoice-settlements/'))
+    assert.ok(invoiceRequests.length >= 8)
+    assert.deepEqual(new Set(invoiceRequests.map(parts => parts.join(' '))),
+      new Set(['POST /v1/didcomm/communications', 'POST /v1/didcomm/communications/_result']))
+  } finally {
+    if (browser) await browser.close()
+    if (next && next.exitCode === null && next.signalCode === null) {
+      const exited = once(next, 'exit')
+      next.kill('SIGTERM')
+      await exited
+    }
+    await Promise.all([close(gateway), close(custody)])
+  }
+}
+
+async function listen(server) {
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  return server.address().port
+}
+
+async function close(server) {
+  if (!server.listening) return
+  server.closeAllConnections()
+  await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()))
+}
+
+async function awaitPortal(port, child) {
+  const deadline = Date.now() + 45_000
+  while (child.exitCode === null && Date.now() < deadline) {
+    const socket = connect(port, 'localhost')
+    try {
+      await once(socket, 'connect', {signal: AbortSignal.timeout(1000)})
+      return
+    } catch {
+      await delay(250)
+    } finally {
+      socket.destroy()
+    }
+  }
+  throw new Error('The Personal Next.js server did not become ready.')
+}
+
+async function download(page, link, fileName) {
+  const [result] = await Promise.all([page.waitForEvent('download', {timeout: 45_000}), link.click()])
+  if (fileName) assert.equal(result.suggestedFilename(), fileName)
+  return readFile(await result.path())
+}
+
+async function deny(page, pdfPath, query) {
+  const results = await page.evaluate(async paths => Promise.all(paths.map(async path => {
+    const response = await fetch(path, {cache: 'no-store'})
+    return [response.status, response.headers.get('content-disposition')]
+  })), [pdfPath, '/api/invoices/settlement?' + query])
+  assert.deepEqual(results, [[404, null], [404, null]])
+}
