@@ -286,15 +286,14 @@ artifact permission. The protected exact-pair index resolves the receipt
 after completed delivery. An authorized retry repairs an interrupted index
 write without replacing the first completed delivery.
 
-An accounting installation can call
-`GET /v1/document-disclosures/{pdfGrant}/checkout-receipt?ubl={ublGrant}`.
-Both grants must belong to the same source and still authorize that
-installation. The PDF and UBL must verify as the two originals of the same
-signed invoice. The Gateway reads the linked exact receipt and checks the
-invoice reference, current proof and both permissions before returning the
-file. The response includes its exact content identifier in the
-`x-antifraud-content-id` header. The receipt remains independent of the invoice proof. This delivery records evidence from the admitted
-issuer. Payment-provider confirmation and ERP import remain separate checks.
+A registered accounting installation retrieves the checkout receipt with an
+encrypted `read-disclosed-invoice-chunk` operation for `checkout-receipt`, pinned
+to the verified manifest version and both current grants. The PDF and UBL must
+verify as the two originals of the same signed invoice. The Gateway reads
+the linked exact receipt and checks the invoice reference, current proof
+and both permissions before returning the file. The receipt remains independent
+of the invoice proof. This delivery records evidence from the admitted issuer.
+Payment-provider confirmation and ERP import remain separate checks.
 
 An authorized audit or recovery component can use the protected
 repository's `readCompleted` method with the exact tenant, recipient,
@@ -2238,22 +2237,31 @@ paste control. The physical paper and native camera tests remain open.
 
 ### Accounting verification before draft import
 
-`GET /v1/document-disclosures/{id}/verification` lets the enrolled
-accounting client check the issuer proof for an exact invoice original
-shared from the private index. The ordinary file disclosure endpoint
-retains its existing behavior. The verification endpoint checks the
-installation, current assignment, role, expiry and withdrawal before
-verification and again before returning the result. A general file
-grant carries no invoice proof status. The recipient gets the status
-and exact disclosed artifact identifier. A verified result also carries
-the manifest version so the client can match the separately authorized
-PDF and XML. It receives no other document identifiers, signatures,
-issuer keys or information about unrelated grants.
+With registered delegated invoice Communications enabled, the accounting
+installation verifies a grant with `verify-disclosed-invoice` over encrypted
+HTTPS POST. The Gateway checks the installation, assignment, role, expiry and
+withdrawal again before returning the result. A verified result includes the
+exact artifact and manifest version. It does not include issuer keys, signature
+bytes or information about unrelated grants.
+
+On this profile the direct disclosure verification and checkout receipt GET
+routes return 404. The ordinary direct file route serves authorized documents
+outside the invoice index. It checks the source index before reading and before
+returning bytes, including when the grant came from the general file-sharing
+route. Registered installations recover PDF and UBL originals through
+version-pinned `read-disclosed-invoice-chunk` operations.
+
+The configured HTTPS and Firestore integration checks an ordinary file grant
+and a generic grant over an indexed original using the same delegated
+professional. It also checks that the exact ERPNext workload credential
+gets 404 on the direct verification, original and checkout-receipt routes.
+The same installation opens the originals through encrypted Communications,
+and withdrawal stops new receipt retrieval and import.
 
 The proof-required ERPNext pilot obtains both receipts with the enrolled
 accounting credential. It requires the same verified manifest version
-for the PDF and XML, then retrieves the originals through the normal
-authorized file endpoints and checks their exact content identifiers.
+for the PDF and XML, then retrieves the originals through the registered
+encrypted exchange and checks their exact content identifiers.
 A missing, unavailable, failed or mismatched proof stops draft import.
 Withdrawn grants lose proof and file access. The pilot runs the connector
 outside ERPNext and leaves purchase invoices as drafts.
@@ -3000,9 +3008,11 @@ ERPNext read back one draft with the three private originals and returned
 the same draft on retry. Withdrawing the UBL grant stopped new receipt
 retrieval and import through the same registered accounting installation.
 
-The direct verification endpoint remains available to compatibility profiles
-without registered invoice Communications. Separate legacy download and
-disclosure paths still require migration and acceptance. Virtual BFF tests can
+The direct indexed verification endpoint remains available to compatibility
+profiles without registered invoice Communications. On gateways with registered
+delegated custody, proof and original retrieval for disclosed invoices also use
+the encrypted exchange. Direct index listing, source-side download and
+disclosure management continue to have separate compatibility paths. Virtual BFF tests can
 mount the shared handlers with injected sessions and transport alongside the
 real portal-to-Gateway acceptance.
 

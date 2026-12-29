@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Require registered encrypted Communications for delegated invoice proof, indexed originals and the checkout receipt. Keep authorized ordinary file downloads available.
+
 - Disable direct invoice verification GET on gateways configured for registered DIDComm invoice Communications.
 
 - Clarify the Antifraud attachment contract for both document delivery and index updates.
