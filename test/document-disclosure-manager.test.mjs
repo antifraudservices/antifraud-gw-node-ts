@@ -1,4 +1,4 @@
-// Flow contract: the authenticated source grants an exact original to a verified accounting assignment and installation. The same connection discovers and reads it until expiry, assignment suspension or owner revocation. A different source, employee, role or installation cannot discover or read it. In-flight discovery and reads are checked again before metadata or bytes leave. Grant creation rechecks both assignments after the original read and before persistence.
+// Flow contract: the authenticated source grants an exact original to a verified accounting assignment and installation. The same connection discovers and reads it until expiry, assignment suspension or owner revocation. A different source, employee, role or installation cannot discover or read it. In-flight discovery and reads are checked again before metadata or bytes leave. Grant creation rechecks both assignments after the original read and before persistence. Encrypted downloads check the exact signed grant and deny a different installation or an in-flight withdrawal.
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
 import test from 'node:test'
@@ -147,4 +147,38 @@ test('download withholds bytes when the grant is revoked during the final sessio
 test('rejects a storage result whose bytes do not match the granted original', async () => {
   const {create} = fixture({storedBytes: Buffer.alloc(bytes.length)})
   await assert.rejects(create(), {code: 'unavailable'})
+})
+
+
+test('binds a delegated encrypted invoice chunk to the exact signed grant and live installation', async () => {
+  let revokeOnRead = false
+  const {manager} = fixture({async beforeRead() {
+    if (revokeOnRead) await manager.revoke(owner, grant.id)
+  }})
+  const grant = await manager.createForInvoice(owner, {artifactId, recipientReference: 'connection:erpnext', expiresAt: 200},
+    'uploaded', async () => owner)
+  const manifestVersion = buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update('invoice-version').digest())
+  const proof = {status: 'verified', artifactId, manifestVersion, representation: 'invoice-pdf',
+    issuerReference: 'org:clinic', invoiceReference: 'invoice:synthetic'}
+  const verify = {async checkForGrant() {return proof}}
+  const operation = {type: 'DigitalDocument', id: artifactId, meta: {
+    grantId: grant.id, manifestVersion, representation: 'invoice-pdf', offset: 0,
+    request: {method: 'GET', operation: 'read-disclosed-invoice-chunk'},
+  }}
+  let live = recipient
+  const execute = (job = operation) => manager.executeInvoiceCommunicationBatch(recipient, {
+    messageId: 'synthetic-message', threadId: 'synthetic-thread',
+    entries: [{communication: {id: 'download'}, attachments: [], operations: [job]}],
+  }, async () => live, verify)
+  const replied = await execute()
+  assert.equal(replied.results[0].receipt.manifestVersion, manifestVersion)
+  assert.deepEqual(Buffer.from(replied.attachments[0].data.base64, 'base64url'), bytes)
+  assert.deepEqual(replied.body.data[0].relationships.attachments.data,
+    [{type: 'Attachment', id: replied.attachments[0].id}])
+  live = {...recipient, installationReference: 'installation:other'}
+  await assert.rejects(execute, {code: 'unavailable'})
+  live = recipient
+  await assert.rejects(() => execute({...operation, id: manifestVersion}), {code: 'unavailable'})
+  revokeOnRead = true
+  await assert.rejects(execute, {code: 'unavailable'})
 })

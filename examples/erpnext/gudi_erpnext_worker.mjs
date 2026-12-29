@@ -3,7 +3,8 @@ import {spawn} from 'node:child_process'
 import {once} from 'node:events'
 import {readFile} from 'node:fs/promises'
 import {createInterface} from 'node:readline'
-import {fileURLToPath} from 'node:url'
+import {isAbsolute} from 'node:path'
+import {fileURLToPath, pathToFileURL} from 'node:url'
 import * as sdk from 'antifraud-sdk-node-ts'
 
 const destination = fileURLToPath(new URL('./gudi_erpnext_worker.py', import.meta.url))
@@ -101,6 +102,21 @@ export async function importDisclosedInvoices({discover, readInvoice, manifestVe
   return result
 }
 
+export function createDisclosedInvoiceSource(invoiceSdk, client, requireCheckoutReceipt) {
+  return {
+    discover: () => invoiceSdk.discoverDisclosedInvoicePairs(client),
+    async readInvoice(pair) {
+      const invoice = await invoiceSdk.readDisclosedInvoiceForDraft(client, pair)
+      if (!requireCheckoutReceipt) return invoice
+      if (typeof client.readDisclosedCheckoutReceipt !== 'function') {
+        throw new Error('Install the approved SDK with scoped checkout receipt downloads.')
+      }
+      return {...invoice, checkoutReceipt: await client.readDisclosedCheckoutReceipt(pair.pdf.id, pair.ubl.id,
+        {pdfArtifactId: pair.pdf.artifactId, manifestVersion: pair.manifestVersion})}
+    },
+  }
+}
+
 async function run(configPath, manifestVersion) {
   if (!configPath || manifestVersion === '') throw new Error('Select the worker configuration and optionally an invoice version.')
   const config = JSON.parse(await readFile(configPath, 'utf8'))
@@ -110,21 +126,28 @@ async function run(configPath, manifestVersion) {
   if (!sdk.discoverDisclosedInvoicePairs || !sdk.readDisclosedInvoiceForDraft) {
     throw new Error('Install the approved SDK with invoice discovery and draft readback.')
   }
+  const custodyPath = process.env.ANTIFRAUD_ACCOUNTING_COMMUNICATION_MODULE
+  let invoiceCommunication
+  if (custodyPath !== undefined) {
+    if (!isAbsolute(custodyPath) || !/\.m?js$/u.test(custodyPath)
+      || typeof sdk.AntifraudGatewayClient.prototype.prepareDisclosedInvoiceVerification !== 'function') {
+      throw new Error('Encrypted accounting requires an approved custody module and compatible SDK.')
+    }
+    const {openRegisteredInvoiceCommunication} = await import(pathToFileURL(custodyPath).href)
+    if (typeof openRegisteredInvoiceCommunication !== 'function') throw new Error('Missing registered accounting custody.')
+    invoiceCommunication = await openRegisteredInvoiceCommunication()
+    if (typeof invoiceCommunication?.seal !== 'function' || typeof invoiceCommunication?.openVerifiedReply !== 'function') {
+      throw new Error('Missing registered accounting custody.')
+    }
+  }
   const client = new sdk.AntifraudGatewayClient({
     baseUrl: config.gatewayOrigin,
     bearerCredential: async () => bearer,
     allowLocalTestEndpoint: config.allowLoopbackTest === true,
+    ...(invoiceCommunication ? {invoiceCommunication} : {}),
   })
   return importDisclosedInvoices({
-    discover: () => sdk.discoverDisclosedInvoicePairs(client),
-    async readInvoice(pair) {
-      const invoice = await sdk.readDisclosedInvoiceForDraft(client, pair)
-      if (config.profile?.require_checkout_receipt !== true) return invoice
-      if (typeof client.readDisclosedCheckoutReceipt !== 'function') {
-        throw new Error('Install the approved SDK with scoped checkout receipt downloads.')
-      }
-      return {...invoice, checkoutReceipt: await client.readDisclosedCheckoutReceipt(pair.pdf.id, pair.ubl.id)}
-    },
+    ...createDisclosedInvoiceSource(sdk, client, config.profile?.require_checkout_receipt === true),
     manifestVersion,
     profile: config.profile, erpnextOrigin: config.erpnextOrigin, caFile: config.erpnextCaFile,
     allowLoopbackTest: config.allowLoopbackTest === true, credential,

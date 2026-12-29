@@ -73,6 +73,8 @@ export type DocumentServiceSource = Readonly<{
     firestore: ConstructorParameters<typeof FirestoreInvoiceCommunicationJobs>[0]
     prefix: string
     resolveEnrollment(binding: DocumentAccessTokenBinding, actor: WorkforceActor): Promise<RegisteredInvoiceCommunicationEnrollment | undefined>
+    resolveDisclosureEnrollment?(binding: DocumentAccessTokenBinding,
+      recipient: DocumentDisclosureRecipient): Promise<RegisteredInvoiceCommunicationEnrollment | undefined>
   }>
   invoiceIssuing?: InvoiceIssuingDependencies
   invoiceSettlements?: Readonly<{
@@ -261,23 +263,12 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
     const communicationSource = source.invoiceCommunications
     if (communicationSource !== undefined && (!invoiceProofVerification
       || typeof communicationSource?.resolveEnrollment !== 'function'
+      || (communicationSource.resolveDisclosureEnrollment !== undefined
+        && typeof communicationSource.resolveDisclosureEnrollment !== 'function')
       || typeof communicationSource.firestore?.collection !== 'function'
       || typeof communicationSource.firestore?.runTransaction !== 'function')) {
       throw new Error('Configured invoice Communications require protected invoice verification, durable jobs and registered custody.')
     }
-    const invoiceCommunications = communicationSource && invoiceProofVerification && new EncryptedInvoiceCommunicationExchange({
-      jobs: new FirestoreInvoiceCommunicationJobs(communicationSource.firestore, communicationSource.prefix),
-      verification: invoiceProofVerification,
-      async authenticate(credential) {
-        const authorization = await auth.resolveSourceAuthorization(credential)
-        if (!authorization?.actor.capabilities.includes('confidential-artifact:read')) return undefined
-        const {actor, binding} = authorization
-        const enrollment = await communicationSource.resolveEnrollment(binding, actor)
-        if (!enrollment || typeof enrollment.open !== 'function' || typeof enrollment.seal !== 'function') return undefined
-        return {actor, clientId: binding.clientId, enrollmentVersion: enrollment.enrollmentVersion,
-          open: enrollment.open.bind(enrollment), seal: enrollment.seal.bind(enrollment)}
-      },
-    })
     const settlementSource = source.invoiceSettlements
     if (settlementSource && (!source.invoiceIndexRepository || !invoiceProofVerification
       || typeof settlementSource.authority?.resolveAuthorizedInvoice !== 'function'
@@ -311,6 +302,31 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
           getRegisteredIssuer: async (owner, artifactId) => (await invoiceProofs.resolveEvidence(owner, artifactId))?.issuerReference,
         },
       } : {}),
+    })
+    const invoiceCommunications = communicationSource && invoiceProofVerification && new EncryptedInvoiceCommunicationExchange({
+      jobs: new FirestoreInvoiceCommunicationJobs(communicationSource.firestore, communicationSource.prefix),
+      verification: invoiceProofVerification,
+      async authenticate(credential) {
+        const authorization = await auth.resolveSourceAuthorization(credential)
+        if (!authorization?.actor.capabilities.includes('confidential-artifact:read')) return undefined
+        const {actor, binding} = authorization
+        const enrollment = await communicationSource.resolveEnrollment(binding, actor)
+        if (!enrollment || typeof enrollment.open !== 'function' || typeof enrollment.seal !== 'function') return undefined
+        return {actor, clientId: binding.clientId, enrollmentVersion: enrollment.enrollmentVersion,
+          open: enrollment.open.bind(enrollment), seal: enrollment.seal.bind(enrollment)}
+      },
+      ...(communicationSource.resolveDisclosureEnrollment ? {disclosures: {
+        manager, verifier: invoiceProofVerification,
+        async authenticate(credential: string) {
+          const authorization = await auth.resolveRecipientAuthorization(credential, 'verify')
+          if (!authorization) return undefined
+          const {recipient, binding} = authorization
+          const enrollment = await communicationSource.resolveDisclosureEnrollment?.(binding, recipient)
+          if (!enrollment || typeof enrollment.open !== 'function' || typeof enrollment.seal !== 'function') return undefined
+          return {recipient, clientId: binding.clientId, enrollmentVersion: enrollment.enrollmentVersion,
+            open: enrollment.open.bind(enrollment), seal: enrollment.seal.bind(enrollment)}
+        },
+      }} : {}),
     })
     const configuredSigning = source.fulfillmentSigning
     const signing = configuredSigning && scan ? {

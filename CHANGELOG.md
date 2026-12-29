@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Serve delegated invoice discovery, proof, original bytes and paired checkout receipts through registered encrypted Communications. Bind the current recipient role or workload, source authorization and installation to replies.
+
 - Return bounded encrypted attachments for exact indexed PDF, UBL and checkout receipt reads over registered invoice Communications. Recheck the current buyer and issuer proof for each reply.
 
 - Pin the published Antifraud Node SDK 0.7.0 for exact invoice versions, receipts and registered verification.

@@ -7,7 +7,9 @@ import {
   buildSha3_384EvidenceContentIdFromDigest,
 } from 'antifraud-data-utils-ts'
 import type {ConfidentialArtifactRepository, WorkforceActor} from './index.js'
-import type {IndexedInvoice} from './invoice-document-index.js'
+import {InvoiceIndexError, type IndexedInvoice} from './invoice-document-index.js'
+import {encodeInvoiceCommunicationChunk, invoiceCommunicationMediaTypes, parseInvoiceChunkRequest,
+  type AdmittedInvoiceCommunicationBatch} from './invoice-communication-attachment.js'
 import type {LinkedDocumentManager} from './linked-document-manager.js'
 import {
   canPerformInvoiceOperation, canReceiveFromSource, normalizeDocumentRecipient, sameDocumentRecipient as sameRecipient, type DocumentDisclosureRecipient, type InvoiceWorkloadOperation, type InvoiceWorkloadRecipient,
@@ -433,6 +435,7 @@ export class DocumentDisclosureManager {
   async readCheckoutReceipt(
     principal: DocumentDisclosureRecipient, pdfGrant: string, ublGrant: string, reauthenticate: ReauthenticateRecipient,
     verifier?: Pick<InvoiceProofVerification, 'checkForGrant'>,
+    expected?: Readonly<{pdfArtifactId: string; manifestVersion: string}>,
   ): ReturnType<ConfidentialArtifactRepository['get']> {
     const findReceipt = this.#dependencies.findCheckoutReceipt
     if (!findReceipt || !verifier || pdfGrant === ublGrant) throw new DocumentDisclosureError('unavailable')
@@ -455,6 +458,9 @@ export class DocumentDisclosureManager {
           return {manifestVersion: pdfProof.manifestVersion, invoiceReference: pdfProof.invoiceReference}
         }
         const proof = await verify()
+        if (expected && (pdfArtifactId !== expected.pdfArtifactId || proof.manifestVersion !== expected.manifestVersion)) {
+          throw new DocumentDisclosureError('unavailable')
+        }
         const artifactId = await findReceipt(pdf.source, {pdfArtifactId, ublArtifactId})
         if (!artifactId) throw new DocumentDisclosureError('unavailable')
         const receipt = await this.#readOriginal(artifactId, pdf.source)
@@ -473,6 +479,71 @@ export class DocumentDisclosureManager {
       throw new DocumentDisclosureError('unavailable')
     }
     return result.receipt
+  }
+
+  async executeInvoiceCommunicationBatch(principal: DocumentDisclosureRecipient, batch: AdmittedInvoiceCommunicationBatch,
+    reauthenticate: ReauthenticateRecipient, verifier: Pick<InvoiceProofVerification, 'checkForGrant'>) {
+    if (batch.entries.length !== 1) throw new InvoiceIndexError('invalid')
+    const [entry] = batch.entries
+    if (entry.attachments.length || entry.operations.length !== 1) throw new InvoiceIndexError('invalid')
+    const [job] = entry.operations
+    const {request, manifestVersion, grantId, ublGrantId, representation, offset, cursor} = job.meta
+    if (request.operation === 'discover-disclosed-invoices') {
+      if (job.type !== 'DigitalDocument' || job.id !== 'invoice-disclosure-index' || request.method !== 'GET'
+        || (cursor !== undefined && typeof cursor !== 'string') || grantId !== undefined || ublGrantId !== undefined
+        || manifestVersion !== undefined || representation !== undefined || offset !== undefined) throw new InvoiceIndexError('invalid')
+      const page = await this.listPage(principal, cursor, reauthenticate)
+      return {inReplyTo: batch.messageId, threadId: batch.threadId,
+        results: [{communicationId: entry.communication.id, receipt: page}]}
+    }
+    if (job.type !== 'DigitalDocument' || request.method !== 'GET' || typeof grantId !== 'string' || !identifier.test(grantId)
+      || (manifestVersion !== undefined && typeof manifestVersion !== 'string') || cursor !== undefined) {
+      throw new InvoiceIndexError('invalid')
+    }
+    try {
+      assertSha3_384EvidenceContentId(job.id)
+      if (manifestVersion !== undefined) assertSha3_384EvidenceContentId(manifestVersion)
+    } catch {
+      throw new InvoiceIndexError('invalid')
+    }
+    const verifyOnly = request.operation === 'verify-disclosed-invoice'
+    if (verifyOnly && (representation !== undefined || offset !== undefined || ublGrantId !== undefined)) {
+      throw new InvoiceIndexError('invalid')
+    }
+    if (!verifyOnly && (request.operation !== 'read-disclosed-invoice-chunk' || typeof manifestVersion !== 'string')) {
+      throw new InvoiceIndexError('invalid')
+    }
+    const chunk = verifyOnly ? undefined : parseInvoiceChunkRequest(representation, offset)
+    const receiptDownload = chunk?.representation === 'checkout-receipt'
+    if (receiptDownload ? typeof ublGrantId !== 'string' || !identifier.test(ublGrantId) || ublGrantId === grantId
+      : ublGrantId !== undefined) throw new InvoiceIndexError('invalid')
+
+    const proof = async () => {
+      const checked = await this.checkInvoiceProof(principal, grantId, reauthenticate, verifier)
+      const expectedRole = receiptDownload ? 'invoice-pdf' : chunk?.representation
+      if (checked.status !== 'verified' || checked.artifactId !== job.id || !checked.representation
+        || (manifestVersion !== undefined && checked.manifestVersion !== manifestVersion)
+        || (expectedRole && checked.representation !== expectedRole)) throw new InvoiceIndexError('unavailable')
+      return checked
+    }
+    const checked = await proof()
+    let part
+    let checkoutReceiptArtifactId: string | undefined
+    if (chunk) {
+      const original = receiptDownload
+        ? await this.readCheckoutReceipt(principal, grantId, ublGrantId as string, reauthenticate, verifier,
+          {pdfArtifactId: job.id, manifestVersion: checked.manifestVersion})
+        : await this.read(principal, grantId, reauthenticate)
+      if (original.mediaType !== invoiceCommunicationMediaTypes[chunk.representation]
+        || !isDeepStrictEqual(await proof(), checked)) throw new InvoiceIndexError('unavailable')
+      const artifactId = receiptDownload
+        ? buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update(original.bytes).digest()) : job.id
+      part = encodeInvoiceCommunicationChunk(entry.communication.id, artifactId, original.bytes, chunk)
+      if (receiptDownload) checkoutReceiptArtifactId = artifactId
+    }
+    return {inReplyTo: batch.messageId, threadId: batch.threadId,
+      results: [{communicationId: entry.communication.id, receipt: {...checked,
+        ...(checkoutReceiptArtifactId ? {checkoutReceiptArtifactId} : {})}}], ...part}
   }
 
   async checkInvoiceProof(
