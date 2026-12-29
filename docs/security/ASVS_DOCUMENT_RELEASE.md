@@ -270,6 +270,9 @@ custody for both encrypted POSTs. The local HTTPS and Firestore test exercised
 the reusable BFF and SDK, denied the direct list GET on the paging profile,
 and rejected a foreign tenant and a withdrawn assignment. The SDK BFF test
 also withdrew the portal session during the reply and withheld the page.
+Both actual Antifraud portals repeated the index, proof and exact file download
+in Chromium. The Gateway saw only registered POSTs. A foreign session saw no
+matching index entry, and a withdrawn session lost index and receipt access.
 This adds local evidence for ASVS 5.0.0 V8.2.2 and V8.3.1.
 [Registered invoice HTTPS composition](../../test/firestore-invoice-communication-http.emulator.mjs)
 

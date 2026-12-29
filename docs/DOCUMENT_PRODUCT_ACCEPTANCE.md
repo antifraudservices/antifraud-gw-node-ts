@@ -3220,6 +3220,17 @@ matches. The direct Gateway list GET returns 404 with this profile enabled.
 A deployment must update its portal BFFs to use the registered SDK and session
 custody before enabling this setting.
 
+The local Chromium composition used the packed Antifraud Node SDK candidate
+from `f468431` and both actual Antifraud portals. Each portal listed the owner's
+exact signed PDF and UBL entries, verified their proof, and downloaded the
+unchanged originals and payment receipt. A foreign session saw no matching
+entry and received 404 for the copied receipt URL. Withdrawing the owner's
+portal session denied the saved invoice list and receipt. The Gateway trace
+contained only the registered submission and reply POST endpoints during each
+browser run. The same test separately recovered the signed PDF and unsigned
+FHIR R4/R5 projections through the CH Personal server handler. The invoice
+records in this composition came from the local Firestore emulator.
+
 On the registered invoice profile, direct Gateway GET requests for an
 indexed invoice's verification or file return the same 404 for known and
 unknown artifact identifiers. An authenticated buyer uses the enrolled
@@ -3889,6 +3900,19 @@ The browser upload itself used protected Firestore storage.
 | `qualification-education-na` | 4 | `5d2522a19a0ab8852f60184faf61e6f6372afd39299bab1358fd349645109782` |
 | `qualification-education-na` | 5 | `d60d857d147835f3a3e2071d6aff30ed84425b6fe75b1409efc07204682fad45` |
 | `identity-global` | 3 | `27dd405be15504438c8c528bc6c26a12d02309d6343a150afdce0ce77e58d50d` |
+
+Run `261229-utc-235500` repeated the local qualification and identity gate
+with the packed Node SDK candidate from `f468431` used in both invoice portals.
+The Gateway read the committed state through its enrolled local identity,
+and the verifier matched every transaction to both peer and orderer blocks
+with validation code 0.
+
+| Channel | Block | Committed transaction ID |
+| --- | ---: | --- |
+| `qualification-education-na` | 3 | `9956a75467f94a6cbae041e900ba9ad24ecc22bd366ce283eeaae4c391965a56` |
+| `qualification-education-na` | 4 | `3f8655ebd1c6ebaed2ac18b2ee49489774ecf6e04cce70ff2780b938ac1ee41b` |
+| `qualification-education-na` | 5 | `89ab032e4d78e9514e28828fbb9623a38d4261cbe7c51ceaad2f8259c0324dbd` |
+| `identity-global` | 3 | `327d8dc00d394f2aefc5086f00d0131d4d097b58608e93a35a5205c1253f8d7b` |
 
 This evidence covers the local qualification and global identity adapters.
 Deployed Gateway identities, independent regional peer membership, and
