@@ -11,8 +11,9 @@ import {
   invoiceSettlementRecordOperation, type SettlementRecording,
 } from './invoice-settlement-communication.js'
 import {invoiceSettlementReadCapability, invoiceSettlementRecordCapability} from './firestore-invoice-settlement.js'
-import {executeSectionOriginalRead, executeSectionReadBatch, sectionCatalogOperation, sectionListOperation,
-  sectionOriginalOperation, sectionReadCapability} from './document-section-communication.js'
+import {executeSectionLink, executeSectionOriginalRead, executeSectionReadBatch, sectionCatalogOperation, sectionListOperation,
+  sectionLinkPreviewOperation, sectionLinkRegistrationOperation, sectionOriginalOperation, sectionReadCapability,
+  sectionWriteCapability} from './document-section-communication.js'
 
 export const invoiceCommunicationPath = '/v1/didcomm/communications'
 export const invoiceCommunicationResultPath = invoiceCommunicationPath + '/_result'
@@ -22,7 +23,7 @@ type Batch = Parameters<VerificationWorker['executeCommunicationBatch']>[1] & Re
 type DisclosedWorker = Pick<DocumentDisclosureManager, 'executeInvoiceCommunicationBatch'>
 type Reply = Awaited<ReturnType<VerificationWorker['executeCommunicationBatch']
   | DisclosedWorker['executeInvoiceCommunicationBatch'] | typeof executeInvoiceSettlementBatch | typeof executeInvoiceSettlementReceipt
-  | typeof executeSectionReadBatch | typeof executeSectionOriginalRead>>
+  | typeof executeSectionReadBatch | typeof executeSectionOriginalRead | typeof executeSectionLink>>
 export type RegisteredInvoiceCommunicationEnrollment = Readonly<{
   /** Changes with registered keys or enrollment authority. */
   enrollmentVersion: string
@@ -44,6 +45,7 @@ export class EncryptedInvoiceCommunicationExchange {
     settlements?: Parameters<typeof executeInvoiceSettlementBatch>[3]
     settlementRecording?: SettlementRecording
     sections?: Parameters<typeof executeSectionReadBatch>[2] & Parameters<typeof executeSectionOriginalRead>[2]
+      & Parameters<typeof executeSectionLink>[2]
     authenticate(credential: string): Promise<SourceEnrollment | undefined>
     disclosures?: Readonly<{
       manager: DisclosedWorker
@@ -132,12 +134,14 @@ export class EncryptedInvoiceCommunicationExchange {
     const readSettlement = operations.has(invoiceSettlementReadOperation)
     const readSectionOriginal = operations.has(sectionOriginalOperation)
     const readSections = readSectionOriginal || operations.has(sectionCatalogOperation) || operations.has(sectionListOperation)
+    const linkSections = operations.has(sectionLinkPreviewOperation) || operations.has(sectionLinkRegistrationOperation)
     const sourceCapability = recordReceipt ? invoiceSettlementRecordCapability
-      : readSettlement ? invoiceSettlementReadCapability : readSections ? sectionReadCapability : 'confidential-artifact:read'
+      : readSettlement ? invoiceSettlementReadCapability : linkSections ? sectionWriteCapability
+        : readSections ? sectionReadCapability : 'confidential-artifact:read'
     const {settlements, settlementRecording, sections} = this.ports
     if ((recordReceipt && (!settlementRecording || !('actor' in enrolled)))
       || (readSettlement && (!settlements || !('actor' in enrolled)))) throw new InvoiceIndexError('unavailable')
-    if (readSections && (!sections || !('actor' in enrolled))) throw new InvoiceIndexError('unavailable')
+    if ((readSections || linkSections) && (!sections || !('actor' in enrolled))) throw new InvoiceIndexError('unavailable')
 
     const refresh = async () => {
       const current = await this.#current(credential, 'actor' in enrolled ? 'source' : 'disclosed')
@@ -161,6 +165,7 @@ export class EncryptedInvoiceCommunicationExchange {
         if (recordReceipt && settlementRecording) {
           return executeInvoiceSettlementReceipt(batch, current.actor, refreshActor, settlementRecording, phase)
         }
+        if (linkSections && sections && !readSettlement) return executeSectionLink(batch, refreshActor, sections, phase)
         if (readSections && sections && !readSettlement) return readSectionOriginal
           ? executeSectionOriginalRead(batch, refreshActor, sections) : executeSectionReadBatch(batch, refreshActor, sections)
         return readSettlement && settlements
@@ -182,5 +187,6 @@ export function canUseRegisteredInvoiceSource(actor: WorkforceActor, readSettlem
   return actor.capabilities.includes('confidential-artifact:read')
     || (readSettlement && actor.capabilities.includes(invoiceSettlementReadCapability))
     || (recordReceipt && actor.capabilities.includes(invoiceSettlementRecordCapability))
-    || (readSections && actor.capabilities.includes(sectionReadCapability))
+    || (readSections && (actor.capabilities.includes(sectionReadCapability)
+      || (actor.capabilities.includes(sectionWriteCapability) && actor.capabilities.includes('linked-document:register'))))
 }

@@ -100,14 +100,31 @@ export class LinkedDocumentManager {
 
   registerInSection(actor: WorkforceActor, reference: ProviderDocumentReference, section: string,
     validate: (receipt: RegisteredLinkedDocument) => void | Promise<void>,
+    expectedId?: string,
   ): Promise<RegisteredLinkedDocument> {
-    return this.#register(actor, reference, undefined, validate, section)
+    return this.#register(actor, reference, expectedId, validate, section)
   }
 
-  async #register(
-    actor: WorkforceActor, reference: ProviderDocumentReference, expectedId?: string,
-    validate?: ValidateLinkedOriginal, section?: string,
-  ): Promise<RegisteredLinkedDocument> {
+  async previewInSection(actor: WorkforceActor, reference: ProviderDocumentReference,
+    section: string): Promise<RegisteredLinkedDocument> {
+    const source = this.#registrationSource(actor, reference)
+    const {artifactId, mediaType, fileName} = await this.#recover(source, reference, undefined, section)
+    return {artifactId, mediaType, fileName}
+  }
+
+  async confirmInSection(actor: WorkforceActor, reference: ProviderDocumentReference,
+    section: string, artifactId: string): Promise<RegisteredLinkedDocument> {
+    const source = this.#registrationSource(actor, reference)
+    const binding = await this.dependencies.repository.get({...source, section}, artifactId)
+    if (!binding || binding.providerReference !== reference.providerReference || binding.documentReference !== reference.documentReference) {
+      throw new LinkedDocumentError('unavailable')
+    }
+    const original = await this.#recover(source, reference, artifactId, section)
+    if (original.mediaType !== binding.mediaType) throw new LinkedDocumentError('unavailable')
+    return {artifactId, mediaType: binding.mediaType, fileName: binding.fileName}
+  }
+
+  #registrationSource(actor: WorkforceActor, reference: ProviderDocumentReference): LinkedDocumentSource {
     if (!actor.active || !actor.groupReferences.length || !actor.capabilities.includes('linked-document:register')
       || typeof actor.tenantId !== 'string' || !scopeReferenceShape.test(actor.tenantId)
       || typeof actor.organizationReference !== 'string' || !scopeReferenceShape.test(actor.organizationReference)) {
@@ -119,8 +136,15 @@ export class LinkedDocumentManager {
       throw new LinkedDocumentError('invalid')
     }
 
-    const source = {tenantId: actor.tenantId, organizationReference: actor.organizationReference}
-    const candidate = {providerReference, documentReference}
+    return {tenantId: actor.tenantId, organizationReference: actor.organizationReference}
+  }
+
+  async #register(
+    actor: WorkforceActor, reference: ProviderDocumentReference, expectedId?: string,
+    validate?: ValidateLinkedOriginal, section?: string,
+  ): Promise<RegisteredLinkedDocument> {
+    const source = this.#registrationSource(actor, reference)
+    const candidate = {providerReference: reference.providerReference, documentReference: reference.documentReference}
     const original = await this.#recover(source, candidate, expectedId, section)
     if (validate) await validate(original)
     const {artifactId, mediaType, fileName} = original

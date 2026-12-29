@@ -46,7 +46,7 @@ export class SectionDocumentError extends Error {
 
 export type SectionIndexDependencies = Readonly<{
   repository: SectionDocumentIndexRepository
-  linkedDocuments: Pick<LinkedDocumentManager, 'read' | 'registerInSection'>
+  linkedDocuments: Pick<LinkedDocumentManager, 'read' | 'registerInSection' | 'previewInSection' | 'confirmInSection'>
   artifactsForTenant(tenantId: string): ConfidentialArtifactRepository
   admitDocumentUpload?: AdmitDocumentUpload
   resolvePolicy(actor: WorkforceActor): Promise<readonly DocumentSection[]>
@@ -101,7 +101,7 @@ export class SectionDocumentIndex {
   }
 
   async link(actor: WorkforceActor, section: string, request: Link,
-    refreshActor: () => Promise<WorkforceActor> = async () => actor): Promise<IndexedSectionDocument> {
+    refreshActor: () => Promise<WorkforceActor> = async () => actor, expectedArtifactId?: string): Promise<IndexedSectionDocument> {
     const current = await refreshActor()
     const policy = await this.#policy(current, section, 'write')
     const allowed = requireClassification(policy, request)
@@ -110,8 +110,35 @@ export class SectionDocumentIndex {
     }, section, async receipt => {
       if (!allowed.mediaTypes.includes(receipt.mediaType)) throw new SectionDocumentError('invalid')
       await this.#confirmFiling(await refreshActor(), section, {...request, mediaType: receipt.mediaType}, 'linked')
-    })
+    }, expectedArtifactId)
     return this.#publish(actor, section, request, original, 'linked', refreshActor)
+  }
+
+  async previewLink(section: string, request: Link, refreshActor: () => Promise<WorkforceActor>) {
+    const current = await refreshActor()
+    const allowed = requireClassification(await this.#policy(current, section, 'write'), request)
+    const preview = await this.deps.linkedDocuments.previewInSection(current, {
+      providerReference: request.providerReference, documentReference: request.providerDocumentReference,
+    }, section)
+    if (!allowed.mediaTypes.includes(preview.mediaType)) throw new SectionDocumentError('invalid')
+    await this.#confirmFiling(await refreshActor(), section, {...request, mediaType: preview.mediaType}, 'linked')
+    return preview
+  }
+
+  async readFiledLink(section: string, request: Link, artifactId: string, refreshActor: () => Promise<WorkforceActor>) {
+    const current = await refreshActor()
+    const allowed = requireClassification(await this.#policy(current, section, 'write'), request)
+    const entry = await this.deps.repository.get(scope(current, section), indexedEntryId(request.documentReference, artifactId))
+    if (!entry || entry.origin !== 'linked' || entry.artifactId !== artifactId || entry.documentReference !== request.documentReference
+      || entry.classification !== request.classification || !allowed.mediaTypes.includes(entry.mediaType)) {
+      throw new SectionDocumentError('unavailable')
+    }
+    const binding = await this.deps.linkedDocuments.confirmInSection(current, {
+      providerReference: request.providerReference, documentReference: request.providerDocumentReference,
+    }, section, artifactId)
+    if (binding.mediaType !== entry.mediaType) throw new SectionDocumentError('unavailable')
+    await this.#confirmFiling(await refreshActor(), section, entry, 'linked')
+    return entry
   }
 
   async list(actor: WorkforceActor, section: string, after?: string,
@@ -171,7 +198,7 @@ export class SectionDocumentIndex {
     refreshActor: () => Promise<WorkforceActor>): Promise<IndexedSectionDocument> {
     const filing = {...reference, mediaType: original.mediaType}
     await this.#confirmFiling(await refreshActor(), section, filing, origin)
-    const entryId = createHash('sha256').update(JSON.stringify([reference.documentReference, original.artifactId])).digest('hex')
+    const entryId = indexedEntryId(reference.documentReference, original.artifactId)
     const entry = await this.deps.repository.record(scope(actor, section), Object.freeze({
       entryId, documentReference: reference.documentReference, classification: reference.classification,
       artifactId: original.artifactId, mediaType: original.mediaType, origin,
@@ -183,6 +210,10 @@ export class SectionDocumentIndex {
     }
     return entry
   }
+}
+
+function indexedEntryId(documentReference: string, artifactId: string): string {
+  return createHash('sha256').update(JSON.stringify([documentReference, artifactId])).digest('hex')
 }
 
 function contentId(bytes: Uint8Array): string {

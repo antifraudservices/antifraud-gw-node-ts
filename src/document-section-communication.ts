@@ -7,7 +7,52 @@ export const sectionCatalogOperation = 'read-document-section-catalog'
 export const sectionListOperation = 'list-document-section'
 export const sectionOriginalOperation = 'read-document-section-original'
 export const sectionReadCapability = 'document-section:read'
+export const sectionLinkPreviewOperation = 'preview-document-section-link'
+export const sectionLinkRegistrationOperation = 'register-document-section-link'
+export const sectionWriteCapability = 'document-section:write'
 const sectionOriginalLimit = 8 * 1024 * 1024
+
+export async function executeSectionLink(
+  batch: AdmittedInvoiceCommunicationBatch, refresh: () => Promise<WorkforceActor | undefined>,
+  index: Pick<SectionDocumentIndex, 'previewLink' | 'link' | 'readFiledLink'>, phase: 'submit' | 'retrieve',
+) {
+  const [entry] = batch.entries
+  if (batch.entries.length !== 1 || entry.attachments.length || entry.operations.length !== 1) {
+    throw new SectionDocumentError('invalid')
+  }
+  const {type, id: section, meta} = entry.operations[0]
+  const {documentReference, classification, providerReference, providerDocumentReference, artifactId, request} = meta
+  const previewing = request.operation === sectionLinkPreviewOperation
+  const registering = request.operation === sectionLinkRegistrationOperation
+  if (type !== 'DocumentSection'
+    || !(previewing && request.method === 'GET' || registering && request.method === 'POST')
+    || typeof documentReference !== 'string' || typeof classification !== 'string'
+    || typeof providerReference !== 'string' || typeof providerDocumentReference !== 'string'
+    || (registering ? typeof artifactId !== 'string' : artifactId !== undefined)
+    || Object.keys(meta).some(key => !['request', 'documentReference', 'classification',
+      'providerReference', 'providerDocumentReference', 'artifactId'].includes(key))) {
+    throw new SectionDocumentError('invalid')
+  }
+  const refreshWriter = async () => {
+    const actor = await refresh()
+    if (!actor?.capabilities.includes(sectionWriteCapability) || !actor.capabilities.includes('linked-document:register')) {
+      throw new SectionDocumentError('unavailable')
+    }
+    return actor
+  }
+  const selection = {documentReference, classification, providerReference, providerDocumentReference}
+  const correlation = {inReplyTo: batch.messageId, threadId: batch.threadId}
+  const communicationId = entry.communication.id
+  if (typeof artifactId !== 'string') {
+    const preview = await index.previewLink(section, selection, refreshWriter)
+    return {...correlation, results: [{communicationId, preview}]}
+  }
+  try {assertSha3_384EvidenceContentId(artifactId)} catch {throw new SectionDocumentError('invalid')}
+  const filed = phase === 'submit'
+    ? await index.link(await refreshWriter(), section, selection, refreshWriter, artifactId)
+    : await index.readFiledLink(section, selection, artifactId, refreshWriter)
+  return {...correlation, results: [{communicationId, entry: filed}]}
+}
 
 async function currentSectionReader(refresh: () => Promise<WorkforceActor | undefined>) {
   const current = await refresh()
