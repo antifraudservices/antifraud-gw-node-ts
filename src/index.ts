@@ -1226,7 +1226,8 @@ async function handleGatewayRequest(
       : undefined
     if (invoiceVerification && input.invoiceIndex) {
       response.setHeader('cache-control', 'no-store')
-      if (url.search) throw new InvoiceIndexError('invalid')
+      const includeOriginals = url.search === '?originals=1'
+      if (url.search && !includeOriginals) throw new InvoiceIndexError('invalid')
       const artifactId = decodeURIComponent(invoiceVerification[1])
       if (!input.invoiceProofVerification) {
         await input.invoiceIndex.exactEntry(actor, artifactId)
@@ -1234,7 +1235,7 @@ async function handleGatewayRequest(
         writeJson(response, 200, {status: 'unavailable', artifactId})
         return
       }
-      writeJson(response, 200, await input.invoiceProofVerification.check(actor, artifactId, refreshInvoiceActor))
+      writeJson(response, 200, await input.invoiceProofVerification.check(actor, artifactId, refreshInvoiceActor, includeOriginals))
       return
     }
 

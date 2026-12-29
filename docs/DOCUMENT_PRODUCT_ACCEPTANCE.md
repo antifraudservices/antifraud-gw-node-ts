@@ -2759,6 +2759,17 @@ still requires configured identity and ERP enrollment evidence.
   the indexed original, document disclosure and issuer-proof contracts.
 
 
+### Verified invoice originals for healthcare presentation
+
+An authorized reader of the private invoice index may request
+`GET /v1/document-index/invoices/{artifactId}/verification?originals=1`.
+A verified result supplies the exact PDF and UBL identifiers from the same
+issuer manifest only when both entries are currently readable in that
+organization's index. This returns references. Each later download requires
+current access. Default verification and the professional disclosure API
+retain their existing response shapes. A clinical portal remains responsible
+for checking its own subject authorization and producing a FHIR projection.
+
 ### Professional licence purchase and accounting retrieval
 
 A composed local run started from a confirmed CAD 2.50 order in the SOS

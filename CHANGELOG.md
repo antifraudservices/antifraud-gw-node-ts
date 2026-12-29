@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Resolve the PDF and UBL identifiers for one verified invoice under current access to both originals in the same private index.
+
 - Record the composed local professional licence journey through organization proof, scoped retrieval, idempotent ERPNext import and revoked access.
 
 - Let an authorized accounting installation retrieve a sandbox checkout receipt through both current invoice disclosures. Match the signed manifest and invoice reference, check the exact bytes and recheck both grants before release. An opt-in ERPNext installation retains the exact receipt as a third private draft attachment.
