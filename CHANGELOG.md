@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Record partial ASVS evidence for cryptographic failure handling and rejection of changed Communication ciphertext in the shared receiver.
+
 - Compose the Chromium emergency Task readback with clinical billing. Use the same patient, clinic and service request in the Claim, the signed invoice intake and both FHIR projections.
 
 - Specify the HL7 FHIR attachment adapter boundary and the iCalendar example for Communication delivery and index updates.
