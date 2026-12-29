@@ -1366,7 +1366,8 @@ async function handleGatewayRequest(
     const settlement = url.pathname.match(/^\/v1\/document-index\/invoice-settlements\/([A-Za-z0-9][A-Za-z0-9_.:-]{0,127})$/u)
     if (settlement && input.invoiceSettlements && (request.method === 'GET' || request.method === 'POST')) {
       response.setHeader('cache-control', 'no-store')
-      if (request.method === 'GET' && input.invoiceCommunications?.servesInvoiceSettlements) {
+      if ((request.method === 'GET' && input.invoiceCommunications?.servesInvoiceSettlements)
+        || (request.method === 'POST' && input.invoiceCommunications?.servesInvoiceSettlementRecording)) {
         writeJson(response, 404, {error: 'Invoice settlement is unavailable.'})
         return
       }

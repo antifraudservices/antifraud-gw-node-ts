@@ -16,6 +16,7 @@
 // 15. With the Professional browser gate enabled, use its deployed-style Next.js BFF and deny delegated invoice access after grant withdrawal.
 // 16. A registered settlement reader uses encrypted POST for the exact invoice balance. Direct GET, stale replies, other tenants and document-only scopes are denied.
 // 17. The registered balance browser profile uses the same live Gateway with settlement GET disabled and separately enrolled billing custody.
+// 18. Record the provider-verified reimbursement over encrypted POST. Replay the committed result without another write.
 import assert from 'node:assert/strict'
 import {createHash, generateKeyPairSync, randomBytes, randomUUID, sign} from 'node:crypto'
 import test from 'node:test'
@@ -239,7 +240,7 @@ test('reconciles direct payment and reimbursement independently across Gateway c
   const epoch = 1800000000
   const assignment = ({tenantId, organizationReference, employeeReference, assignmentReference}) =>
     ({tenantId, organizationReference, employeeReference, assignmentReference})
-  const sourceActors = {owner, clinic, foreign, unscoped: {...clinic, assignmentReference: 'assignment:read-only',
+  const sourceActors = {owner, clinic, recorder: clinic, foreign, unscoped: {...clinic, assignmentReference: 'assignment:read-only',
     capabilities: ['confidential-artifact:read']}}
   const recipient = {...assignment(clinic), roleReference: 'role:billing', installationReference: 'installation:professional'}
   const connection = 'connection:clinic-professional'
@@ -301,6 +302,7 @@ test('reconciles direct payment and reimbursement independently across Gateway c
       owner: 'invoice:settlement:read document:read-own document:disclose',
       foreign: 'invoice:settlement:read document:read-own',
       clinic: clinic.capabilities.join(' '),
+      recorder: 'invoice:settlement:record',
       unscoped: 'document:read-own',
       professional: 'document:retrieve',
     }
@@ -526,20 +528,13 @@ test('reconciles direct payment and reimbursement independently across Gateway c
   assertAllocation(ownerPaid, [10000, 2000, 8000, 0, 0, 8000])
   assert.equal(ownerPaid.invoiceBalanceMinor, 0)
   assert.equal(ownerPaid.ownerReimbursementBalanceMinor, 8000)
-  const reimbursementResponse = await send(reimbursement, 'clinic', {receiptReference: 'insurer-reimbursed'},
-    invoices.get(reimbursement).invoiceVersion)
-  assert.equal(reimbursementResponse.status, 200)
-  const final = await reimbursementResponse.json()
-  assertAllocation(final, [10000, 2000, 8000, 0, 0, 0])
-  assert.equal(final.invoiceBalanceMinor, 0)
-  assert.equal(final.ownerReimbursementBalanceMinor, 0)
-  assert.deepEqual(await reopened.read(owner, reimbursement), final)
-  await t.test('reads the exact settlement through registered encrypted Communications', async child => {
+  let final
+  await t.test('records and reads the exact settlement through registered encrypted Communications', async child => {
     const enroll = await createHealthInvoiceCustody(cryptography)
-    const subjects = ['owner', 'clinic', 'foreign', 'unscoped']
+    const subjects = ['owner', 'clinic', 'recorder', 'foreign', 'unscoped']
     const credentials = new Map(await Promise.all(subjects.map(async subject => [subject, await enroll(tokenBinding(subject))])))
     const registered = await gw.createConfiguredAntifraudServer(environment, {async openDocuments() {
-      return {...source, invoiceCommunications: {firestore: other, prefix, settlements: true,
+      return {...source, invoiceCommunications: {firestore: other, prefix, settlements: true, receiptRecording: true,
         async resolveEnrollment(binding) {
           return credentials.get(binding.subject)?.enrollment
         },
@@ -559,7 +554,9 @@ test('reconciles direct payment and reimbursement independently across Gateway c
     const exchange = (url, subject, request) => fetch(origin + url, {
       method: 'POST', headers: headers(subject), body: JSON.stringify({request}),
     })
-    async function prepare(subject, version = invoiceVersion) {
+    async function prepare(subject, version = invoiceVersion, receiptReference) {
+      const request = receiptReference
+        ? {method: 'POST', operation: 'record-invoice-settlement-receipt'} : {method: 'GET', operation: 'read-invoice-settlement'}
       const {transport} = credentials.get(subject)
       const id = randomUUID()
       const envelope = await transport.seal({id, thid: id, body: {
@@ -568,10 +565,49 @@ test('reconciles direct payment and reimbursement independently across Gateway c
         }}],
       }, attachments: [{id: 'work', media_type: 'application/vnd.api+json', data: {json: {data: [{
         type: 'Invoice', id: reimbursement,
-        meta: {request: {method: 'GET', operation: 'read-invoice-settlement'}, manifestVersion: version},
+        meta: {request, manifestVersion: version, ...(receiptReference && {receiptReference})},
       }]}}}]})
       return {id, subject, transport, envelope}
     }
+    const legacyRecord = await fetch(origin + '/v1/document-index/invoice-settlements/' + reimbursement, {
+      method: 'POST', headers: headers('recorder'), body: JSON.stringify({receiptReference: 'insurer-reimbursed'}),
+    })
+    assert.equal(legacyRecord.status, 404)
+    const forbidden = await prepare('owner', invoiceVersion, 'insurer-reimbursed')
+    const wrongVersion = await prepare('recorder', hash('other version'), 'insurer-reimbursed')
+    const record = await prepare('recorder', invoiceVersion, 'insurer-reimbursed')
+    const readsBeforeReimbursement = providerReads
+    assert.equal((await exchange(path, forbidden.subject, forbidden.envelope)).status, 404)
+    assert.equal((await exchange(path, wrongVersion.subject, wrongVersion.envelope)).status, 404)
+    assert.equal((await exchange(path + '/_result', record.subject, record.envelope)).status, 404)
+    assert.equal(providerReads, readsBeforeReimbursement)
+    assert.deepEqual(await reopened.read(owner, reimbursement), ownerPaid)
+    const submissions = await Promise.all([
+      exchange(path, record.subject, record.envelope), exchange(path, record.subject, record.envelope),
+    ])
+    assert.deepEqual(submissions.map(result => result.status), [202, 202])
+    assert.equal(providerReads, readsBeforeReimbursement + 1)
+
+    final = await reopened.read(owner, reimbursement)
+    assertAllocation(final, [10000, 2000, 8000, 0, 0, 0])
+    assert.equal(final.invoiceBalanceMinor, 0)
+    assert.equal(final.ownerReimbursementBalanceMinor, 0)
+    assert.deepEqual(final.receipts.map(receipt => receipt.receiptReference), ['owner-paid', 'insurer-reimbursed'])
+    const {receipts: _receiptRows, adjudicationReference: _payerDecision, ...recordedBalance} = final
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const result = await exchange(path + '/_result', record.subject, record.envelope)
+      assert.equal(result.status, 200)
+      assert.deepEqual(await record.transport.openVerifiedReply((await result.json()).response),
+        {inReplyTo: record.id, threadId: record.id, results: [
+          {communicationId: 'balance', settlement: recordedBalance, receiptRecorded: true},
+        ]})
+    }
+    register(reimbursement, 'insurer-reimbursed', insurer, owner.organizationReference, 7999)
+    assert.equal((await exchange(path + '/_result', record.subject, record.envelope)).status, 404)
+    assert.deepEqual(await reopened.read(owner, reimbursement), final)
+    register(reimbursement, 'insurer-reimbursed', insurer, owner.organizationReference, 8000)
+    credentials.delete('recorder')
+    assert.equal((await exchange(path + '/_result', record.subject, record.envelope)).status, 404)
     const prepareOwner = await prepare('owner')
     for (const prepared of [prepareOwner, await prepare('clinic')]) {
       const {id, subject, transport, envelope} = prepared
@@ -597,6 +633,7 @@ test('reconciles direct payment and reimbursement independently across Gateway c
     credentials.delete('owner')
     assert.equal((await exchange(path + '/_result', 'owner', prepareOwner.envelope)).status, 404)
   })
+  assert.ok(final, 'The encrypted receipt recording must commit before portal checks.')
   if (fixtureRoot) await t.test('both health portals recover the reimbursed invoice through the real Gateway', async child => {
     const {verifyHealthPortalInvoice} = await import('./helpers/health-portal-invoice.mjs')
     const {pdfArtifactId, invoiceVersion: manifestVersion} = invoices.get(reimbursement)

@@ -1,8 +1,8 @@
 import {AddressedInvoiceIntake, type AddressedInvoiceIntakeSource, type InvoiceDeliveryDirectory} from './addressed-invoice-intake.js'
 import type {AdmitDocumentUpload, ReserveDocumentUpload} from './document-upload-quota.js'
 import {createClamdDocumentScanner, requireCleanDocument, withDocumentFileScan} from './document-file-scanner.js'
-import {createFirestoreInvoiceSettlements, invoiceSettlementReadCapability} from './firestore-invoice-settlement.js'
-import {EncryptedInvoiceCommunicationExchange, type RegisteredInvoiceCommunicationEnrollment} from './encrypted-invoice-communication-exchange.js'
+import {createFirestoreInvoiceSettlements} from './firestore-invoice-settlement.js'
+import {canUseRegisteredInvoiceSource, EncryptedInvoiceCommunicationExchange, type RegisteredInvoiceCommunicationEnrollment} from './encrypted-invoice-communication-exchange.js'
 import {FirestoreInvoiceCommunicationJobs} from './firestore-invoice-communication-jobs.js'
 import {InvoiceIssuingManager, type InvoiceIssuingDependencies} from './invoice-issuing-manager.js'
 import {FulfillmentRequestManager, type FulfillmentRequestDependencies} from './fulfillment-request-manager.js'
@@ -73,6 +73,7 @@ export type DocumentServiceSource = Readonly<{
     firestore: ConstructorParameters<typeof FirestoreInvoiceCommunicationJobs>[0]
     prefix: string
     settlements?: true
+    receiptRecording?: true
     resolveEnrollment(binding: DocumentAccessTokenBinding, actor: WorkforceActor): Promise<RegisteredInvoiceCommunicationEnrollment | undefined>
     resolveDisclosureEnrollment?(binding: DocumentAccessTokenBinding,
       recipient: DocumentDisclosureRecipient): Promise<RegisteredInvoiceCommunicationEnrollment | undefined>
@@ -280,7 +281,7 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
       ? createFirestoreInvoiceSettlements(settlementSource.firestore, settlementSource.prefix, settlementSource.keys,
         settlementSource.authority, {invoiceIndexRepository: source.invoiceIndexRepository, verification: invoiceProofVerification})
       : undefined
-    if (communicationSource?.settlements && !invoiceSettlements) {
+    if ((communicationSource?.settlements || communicationSource?.receiptRecording) && !invoiceSettlements) {
       throw new Error('Registered settlement Communications require the authoritative settlement manager.')
     }
     if (source.standingInvoiceDisclosures && (!source.invoiceIndexRepository || !invoiceProofVerification
@@ -317,10 +318,11 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
       jobs: new FirestoreInvoiceCommunicationJobs(communicationSource.firestore, communicationSource.prefix),
       verification: invoiceProofVerification,
       settlements: communicationSource.settlements ? invoiceSettlements : undefined,
+      settlementRecording: communicationSource.receiptRecording ? invoiceSettlements : undefined,
       async authenticate(credential) {
         const authorization = await auth.resolveSourceAuthorization(credential)
-        if (!authorization || (!authorization.actor.capabilities.includes('confidential-artifact:read')
-          && !(communicationSource.settlements && authorization.actor.capabilities.includes(invoiceSettlementReadCapability)))) {
+        if (!authorization || !canUseRegisteredInvoiceSource(authorization.actor,
+          communicationSource.settlements === true, communicationSource.receiptRecording === true)) {
           return undefined
         }
         const {actor, binding} = authorization

@@ -211,8 +211,37 @@ unavailable payer or revoked credential can make a previous result
 unavailable. An exact retry does not apply any payment. Configure the shared
 SDK's `resolveSettlementCommunication` deployment authority for the portal's
 separately authorized settlement selection. A profile with this resolver
-does not fall back to the compatibility GET. The receipt-recording operation
-retains its separately authorized endpoint. [Encrypted settlement composition](../test/firestore-invoice-settlement.emulator.mjs)
+does not fall back to the compatibility GET. [Encrypted settlement composition](../test/firestore-invoice-settlement.emulator.mjs)
+
+### Registered settlement receipt recording
+
+Set `invoiceCommunications.receiptRecording: true` when the recording
+worker uses registered custody. The Gateway requires the authoritative
+settlement manager and an active source enrollment with
+`invoice:settlement:record`. It then denies direct settlement POST. A
+separate `invoice:settlement:read` permission is required for ordinary balance
+reads.
+
+Submit one `Invoice` operation named `record-invoice-settlement-receipt`
+with logical method `POST`, the invoice reference as its ID, and
+`meta.manifestVersion` and `meta.receiptReference`. The HTTP transport uses
+registered encrypted POST for submit and result. The source sends an opaque
+provider receipt reference. The manager obtains the amount, currency,
+participants and final status from the authorized provider, then binds them
+to the signed invoice version and current adjudication. It records the
+receipt and verifies durable readback. A repeated request cannot add the
+transfer again.
+
+The result operation reads the already committed receipt and verifies the
+provider and current assignment again. It performs no recording. The
+encrypted reply reports `receiptRecorded` and the authorized settlement
+totals. The provider receipt and adjudication references stay private. A
+changed receipt, unavailable provider or revoked enrollment withholds the
+reply. A recording job contains one operation and cannot partially commit a
+mixed batch. The local reimbursement test proves the configured Gateway
+path, including concurrent identical submissions and provider readback.
+The worker SDK still uses the separate compatibility endpoint until it is
+upgraded. [Registered receipt composition](../test/firestore-invoice-settlement.emulator.mjs)
 
 ### United States payer interoperability boundaries
 
@@ -3316,9 +3345,9 @@ covers browser requests to the Professional BFF with a synthetic session
 authority. An invoice control in the Professional workspace and hosted
 sign-in are separate acceptance work.
 
-Set `ANTIFRAUD_TEST_HEALTH_REGISTERED_SETTLEMENT=true` with the packed
-settlement-capable Node SDK in the authority fixture directory to test
-both balance routes with direct settlement GET disabled. The Professional
+Set `ANTIFRAUD_TEST_HEALTH_REGISTERED_SETTLEMENT=true` with the published
+`antifraud-sdk-node-ts@0.10.0` in the authority fixture directory to test both
+balance routes with direct settlement GET disabled. The Professional
 balance uses the clinic billing assignment and custody independently of
 the delegated document grant. The browser trace for each portal must
 contain only encrypted Gateway submit and result POSTs for the PDF,
