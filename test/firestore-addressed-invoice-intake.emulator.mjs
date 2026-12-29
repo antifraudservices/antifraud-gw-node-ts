@@ -9,8 +9,11 @@
 // 9. Bootstrap the deployment intake profile with controller-approved supplier and destination records. Only the enrolled token delivers to the exact readable recipient. A withdrawn destination remains closed after reboot and a separately approved revision can recover the exact receipt.
 // 10. Read protected evidence for the completed receipt from an independent Firestore client. It binds the actual supplier service and recipient filing assignment without exposing the token, file or approval to the sender. A retry preserves the original evidence.
 // 11. File the exact sandbox checkout receipt only after both bound invoice representations reach the same recipient, and recover it under recipient authorization. A separate protected lookup resolves only the exact invoice pair in that organization. The buyer verifies its signed invoice and resolves the matching receipt, including after replay, while a foreign or revoked buyer cannot.
+// 12. With the Professional portal candidate, download the committed checkout receipt from a verified invoice in Chromium. A different organization and a withdrawn browser session cannot reuse the URL.
 // Persistence: confidential originals and encrypted delivery continuity are durable and distinct from issuer signature verification.
 import assert from 'node:assert/strict'
+import {spawn} from 'node:child_process'
+import {isAbsolute, join} from 'node:path'
 import {createHash, generateKeyPairSync, randomBytes, randomUUID, sign} from 'node:crypto'
 import {once} from 'node:events'
 import {pathToFileURL} from 'node:url'
@@ -49,7 +52,9 @@ function protectedLink(url = locator) {
   }}
 }
 
-test('receives one exact supplier invoice through the SDK transport and recovers it after restarting', {timeout: 30000}, async t => {
+const professionalPortalRoot = process.env.ANTIFRAUD_TEST_CHECKOUT_PORTAL_ROOT
+
+test('receives one exact supplier invoice through the SDK transport and recovers it after restarting', {timeout: professionalPortalRoot ? 150_000 : 30_000}, async t => {
   assert.match(process.env.FIRESTORE_EMULATOR_HOST || '', /^127\.0\.0\.1:[0-9]+$/u)
   const keys = {encryptionKey: randomBytes(32), indexKey: randomBytes(32)}
   const wallet = new NodeManagedWallet()
@@ -616,6 +621,18 @@ test('receives one exact supplier invoice through the SDK transport and recovers
       buyerActive = false
       await assert.rejects(buyer.readVerifiedIndexedInvoiceCheckoutReceipt(selected))
       buyerActive = true
+    }
+    if (professionalPortalRoot) {
+      assert.ok(isAbsolute(professionalPortalRoot))
+      const script = join(professionalPortalRoot, 'tests/professional-checkout-receipt.browser.mjs')
+      const browser = spawn(process.execPath, [script], {cwd: professionalPortalRoot,
+        stdio: ['pipe', 'inherit', 'inherit'], timeout: 120_000})
+      browser.stdin.end(JSON.stringify({gatewayOrigin: baseUrl, artifactId: pair.pdfArtifactId, ublArtifactId: pair.ublArtifactId,
+        pdfBytes: pdf.toString('base64'), ublBytes: ubl.toString('base64'), expectedBytes: original.toString('base64'),
+        buyerToken: identity.token('buyer'), foreignToken: identity.token('other')}))
+      const [code, signal] = await once(browser, 'exit')
+      assert.equal(signal, null)
+      assert.equal(code, 0)
     }
     buyerActive = false
     assert.equal((await readProof('buyer')).status, 401)

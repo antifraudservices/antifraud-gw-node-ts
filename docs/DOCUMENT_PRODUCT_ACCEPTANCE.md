@@ -2924,6 +2924,19 @@ addressed intake has completed the matching receipt, the response adds
 artifact and can be downloaded through the protected artifact route with
 the buyer's own authorization.
 
+The [Professional browser harness](../test/firestore-addressed-invoice-intake.emulator.mjs)
+uses a signed licence invoice and protected receipt in the configured local
+Gateway. It opens the actual Documents workspace, compares the three
+downloaded originals, and denies a copied receipt URL in another buyer
+account and after session withdrawal. To run this composition, set
+`FIRESTORE_EMULATOR_HOST` to an isolated loopback emulator and
+`ANTIFRAUD_TEST_CHECKOUT_PORTAL_ROOT` to a Professional checkout with the
+candidate SDK installed. Use `ANTIFRAUD_TEST_CHECKOUT_SDK_MODULE` for that
+SDK's built entrypoint and `ANTIFRAUD_TEST_PLAYWRIGHT_MODULE` for the installed
+Playwright entrypoint. Run the addressed invoice intake emulator test.
+This uses synthetic sessions and signed provider fixtures. The Stripe
+sandbox purchase, ERP import and deployed login retain separate acceptance.
+
 A later local run used the registered-request dispatcher with a synthetic
 confirmed FHIR collection and the actual invoice intake and signing routes.
 The ERPNext sandbox returned the same CAD 2.50 draft on retry and each of
