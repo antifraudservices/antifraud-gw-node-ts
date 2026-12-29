@@ -35,7 +35,7 @@ export type SettledInvoiceReceipt = Readonly<{
 
 export type InvoiceSettlementAuthority = Readonly<{
   /** Resolve current actor authority and the final adjudication for the indexed clinic PDF. */
-  resolveAuthorizedInvoice(actor: WorkforceActor, invoiceReference: string, operation: 'read' | 'record'):
+  resolveAuthorizedInvoice(actor: WorkforceActor, invoiceReference: string, operation: 'read' | 'record', invoiceVersion?: string):
     Promise<(InvoiceSettlementBinding & {pdfArtifactId: string}) | undefined>
   /** Authoritative provider readback, scoped to this invoice and allocation. */
   readVerifiedReceipt(invoice: InvoiceSettlementBinding, receiptReference: string): Promise<SettledInvoiceReceipt | undefined>
@@ -65,12 +65,14 @@ export function createFirestoreInvoiceSettlements(
     pageSize: 1, invalidCursor: () => new Error('Invalid invoice settlement cursor.'),
   })
 
-  async function authorize(actor: WorkforceActor, reference: string, operation: 'read' | 'record', refresh?: RefreshActor) {
+  async function authorize(actor: WorkforceActor, reference: string, operation: 'read' | 'record', refresh?: RefreshActor,
+    invoiceVersion?: string,
+  ) {
     const current = refresh ? await refresh() : actor
     const capability = operation === 'read' ? invoiceSettlementReadCapability : invoiceSettlementRecordCapability
     if (!current?.active || !current.capabilities.includes(capability) || !matches(filingReference, reference)) return undefined
-    const candidate = await authority.resolveAuthorizedInvoice(structuredClone(current), reference, operation)
-    if (!candidate) return undefined
+    const candidate = await authority.resolveAuthorizedInvoice(structuredClone(current), reference, operation, invoiceVersion)
+    if (!candidate || (invoiceVersion !== undefined && candidate.invoiceVersion !== invoiceVersion)) return undefined
     const binding = normalizeBinding(candidate, reference)
     const {pdfArtifactId} = candidate
     assertSha3_384EvidenceContentId(pdfArtifactId)
@@ -94,15 +96,15 @@ export function createFirestoreInvoiceSettlements(
   }
 
   return {
-    async read(actor: WorkforceActor, reference: string, refresh?: RefreshActor) {
-      const binding = await authorize(actor, reference, 'read', refresh)
+    async read(actor: WorkforceActor, reference: string, refresh?: RefreshActor, invoiceVersion?: string) {
+      const binding = await authorize(actor, reference, 'read', refresh, invoiceVersion)
       if (!binding) return undefined
       const initial = empty(binding)
       const row = currentRecord(await index.get(binding.owner, initial.id), initial)
-      if (isDeepStrictEqual(await authorize(actor, reference, 'read', refresh), binding)) return summarize(row)
+      if (isDeepStrictEqual(await authorize(actor, reference, 'read', refresh, invoiceVersion), binding)) return summarize(row)
     },
-    async record(actor: WorkforceActor, reference: string, receiptReference: string, refresh?: RefreshActor) {
-      const binding = await authorize(actor, reference, 'record', refresh)
+    async record(actor: WorkforceActor, reference: string, receiptReference: string, refresh?: RefreshActor, invoiceVersion?: string) {
+      const binding = await authorize(actor, reference, 'record', refresh, invoiceVersion)
       if (!binding || !matches(filingReference, receiptReference)) return undefined
       const verified = await authority.readVerifiedReceipt(structuredClone(binding), receiptReference)
       const receipt = verified && normalizeReceipt(binding, verified, receiptReference)
@@ -111,7 +113,7 @@ export function createFirestoreInvoiceSettlements(
       for (let attempt = 0; attempt < 16; attempt++) {
         const stored = await index.get(binding.owner, initial.id)
         const row = currentRecord(stored, initial)
-        if (!isDeepStrictEqual(await authorize(actor, reference, 'record', refresh), binding)) return undefined
+        if (!isDeepStrictEqual(await authorize(actor, reference, 'record', refresh, invoiceVersion), binding)) return undefined
         const existing = row.receipts.find(entry => entry.receiptReference === receiptReference)
         if (existing) {
           if (!isDeepStrictEqual(existing, receipt)) throw new InvoiceSettlementConflictError('The verified receipt changed.')
@@ -125,7 +127,7 @@ export function createFirestoreInvoiceSettlements(
         if (!readback?.receipts.some(entry => isDeepStrictEqual(entry, receipt))) {
           throw new Error('The committed invoice receipt could not be recovered.')
         }
-        if (!isDeepStrictEqual(await authorize(actor, reference, 'record', refresh), binding)) return undefined
+        if (!isDeepStrictEqual(await authorize(actor, reference, 'record', refresh, invoiceVersion), binding)) return undefined
         return summarize(currentRecord(readback, initial))
       }
       throw new InvoiceSettlementConflictError('Concurrent invoice settlement changed. Retry the same receipt.')

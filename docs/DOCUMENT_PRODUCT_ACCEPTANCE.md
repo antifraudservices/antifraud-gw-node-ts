@@ -101,6 +101,12 @@ The optional document service source `invoiceSettlements` enables
 `GET /v1/document-index/invoice-settlements/{invoiceReference}` with
 `invoice:settlement:read` and a POST at the same path with
 `invoice:settlement:record`. The POST accepts only `receiptReference`.
+Both operations accept one `version` query parameter carrying the exact
+signed manifest content identifier. The Gateway passes it to the billing
+authority and checks the returned binding before reading a provider receipt.
+A different version returns the same unavailable response as an inaccessible
+invoice. Existing callers without a version use the billing authority's
+current selection and exact signed original and receipt checks.
 The configured source supplies Firestore, protected index keys, a collection
 prefix and an authority for the current actor, final adjudication and
 provider receipt. The authority resolves the final decision against the exact

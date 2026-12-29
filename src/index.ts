@@ -1339,19 +1339,29 @@ async function handleGatewayRequest(
         writeAuthRejection(response, 403, 'protected_request', 'source_not_authorized', 'Invoice settlement access is required.')
         return
       }
-      if (url.search) throw new GatewayRequestError('Only an invoice reference is accepted in the resource path.')
+      const version = url.searchParams.get('version') ?? undefined
+      if (url.searchParams.size !== (version === undefined ? 0 : 1)) {
+        throw new GatewayRequestError('Only one settlement version is accepted.')
+      }
+      if (version !== undefined) {
+        try {
+          assertSha3_384EvidenceContentId(version)
+        } catch {
+          throw new GatewayRequestError('The settlement version is invalid.')
+        }
+      }
       const refresh = () => resolveCurrentDocumentActor(input.resolveActor, bearerCredential, actor)
       const [, invoiceReference] = settlement
       let result
       if (request.method === 'GET') {
-        result = await input.invoiceSettlements.read(actor, invoiceReference, refresh)
+        result = await input.invoiceSettlements.read(actor, invoiceReference, refresh, version)
       } else {
         const body = await readJsonObject(request, 1024)
         if (Object.keys(body).length !== 1 || typeof body.receiptReference !== 'string') {
           throw new GatewayRequestError('Only the receipt reference is accepted.')
         }
         try {
-          result = await input.invoiceSettlements.record(actor, invoiceReference, body.receiptReference, refresh)
+          result = await input.invoiceSettlements.record(actor, invoiceReference, body.receiptReference, refresh, version)
         } catch (error) {
           if (!(error instanceof InvoiceSettlementConflictError)) throw error
           writeJson(response, 409, {error: 'The receipt conflicts with the authorized invoice settlement.'})
