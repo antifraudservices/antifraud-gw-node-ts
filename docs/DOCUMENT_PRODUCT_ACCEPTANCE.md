@@ -2865,14 +2865,19 @@ The local healthcare composition exercises the actual Personal and
 Professional invoice handlers with independent portal sessions, the packed
 SDKs, the real document Gateway and the Firestore emulator. Both handlers
 recover the exact signed PDF and the confirmed reimbursement for the same
-version. The billing SDK submits the synthetic encounter Claim over HTTP.
+version. The Professional Claim submission worker reads the encounter from
+a synthetic HTTPS EHR using a credential scoped separately from the payer.
+An open encounter produces no submission or receipt. Once the same
+encounter is finalized, the worker submits exactly one Claim and reuses
+the stored receipt, which contains the Claim reference and version. The
+adjudication read uses that reference to check the versioned ClaimResponse.
 The Professional billing worker reads the issued FHIR collection from a
 synthetic HTTPS EHR. It delivers the PDF and UBL to the holder's index and
 registers the clinic's detached organization proof. Exact retries preserve
 the two delivery receipts and proof. An invoice collection for a different
 patient with the same billing recipient files nothing. The emergency invoice
 worker also rejects a charge for another encounter of the same patient.
-The approved Claim and the successful invoice select the same encounter.
+The submitted Claim and the issued invoice reference the same encounter.
 The payer issues a separate versioned response. The billing authority uses
 it to resolve responsibility amounts for that exact signed invoice.
 R4 and R5 collections use the authority's mapped clinical issuer
@@ -2889,14 +2894,14 @@ Antifraud Node and FHIR Data Utils candidates. Set
 `ANTIFRAUD_TEST_PERSONAL_PORTAL_ROOT` and
 `ANTIFRAUD_TEST_PROFESSIONAL_PORTAL_ROOT` to their source checkouts. Run
 `node --test test/firestore-invoice-settlement.emulator.mjs` after building
-the Gateway. The composed check starts with an approved synthetic billing
-Claim and an issued EHR invoice. Receipt provider data is simulated. The
-browser and the complete encounter-to-invoice journey require their own
-acceptance.
+the Gateway. The composed check starts with a synthetic billing authorization
+and an issued EHR invoice. The EHR, payer and receipt provider are fixtures.
+Browser acceptance must still connect the triage and start-of-care flow to
+the finalized encounter and invoice in this composition.
 
-The 2026-12-29 composition used the Personal handler at `1583b57` and
-Professional at `5912d4e0`, with packed health Node `3c863e9`, Antifraud
-Node `eadcae9` and FHIR Data Utils `26b369c` candidates.
+The 2026-12-29 composition used Personal at `224cbe0` and Professional
+at `5d29d117`, with packed SOS Node `0.11.2` (`e315f24`), Antifraud Node
+`0.7.0` (`2ea812e`) and FHIR Data Utils `0.8.8` (`d9c3dec`) candidates.
 
 ### Professional licence purchase and accounting retrieval
 

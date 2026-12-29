@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Exercise the Professional Claim submission worker in the composed emergency invoice test. Require a finalized EHR encounter, reuse the committed receipt on retry and bind payer adjudication to that receipt.
+
 - Exercise emergency invoice delivery and payer adjudication for the same encounter. Refuse another visit of the same patient before storing originals or an issuer proof.
 
 - Prove the Professional browser can recover the three exact licence purchase documents from the configured local Gateway, with foreign-tenant and withdrawn-session denial.

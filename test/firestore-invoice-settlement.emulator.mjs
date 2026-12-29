@@ -7,7 +7,7 @@
 // 6. Expose the payer's final allocation separately from outstanding transfers, including all-owner and all-insurer allocations. An unavailable adjudication leaves the verified original readable.
 // 7. Bind the holder and professional tokens to different portal sessions. Closing either session removes its access while the signed token, assignment and any disclosure remain valid.
 // 8. A requested signed version must match before provider receipt access. Denial leaves the authorized settlement and original PDF unchanged.
-// 9. The healthcare composition submits a synthetic Claim, reads the versioned payer decision for the exact invoice, and exercises both portal handlers against its committed reimbursement and original.
+// 9. The healthcare composition submits a synthetic Claim through the actual Professional billing executable, reads back its committed receipt and uses the versioned payer decision for the exact invoice, and exercises both portal handlers against its committed reimbursement and original.
 // 10. The healthcare composition starts with an empty recipient index for this invoice and obtains the two originals and proof through the clinic billing worker. The Claim and invoice charges select the same encounter. A different patient or another encounter for the same patient leaves the recipient index empty.
 import assert from 'node:assert/strict'
 import {createHash, generateKeyPairSync, randomBytes, randomUUID, sign} from 'node:crypto'
@@ -53,7 +53,7 @@ test('recognizes the sealed settlement envelope without treating ciphertext text
     ciphertext: Buffer.from(JSON.stringify({invoiceReference: 'invoice:direct', currency: 'USD'})).toString('base64url')}))
 })
 
-test('reconciles direct payment and reimbursement independently across Gateway clients', {timeout: 45000}, async t => {
+test('reconciles direct payment and reimbursement independently across Gateway clients', {timeout: 60000}, async t => {
   assert.match(process.env.FIRESTORE_EMULATOR_HOST || '', /^127\.0\.0\.1:[0-9]+$/u)
   const fixtureRoot = process.env.ANTIFRAUD_TEST_HEALTH_PORTAL_PACKAGES
   const clinicDelivery = fixtureRoot && await import('./helpers/health-clinic-invoice-delivery.mjs')
@@ -148,13 +148,18 @@ test('reconciles direct payment and reimbursement independently across Gateway c
     insurerResponsibilityMinor: 10000 - allocations.get(invoiceReference),
     mode: invoiceReference === reimbursement ? 'owner-reimbursement' : 'direct-payment',
   })
-  const clinical = {patient: 'Patient/synthetic', provider: 'Organization/clinic', encounter: 'Encounter/synthetic-closed'}
+  const clinical = {patient: 'Patient/synthetic', provider: 'Organization/clinic', encounter: 'Encounter/synthetic-closed',
+    serviceRequest: 'ServiceRequest/synthetic-emergency-request'}
   let readHealthAdjudication
   if (fixtureRoot) {
     const {openHealthPortalPayer} = await import('./helpers/health-portal-payer.mjs')
-    readHealthAdjudication = await openHealthPortalPayer(t, {
+    const payerJourney = await openHealthPortalPayer(t, {
       fixtureRoot, invoice: binding(reimbursement), isAvailable: () => payerAvailable, clinical,
     })
+    assert.equal(payerJourney.claimReceipt.claimReference, 'Claim/received-claim')
+    assert.equal(payerJourney.claimReceipt.versionId, '1')
+    assert.equal(payerJourney.claimSubmissionCount, 1)
+    readHealthAdjudication = payerJourney.readSettlement
   }
   const authority = {
     async resolveAuthorizedInvoice(actor, invoiceReference, operation, invoiceVersion) {
