@@ -1,6 +1,6 @@
 import {createHash} from 'node:crypto'
 import {decodeProtectedHeader} from 'jose'
-import {buildSha3_384EvidenceContentIdFromDigest} from 'antifraud-data-utils-ts'
+import {assertSha3_384EvidenceContentId, buildSha3_384EvidenceContentIdFromDigest} from 'antifraud-data-utils-ts'
 import type {PinnedVerificationKey} from 'antifraud-data-utils-ts/clearing-house'
 import {computeRfc7638JwkThumbprint} from 'antifraud-data-utils-ts/jwk-thumbprints'
 import {
@@ -10,6 +10,7 @@ import type {InvoiceProofRepository} from './firestore-invoice-proof-repository.
 import {InvoiceIndexError, type InvoiceDocumentIndex} from './invoice-document-index.js'
 import type {WorkforceActor} from './index.js'
 import {readSandboxCheckoutReference, type AddressedInvoiceIntakeSource} from './addressed-invoice-intake.js'
+import {assertSameActor} from './credential-presentation-verification.js'
 
 export type ProofScope = Readonly<{tenantId: string; organizationReference: string}>
 type OriginalReference = Readonly<{artifactId: string; origin: 'uploaded' | 'linked'}>
@@ -103,11 +104,71 @@ export type InvoiceProofReceipt = Readonly<{artifactId: string}> & (
 
 const maximumEvidenceBytes = 32 * 1024 * 1024
 
+/** Execution view of a Communication batch already authenticated and admitted by the transport. */
+type AdmittedInvoiceVerificationBatch = Readonly<{
+  messageId: string
+  threadId: string
+  entries: readonly Readonly<{
+    communication: Readonly<{id: string}>
+    attachments: readonly unknown[]
+    operations: readonly Readonly<{
+      type: string
+      id: string
+      meta: Readonly<{request: Readonly<{method: string; operation: string}>; manifestVersion?: unknown}>
+    }>[]
+  }>[]
+}>
+
 export class InvoiceProofVerification {
   constructor(private readonly deps: InvoiceProofDependencies & {
     index: Pick<InvoiceDocumentIndex, 'exactEntry'>
     findCheckoutReceipt?: AddressedInvoiceIntakeSource['repository']['findCheckoutReceipt']
   }) {}
+
+  /** Produce an internal result for the admitted sender's authenticated reply transport. */
+  async executeCommunicationBatch(actor: WorkforceActor, batch: AdmittedInvoiceVerificationBatch,
+    resolveCurrentActor: () => Promise<WorkforceActor | undefined>) {
+    const jobs = batch.entries.flatMap(({communication, operations, attachments}) => {
+      if (attachments.length || !operations.length) throw new InvoiceIndexError('invalid')
+      return operations.map(({type, id, meta}) => {
+        const {manifestVersion, request} = meta
+        if (type !== 'DigitalDocument' || request.method !== 'GET' || request.operation !== 'verify-invoice'
+          || typeof manifestVersion !== 'string') throw new InvoiceIndexError('invalid')
+        try {
+          assertSha3_384EvidenceContentId(id)
+          assertSha3_384EvidenceContentId(manifestVersion)
+        } catch {
+          throw new InvoiceIndexError('invalid')
+        }
+        return {communicationId: communication.id, artifactId: id, manifestVersion}
+      })
+    })
+    if (!jobs.length || jobs.length > 25) throw new InvoiceIndexError('invalid')
+
+    async function refreshActor(): Promise<WorkforceActor> {
+      const current = await resolveCurrentActor()
+      if (!actor.assignmentReference || !current?.active || !current.groupReferences.length
+        || !current.capabilities.includes('confidential-artifact:read')) throw new InvoiceIndexError('unavailable')
+      try {assertSameActor(current, actor)} catch {throw new InvoiceIndexError('unavailable')}
+      return current
+    }
+
+    const results = []
+    for (const job of jobs) {
+      const receipt = await this.check(await refreshActor(), job.artifactId, refreshActor, true)
+      if (receipt.status !== 'verified' || receipt.manifestVersion !== job.manifestVersion || !receipt.invoiceOriginals) {
+        throw new InvoiceIndexError('unavailable')
+      }
+      results.push({communicationId: job.communicationId, receipt: {...receipt, invoiceOriginals: receipt.invoiceOriginals}})
+    }
+    for (const {receipt} of results) {
+      const current = await refreshActor()
+      await this.deps.index.exactEntry(current, receipt.invoiceOriginals.pdfArtifactId)
+      await this.deps.index.exactEntry(current, receipt.invoiceOriginals.ublArtifactId)
+    }
+    await refreshActor()
+    return {inReplyTo: batch.messageId, threadId: batch.threadId, results}
+  }
 
   async check(actor: WorkforceActor, artifactId: string,
     refreshActor: () => Promise<WorkforceActor> = async () => actor,

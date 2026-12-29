@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Execute exact-version invoice verification work from admitted Communications using the current buyer assignment. Correlate ordered results to the request and withhold them if any read loses authorization.
+
 - Record partial ASVS evidence for cryptographic failure handling and rejection of changed Communication ciphertext in the shared receiver.
 
 - Compose the Chromium emergency Task readback with clinical billing. Use the same patient, clinic and service request in the Claim, the signed invoice intake and both FHIR projections.
