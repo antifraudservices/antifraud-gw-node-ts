@@ -74,6 +74,7 @@ export type DocumentServiceSource = Readonly<{
     prefix: string
     settlements?: true
     receiptRecording?: true
+    indexReads?: true
     sectionReads?: true
     sectionUploads?: true
     resolveEnrollment(binding: DocumentAccessTokenBinding, actor: WorkforceActor): Promise<RegisteredInvoiceCommunicationEnrollment | undefined>
@@ -342,6 +343,7 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
     const invoiceCommunications = communicationSource && invoiceProofVerification && new EncryptedInvoiceCommunicationExchange({
       jobs: new FirestoreInvoiceCommunicationJobs(communicationSource.firestore, communicationSource.prefix),
       verification: invoiceProofVerification,
+      invoiceIndex: communicationSource.indexReads ? invoiceIndex : undefined,
       settlements: communicationSource.settlements ? invoiceSettlements : undefined,
       settlementRecording: communicationSource.receiptRecording ? invoiceSettlements : undefined,
       sections: communicationSource.sectionReads ? sectionIndex : undefined,

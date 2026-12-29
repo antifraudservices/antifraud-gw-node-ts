@@ -1156,6 +1156,7 @@ async function handleGatewayRequest(
     if (input.invoiceIndex && url.pathname === '/v1/document-index/invoices') {
       response.setHeader('cache-control', 'no-store')
       if (request.method === 'GET') {
+        if (input.invoiceCommunications?.servesInvoiceIndexReads) throw new InvoiceIndexError('unavailable')
         if ([...url.searchParams.keys()].some(key => key !== 'cursor') || url.searchParams.getAll('cursor').length > 1) {
           throw new InvoiceIndexError('invalid')
         }
