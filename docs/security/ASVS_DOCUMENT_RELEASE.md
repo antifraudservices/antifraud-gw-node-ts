@@ -273,6 +273,16 @@ between each BFF and the configured local Gateway. This extends the local
 evidence for V8.2.2 and V8.3.1 to the browser path. The session and custody
 admissions were synthetic. [Browser composition](../../test/firestore-invoice-communication-http.emulator.mjs)
 
+The human emergency matrix exercised four independent clinical and payer
+bindings using the real Professional worker and the configured local
+Gateway. Each case withheld submission until its Encounter was final,
+then reused its own recorded Claim on retry. Different invoice versions,
+a withdrawn subject authorization and unavailable payer data withheld
+settlement without granting extra access to the original. The exact
+reimbursement invoice and its projections were checked through both Connect
+Health handlers. This adds local evidence for V8.2.2 and V8.3.1.
+[Human adjudication matrix](../../test/firestore-invoice-settlement.emulator.mjs)
+
 ## Next release checks
 
 | Boundary | Evidence needed in Test Network |

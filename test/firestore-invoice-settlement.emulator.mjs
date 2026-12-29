@@ -10,6 +10,7 @@
 // 9. The healthcare composition submits a synthetic Claim through the actual Professional billing executable, reads back its committed receipt and uses the versioned payer decision for the exact invoice, and exercises both portal handlers against its committed reimbursement and original.
 // 10. The healthcare composition starts with an empty recipient index for this invoice and obtains the two originals and proof through the clinic billing worker. The Claim and invoice charges select the same encounter. A different patient or another encounter for the same patient leaves the recipient index empty.
 // 11. With browser evidence, both workers must use the exact patient, clinic and service request read back after care starts.
+// 12. Coinsurance, deductible and out-of-pocket scenarios each cross the same worker and payer boundary on their own encounter, claim and signed invoice.
 import assert from 'node:assert/strict'
 import {createHash, generateKeyPairSync, randomBytes, randomUUID, sign} from 'node:crypto'
 import test from 'node:test'
@@ -25,7 +26,6 @@ const hash = value => buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-
 const owner = {tenantId: 'tenant:owner', organizationReference: 'org:owner', employeeReference: 'actor:owner', assignmentReference: 'assignment:owner', active: true, groupReferences: ['group:personal'], capabilities: ['invoice:settlement:read', 'confidential-artifact:read', 'document-disclosure:manage']}
 const clinic = {tenantId: 'tenant:clinic', organizationReference: 'org:clinic', employeeReference: 'employee:accounts', assignmentReference: 'assignment:billing', active: true, groupReferences: ['group:billing'], capabilities: ['invoice:settlement:read', 'invoice:settlement:record', 'invoice:issue-proof']}
 const foreign = {...owner, tenantId: 'tenant:foreign'}
-const insurer = 'org:animal-insurer'
 const direct = 'invoice:direct'
 const reimbursement = 'invoice:reimbursement'
 const deductible = 'invoice:deductible'
@@ -55,9 +55,10 @@ test('recognizes the sealed settlement envelope without treating ciphertext text
     ciphertext: Buffer.from(JSON.stringify({invoiceReference: 'invoice:direct', currency: 'USD'})).toString('base64url')}))
 })
 
-test('reconciles direct payment and reimbursement independently across Gateway clients', {timeout: 60000}, async t => {
+test('reconciles direct payment and reimbursement independently across Gateway clients', {timeout: 120_000}, async t => {
   assert.match(process.env.FIRESTORE_EMULATOR_HOST || '', /^127\.0\.0\.1:[0-9]+$/u)
   const fixtureRoot = process.env.ANTIFRAUD_TEST_HEALTH_PORTAL_PACKAGES
+  const insurer = fixtureRoot ? 'org:human-insurer' : 'org:animal-insurer'
   const billingScopeFile = process.env.ANTIFRAUD_TEST_EMERGENCY_BILLING_SCOPE
   const billingScope = billingScopeFile && JSON.parse(await readFile(billingScopeFile, 'utf8'))
   if (billingScopeFile) {
@@ -166,16 +167,31 @@ test('reconciles direct payment and reimbursement independently across Gateway c
     encounter: billingScope.taskReference.replace(/^Task\//u, 'Encounter/'), serviceRequest: billingScope.serviceRequestReference,
   } : {patient: 'Patient/synthetic', provider: 'Organization/clinic', encounter: 'Encounter/synthetic-closed',
     serviceRequest: 'ServiceRequest/synthetic-emergency-request'}
-  let readHealthAdjudication
+  const readHealthAdjudications = new Map()
   if (fixtureRoot) {
     const {openHealthPortalPayer} = await import('./helpers/health-portal-payer.mjs')
-    const payerJourney = await openHealthPortalPayer(t, {
-      fixtureRoot, invoice: binding(reimbursement), isAvailable: () => payerAvailable, clinical,
-    })
-    assert.equal(payerJourney.claimReceipt.claimReference, 'Claim/received-claim')
-    assert.equal(payerJourney.claimReceipt.versionId, '1')
-    assert.equal(payerJourney.claimSubmissionCount, 1)
-    readHealthAdjudication = payerJourney.readSettlement
+    for (const [invoiceReference, scenario, adjudicatedOwnerMinor] of [
+      [reimbursement, 'reimbursement', 2000],
+      [direct, 'coinsurance', 2000],
+      [deductible, 'deductible', 10000],
+      [outOfPocketMaximum, 'out-of-pocket-maximum', 0],
+    ]) {
+      const encounterScope = invoiceReference === reimbursement ? clinical : {
+        ...clinical, patient: 'Patient/' + scenario, encounter: 'Encounter/' + scenario,
+        serviceRequest: 'ServiceRequest/' + scenario,
+      }
+      const payerJourney = await openHealthPortalPayer(t, {
+        fixtureRoot, invoice: binding(invoiceReference), isAvailable: () => payerAvailable,
+        clinical: encounterScope, scenario, adjudicatedOwnerMinor,
+      })
+      assert.equal(payerJourney.claimReceipt.claimReference, 'Claim/received-' + scenario)
+      assert.equal(payerJourney.claimReceipt.versionId, '1')
+      assert.equal(payerJourney.claimSubmissionCount, 1)
+      const allocated = await payerJourney.readSettlement(binding(invoiceReference))
+      assert.equal(allocated?.ownerResponsibilityMinor, adjudicatedOwnerMinor)
+      assert.equal(allocated?.insurerResponsibilityMinor, 10000 - adjudicatedOwnerMinor)
+      readHealthAdjudications.set(invoiceReference, payerJourney.readSettlement)
+    }
   }
   const authority = {
     async resolveAuthorizedInvoice(actor, invoiceReference, operation, invoiceVersion) {
@@ -184,7 +200,8 @@ test('reconciles direct payment and reimbursement independently across Gateway c
       if ((clinicAccess && actor.tenantId === clinic.tenantId) ||
           (ownerAccess && actor.tenantId === owner.tenantId && operation === 'read')) {
         const candidate = {...binding(invoiceReference), ...candidateOverride}
-        if (readHealthAdjudication && invoiceReference === reimbursement) return readHealthAdjudication(candidate)
+        const readHealthAdjudication = readHealthAdjudications.get(invoiceReference)
+        if (readHealthAdjudication) return readHealthAdjudication(candidate)
         if (payerAvailable) return candidate
       }
     },
@@ -382,7 +399,7 @@ test('reconciles direct payment and reimbursement independently across Gateway c
     ])
   }
   payerAvailable = false
-  assert.equal((await send(outOfPocketMaximum, 'owner')).status, 404)
+  for (const invoice of allocations.keys()) assert.equal((await send(invoice, 'owner')).status, 404, invoice)
   const availablePdf = invoices.get(outOfPocketMaximum).pdfArtifactId
   const availableOriginal = await request('/v1/document-index/invoices/' + availablePdf + '/file', 'owner')
   assert.equal(availableOriginal.status, 200)

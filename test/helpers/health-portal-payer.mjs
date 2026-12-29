@@ -1,6 +1,6 @@
 // Flow contract: the actual Professional billing executable reads the current, scoped HTTPS EHR Encounter.
 // An open Encounter creates no payer request. The closed Encounter submits one Claim and the retry reads back the saved receipt.
-// The enrolled payer issues its versioned decision against that exact Claim, and the SDK correlates it with the signed invoice.
+// The enrolled payer issues a separately identified decision for each scenario, and the SDK correlates each decision with its own signed invoice.
 import assert from 'node:assert/strict'
 import {execFile, execFileSync} from 'node:child_process'
 import {once} from 'node:events'
@@ -14,14 +14,16 @@ import {promisify} from 'node:util'
 
 const execute = promisify(execFile)
 
-export async function openHealthPortalPayer(t, {fixtureRoot, invoice, isAvailable, clinical}) {
+export async function openHealthPortalPayer(t, {fixtureRoot, invoice, isAvailable, clinical, scenario, adjudicatedOwnerMinor}) {
   const load = createRequire(join(fixtureRoot, 'package.json'))
   const {createPayerClaimAdjudicationClient, readPayerInvoiceSettlement} = load('sos-sdk-node-ts')
   const {readCompletedClaimResponsibilitiesInMinorUnits} = load('fhir-data-utils-ts/converters')
   const insurer = 'Organization/synthetic-insurer'
   const {patient, provider, encounter} = clinical
-  const coverage = 'Coverage/synthetic'
-  const identifier = {system: 'https://clinic.example.invalid/billing', value: 'synthetic-emergency'}
+  const coverage = 'Coverage/' + scenario
+  const identifier = {system: 'https://clinic.example.invalid/billing', value: 'synthetic-emergency-' + scenario}
+  const claimId = 'received-' + scenario
+  const decisionId = 'decision-' + scenario
   const bearerToken = 'synthetic-health-portal-payer'
   const profile = {
     insurer, currency: 'USD', minorUnitDigits: 2,
@@ -71,18 +73,18 @@ export async function openHealthPortalPayer(t, {fixtureRoot, invoice, isAvailabl
       const submitted = JSON.parse(Buffer.concat(chunks).toString())
       assert.deepEqual(submitted, claim)
       if (received) return send(200, received)
-      received = {...submitted, id: 'received-claim', meta: {versionId: '1'}}
+      received = {...submitted, id: claimId, meta: {versionId: '1'}}
       return send(201, received)
     }
     assert.equal(request.method, 'GET')
-    assert.equal(request.url, '/fhir/ClaimResponse/final-decision/_history/1')
+    assert.equal(request.url, '/fhir/ClaimResponse/' + decisionId + '/_history/1')
     if (!received) return send(404, {resourceType: 'OperationOutcome'})
     return send(200, {
-      resourceType: 'ClaimResponse', status: 'active', use: 'claim', outcome: 'complete', id: 'final-decision',
+      resourceType: 'ClaimResponse', status: 'active', use: 'claim', outcome: 'complete', id: decisionId,
       meta: {versionId: '1'}, request: {reference: 'Claim/' + received.id}, patient: claim.patient, insurer: claim.insurer,
       total: [
-        {category: {coding: [profile.patient]}, amount: {currency: 'USD', value: 20}},
-        {category: {coding: [profile.insurerTotal]}, amount: {currency: 'USD', value: 80}},
+        {category: {coding: [profile.patient]}, amount: {currency: 'USD', value: adjudicatedOwnerMinor / 100}},
+        {category: {coding: [profile.insurerTotal]}, amount: {currency: 'USD', value: (invoice.invoiceTotalMinor - adjudicatedOwnerMinor) / 100}},
       ],
     })
   }
@@ -96,8 +98,8 @@ export async function openHealthPortalPayer(t, {fixtureRoot, invoice, isAvailabl
   const billingOrigin = 'https://127.0.0.1:' + billingServer.address().port
   const authority = join(directory, 'authority.cjs')
   const receiptFile = join(directory, 'receipt.json')
-  const workReference = 'synthetic-emergency-billing'
-  const approvalReference = 'approved-synthetic-emergency'
+  const workReference = 'synthetic-emergency-billing-' + scenario
+  const approvalReference = 'approved-synthetic-emergency-' + scenario
   const approved = {workReference, approvalReference, claim, selection: {identifier, patient, provider, coverage, encounter},
     encounterBinding, payer: {baseUrl: billingOrigin + '/fhir', insurerReference: insurer}}
   await writeFile(authority, `
@@ -125,7 +127,7 @@ export async function openHealthPortalPayer(t, {fixtureRoot, invoice, isAvailabl
   const result = {status: 'received', workReference}
   assert.deepEqual(JSON.parse((await run()).stdout), result)
   const claimReceipt = JSON.parse(await readFile(receiptFile, 'utf8'))
-  assert.deepEqual(claimReceipt, {workReference, approvalReference, claimReference: 'Claim/received-claim', versionId: '1'})
+  assert.deepEqual(claimReceipt, {workReference, approvalReference, claimReference: 'Claim/' + claimId, versionId: '1'})
   assert.deepEqual(JSON.parse((await run()).stdout), result)
   assert.deepEqual(JSON.parse(await readFile(receiptFile, 'utf8')), claimReceipt)
   const endpoint = {baseUrl: 'http://127.0.0.1:' + readServer.address().port + '/fhir', insurerReference: insurer, allowLoopbackHttp: true}
@@ -133,7 +135,7 @@ export async function openHealthPortalPayer(t, {fixtureRoot, invoice, isAvailabl
     ...endpoint, payerOrganizationReference: invoice.insurerReference,
     projectAdjudication: (expected, response) => readCompletedClaimResponsibilitiesInMinorUnits(expected, response, profile),
   })
-  const decision = {adjudicationReference: invoice.adjudicationReference, responseId: 'final-decision', versionId: '1',
+  const decision = {adjudicationReference: invoice.adjudicationReference, responseId: decisionId, versionId: '1',
     expected: {claim: claimReceipt.claimReference, patient, insurer}, bearerToken, invoiceBinding: invoice, isCurrent: async () => true}
   return {claimReceipt, claimSubmissionCount, readSettlement: candidate => readPayerInvoiceSettlement(payer, candidate, decision)}
 }
