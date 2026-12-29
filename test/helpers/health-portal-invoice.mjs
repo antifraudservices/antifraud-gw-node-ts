@@ -1,7 +1,8 @@
 // Flow contract: both local portal route handlers use installed SDKs to read the same signed invoice and committed reimbursement
-// from the authenticated Gateway. The derived R4 and R5 views link the exact original and use the enrolled issuer mapping.
+// from the authenticated Gateway over registered encrypted Communications for invoice evidence. The derived R4 and R5 views link the exact original and use the enrolled issuer mapping.
 // The payer and EHR selection supplies the FHIR patient and clinic. Payer outage and withdrawal remove only the affected capabilities.
 import assert from 'node:assert/strict'
+import {randomUUID} from 'node:crypto'
 import {mkdtemp, rm, writeFile} from 'node:fs/promises'
 import {createRequire} from 'node:module'
 import {isAbsolute, join} from 'node:path'
@@ -9,7 +10,7 @@ import {pathToFileURL} from 'node:url'
 
 export async function verifyHealthPortalInvoice(t, {
   fixtureRoot, gatewayEndpoint, invoiceReference, manifestVersion, differentVersion, pdfArtifactId, issuerReference, pdf, clinical,
-  holderToken, disclosedToken, billingToken, grantId, withdrawDisclosure, setPayerAvailable,
+  holderToken, disclosedToken, billingToken, grantId, withdrawDisclosure, setPayerAvailable, transports,
 }) {
   assert.ok(isAbsolute(fixtureRoot) && process.env.NODE_ENV === 'test')
   const directory = await mkdtemp(join(fixtureRoot, 'portal-invoice-'))
@@ -29,12 +30,12 @@ export async function verifyHealthPortalInvoice(t, {
   const personal = await portal(t, {
     kind: 'indexed', envPrefix: 'PERSONAL', gatewayEndpoint, directory, load, issuerReference, projection, exporterReference,
     pdf: {...document, kind: 'indexed', issuerReference, artifactId: pdfArtifactId, gatewayAccessToken: holderToken},
-    settlementToken: holderToken,
+    settlementToken: holderToken, transport: transports.indexed,
   })
   const professional = await portal(t, {
     kind: 'disclosed', envPrefix: 'PROFESSIONAL', gatewayEndpoint, directory, load, issuerReference, projection, exporterReference,
     pdf: {...document, kind: 'disclosed', grant: {id: grantId, artifactId: pdfArtifactId}, gatewayAccessToken: disclosedToken},
-    settlementToken: billingToken,
+    settlementToken: billingToken, transport: transports.disclosed,
   })
 
   for (const client of [personal, professional]) {
@@ -84,7 +85,7 @@ export async function verifyHealthPortalInvoice(t, {
 }
 
 async function portal(t, {
-  kind, envPrefix, gatewayEndpoint, directory, load, issuerReference, projection, exporterReference, pdf, settlementToken,
+  kind, envPrefix, gatewayEndpoint, directory, load, issuerReference, projection, exporterReference, pdf, settlementToken, transport,
 }) {
   const root = process.env['ANTIFRAUD_TEST_' + envPrefix + '_PORTAL_ROOT']
   assert.ok(root && isAbsolute(root), `The ${envPrefix} portal checkout is required.`)
@@ -92,6 +93,10 @@ async function portal(t, {
   const {invoiceReference, manifestVersion} = pdf
   const fixture = {accessKind: kind, portalOrigin, gatewayEndpoint, exporterReference, allowLoopbackTest: true}
   const authority = join(directory, kind + '.cjs')
+  const symbolName = randomUUID()
+  const transportKey = Symbol.for(symbolName)
+  globalThis[transportKey] = transport
+  t.after(() => {delete globalThis[transportKey]})
   await writeFile(authority, `
     let current = true
     const allowed = (cookie, invoice, version) => current && cookie === 'session=synthetic-active' &&
@@ -99,6 +104,9 @@ async function portal(t, {
     module.exports = {
       ...${JSON.stringify(fixture)},
       resolveDocument: async (...args) => allowed(...args) ? ${JSON.stringify({issuerReference, pdf, projection})} : undefined,
+      resolveInvoiceCommunication: async (cookie, selection) =>
+        allowed(cookie, selection.invoiceReference, selection.manifestVersion)
+          ? globalThis[Symbol.for(${JSON.stringify(symbolName)})] : undefined,
       resolveSettlementSelection: async (...args) => allowed(...args) ?
         ${JSON.stringify({invoiceReference, invoiceVersion: manifestVersion, gatewayAccessToken: settlementToken})} : undefined,
       closeSession: () => { current = false },
