@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Pin the published Antifraud Node SDK 0.8.0 for registered encrypted invoice proof and original retrieval.
+
 - Specify the attachment binding for Antifraud and the SOS clinical profile, including iCalendar delivery, separate index authorization and cross-space adapter acceptance.
 
 - Serve delegated invoice discovery, proof, original bytes and paired checkout receipts through registered encrypted Communications. Bind the current recipient role or workload, source authorization and installation to replies.
