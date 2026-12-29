@@ -1512,6 +1512,10 @@ async function handleGatewayRequest(
     const indexedFile = request.method === 'GET' ? url.pathname.match(/^\/v1\/document-index\/invoices\/([^/]+)\/file$/u) : undefined
     if (input.invoiceIndex && indexedFile) {
       response.setHeader('cache-control', 'no-store')
+      if (input.invoiceCommunications) {
+        writeJson(response, 404, {error: 'Route not found.'})
+        return
+      }
       if (url.search) throw new InvoiceIndexError('invalid')
       const original = await input.invoiceIndex.read(actor, decodeURIComponent(indexedFile[1]), refreshInvoiceActor)
       response.writeHead(200, {

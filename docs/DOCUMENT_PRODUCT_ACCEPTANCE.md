@@ -1820,7 +1820,17 @@ The module can return `linkedProviderAuthority` with protected link storage,
 a current admissions reader and an approved reader factory. The Gateway
 composes one manager for the invoice index, document sections and recipient
 disclosures. Existing deployment modules can supply `linkedDocuments`
-instead. Missing, incomplete or competing authority fails startup. A local
+instead. Missing, incomplete or competing authority fails startup.
+
+On Test Network and production, a source that enables the private invoice
+index must also configure registered invoice Communications. A hosted source
+with document sections must activate both registered section reads and
+uploads. Automated accounting workloads must configure registered disclosure
+custody. Each source is validated at startup before listening and closed
+on a configuration failure. These transport checks supplement the hosted
+requirements for tenant-scoped storage, scanning and upload quota.
+
+A local
 acceptance run loaded the fixture deployment module through the configured
 module path, with separate provider admissions for PDF and UBL. Both
 portals verified and shared the pair, and ERPNext read back the draft and
@@ -3180,6 +3190,12 @@ configured Gateway, using synthetic portal sessions and stored originals.
 A foreign tenant and a withdrawn browser session could not reuse the
 receipt URL. The Gateway trace used encrypted POST for proof and download.
 Listing the index was a separate compatibility request.
+
+On the registered invoice profile, direct Gateway GET requests for an
+indexed invoice's verification or file return the same 404 for known and
+unknown artifact identifiers. An authenticated buyer uses the enrolled
+encrypted exchange to recover the exact signed original. The portal BFF
+can still present a normal download link at its own origin.
 
 **Legacy compatibility path.** On a Gateway configured for registered
 invoice Communications, direct GET on

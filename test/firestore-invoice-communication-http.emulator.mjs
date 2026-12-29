@@ -362,7 +362,7 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
   const restarted = await listen(restartedDb)
   assert.equal((await restarted.post(submit)).status, 202)
   const legacyPath = '/v1/document-index/invoices/'
-  for (const suffix of ['/verification', '/verification?originals=1']) {
+  for (const suffix of ['/verification', '/verification?originals=1', '/file']) {
     const headers = {authorization: 'Bearer ' + buyerCredential}
     const legacy = await restarted.wire(legacyPath + documents[0].contentId + suffix, {method: 'GET', headers})
     assert.equal(legacy.status, 404)

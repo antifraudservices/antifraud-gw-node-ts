@@ -180,6 +180,18 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
     if (!reserveUpload && network.networkKind !== 'local-network') {
       throw new Error('Hosted document processing requires a configured upload quota.')
     }
+    const communicationSource = source.invoiceCommunications
+    if (network.networkKind !== 'local-network') {
+      if (source.invoiceIndexRepository && !communicationSource) {
+        throw new Error('Hosted invoice indices require registered Communications.')
+      }
+      if (source.sectionDocuments && (communicationSource?.sectionReads !== true || communicationSource.sectionUploads !== true)) {
+        throw new Error('Hosted document sections require registered reads and uploads.')
+      }
+      if (source.authentication.workload && typeof communicationSource?.resolveDisclosureEnrollment !== 'function') {
+        throw new Error('Hosted accounting workloads require registered disclosure custody.')
+      }
+    }
     const inspectSourceOriginal = async (original: Uint8Array | undefined) => {
       if (!scan || original === undefined) return original
       if (!(original instanceof Uint8Array)) return undefined
@@ -270,7 +282,6 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
         findCheckoutReceipt: intake?.repository.findCheckoutReceipt?.bind(intake.repository),
       })
       : undefined
-    const communicationSource = source.invoiceCommunications
     if (communicationSource?.sectionUploads && !communicationSource.sectionReads) {
       throw new Error('Registered section uploads require the registered section profile.')
     }
