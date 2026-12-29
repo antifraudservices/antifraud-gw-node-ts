@@ -123,8 +123,9 @@ export class SectionDocumentIndex {
     return {...page, entries: page.entries.filter(entry => permits(policy, entry) && permits(currentPolicy, entry))}
   }
 
-  async read(actor: WorkforceActor, section: string, entryId: string): Promise<Original> {
+  async read(actor: WorkforceActor, section: string, entryId: string, expectedArtifactId?: string): Promise<Original> {
     const entry = await this.exactEntry(actor, section, entryId)
+    if (expectedArtifactId !== undefined && entry.artifactId !== expectedArtifactId) throw new SectionDocumentError('unavailable')
     const source = scope(actor, section)
     let original: Original | undefined
     try {
