@@ -152,6 +152,18 @@ in the deployed Professional portal remain acceptance items.
 
 ### Payer decision bound to the original invoice
 
+The SOS Node SDK at revision `d1a431c` exercised conditional creation of an
+encounter-bound R4 Claim over HTTP against a synthetic payer. An exact retry
+after a lost reply recovered one payer Claim. The SDK rejected a mismatched
+encounter or insurer before sending and withheld confirmation when the
+returned Claim differed or billing authority was withdrawn in flight.
+The same test separately retrieved the final ClaimResponse once the payer
+published it. These checks give local SDK evidence for V8.2.2 and V8.3.1.
+The billing authority, payer enrollment and composition with encounter close,
+signed invoice delivery and receipt settlement still require acceptance.
+[Claim submission test](https://github.com/soschain/sos-sdk-node-ts/blob/d1a431c6a17cdca68be4deacd44e7c819fde03ad/tests/payer-claim-submission.test.mjs) ·
+[FHIR R4 conditional create](https://hl7.org/fhir/R4/http.html#ccreate)
+
 On 2026-12-29 the local settlement API at Gateway revision `9b57afc`
 read versioned decisions from a synthetic payer over HTTP. The test used
 SOS Node revision `bd65ce6` and the FHIR Data Utils `0.8.8` candidate.
