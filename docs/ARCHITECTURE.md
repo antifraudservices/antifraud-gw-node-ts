@@ -6,6 +6,9 @@ The gateway belongs to the Antifraud data space. The original ledger MVP impleme
 The separate document runtime covers private section intake and commercial
 invoice intake, verification and disclosure as described in the [document product acceptance guide](DOCUMENT_PRODUCT_ACCEPTANCE.md).
 Commercial invoice Fabric acceptance and animal qualification remain separate scopes.
+The [attachment compatibility contract](DOCUMENT_PRODUCT_ACCEPTANCE.md#hl7-fhir-attachment-compatibility)
+defines how a shared server adapter preserves an original file across the
+native Antifraud Communication and a supported clinical FHIR profile.
 
 A public request identifies an operation, governed domain and jurisdiction. It
 does not contain a Fabric channel or smart-contract name. The gateway

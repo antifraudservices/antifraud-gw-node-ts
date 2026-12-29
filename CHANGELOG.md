@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Specify the HL7 FHIR attachment adapter boundary and the iCalendar example for Communication delivery and index updates.
+
 - Document the current direct REST invoice verification path, the shared portal handlers and the migration acceptance for private Gateway requests over encrypted Communications.
 
 - Exercise the Professional Claim submission worker in the composed emergency invoice test. Require a finalized EHR encounter, reuse the committed receipt on retry and bind payer adjudication to that receipt.
