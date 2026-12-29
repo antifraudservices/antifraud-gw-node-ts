@@ -232,10 +232,10 @@ v5.0.0-11.2.1,2,Cryptography,Secure Cryptography Implementation,REVIEW_REQUIRED,
 v5.0.0-11.2.2,2,Cryptography,Secure Cryptography Implementation,APPLICABLE,PARTIAL_EVIDENCE,PENDING,invoice-issuer-key-lifecycle;invoice-status-signer-custody,"Prove deployed signer-key activation, overlap, withdrawal and recovery. Inventory supported algorithm and storage-key changes and exercise re-encryption separately."
 v5.0.0-11.2.3,2,Cryptography,Secure Cryptography Implementation,REVIEW_REQUIRED,OPEN,PENDING,,
 v5.0.0-11.2.4,3,Cryptography,Secure Cryptography Implementation,REVIEW_REQUIRED,OPEN,PENDING,,
-v5.0.0-11.2.5,3,Cryptography,Secure Cryptography Implementation,APPLICABLE,PARTIAL_EVIDENCE,PENDING,invoice-offline-status;issuer-proof,"Observe failure handling for tampered proofs, stale status, unavailable signer and changed authority at deployed entry points. Review diagnostics and errors for the remaining cryptographic modules."
+v5.0.0-11.2.5,3,Cryptography,Secure Cryptography Implementation,APPLICABLE,PARTIAL_EVIDENCE,PENDING,invoice-offline-status;issuer-proof;communication-envelope,"Observe failure handling for tampered proofs, stale status, unavailable signer and changed authority at deployed entry points. Verify uniform public failures for invalid Communication envelopes and review diagnostics for the remaining modules."
 v5.0.0-11.3.1,1,Cryptography,Encryption Algorithms,REVIEW_REQUIRED,OPEN,PENDING,,
 v5.0.0-11.3.2,1,Cryptography,Encryption Algorithms,REVIEW_REQUIRED,OPEN,PENDING,,
-v5.0.0-11.3.3,2,Cryptography,Encryption Algorithms,REVIEW_REQUIRED,OPEN,PENDING,,
+v5.0.0-11.3.3,2,Cryptography,Encryption Algorithms,APPLICABLE,PARTIAL_EVIDENCE,PENDING,communication-envelope,"Repeat the original and changed-ciphertext controls through the enrolled Gateway and its deployed custody adapter. Inspect the remaining encrypted data paths independently."
 v5.0.0-11.3.4,3,Cryptography,Encryption Algorithms,REVIEW_REQUIRED,OPEN,PENDING,,
 v5.0.0-11.3.5,3,Cryptography,Encryption Algorithms,REVIEW_REQUIRED,OPEN,PENDING,,
 v5.0.0-11.4.1,1,Cryptography,Hashing and Hash-based Functions,REVIEW_REQUIRED,OPEN,PENDING,,
