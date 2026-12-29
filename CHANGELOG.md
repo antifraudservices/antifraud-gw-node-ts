@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Recheck invoice access after ERPNext draft and attachment readback. Withhold draft confirmation if either disclosure or the required checkout receipt was withdrawn during reconciliation.
+
 - Prove the veterinary settlement and original download journeys with independent protected token admissions and verify that disclosure withdrawal and token revocation prevent subsequent downloads.
 
 - Require the configured settlement endpoint to verify the exact indexed clinic PDF, its current issuer and signed version before reconciling a payer receipt.

@@ -2806,6 +2806,15 @@ Removing the UBL grant stopped receipt retrieval and a subsequent
 import by the original installation. The issued invoice and the
 checkout receipt retained separate evidence bindings.
 
+A later local run used the registered-request dispatcher with a synthetic
+confirmed FHIR collection and the actual invoice intake and signing routes.
+The ERPNext sandbox returned the same CAD 2.50 draft on retry and each of
+its three private attachments matched the exact delivered bytes. A different
+installation and the destination support account were denied. Withdrawing
+the UBL disclosure after the source snapshot on an existing-draft retry
+withheld the draft confirmation after ERPNext readback. The destination
+retained its three original attachments.
+
 This run used an emulated Firestore document index, synthetic organization
 admissions and an explicit fixture policy with no separate receiving
 document for this licence order. Live Stripe sandbox confirmation,

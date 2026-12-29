@@ -5,7 +5,8 @@
 // 4. Retry the existing draft and independently read back both private originals. A different version cannot replace the draft.
 // 5. Discover invoice pairs for the configured source, continue after a withdrawn pair, and leave other sources untouched.
 // 6. Preserve the exact private checkout receipt when the installation requires it.
-// 7. Run the worker through a symlinked installation and reject missing configuration with a failing exit status.
+// 7. A fully written draft is confirmed only while the source remains authorized through final readback.
+// 8. Run the worker through a symlinked installation and reject missing configuration with a failing exit status.
 import assert from 'node:assert/strict'
 import {spawnSync} from 'node:child_process'
 import {once} from 'node:events'
@@ -40,6 +41,7 @@ test('gates each ERPNext write on current authority and resumes the exact draft'
   const privateFiles = new Map()
   const writes = []
   let active = true
+  let withdrawDuringCheckoutReadback = false
   const pdf = Buffer.from('%PDF-1.4 exact original')
   const ubl = Buffer.from('<?xml version="1.0"?><Invoice/>')
   const source = {manifestVersion: 'manifest:exact', sourceOrganizationReference: 'org:buyer',
@@ -49,7 +51,10 @@ test('gates each ERPNext write on current authority and resumes the exact draft'
   const server = createServer(async (request, response) => {
     assert.equal(request.headers.authorization, 'token worker:key')
     const url = new URL(request.url, 'http://127.0.0.1')
-    if (url.pathname.startsWith('/private/files/')) return response.end(privateFiles.get(url.pathname))
+    if (url.pathname.startsWith('/private/files/')) {
+      if (withdrawDuringCheckoutReadback && url.pathname.endsWith('.json')) active = false
+      return response.end(privateFiles.get(url.pathname))
+    }
     const respond = (data, code = 200) => response.writeHead(code, {'content-type': 'application/json'}).end(JSON.stringify({data}))
     const draftResource = url.pathname === '/api/resource/Purchase%20Invoice'
     if (request.method === 'GET') {
@@ -138,6 +143,12 @@ test('gates each ERPNext write on current authority and resumes the exact draft'
   assert.deepEqual(await checkoutRun(), completed)
   assert.deepEqual(await checkoutRun(), completed)
   assert.deepEqual([...privateFiles.values()], [pdf, ubl, checkout])
+  withdrawDuringCheckoutReadback = true
+  await assert.rejects(checkoutRun(), /disclosure was withdrawn/u)
+  assert.deepEqual(writes, ['draft', 'PDF', 'UBL', 'checkout receipt'])
+  withdrawDuringCheckoutReadback = false
+  active = true
+  assert.deepEqual(await checkoutRun(), completed)
   source.manifestVersion = 'manifest:other'
   await assert.rejects(run(), /could not confirm the draft/u)
   assert.deepEqual(writes, ['draft', 'PDF', 'UBL', 'checkout receipt'])

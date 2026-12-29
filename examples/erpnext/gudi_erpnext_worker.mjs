@@ -31,6 +31,14 @@ export async function importAuthorizedInvoice({read, profile, erpnextOrigin, cre
   const pdf = Buffer.from(originalPdf.bytes)
   const ubl = Buffer.from(originalUbl.bytes)
   const checkoutReceipt = profile.require_checkout_receipt === true ? exactCheckoutReceipt(originalReceipt, invoice) : undefined
+  async function requireCurrentInvoice() {
+    const current = await read()
+    if (current.manifestVersion !== manifestVersion || current.sourceOrganizationReference !== sourceOrganizationReference
+      || !pdf.equals(current.pdf.bytes) || !ubl.equals(current.ubl.bytes)
+      || (checkoutReceipt && !checkoutReceipt.equals(exactCheckoutReceipt(current.checkoutReceipt, current.invoice)))) {
+      throw new Error('The verified invoice changed during ERPNext reconciliation.')
+    }
+  }
   const request = JSON.stringify({
     profile, erpnextOrigin, credential, caFile, allowLoopbackTest,
     sourceOrganizationReference, manifestVersion, invoice, pdf: pdf.toString('base64'), ubl: ubl.toString('base64'),
@@ -54,15 +62,11 @@ export async function importAuthorizedInvoice({read, profile, erpnextOrigin, cre
         continue
       }
       if (result || !steps.has(reply.check)) throw new Error('Invalid ERPNext worker response.')
-      const current = await read()
-      if (current.manifestVersion !== manifestVersion || current.sourceOrganizationReference !== sourceOrganizationReference
-        || !pdf.equals(current.pdf.bytes) || !ubl.equals(current.ubl.bytes)
-        || (checkoutReceipt && !checkoutReceipt.equals(exactCheckoutReceipt(current.checkoutReceipt, current.invoice)))) {
-        throw new Error('The verified invoice changed before the ERPNext write.')
-      }
+      await requireCurrentInvoice()
       child.stdin.write('approved\n')
     }
     if (await closed !== 0 || !result) throw new Error('ERPNext could not confirm the draft.')
+    await requireCurrentInvoice()
     return result
   } finally {
     child.stdin.end()
