@@ -150,6 +150,29 @@ in the deployed Professional portal remain acceptance items.
 [Settlement emulator test](../../test/firestore-invoice-settlement.emulator.mjs) ·
 [OWASP ASVS authorization](https://github.com/OWASP/ASVS/blob/v5.0.0/5.0/en/0x17-V8-Authorization.md)
 
+### Payer decision bound to the original invoice
+
+On 2026-12-29 the local settlement API at Gateway revision `9b57afc`
+read versioned decisions from a synthetic payer over HTTP. The test used
+SOS Node revision `bd65ce6` and the FHIR Data Utils `0.8.8` candidate.
+The server compared the enrolled insurer and the billing authority's
+approved tenant, recipient, clinic, invoice reference, signed manifest
+and PDF before reading the decision. The SDK regression test withheld
+settlement for another invoice with the same total and for a different
+insurer. The composed Gateway run reconciled direct payment and owner
+reimbursement, including allocations entirely to one party. A response
+issued for prior authorization and a payer HTTP 503 both withheld
+settlement. The authorized holder still retrieved the exact PDF during
+the outage.
+
+This provides additional local evidence for ASVS 5.0.0 V8.2.2, V8.3.1
+and V8.4.1 at the billing authority and Gateway boundaries. Test Network
+acceptance requires the deployed authority to resolve these bindings
+independently and repeat the denial and outage checks with its enrolled
+payer. [Exact invoice settlement regression](https://github.com/soschain/sos-sdk-node-ts/blob/bd65ce68d29d559257909965fb22a26c31f186f0/tests/payer-invoice-settlement.test.mjs) ·
+[Gateway settlement harness](../../test/firestore-invoice-settlement.emulator.mjs) ·
+[OWASP ASVS authorization](https://github.com/OWASP/ASVS/blob/v5.0.0/5.0/en/0x17-V8-Authorization.md)
+
 ## Next release checks
 
 | Boundary | Evidence needed in Test Network |
