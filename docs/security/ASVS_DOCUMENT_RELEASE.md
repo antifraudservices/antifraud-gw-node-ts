@@ -75,6 +75,14 @@ results remain independent evidence for the versions that ran them.
 
 ## Applying the new local evidence
 
+The admitted Communication invoice worker also exercises current assignment
+and exact-version checks for `v5.0.0-8.3.2`. With the packed encrypted-message
+reader and a signed manifest, the local test returns both original references
+to the assigned buyer and withholds the batch result after a tenant mismatch,
+a different manifest version or an in-flight replacement of the assignment.
+This covers the internal worker and leaves public ingress, durable replay and
+protected reply delivery open. [Invoice worker test](../../test/invoice-proof-verification.test.mjs)
+
 The proof annex exercises exact invoice authorization and the protected
 download path. The Gateway and portal checks cover controlled download
 names, no-store, an unauthorized buyer, withdrawn access and a changed

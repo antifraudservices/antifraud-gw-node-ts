@@ -1,11 +1,17 @@
 // Flow contract: the owner requests verification for the exact indexed original. An issuer key comes only from the current authority directory, and the proof must cover the selected invoice and all declared originals. Trusted registration writes both representations only after verification. Untrusted, revoked, missing or unrelated proofs never produce a verified receipt or registration. Live verification suppresses the receipt after an in-flight withdrawal and uses current rights for the export hint. Offline export has a separate current privilege, includes only verified source material and stops on withdrawal. The printable PDF is an alternative export of those same detached proofs and respects that authorization. Already registered proofs remain verifiable after rotation only while their exact historical issuer key is trusted. Historical trust does not register new invoices. A verified invoice can identify both original representations only when they are present in the same current index. A checkout receipt is disclosed only for the exact signed pair in the current owner index.
+// An admitted Communication batch runs in its registered buyer assignment, in order. Confirm the
+// exact manifest version and recheck the buyer after processing. An unauthorized operation or a
+// changed assignment withholds the entire reply.
 import assert from 'node:assert/strict'
-import {createHash, generateKeyPairSync, sign} from 'node:crypto'
+import {createHash, generateKeyPairSync, randomBytes, randomUUID, sign} from 'node:crypto'
 import {once} from 'node:events'
 import {createServer} from 'node:http'
+import {createRequire} from 'node:module'
+import {isAbsolute, join} from 'node:path'
 import test from 'node:test'
 import {buildSha3_384EvidenceContentIdFromDigest} from 'antifraud-data-utils-ts'
 import {verifyPinnedDetachedJws} from 'antifraud-data-utils-ts/clearing-house'
+import {CryptographyService} from 'antifraud-data-utils-ts/cryptography'
 import {
   createAntifraudGatewayHttpHandler, InMemoryInvoiceDocumentIndexRepository, InvoiceDocumentIndex, InvoiceProofVerification, registerInvoiceProof,
 } from '../dist/index.js'
@@ -27,6 +33,112 @@ const docs = [
 ]
 const stored = new Map([['pdf', selected], ['xml', docs[1].contentId], ['receipt', docs[2].contentId], ['other', other]]
   .map(([part, contentId]) => [contentId, bytes(part)]))
+
+const cryptography = new CryptographyService({
+  async getRandomBytes(length) {return randomBytes(length)},
+  async digestString(value, algorithm) {return createHash(algorithm.replace('-', '').toLowerCase()).update(value).digest('hex')},
+  randomUUID,
+})
+
+async function invoiceBatchInput() {
+  const directory = process.env.ANTIFRAUD_TEST_COMMUNICATION_CANDIDATE
+  if (directory === undefined) return async batch => batch
+  assert.ok(isAbsolute(directory))
+  const load = createRequire(join(directory, 'package.json'))
+  const {openVerifiedDidCommCommunicationBatch} = load('antifraud-data-utils-ts/didcomm-contracts')
+  const senderSigning = await cryptography.generateKeyPairMlDsa(undefined, 'ML-DSA-65')
+  const receiver = await cryptography.generateKeyPairMlKem()
+  const senderEncryption = await cryptography.generateKeyPairMlKem()
+  const sender = 'did:example:registered-buyer'
+  const recipient = 'did:example:invoice-gateway'
+  const audience = 'https://gateway.example.invalid/communications'
+  const messageType = 'https://example.invalid/communication/1.0/invoice-proof'
+  const clientId = 'buyer-accounting-client'
+  const now = 1800000000
+  return async batch => {
+    const attachments = batch.entries.map(({communication, operations}) => ({id: `${communication.id}-work`,
+      media_type: 'application/vnd.api+json', data: {json: {data: operations}}}))
+    const body = {data: batch.entries.map(({communication}, i) => ({...communication,
+      relationships: {operationDocument: {data: {type: 'Attachment', id: attachments[i].id}}}}))}
+    const message = {id: batch.messageId, jti: batch.messageId, thid: batch.threadId, type: messageType,
+      from: sender, iss: sender, to: [recipient], aud: audience, client_id: clientId, iat: now - 1, exp: now + 30,
+      body, attachments}
+    const signed = await cryptography.signDataJws(message, {alg: 'ML-DSA-65', kid: senderSigning.publicJWKey.kid},
+      senderSigning.secretKeyBytes)
+    const encrypted = await cryptography.encryptJweToCompact(cryptography.jwsToCompact(signed), {
+      typ: 'application/didcomm-encrypted+json', cty: 'JWS', enc: 'A256GCM',
+    }, {...senderEncryption.publicJWKey, dBytes: senderEncryption.secretKeyBytes}, receiver.publicJWKey)
+    return openVerifiedDidCommCommunicationBatch(encrypted, {sender, recipient, audience, messageType, clientId, now,
+      senderSigningKey: senderSigning.publicJWKey, recipientKeyId: receiver.publicJWKey.kid,
+      maximumEnvelopeBytes: 65_536, maximumLifetimeSeconds: 60}, {
+      verifyJws: cryptography.verifyJws.bind(cryptography),
+      async decryptForRecipient(envelope, kid) {
+        assert.equal(kid, receiver.publicJWKey.kid)
+        return (await cryptography.decryptJwe(envelope, {...receiver.publicJWKey, dBytes: receiver.secretKeyBytes})).decryptedBytes
+      },
+    })
+  }
+}
+
+test('executes ordered invoice reads from a verified Communication batch under current buyer authority', async () => {
+  const buyer = {...actor, assignmentReference: 'assignment:buyer'}
+  const scope = {tenantId: buyer.tenantId, organizationReference: buyer.organizationReference}
+  const index = new InvoiceDocumentIndex({repository: new InMemoryInvoiceDocumentIndexRepository(),
+    artifacts: {async get(id) {return {bytes: stored.get(id), mediaType: 'application/pdf'}}}, linkedDocuments: {async read() {}}})
+  await index.recordUploaded(buyer, selected, 'application/pdf')
+  await index.recordUploaded(buyer, docs[1].contentId, 'application/xml')
+  const manifestBytes = Buffer.from(JSON.stringify({issuerReference: issuer, invoiceReference: 'inv:checkout', documents: docs}))
+  const version = buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update(manifestBytes).digest())
+  const signing = generateKeyPairSync('ml-dsa-65')
+  const signingKey = {...signing.publicKey.export({format: 'jwk'}), kid: 'registered-invoice-issuer'}
+  const header = Buffer.from(JSON.stringify({alg: 'ML-DSA-65', kid: signingKey.kid, b64: false, crit: ['b64']})).toString('base64url')
+  const proof = header + '..' + sign(null, Buffer.concat([Buffer.from(header + '.'), manifestBytes]), signing.privateKey).toString('base64url')
+  let current = buyer
+  let reads = 0
+  let withdrawAfterRead = false
+  const verification = new InvoiceProofVerification({index,
+    async resolveEvidence() {
+      reads++
+      return {issuerReference: issuer, manifestBytes, proof,
+        originals: docs.map(document => ({artifactId: document.contentId, origin: 'uploaded'}))}
+    },
+    async resolveTrustedIssuer() {return {reference: issuer, key: signingKey}},
+    async verify(evidence) {
+      await verifyPinnedDetachedJws(evidence.manifestBytes, evidence.proof, evidence.trustedIssuer.key, cryptography)
+      return {versionId: version, manifest: JSON.parse(Buffer.from(evidence.manifestBytes).toString())}
+    },
+    async readOriginal(owner, {artifactId}) {
+      assert.deepEqual(owner, scope)
+      if (withdrawAfterRead) current = {...buyer, assignmentReference: 'assignment:replacement'}
+      return stored.get(artifactId)
+    },
+  })
+  const operation = (id, manifestVersion = version, method = 'GET') => ({type: 'DigitalDocument', id,
+    meta: {manifestVersion, request: {method, operation: 'verify-invoice'}}})
+  const entry = (id, ...operations) => ({communication: {type: 'Communication', id}, attachments: [], operations})
+  const batch = {messageId: 'request:1', threadId: 'thread:1', entries: [entry('first', operation(selected)),
+    entry('second', operation(docs[1].contentId))]}
+  const openBatch = await invoiceBatchInput()
+  const run = async (input = batch, principal = buyer) => verification.executeCommunicationBatch(principal, await openBatch(input), async () => current)
+  const result = await run()
+  assert.equal(result.inReplyTo, batch.messageId)
+  assert.equal(result.threadId, batch.threadId)
+  assert.deepEqual(result.results.map(({communicationId, receipt}) => [communicationId, receipt.artifactId, receipt.invoiceOriginals]), [
+    ['first', selected, {pdfArtifactId: selected, ublArtifactId: docs[1].contentId}],
+    ['second', docs[1].contentId, {pdfArtifactId: selected, ublArtifactId: docs[1].contentId}],
+  ])
+  assert.equal(reads, 2)
+  await assert.rejects(() => run({...batch, entries: [batch.entries[0], entry('invalid', operation(selected, version, 'DELETE'))]}),
+    {code: 'invalid'})
+  assert.equal(reads, 2)
+  await assert.rejects(() => run({...batch, entries: [entry('stale', operation(selected, cid('old-version')))]}), {code: 'unavailable'})
+  const foreign = {...buyer, tenantId: 'tenant:other'}
+  current = foreign
+  await assert.rejects(() => run(batch, foreign), {code: 'unavailable'})
+  current = buyer
+  withdrawAfterRead = true
+  await assert.rejects(run, {code: 'unavailable'})
+})
 
 test('returns the checkout receipt identifier only for the verified pair and current buyer', async t => {
   const invoiceReference = 'inv:checkout'

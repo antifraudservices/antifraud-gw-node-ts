@@ -2931,6 +2931,24 @@ the result and that the retired direct Gateway route yields no private
 data. The current REST results below cover the business behavior before
 this transport migration.
 
+The invoice proof manager can execute the invoice work selected by the
+dispatcher from an authenticated and admitted Communication batch. The
+`DigitalDocument` operation uses `meta.request` with method `GET` and
+operation `verify-invoice`. `meta.manifestVersion` identifies the requested
+signed version. The manager checks every operation before beginning reads,
+then uses the existing proof, trust and exact-original checks. Results
+retain Communication order and the request and thread identifiers. A changed
+assignment or unavailable selected version withholds the batch result.
+
+The local package composition exercised two ordered invoice reads with an
+actual compact ML-KEM and ML-DSA envelope, an independently signed invoice
+manifest and an in-memory document index. Pack Antifraud Data Utils at
+`c2a3efd` into an isolated consumer directory and point
+`ANTIFRAUD_TEST_COMMUNICATION_CANDIDATE` at that directory. Build the
+Gateway and run `node --test test/invoice-proof-verification.test.mjs`.
+The public encrypted ingress, durable replay admission, protected result
+delivery and portal and ERP changes remain separate acceptance steps.
+
 The local healthcare composition exercises the actual Personal and
 Professional invoice handlers with independent portal sessions, the packed
 SDKs, the real document Gateway and the Firestore emulator. Both handlers
