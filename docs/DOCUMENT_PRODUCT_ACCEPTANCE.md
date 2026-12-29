@@ -208,10 +208,11 @@ With this setting the direct settlement GET returns 404. The result POST
 rechecks the live admitted assignment, registered custody, invoice evidence
 and settlement before releasing a saved reply. A changed allocation,
 unavailable payer or revoked credential can make a previous result
-unavailable. An exact retry does not apply any payment. The current portal
-SDK still uses the legacy GET profile. Its registered read and the
-separately authorized receipt-recording operation remain separate migration
-work. [Encrypted settlement composition](../test/firestore-invoice-settlement.emulator.mjs)
+unavailable. An exact retry does not apply any payment. Configure the shared
+SDK's `resolveSettlementCommunication` deployment authority for the portal's
+separately authorized settlement selection. A profile with this resolver
+does not fall back to the compatibility GET. The receipt-recording operation
+retains its separately authorized endpoint. [Encrypted settlement composition](../test/firestore-invoice-settlement.emulator.mjs)
 
 ### United States payer interoperability boundaries
 
@@ -3314,6 +3315,16 @@ Withdrawing that session removes the settlement read as well. This case
 covers browser requests to the Professional BFF with a synthetic session
 authority. An invoice control in the Professional workspace and hosted
 sign-in are separate acceptance work.
+
+Set `ANTIFRAUD_TEST_HEALTH_REGISTERED_SETTLEMENT=true` with the packed
+settlement-capable Node SDK in the authority fixture directory to test
+both balance routes with direct settlement GET disabled. The Professional
+balance uses the clinic billing assignment and custody independently of
+the delegated document grant. The browser trace for each portal must
+contain only encrypted Gateway submit and result POSTs for the PDF,
+FHIR projections and balance. The test checks the same persisted
+reimbursement, payer outage, withdrawal of the document grant and
+withdrawal of the browser session.
 
 ### Professional licence purchase and accounting retrieval
 

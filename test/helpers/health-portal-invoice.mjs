@@ -1,6 +1,7 @@
 // Flow contract: both local portal route handlers use installed SDKs to read the same signed invoice and committed reimbursement
 // from the authenticated Gateway over registered encrypted Communications for invoice evidence. The derived R4 and R5 views link the exact original and use the enrolled issuer mapping.
 // The payer and EHR selection supplies the FHIR patient and clinic. Payer outage and withdrawal remove only the affected capabilities.
+// With registered settlement custody both balances travel by encrypted POST using their own current scopes.
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
 import {mkdtemp, rm, writeFile} from 'node:fs/promises'
@@ -10,7 +11,7 @@ import {pathToFileURL} from 'node:url'
 
 export async function verifyHealthPortalInvoice(t, {
   fixtureRoot, gatewayEndpoint, invoiceReference, manifestVersion, differentVersion, pdfArtifactId, issuerReference, pdf, clinical,
-  holderToken, disclosedToken, billingToken, grantId, withdrawDisclosure, setPayerAvailable, transports, browserGatewayHandler, professionalBrowser, personalBrowser,
+  holderToken, disclosedToken, billingToken, grantId, withdrawDisclosure, setPayerAvailable, transports, settlementTransports, browserGatewayHandler, professionalBrowser, personalBrowser,
 }) {
   assert.ok(isAbsolute(fixtureRoot) && process.env.NODE_ENV === 'test')
   const directory = await mkdtemp(join(fixtureRoot, 'portal-invoice-'))
@@ -33,12 +34,12 @@ export async function verifyHealthPortalInvoice(t, {
   const personal = await portal(t, {
     kind: 'indexed', envPrefix: 'PERSONAL', gatewayEndpoint, directory, load, issuerReference, projection, exporterReference,
     pdf: {...document, kind: 'indexed', issuerReference, artifactId: pdfArtifactId, gatewayAccessToken: holderToken},
-    settlementToken: holderToken, transport: transports.indexed,
+    settlementToken: holderToken, transport: transports.indexed, settlementTransport: settlementTransports?.indexed,
   })
   const professional = await portal(t, {
     kind: 'disclosed', envPrefix: 'PROFESSIONAL', gatewayEndpoint, directory, load, issuerReference, projection, exporterReference,
     pdf: {...document, kind: 'disclosed', grant: {id: grantId, artifactId: pdfArtifactId}, gatewayAccessToken: disclosedToken},
-    settlementToken: billingToken, transport: transports.disclosed,
+    settlementToken: billingToken, transport: transports.disclosed, settlementTransport: settlementTransports?.disclosed,
   })
 
   for (const client of [personal, professional]) {
@@ -77,6 +78,7 @@ export async function verifyHealthPortalInvoice(t, {
     const {verifyHealthInvoiceBrowser} = await import('./health-invoice-browser.mjs')
     await verifyHealthInvoiceBrowser({root: process.env.ANTIFRAUD_TEST_PROFESSIONAL_PORTAL_ROOT, directory,
       gatewayHandler: browserGatewayHandler, transport: transports.disclosed, pdf, setPayerAvailable, withdrawDisclosure, browserDriver,
+      settlementTransport: settlementTransports?.disclosed,
       selection: {issuerReference, projection, pdf: {...document, kind: 'disclosed',
         grant: {id: grantId, artifactId: pdfArtifactId}, gatewayAccessToken: disclosedToken}},
       settlementSelection: {invoiceReference, invoiceVersion: manifestVersion, gatewayAccessToken: billingToken},
@@ -95,6 +97,7 @@ export async function verifyHealthPortalInvoice(t, {
     const {verifyHealthInvoiceBrowser} = await import('./health-invoice-browser.mjs')
     await verifyHealthInvoiceBrowser({root: personalRoot, directory, browserDriver,
       gatewayHandler: browserGatewayHandler, transport: transports.indexed, pdf, setPayerAvailable,
+      settlementTransport: settlementTransports?.indexed,
       selection: {issuerReference, projection, pdf: {...document, kind: 'indexed', issuerReference,
         artifactId: pdfArtifactId, gatewayAccessToken: holderToken}},
       settlementSelection: {invoiceReference, invoiceVersion: manifestVersion, gatewayAccessToken: holderToken},
@@ -107,7 +110,7 @@ export async function verifyHealthPortalInvoice(t, {
 }
 
 async function portal(t, {
-  kind, envPrefix, gatewayEndpoint, directory, load, issuerReference, projection, exporterReference, pdf, settlementToken, transport,
+  kind, envPrefix, gatewayEndpoint, directory, load, issuerReference, projection, exporterReference, pdf, settlementToken, transport, settlementTransport,
 }) {
   const root = process.env['ANTIFRAUD_TEST_' + envPrefix + '_PORTAL_ROOT']
   assert.ok(root && isAbsolute(root), `The ${envPrefix} portal checkout is required.`)
@@ -117,7 +120,7 @@ async function portal(t, {
   const authority = join(directory, kind + '.cjs')
   const symbolName = randomUUID()
   const transportKey = Symbol.for(symbolName)
-  globalThis[transportKey] = transport
+  globalThis[transportKey] = {document: transport, settlement: settlementTransport}
   t.after(() => {delete globalThis[transportKey]})
   await writeFile(authority, `
     let current = true
@@ -128,7 +131,10 @@ async function portal(t, {
       resolveDocument: async (...args) => allowed(...args) ? ${JSON.stringify({issuerReference, pdf, projection})} : undefined,
       resolveInvoiceCommunication: async (cookie, selection) =>
         allowed(cookie, selection.invoiceReference, selection.manifestVersion)
-          ? globalThis[Symbol.for(${JSON.stringify(symbolName)})] : undefined,
+          ? globalThis[Symbol.for(${JSON.stringify(symbolName)})].document : undefined,
+      ${settlementTransport ? `resolveSettlementCommunication: async (cookie, selection) =>
+        allowed(cookie, selection.invoiceReference, selection.invoiceVersion)
+          ? globalThis[Symbol.for(${JSON.stringify(symbolName)})].settlement : undefined,` : ''}
       resolveSettlementSelection: async (...args) => allowed(...args) ?
         ${JSON.stringify({invoiceReference, invoiceVersion: manifestVersion, gatewayAccessToken: settlementToken})} : undefined,
       closeSession: () => { current = false },
