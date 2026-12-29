@@ -13,7 +13,7 @@
 // 11. The clinic emergency worker reads the filed PDF and UBL through registered recipient custody and withholds confirmation on revocation.
 // 12. With the SDK candidate, confirm a manual invoice upload on its POST and deny a subsequent direct GET.
 // 13. An enrolled owner reads a bounded invoice page by encrypted POST. The same source cannot use direct GET and a withdrawn or foreign session cannot recover the reply.
-// 14. With the Antifraud portal candidates, start both real Next.js apps and read the signed PDF, UBL and receipt in Chromium. The registered BFF uses only encrypted POST for proof and original bytes. A foreign tenant and a withdrawn session cannot reuse the download.
+// 14. With the Antifraud portal candidates, start both real Next.js apps and read the signed PDF, UBL and receipt in Chromium. With registered invoice paging enabled, the BFF uses only encrypted POST for the index, proof and original bytes. A foreign tenant and a withdrawn session cannot reuse the download.
 
 import assert from 'node:assert/strict'
 import {execFileSync, spawn} from 'node:child_process'
@@ -677,8 +677,10 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
           assert.equal(signal, null)
           assert.equal(code, 0)
           assert.ok(gatewayRequests.filter(([method, path]) => method === 'POST' && path === submit).length >= 7)
-          assert.ok(gatewayRequests.every(([method, path]) => (method === 'GET' && path === '/v1/document-index/invoices')
-            || (method === 'POST' && [submit, retrieve].includes(path))), JSON.stringify(gatewayRequests))
+          const encrypted = gatewayRequests.filter(([method, path]) => method === 'POST' && [submit, retrieve].includes(path))
+          if (registeredInvoiceIndex) assert.deepEqual(gatewayRequests, encrypted)
+          else assert.ok(gatewayRequests.every(([method, path]) => (method === 'GET' && path === '/v1/document-index/invoices')
+            || (method === 'POST' && [submit, retrieve].includes(path))))
         }
       } finally {
         custody.closeAllConnections()
