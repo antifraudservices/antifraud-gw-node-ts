@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Record the composed local professional licence journey through organization proof, scoped retrieval, idempotent ERPNext import and revoked access.
+
 - Let an authorized accounting installation retrieve a sandbox checkout receipt through both current invoice disclosures. Match the signed manifest and invoice reference, check the exact bytes and recheck both grants before release. An opt-in ERPNext installation retains the exact receipt as a third private draft attachment.
 
 - File an exact sandbox checkout receipt as a related private artifact when both invoice originals were already delivered under the same sender and recipient binding. Preserve exact retries and reject changed receipt bytes.
