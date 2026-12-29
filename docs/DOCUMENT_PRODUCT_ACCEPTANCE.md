@@ -2989,14 +2989,36 @@ withdrawal before delivery and during signing, and withdrawal of a linked
 checkout receipt. Set `ANTIFRAUD_TEST_COMMUNICATION_CANDIDATE` to the isolated
 candidate consumer and run the test with a loopback Firestore emulator.
 
-The same local test uses the published Antifraud Node SDK `0.7.0`. Install
-the registry version in the isolated consumer and set
-`ANTIFRAUD_TEST_NODE_SDK_CANDIDATE` to that directory. The SDK resent the
-same prepared envelope and recovered the matched checkout receipt
-identifier with one committed response. The virtual BFF used the shared
-PDF handler. It verified the invoice over encrypted POST, downloaded the
-exact indexed PDF, and rechecked the proof before returning the bytes.
-Withdrawing the buyer assignment denied the SDK reply and the BFF download.
+The earlier local run used published Antifraud Node SDK `0.7.0` to
+verify the exact invoice over encrypted POST. That SDK still downloaded
+the original from the separate private file route.
+
+The encrypted original candidate uses the same two POST endpoints for
+verification and byte retrieval. Send one logical `GET` operation named
+`read-invoice-chunk` in the authenticated Communication. Its
+`DigitalDocument` identifies the selected signed invoice original and its
+metadata contains the exact `manifestVersion`, a byte `offset`, and a
+`representation` of `invoice-pdf`, `invoice-ubl`, or `checkout-receipt`.
+Offsets start at zero and advance in 32 KiB increments. The receipt is
+resolved from the verified signed pair. A receipt read has offset zero.
+Each successful encrypted reply carries one JSON:API Communication
+referencing one top-level DIDComm binary attachment. The Communication
+metadata identifies the returned artifact, representation, offset and
+whole-file byte count.
+
+The Gateway rechecks the current assignment, the signed version and the
+verified bytes when producing each reply and before making a committed
+reply available. The SDK validates message correlation and the attachment
+binding, checks length and ordering, and verifies the full content
+identifier before releasing the assembled file. An incomplete or
+withdrawn read provides no file to the portal. Registered downloads use
+the names `invoice.pdf`, `invoice.xml` and `checkout-receipt.json`.
+
+The local composition uses the new packed Antifraud Node SDK candidate
+at `ANTIFRAUD_TEST_NODE_SDK_CANDIDATE`. It reads a two-part PDF, its UBL
+and the linked receipt through the configured Gateway entirely by
+encrypted POST. It withdraws buyer access after the first PDF fragment and
+checks that the browser-facing handler releases neither part of the PDF.
 
 The configured document Gateway enables the encrypted verification endpoints
 when its trusted `ANTIFRAUD_DOCUMENT_SOURCE_MODULE` supplies
@@ -3024,9 +3046,8 @@ authority for the exact invoice version. It recovers the signed PDF byte for
 byte and projects the same invoice as unsigned FHIR R4 and R5 collections
 with the mapped clinical issuer and a link to the original. Withdrawing the
 buyer assignment denies both portal representations before the file read.
-The Gateway trace shows only encrypted POST for verification and the
-existing private file GET for the exact PDF. The clinical handler run uses
-serial exact replays. The separate Firestore job-store test exercises two
+The Gateway trace uses encrypted POST throughout the registered verification
+and original download. The clinical handler run uses serial exact replays. The separate Firestore job-store test exercises two
 concurrent clients.
 
 To repeat the clinical handler run, also install the SOS Node SDK candidate

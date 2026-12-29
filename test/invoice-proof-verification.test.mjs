@@ -1,7 +1,8 @@
 // Flow contract: the owner requests verification for the exact indexed original. An issuer key comes only from the current authority directory, and the proof must cover the selected invoice and all declared originals. Trusted registration writes both representations only after verification. Untrusted, revoked, missing or unrelated proofs never produce a verified receipt or registration. Live verification suppresses the receipt after an in-flight withdrawal and uses current rights for the export hint. Offline export has a separate current privilege, includes only verified source material and stops on withdrawal. The printable PDF is an alternative export of those same detached proofs and respects that authorization. Already registered proofs remain verifiable after rotation only while their exact historical issuer key is trusted. Historical trust does not register new invoices. A verified invoice can identify both original representations only when they are present in the same current index. A checkout receipt is disclosed only for the exact signed pair in the current owner index.
 // An admitted Communication batch runs in its registered buyer assignment, in order. Confirm the
 // exact manifest version and recheck the buyer after processing. An unauthorized operation or a
-// changed assignment withholds the entire reply.
+// changed assignment withholds the entire reply. A chunk read carries exact bytes in a top-level
+// attachment and denies unrecognized offsets, representations and withdrawn read authority.
 import assert from 'node:assert/strict'
 import {createHash, generateKeyPairSync, randomBytes, randomUUID, sign} from 'node:crypto'
 import {once} from 'node:events'
@@ -119,6 +120,9 @@ test('executes ordered invoice reads from a verified Communication batch under c
   const batch = {messageId: 'request:1', threadId: 'thread:1', entries: [entry('first', operation(selected)),
     entry('second', operation(docs[1].contentId))]}
   const openBatch = await invoiceBatchInput()
+  const chunk = (representation, offset = 0) => ({...operation(selected), meta: {manifestVersion: version,
+    request: {method: 'GET', operation: 'read-invoice-chunk'}, representation, offset}})
+  const readChunk = (value = chunk('invoice-pdf')) => run({...batch, entries: [entry('download', value)]})
   const run = async (input = batch, principal = buyer) => verification.executeCommunicationBatch(principal, await openBatch(input), async () => current)
   const result = await run()
   assert.equal(result.inReplyTo, batch.messageId)
@@ -136,7 +140,20 @@ test('executes ordered invoice reads from a verified Communication batch under c
   current = foreign
   await assert.rejects(() => run(batch, foreign), {code: 'unavailable'})
   current = buyer
+  const download = await readChunk()
+  assert.equal(download.inReplyTo, batch.messageId)
+  const [attachment] = download.attachments
+  assert.equal(attachment.media_type, 'application/pdf')
+  assert.equal(attachment.byte_count, bytes('pdf').length)
+  assert.deepEqual(Buffer.from(attachment.data.base64, 'base64url'), bytes('pdf'))
+  assert.deepEqual(download.body.data[0].relationships.attachments.data, [{type: 'Attachment', id: attachment.id}])
+  assert.equal(download.results[0].receipt.manifestVersion, version)
+  await assert.rejects(() => readChunk(chunk('invoice-pdf', 1)), {code: 'invalid'})
+  await assert.rejects(() => readChunk(chunk('invoice-pdf', 32 * 1024)), {code: 'unavailable'})
+  await assert.rejects(() => readChunk(chunk('invoice-ubl')), {code: 'unavailable'})
+  await assert.rejects(() => readChunk(chunk('checkout-receipt')), {code: 'unavailable'})
   withdrawAfterRead = true
+  await assert.rejects(readChunk, {code: 'unavailable'})
   await assert.rejects(run, {code: 'unavailable'})
 })
 

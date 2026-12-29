@@ -82,7 +82,7 @@ export type AddressedInvoiceIntakeSource = Readonly<{
 
 export const addressedInvoiceIntakePath = '/v1/didcomm/invoice-intake'
 const reference = /^[^\s\p{Cc}]{1,256}$/u
-const checkoutReceiptLimit = 4096
+export const checkoutReceiptLimit = 4096
 const digitalDocument = 'https://schema.org/DigitalDocument'
 const invoiceSet = /^urn:invoice:set:([a-f0-9]{64})$/u
 
