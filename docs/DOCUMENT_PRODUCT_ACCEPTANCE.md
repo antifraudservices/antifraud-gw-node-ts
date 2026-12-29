@@ -2850,6 +2850,32 @@ still requires configured identity and ERP enrollment evidence.
   the indexed original, document disclosure and issuer-proof contracts.
 
 
+### HL7 FHIR attachment compatibility
+
+Use a shared server-side adapter at the clinical interoperability boundary.
+It maps the Communication and attachment metadata in both directions for
+supported profiles. It runs under the permissions for the exact message,
+index operation and original version. Preserve the original bytes, media
+type, digest, issuer and provenance. If a derived document is needed, link
+it to the original and give it separate evidence. In particular, the
+issuer's original invoice signature does not attest a FHIR projection.
+
+An iCalendar appointment file (`.ics`, `text/calendar`) illustrates both
+profiles. In Antifraud, a `DigitalDocument` and `MediaObject` identify the
+file and the relevant Communication links to its top-level DIDComm attachment.
+The SOS appointment profile uses a FHIR Communication with an inner Bundle
+containing an `Appointment` and a `DocumentReference`. The `DocumentReference`
+carries the same iCalendar file. The conversion changes the attachment
+container and surrounding metadata. The calendar bytes keep their identity.
+The same distinction applies when a Communication updates an index and when
+it only delivers a message and a document.
+
+The FHIR utility contract already checks the appointment and calendar Bundle.
+Sending and reopening the same ICS across both spaces through the encrypted
+Antifraud Communication and the shared BFF requires a composed acceptance
+test. Its acceptance includes exact byte readback, correct attachment binding,
+foreign-organization denial and withdrawal of read permission.
+
 ### Verified invoice originals for healthcare presentation
 
 The current direct HTTP implementation supports
@@ -2898,8 +2924,8 @@ resolvers for each portal.
 
 Operational acceptance requires the real reusable BFF and ERP SDK to submit
 and recover the encrypted Communication batch. Verify multiple Communications
-and reject an attachment reference that crosses between entries. The Gateway must bind the sender
-to the current assignment and apply the existing exact-original and issuer
+and reject an attachment reference that crosses between entries. The Gateway
+must bind the sender to the current assignment and apply the existing exact-original and issuer
 verification checks. Test that foreign, expired and revoked grants withhold
 the result and that the retired direct Gateway route yields no private
 data. The current REST results below cover the business behavior before
