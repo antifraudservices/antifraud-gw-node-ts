@@ -89,8 +89,11 @@ acceptance and the exact original bytes immediately before each ERPNext
 write. If access is withdrawn after a draft is created, the worker
 stops before adding attachments. A new authorized attempt can finish
 the same draft. A draft counts as confirmed after authoritative
-readback of the draft and both private originals. Repeating a run can
-confirm the same eligible drafts without creating additional copies.
+readback of the draft and its private originals, followed by a final
+authorization check at the source. Repeating a run can confirm the same
+eligible drafts without creating additional copies. Withdrawing access
+during readback stops confirmation even when all files already exist in
+the destination.
 The connector leaves drafts unpaid. Existing destination copies follow
 the destination's access and retention rules.
 
