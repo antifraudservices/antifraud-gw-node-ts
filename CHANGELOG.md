@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Record local settlement authorization evidence for the released SDK and clarify the remaining section transport and Stripe sandbox acceptance.
+
 - Pin the published Antifraud Node SDK 0.11.0 for registered settlement receipt recording and reads.
 
 - Explain the five United States Da Vinci workflows in plain language and identify where the emergency invoice and payment receipt fit.

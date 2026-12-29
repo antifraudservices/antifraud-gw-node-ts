@@ -1420,7 +1420,11 @@ revision, and a filing request from a previously open form was denied.
 The original investor classification remains pending as a source for a
 reviewed revision.
 
-The authenticated HTTP contract is under `/v1/document-index/sections`.
+The current section HTTP contract is under `/v1/document-index/sections`.
+It uses direct authenticated Gateway routes. The registered encrypted
+Communication profile below covers invoice operations. Section catalog,
+listing, upload, external link filing and original download still require
+their equivalent registered operations and portal acceptance.
 
 | Method and relative path | Operation |
 | --- | --- |
@@ -3390,8 +3394,11 @@ receipt, read it back and retry from a fresh Professional process.
 
 ### Professional licence purchase and accounting retrieval
 
-The authorised Stripe Test Network offer uses a zero-EUR Checkout. The
-local regression used the current SOS Gateway invoice builder
+SOS Gateway supports a zero-EUR sandbox Checkout and a separately configured
+positive-price Professional sandbox Checkout. The positive-price path needs
+the approved sandbox key, live sandbox verification and the Professional
+return configuration. The zero-price local regression used the SOS Gateway
+invoice builder
 (`0768efa25c0d0422bf4246dddfa5bbdba4c3700c`) with a synthetic
 completed Checkout. The resulting FHIR collection supplied the exact PDF,
 UBL and `no-payment-required` receipt through the shared FHIR reader.
