@@ -295,7 +295,13 @@ access to a different session and to the holder after session withdrawal.
 The Gateway trace confirmed encrypted POST for invoice evidence. This adds
 local browser evidence for the same authorization controls with a synthetic
 session authority.
-[Personal browser composition](../../test/helpers/health-personal-invoice-browser.mjs)
+The Professional browser case uses the same protected data and a separate
+delegated installation. Withdrawing the indexed holder's grant blocks all
+three document requests while the authorized settlement remains readable.
+Withdrawing the Professional session also denies the settlement. This adds
+local evidence for V8.2.2 and V8.3.1 on browser requests to the Professional
+invoice BFF.
+[Browser composition](../../test/helpers/health-invoice-browser.mjs)
 
 The macOS verifier also tested the image-input path with networking denied.
 It verified the same authorized proof packages from rasterized A4 and US

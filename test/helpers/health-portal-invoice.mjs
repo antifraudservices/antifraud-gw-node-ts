@@ -10,13 +10,16 @@ import {pathToFileURL} from 'node:url'
 
 export async function verifyHealthPortalInvoice(t, {
   fixtureRoot, gatewayEndpoint, invoiceReference, manifestVersion, differentVersion, pdfArtifactId, issuerReference, pdf, clinical,
-  holderToken, disclosedToken, billingToken, grantId, withdrawDisclosure, setPayerAvailable, transports, browserGatewayHandler,
+  holderToken, disclosedToken, billingToken, grantId, withdrawDisclosure, setPayerAvailable, transports, browserGatewayHandler, professionalBrowser, personalBrowser,
 }) {
   assert.ok(isAbsolute(fixtureRoot) && process.env.NODE_ENV === 'test')
   const directory = await mkdtemp(join(fixtureRoot, 'portal-invoice-'))
   t.after(() => rm(directory, {recursive: true, force: true}))
   const load = createRequire(join(directory, 'fixture.cjs'))
   const {InvoiceClaim} = load('fhir-data-utils-ts/claims')
+  const personalRoot = process.env.ANTIFRAUD_TEST_PERSONAL_PORTAL_ROOT
+  const browserDriver = browserGatewayHandler
+    && createRequire(join(personalRoot, 'package.json'))('@playwright/test')
   const {provider: fhirIssuerReference, patient: fhirRecipientReference} = clinical
   const exporterReference = 'Organization/exporter'
   const recorded = '2026-12-29T12:00:00Z'
@@ -70,7 +73,17 @@ export async function verifyHealthPortalInvoice(t, {
     setPayerAvailable(true)
   }
 
-  await withdrawDisclosure()
+  if (professionalBrowser) {
+    const {verifyHealthInvoiceBrowser} = await import('./health-invoice-browser.mjs')
+    await verifyHealthInvoiceBrowser({root: process.env.ANTIFRAUD_TEST_PROFESSIONAL_PORTAL_ROOT, directory,
+      gatewayHandler: browserGatewayHandler, transport: transports.disclosed, pdf, setPayerAvailable, withdrawDisclosure, browserDriver,
+      selection: {issuerReference, projection, pdf: {...document, kind: 'disclosed',
+        grant: {id: grantId, artifactId: pdfArtifactId}, gatewayAccessToken: disclosedToken}},
+      settlementSelection: {invoiceReference, invoiceVersion: manifestVersion, gatewayAccessToken: billingToken},
+    })
+  } else {
+    await withdrawDisclosure()
+  }
   assert.equal((await professional.read('pdf')).status, 404)
   assert.equal((await professional.read('fhir', {fhirVersion: '5.0'})).status, 404)
   await checkReimbursement(professional)
@@ -78,9 +91,9 @@ export async function verifyHealthPortalInvoice(t, {
   professional.closeSession()
   assert.equal((await professional.read('settlement')).status, 404)
   await checkReimbursement(personal)
-  if (browserGatewayHandler) {
-    const {verifyHealthPersonalInvoiceBrowser} = await import('./health-personal-invoice-browser.mjs')
-    await verifyHealthPersonalInvoiceBrowser({root: process.env.ANTIFRAUD_TEST_PERSONAL_PORTAL_ROOT, directory,
+  if (personalBrowser) {
+    const {verifyHealthInvoiceBrowser} = await import('./health-invoice-browser.mjs')
+    await verifyHealthInvoiceBrowser({root: personalRoot, directory, browserDriver,
       gatewayHandler: browserGatewayHandler, transport: transports.indexed, pdf, setPayerAvailable,
       selection: {issuerReference, projection, pdf: {...document, kind: 'indexed', issuerReference,
         artifactId: pdfArtifactId, gatewayAccessToken: holderToken}},

@@ -3,6 +3,9 @@
 // 2. Read the committed reimbursement through the Personal BFF and download the original PDF plus both linked FHIR projections.
 // 3. During a synthetic payer outage the payment status becomes unavailable and the original PDF still downloads unchanged.
 // 4. A second browser session and the original session after withdrawal cannot download the PDF or obtain payment data.
+// 5. In the real Professional portal, use same-origin browser requests to its invoice API with a separately delegated installation.
+// 6. Withdraw the indexed holder's grant. The live Professional session loses access to each document and retains its independently authorized settlement summary.
+// 7. Withdraw the Professional session and withhold both the documents and settlement from that browser.
 // Authorization: the browser holds only a fixture session cookie. The server-side authority resolves the version and holds the Gateway token.
 // Persistence: the browser uses the existing adjudication, payment receipts and invoice evidence in the configured Gateway.
 import assert from 'node:assert/strict'
@@ -12,22 +15,24 @@ import {once} from 'node:events'
 import {mkdir, readFile, rm, symlink, writeFile} from 'node:fs/promises'
 import {createServer} from 'node:http'
 import {createServer as createHttpsServer} from 'node:https'
-import {createRequire} from 'node:module'
 import {connect} from 'node:net'
 import {join} from 'node:path'
 import {setTimeout as delay} from 'node:timers/promises'
 
-export async function verifyHealthPersonalInvoiceBrowser({
-  root, directory, selection, settlementSelection, gatewayHandler, transport, pdf, setPayerAvailable,
+export async function verifyHealthInvoiceBrowser({
+  root, directory, selection, settlementSelection, gatewayHandler, transport, pdf, setPayerAvailable, withdrawDisclosure,
+  browserDriver: {chromium, expect},
 }) {
-  const {chromium, expect} = createRequire(join(root, 'package.json'))('@playwright/test')
+  const kind = selection.pdf.kind
+  const authorityVariable = kind === 'indexed' ? 'PERSONAL_INVOICE_DOCUMENT_AUTHORITY_MODULE'
+    : 'PROFESSIONAL_INVOICE_DOCUMENT_AUTHORITY_MODULE'
   const clientKey = randomUUID()
-  const withdrawal = join(directory, 'browser-session-withdrawn')
+  const withdrawal = join(directory, kind + '-browser-session-withdrawn')
   const key = join(directory, 'browser.key')
   const cert = join(directory, 'browser.pem')
-  const authority = join(directory, 'browser.cjs')
-  const checkout = join(directory, 'personal-source')
-  const archive = join(directory, 'personal-source.tar')
+  const authority = join(directory, kind + '-browser.cjs')
+  const checkout = join(directory, kind + '-portal-source')
+  const archive = join(directory, kind + '-portal-source.tar')
   assert.equal(execFileSync('git', ['status', '--porcelain', '--untracked-files=no'], {cwd: root, encoding: 'utf8'}), '',
     'The browser portal checkout must match its committed source.')
   await mkdir(checkout)
@@ -77,7 +82,7 @@ export async function verifyHealthPersonalInvoiceBrowser({
         return result.json()
       }
       module.exports = {
-        accessKind: 'indexed', portalOrigin: ${JSON.stringify(origin)}, gatewayEndpoint: 'https://127.0.0.1:${gatewayPort}',
+        accessKind: ${JSON.stringify(kind)}, portalOrigin: ${JSON.stringify(origin)}, gatewayEndpoint: 'https://127.0.0.1:${gatewayPort}',
         exporterReference: 'Organization/exporter',
         resolveDocument: async (...args) => allowed(...args) ? ${JSON.stringify(selection)} : undefined,
         resolveInvoiceCommunication: async (cookie, selected) => allowed(cookie, selected.invoiceReference,
@@ -85,21 +90,26 @@ export async function verifyHealthPersonalInvoiceBrowser({
         resolveSettlementSelection: async (...args) => allowed(...args) ? ${JSON.stringify(settlementSelection)} : undefined,
       }
     `, {mode: 0o600})
-    next = spawn(process.execPath, ['node_modules/next/dist/bin/next', 'dev', '--hostname', 'localhost',
+    next = spawn(process.execPath, ['node_modules/next/dist/bin/next', 'dev',
+      ...(kind === 'disclosed' ? ['--webpack'] : []), '--hostname', 'localhost',
       '--port', String(port), '--experimental-https', '--experimental-https-key', key, '--experimental-https-cert', cert, '--experimental-https-ca', cert], {
       cwd: checkout, stdio: 'inherit', env: {...process.env, NODE_ENV: 'development', NODE_EXTRA_CA_CERTS: cert,
         NEXT_DIST_DIR: '.next', NEXT_TELEMETRY_DISABLED: '1', PORTAL_DEV_DISK_CACHE: 'false',
-        PERSONAL_INVOICE_DOCUMENT_AUTHORITY_MODULE: authority, TEST_INVOICE_CUSTODY: clientKey},
+        [authorityVariable]: authority, TEST_INVOICE_CUSTODY: clientKey},
     })
     setPayerAvailable(true)
     const query = new URLSearchParams({invoice: invoiceReference, version: manifestVersion})
-    const pagePath = '/en/home/invoice?' + query
+    const pagePath = kind === 'indexed' ? '/en/home/invoice?' + query : '/en'
     await awaitPortal(port, next)
     browser = await chromium.launch()
     const open = async cookie => {
       const context = await browser.newContext({acceptDownloads: true, ignoreHTTPSErrors: true})
       await context.addCookies([{url: origin, name: 'session', value: cookie, httpOnly: true, secure: true}])
       const page = await context.newPage()
+      if (kind === 'disclosed') {
+        assert.equal((await page.goto(origin + pagePath, {timeout: 90_000})).status(), 200)
+        return page
+      }
       const balance = page.waitForResponse(response => new URL(response.url()).pathname === '/api/invoices/settlement',
         {timeout: 90_000})
       assert.equal((await page.goto(origin + pagePath, {timeout: 90_000})).status(), 200)
@@ -107,38 +117,9 @@ export async function verifyHealthPersonalInvoiceBrowser({
       return page
     }
     const owner = await open('synthetic-active')
-    await expect(owner.getByRole('heading', {name: 'Clinic invoice'})).toBeVisible()
-    const payments = owner.getByRole('group', {name: 'Payments and reimbursement'})
-    await expect(payments.getByText('Insurer reimbursed you', {exact: true})).toBeVisible({timeout: 45_000})
-    await expect(payments.getByText(/USD\s+80\.00/u)).toBeVisible()
-
-    const pdfLink = owner.getByRole('link', {name: 'Download original PDF'})
-    const pdfPath = await pdfLink.getAttribute('href')
-    assert.ok(pdfPath)
-    assert.deepEqual(await download(owner, pdfLink, 'invoice.pdf'), pdf)
-    await owner.getByText('Downloads for health software', {exact: true}).click()
-    for (const version of ['4', '5']) {
-      const link = owner.getByRole('link', {name: 'Download FHIR R' + version})
-      const bundle = JSON.parse((await download(owner, link)).toString())
-      assert.equal(bundle.signature, undefined)
-      const [invoice, evidence, provenance] = bundle.entry.map(entry => entry.resource)
-      assert.equal(invoice.resourceType, 'Invoice')
-      assert.equal(invoice[version === '4' ? 'date' : 'creation'], selection.projection.recorded)
-      assert.equal(evidence.content[0].attachment.url, origin + pdfPath)
-      assert.equal(provenance.signature, undefined)
-    }
-
-    try {
-      setPayerAvailable(false)
-      await owner.getByRole('button', {name: 'Refresh payment status'}).click()
-      await expect(owner.getByText('Payment status is unavailable for this invoice.')).toBeVisible()
-      assert.deepEqual(await download(owner, pdfLink, 'invoice.pdf'), pdf)
-    } finally {
-      setPayerAvailable(true)
-    }
-    await deny(await open('synthetic-other'), pdfPath, query)
-    await writeFile(withdrawal, '', {mode: 0o600})
-    await deny(owner, pdfPath, query)
+    const session = {owner, open, origin, query, pdf, selection, withdrawal}
+    if (kind === 'indexed') await verifyPersonalBrowser({...session, expect, setPayerAvailable})
+    else await verifyProfessionalBrowser({...session, withdrawDisclosure})
     const invoiceRequests = requests.filter(([, url]) => !url.startsWith('/v1/document-index/invoice-settlements/'))
     assert.ok(invoiceRequests.length >= 8)
     assert.deepEqual(new Set(invoiceRequests.map(parts => parts.join(' '))),
@@ -152,6 +133,83 @@ export async function verifyHealthPersonalInvoiceBrowser({
     }
     await Promise.all([close(gateway), close(custody)])
   }
+}
+
+async function verifyPersonalBrowser({owner, open, origin, query, pdf, selection, withdrawal, expect, setPayerAvailable}) {
+  await expect(owner.getByRole('heading', {name: 'Clinic invoice'})).toBeVisible()
+  const payments = owner.getByRole('group', {name: 'Payments and reimbursement'})
+  await expect(payments.getByText('Insurer reimbursed you', {exact: true})).toBeVisible({timeout: 45_000})
+  await expect(payments.getByText(/USD\s+80\.00/u)).toBeVisible()
+
+  const pdfLink = owner.getByRole('link', {name: 'Download original PDF'})
+  const pdfPath = await pdfLink.getAttribute('href')
+  assert.ok(pdfPath)
+  assert.deepEqual(await download(owner, pdfLink, 'invoice.pdf'), pdf)
+  await owner.getByText('Downloads for health software', {exact: true}).click()
+  for (const version of ['4', '5']) {
+    const link = owner.getByRole('link', {name: 'Download FHIR R' + version})
+    const bundle = JSON.parse((await download(owner, link)).toString())
+    checkProjection(bundle, version, selection, origin + pdfPath)
+  }
+
+  try {
+    setPayerAvailable(false)
+    await owner.getByRole('button', {name: 'Refresh payment status'}).click()
+    await expect(owner.getByText('Payment status is unavailable for this invoice.')).toBeVisible()
+    assert.deepEqual(await download(owner, pdfLink, 'invoice.pdf'), pdf)
+  } finally {
+    setPayerAvailable(true)
+  }
+  await deny(await open('synthetic-other'), pdfPath, query)
+  await writeFile(withdrawal, '', {mode: 0o600})
+  await deny(owner, pdfPath, query)
+}
+
+async function verifyProfessionalBrowser({owner, open, origin, query, pdf, selection, withdrawal, withdrawDisclosure}) {
+  const pdfPath = '/api/invoices/pdf?' + query
+  const settlementPath = '/api/invoices/settlement?' + query
+  const fhirPath = version => '/api/invoices/fhir?' + query + '&fhirVersion=' + version + '.0'
+  const read = (page, path) => page.evaluate(async url => {
+    const response = await fetch(url, {cache: 'no-store'})
+    return {status: response.status, type: response.headers.get('content-type'),
+      private: response.headers.get('cache-control'), bytes: Array.from(new Uint8Array(await response.arrayBuffer()))}
+  }, path)
+
+  const original = await read(owner, pdfPath)
+  assert.equal(original.status, 200)
+  assert.equal(original.type, 'application/pdf')
+  assert.equal(original.private, 'private, no-store')
+  assert.deepEqual(Buffer.from(original.bytes), pdf)
+  for (const version of ['4', '5']) {
+    const projected = await read(owner, fhirPath(version))
+    assert.equal(projected.status, 200)
+    assert.equal(projected.type, 'application/fhir+json; fhirVersion=' + version + '.0')
+    checkProjection(JSON.parse(Buffer.from(projected.bytes).toString()), version, selection, origin + pdfPath)
+  }
+  const checkBalance = async () => {
+    const settlement = await read(owner, settlementPath)
+    assert.equal(settlement.status, 200)
+    const balance = JSON.parse(Buffer.from(settlement.bytes).toString())
+    assert.equal(balance.ownerReimbursedMinor, 8000)
+    assert.equal(balance.invoiceBalanceMinor, 0)
+    assert.equal(balance.ownerReimbursementBalanceMinor, 0)
+  }
+  await checkBalance()
+  await deny(await open('synthetic-other'), pdfPath, query)
+  await withdrawDisclosure()
+  for (const path of [pdfPath, fhirPath('4'), fhirPath('5')]) assert.equal((await read(owner, path)).status, 404)
+  await checkBalance()
+  await writeFile(withdrawal, '', {mode: 0o600})
+  await deny(owner, pdfPath, query)
+}
+
+function checkProjection(bundle, version, selection, pdfUrl) {
+  assert.equal(bundle.signature, undefined)
+  const [invoice, evidence, provenance] = bundle.entry.map(entry => entry.resource)
+  assert.equal(invoice.resourceType, 'Invoice')
+  assert.equal(invoice[version === '4' ? 'date' : 'creation'], selection.projection.recorded)
+  assert.equal(evidence.content[0].attachment.url, pdfUrl)
+  assert.equal(provenance.signature, undefined)
 }
 
 async function listen(server) {
@@ -179,7 +237,7 @@ async function awaitPortal(port, child) {
       socket.destroy()
     }
   }
-  throw new Error('The Personal Next.js server did not become ready.')
+  throw new Error('The Next.js portal did not become ready.')
 }
 
 async function download(page, link, fileName) {
