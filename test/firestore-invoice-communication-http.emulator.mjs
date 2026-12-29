@@ -12,7 +12,8 @@
 // 10. With the Professional licence worker candidate, finish a filed licence order only after the registered buyer reads the exact PDF, UBL and checkout receipt. A withdrawn buyer read withholds confirmation.
 // 11. The clinic emergency worker reads the filed PDF and UBL through registered recipient custody and withholds confirmation on revocation.
 // 12. With the SDK candidate, confirm a manual invoice upload on its POST and deny a subsequent direct GET.
-// 13. With the Antifraud portal candidates, start both real Next.js apps and read the signed PDF, UBL and receipt in Chromium. The registered BFF uses only encrypted POST for proof and original bytes. A foreign tenant and a withdrawn session cannot reuse the download.
+// 13. An enrolled owner reads a bounded invoice page by encrypted POST. The same source cannot use direct GET and a withdrawn or foreign session cannot recover the reply.
+// 14. With the Antifraud portal candidates, start both real Next.js apps and read the signed PDF, UBL and receipt in Chromium. The registered BFF uses only encrypted POST for proof and original bytes. A foreign tenant and a withdrawn session cannot reuse the download.
 
 import assert from 'node:assert/strict'
 import {execFileSync, spawn} from 'node:child_process'
@@ -47,6 +48,7 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
   }
   const verifyUploadPost = process.env.ANTIFRAUD_TEST_VERIFY_UPLOAD_POST === 'true'
   if (verifyUploadPost) assert.ok(!chRoot && process.env.ANTIFRAUD_TEST_NODE_SDK_CANDIDATE)
+  const registeredInvoiceIndex = process.env.ANTIFRAUD_TEST_REGISTERED_INVOICE_INDEX === 'true'
   const runAccounting = process.env.ANTIFRAUD_TEST_REAL_ERPNEXT === 'true'
   const zeroCheckout = process.env.ANTIFRAUD_TEST_ZERO_SANDBOX_CHECKOUT === 'true'
   const checkoutBundlePath = process.env.ANTIFRAUD_TEST_ZERO_CHECKOUT_INVOICE_BUNDLE
@@ -287,7 +289,7 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
             async resolveWorkload(binding) {return recipients.get(binding.subject)},
           },
           invoiceIndexRepository: repository, invoiceProofs,
-          invoiceCommunications: {firestore: database, prefix,
+          invoiceCommunications: {firestore: database, prefix, ...(registeredInvoiceIndex ? {indexReads: true} : {}),
             async resolveEnrollment(binding, actor) {
               const enrollment = await authenticate(binding.subject)
               assert.equal(actor.tenantId, enrollment.actor.tenantId)
@@ -331,7 +333,7 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
         artifacts, artifactsForTenant: () => artifacts,
         resolveActor: async bearer => (await authenticate(bearer))?.actor,
         invoiceCommunications: new gateway.EncryptedInvoiceCommunicationExchange({
-          jobs, verification, authenticate, now: () => now,
+          jobs, verification, authenticate, now: () => now, ...(registeredInvoiceIndex ? {invoiceIndex: index} : {}),
         })})
     }
     assert.equal(typeof handler, 'function')
@@ -459,7 +461,7 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
   if (sdkFixture !== undefined) await t.test('packed SDK and reusable BFF recover the exact PDF through the HTTPS Gateway', async sdkTest => {
     assert.ok(isAbsolute(sdkFixture))
     const loadSdk = createRequire(join(sdkFixture, 'package.json'))
-    const {AntifraudGatewayClient, createVerifiedInvoicePdfRoute} = loadSdk('antifraud-sdk-node-ts')
+    const {AntifraudGatewayClient, createVerifiedInvoicePdfRoute, serveRegisteredIndexedInvoiceRead} = loadSdk('antifraud-sdk-node-ts')
     withdrawDuringSealing = false
     const invoiceCommunication = {
       async seal(message) {
@@ -495,6 +497,20 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
     }
     assert.equal((await prepared.readReply()).checkoutReceiptArtifactId, checkoutId)
     assert.equal(seals, 4)
+    if (registeredInvoiceIndex) await sdkTest.test('lists invoice candidates with registered custody over the real HTTPS Gateway', async () => {
+      const expected = await index.list(buyer)
+      assert.ok(expected.entries.some(entry => entry.mediaType === 'application/pdf'))
+      assert.ok(expected.entries.some(entry => entry.mediaType === 'application/xml'))
+      requests.length = 0
+      const session = {gatewayAccessToken: buyerCredential}
+      const page = await serveRegisteredIndexedInvoiceRead(new URLSearchParams(), {
+        gatewayEndpoint: restarted.baseUrl, session, refreshSession: async () => session,
+        resolveInvoiceCommunication: async () => invoiceCommunication, fetch,
+      })
+      assert.equal(page.status, 200)
+      assert.deepEqual(await page.json(), expected)
+      assert.deepEqual(requests, [['POST', submit], ['POST', retrieve]])
+    })
     requests.length = 0
     const discovered = await sdk.readVerifiedIndexedInvoiceRepresentations(documents[0].contentId)
     assert.equal(discovered.manifestVersion, version)
@@ -870,4 +886,29 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
       }
     })
   })
+  if (registeredInvoiceIndex) await t.test('reads the private invoice list through registered encrypted Communications', async () => {
+    current = buyer
+    const directory = '/v1/document-index/invoices'
+    const compatibility = await restarted.wire(directory, {method:'GET',headers:{authorization:'Bearer '+buyerCredential}})
+    assert.equal(compatibility.status,404)
+    const message = structuredClone(payload)
+    message.id = message.jti = 'invoice-page-1'
+    message.attachments[0].data.json.data = [{type:'InvoiceIndex',id:'invoices',
+      meta:{request:{operation:'list-indexed-invoices',method:'GET'}}}]
+    const encrypted = await encrypt(await signRequest(message),sender,receiver)
+    assert.equal((await restarted.post(submit,encrypted)).status,202)
+    const received = await restarted.post(retrieve,encrypted)
+    assert.equal(received.status,200)
+    const opened = await cryptography.decryptJwe(JSON.parse(received.body).response,
+      {...sender.publicJWKey,dBytes:sender.secretKeyBytes})
+    const reply = Buffer.from(opened.decryptedBytes).toString()
+    assert.equal(await cryptography.verifyJws(reply,gatewaySigning.publicJWKey),true)
+    const {payload: result} = cryptography.parseCompactJws(reply)
+    assert.equal(result.inReplyTo,message.id)
+    assert.deepEqual(result.results[0].page,await index.list(buyer))
+    assert.equal((await restarted.post(retrieve,encrypted,foreignCredential)).status,404)
+    current = {...buyer,active:false}
+    assert.equal((await restarted.post(retrieve,encrypted)).status,404)
+  })
+
 })

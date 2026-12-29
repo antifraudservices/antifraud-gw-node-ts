@@ -265,6 +265,14 @@ verified checkout receipt binding changes. File reads still require the exact
 manifest version. This evidence applies to ASVS 5.0.0 V8.2.2 and V8.3.1. See the
 [HTTPS and Firestore test](../../test/firestore-invoice-communication-http.emulator.mjs).
 
+Registered invoice index paging uses current workforce authority and enrolled
+custody for both encrypted POSTs. The local HTTPS and Firestore test exercised
+the reusable BFF and SDK, denied the direct list GET on the paging profile,
+and rejected a foreign tenant and a withdrawn assignment. The SDK BFF test
+also withdrew the portal session during the reply and withheld the page.
+This adds local evidence for ASVS 5.0.0 V8.2.2 and V8.3.1.
+[Registered invoice HTTPS composition](../../test/firestore-invoice-communication-http.emulator.mjs)
+
 The registered Chromium runs exercised the real Antifraud Personal and
 Professional BFFs, then matched the downloaded PDF, UBL and receipt to the
 stored bytes. A foreign tenant and a withdrawn BFF session could not reuse

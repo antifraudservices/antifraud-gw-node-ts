@@ -3206,7 +3206,19 @@ Both real Next.js apps exercised this path in Chromium against the local
 configured Gateway, using synthetic portal sessions and stored originals.
 A foreign tenant and a withdrawn browser session could not reuse the
 receipt URL. The Gateway trace used encrypted POST for proof and download.
-Listing the index was a separate compatibility request.
+That browser run used the compatibility request to list the index.
+
+The registered invoice paging profile is enabled with
+`invoiceCommunications.indexReads: true`. The SDK submits and retrieves an
+encrypted Communication using the two POST endpoints above. The DIDComm
+operation document contains a single JSON:API resource of type `InvoiceIndex`
+with ID `invoices`, operation `list-indexed-invoices`, logical method `GET`,
+and an optional opaque cursor. Ordinary document attachments are rejected.
+The Gateway binds the page to the enrolled source, rechecks its current
+authority on each POST, and only releases a stored reply when its page still
+matches. The direct Gateway list GET returns 404 with this profile enabled.
+A deployment must update its portal BFFs to use the registered SDK and session
+custody before enabling this setting.
 
 On the registered invoice profile, direct Gateway GET requests for an
 indexed invoice's verification or file return the same 404 for known and
@@ -3244,8 +3256,8 @@ After each filing, a direct generic Gateway GET for that invoice returned
 
 This run proves the manual upload and confirmation through the actual
 browser, BFF, SDK and Gateway. The manual upload uses HTTPS POST with its
-inline attachment structure. The saved-invoice list still uses a
-compatibility Gateway GET. Neither path was exercised here over the
+inline attachment structure. That browser run used the
+compatibility Gateway GET for the saved invoice list. Neither path was exercised here over the
 registered encrypted Communication exchange. The separately tested
 registered download serves signed originals after verification.
 

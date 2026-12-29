@@ -3,7 +3,7 @@ import {assertSameActor} from './credential-presentation-verification.js'
 import {maximumInvoiceCommunicationEnvelopeBytes, maximumSectionUploadCommunicationEnvelopeBytes,
   type FirestoreInvoiceCommunicationJobs, type InvoiceCommunicationJobScope} from './firestore-invoice-communication-jobs.js'
 import type {WorkforceActor} from './index.js'
-import {InvoiceIndexError} from './invoice-document-index.js'
+import {InvoiceIndexError, type InvoiceDocumentIndex, type IndexedInvoicePage} from './invoice-document-index.js'
 import type {InvoiceProofVerification} from './invoice-proof-verification.js'
 import type {DocumentDisclosureManager} from './document-disclosure-manager.js'
 import {canPerformInvoiceOperation, sameDocumentRecipient, type DocumentDisclosureRecipient} from './document-disclosure-principal.js'
@@ -22,7 +22,11 @@ export const invoiceCommunicationResultPath = invoiceCommunicationPath + '/_resu
 type VerificationWorker = Pick<InvoiceProofVerification, 'executeCommunicationBatch'>
 type Batch = Parameters<VerificationWorker['executeCommunicationBatch']>[1] & Readonly<{expiresAt: number}>
 type DisclosedWorker = Pick<DocumentDisclosureManager, 'executeInvoiceCommunicationBatch'>
-type Reply = Awaited<ReturnType<VerificationWorker['executeCommunicationBatch']
+const invoiceIndexListOperation = 'list-indexed-invoices'
+
+type InvoicePageReply = Readonly<{inReplyTo: string; threadId: string;
+  results: readonly Readonly<{communicationId: string; page: IndexedInvoicePage}>[]}>
+type Reply = InvoicePageReply | Awaited<ReturnType<VerificationWorker['executeCommunicationBatch']
   | DisclosedWorker['executeInvoiceCommunicationBatch'] | typeof executeInvoiceSettlementBatch | typeof executeInvoiceSettlementReceipt
   | typeof executeSectionReadBatch | typeof executeSectionOriginalRead | typeof executeSectionLink | typeof executeSectionUpload>>
 export type RegisteredInvoiceCommunicationEnrollment = Readonly<{
@@ -43,6 +47,7 @@ export class EncryptedInvoiceCommunicationExchange {
   constructor(private readonly ports: Readonly<{
     jobs: Pick<FirestoreInvoiceCommunicationJobs, 'admit' | 'claim' | 'complete' | 'readReply'>
     verification: VerificationWorker
+    invoiceIndex?: Pick<InvoiceDocumentIndex, 'list'>
     settlements?: Parameters<typeof executeInvoiceSettlementBatch>[3]
     settlementRecording?: SettlementRecording
     sections?: Parameters<typeof executeSectionReadBatch>[2] & Parameters<typeof executeSectionOriginalRead>[2]
@@ -57,6 +62,10 @@ export class EncryptedInvoiceCommunicationExchange {
     now?: () => number
   }>) {
     this.#now = ports.now ?? (() => Math.floor(Date.now() / 1000))
+  }
+
+  get servesInvoiceIndexReads(): boolean {
+    return this.ports.invoiceIndex !== undefined
   }
 
   get servesDisclosedInvoices(): boolean {
@@ -135,6 +144,10 @@ export class EncryptedInvoiceCommunicationExchange {
     if (ciphertext.length > limit) throw new InvoiceIndexError('invalid')
     const batch = await enrolled.open(ciphertext, this.#now(), limit).catch(() => {throw new InvoiceIndexError('invalid')})
     const operations = new Set(batch.entries.flatMap(entry => entry.operations.map(job => job.meta.request.operation)))
+    const invoiceIndex = this.ports.invoiceIndex
+    const listInvoices = operations.has(invoiceIndexListOperation)
+    if (listInvoices && (!invoiceIndex || !('actor' in enrolled))) throw new InvoiceIndexError('unavailable')
+    const pageRequest = listInvoices ? readInvoicePageRequest(batch) : undefined
     const uploadSection = operations.has(sectionUploadOperation)
     if (uploadSection && !canUpload) throw new InvoiceIndexError('unavailable')
     if (uploadSection ? !isSingleSectionUpload(batch) : ciphertext.length > maximumInvoiceCommunicationEnvelopeBytes) {
@@ -174,6 +187,15 @@ export class EncryptedInvoiceCommunicationExchange {
           const fresh = await refresh()
           if ('actor' in fresh) return fresh.actor
         }
+        if (pageRequest && invoiceIndex) {
+          const page = await invoiceIndex.list(current.actor, pageRequest.cursor, async () => {
+            const actor = await refreshActor()
+            if (!actor) throw new InvoiceIndexError('unavailable')
+            return actor
+          })
+          return {inReplyTo: batch.messageId, threadId: batch.threadId,
+            results: [{communicationId: pageRequest.communicationId, page}]}
+        }
         if (uploadSection && sectionUploads) return executeSectionUpload(batch, refreshActor, sectionUploads, phase)
         if (recordReceipt && settlementRecording) {
           return executeInvoiceSettlementReceipt(batch, current.actor, refreshActor, settlementRecording, phase)
@@ -194,6 +216,21 @@ export class EncryptedInvoiceCommunicationExchange {
     }
     return {scope, batch, request, refresh, execute}
   }
+}
+
+function readInvoicePageRequest(batch: Batch) {
+  const [entry] = batch.entries
+  const job = entry?.operations[0]
+  if (batch.entries.length !== 1 || !entry || entry.attachments.length || entry.operations.length !== 1
+    || job?.type !== 'InvoiceIndex' || job.id !== 'invoices' || job.meta.request.method !== 'GET'
+    || Object.keys(job.meta).some(key => key !== 'request' && key !== 'cursor')) {
+    throw new InvoiceIndexError('invalid')
+  }
+  const {cursor} = job.meta
+  if (cursor !== undefined && (typeof cursor !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/u.test(cursor))) {
+    throw new InvoiceIndexError('invalid')
+  }
+  return {communicationId: entry.communication.id, cursor}
 }
 
 export function canUseRegisteredInvoiceSource(actor: WorkforceActor, readSettlement: boolean, recordReceipt: boolean, readSections = false, uploadSections = false) {

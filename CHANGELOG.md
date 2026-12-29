@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add registered encrypted invoice index paging and disable the direct list GET when the registered paging profile is enabled.
+
 - Verify manual PDF and XML invoice uploads from the real portals with a single Gateway POST, exact retained originals and scope withdrawal.
 
 - Record additive catalog revisions that preserve existing categories and access, with controller approval bound to the active base revision.
