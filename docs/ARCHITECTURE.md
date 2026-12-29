@@ -178,14 +178,17 @@ versions. Original file bytes or protected links with a multihash are carried
 in the envelope's top-level DIDComm `attachments[]` and referenced by the
 relevant Communication.
 
-At the clinical boundary, a shared server-side adapter maps the attachment
-references and metadata to the supported HL7 FHIR profile. For an iCalendar
-appointment, the clinical Communication carries a Bundle with an
-`Appointment` and a `DocumentReference` for the same `.ics` original. The
-Antifraud Communication instead references the original DIDComm attachment.
-The same distinction applies to document delivery and index updates. See
-the [attachment compatibility case](DOCUMENT_PRODUCT_ACCEPTANCE.md#hl7-fhir-attachment-compatibility)
-for the acceptance criteria and current evidence.
+At the clinical interoperability boundary, use a shared server-side
+transformer for supported profiles. The SOS clinical profile carries
+`application/fhir+json` in `Communication.payload.contentAttachment`.
+That attachment is an inner FHIR Bundle. For an iCalendar appointment, its
+`Appointment` and linked `DocumentReference` describe the event and the
+original `.ics` respectively. The file sits in
+`DocumentReference.content[].attachment`. Antifraud binds that same file
+through the relevant Communication's relationship to a top-level DIDComm
+attachment. This applies to both delivery and index work. The canonical
+Antifraud transport and the status of the cross-space transformer are defined
+in the [attachment compatibility case](DOCUMENT_PRODUCT_ACCEPTANCE.md#hl7-fhir-attachment-compatibility).
 
 A governed `CommMsgExtended` event and durable outbox provide the atomic
 confidential event. Preserve queued time, attempt count, last

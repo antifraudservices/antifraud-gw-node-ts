@@ -2852,84 +2852,74 @@ still requires configured identity and ERP enrollment evidence.
 
 ### HL7 FHIR attachment compatibility
 
-Use a shared server-side adapter at the clinical interoperability boundary.
-It maps the Communication and attachment metadata in both directions for
-supported profiles. It runs under the permissions for the exact message,
-index operation and original version. Preserve the original bytes, media
-type, digest, issuer and provenance. If a derived document is needed, link
-it to the original and give it separate evidence. In particular, the
-issuer's original invoice signature does not attest a FHIR projection.
+This is the Antifraud interoperability contract for messages that deliver a
+document, update an index, or request work on an existing document. The
+Antifraud index and the health index keep their own records and access rules.
 
-An iCalendar appointment file (`.ics`, `text/calendar`) illustrates both
-profiles. In Antifraud, a `DigitalDocument` and `MediaObject` identify the
-file and the relevant Communication links to its top-level DIDComm attachment.
-The SOS appointment profile uses a FHIR Communication with an inner Bundle
-containing an `Appointment` and a `DocumentReference`. The `DocumentReference`
-carries the same iCalendar file. The conversion changes the attachment
-container and surrounding metadata. The calendar bytes keep their identity.
-The same distinction applies when a Communication updates an index and when
-it only delivers a message and a document.
+| Layer | Antifraud profile | SOS clinical attachment profile |
+| --- | --- | --- |
+| Collection | The encrypted DIDComm message carries a JSON:API primary document. `body.data[]` is an ordered array of Communications. | The outer FHIR batch Bundle carries the Communications in `entry[].resource`. |
+| Document binding | `relationships.attachments.data[]` on each Communication references its own entries in the DIDComm message's top-level `attachments[]`. A Schema.org `DigitalDocument` and `MediaObject` describe the exact indexed original. | Each `Communication.payload.contentAttachment` contains an `application/fhir+json` inner Bundle. Files belong to `DocumentReference.content[].attachment` inside that Bundle. |
+| Example | An iCalendar appointment is a `text/calendar` attachment. This can be delivered with a message without filing it in the index. | The inner Bundle contains the `Appointment` and its associated `DocumentReference`. The calendar file in the `DocumentReference` remains `text/calendar`. |
 
-The FHIR utility contract already checks the appointment and calendar Bundle.
-Sending and reopening the same ICS across both spaces through the encrypted
-Antifraud Communication and the shared BFF requires a composed acceptance
-test. Its acceptance includes exact byte readback, correct attachment binding,
-foreign-organization denial and withdrawal of read permission.
+On the Antifraud side each attachment ID resolves once in its own message.
+Binary data is inline when permitted or carried by a protected locator with a
+multihash. In the shared Communication batch profile, an optional
+`relationships.operationDocument.data` reference points to a separate
+JSON:API attachment carrying the inner operations. An inner
+`meta.request.method` of `GET` describes a logical read. It does not create a
+Gateway GET route. The operation attachment and the file attachment have
+different roles. [DIDComm Messaging 2.1](https://identity.foundation/didcomm-messaging/spec/v2.1/)
+
+The proposed cross-space transformer belongs in a shared server-side
+interoperability adapter used by the BFFs or integrations. Apply it only to
+supported profiles and only after authorizing the exact message, requested
+operation and original version. Read the original using its current
+permission, check its digest and preserve the bytes, media type, issuer,
+version reference and provenance as the attachment container changes. Never
+regenerate the original calendar file or assume the authority to file it
+because it was delivered. If a derived document is needed, link it to the
+original and give it separate evidence. A source signature on the PDF or UBL
+does not cover a derived FHIR Invoice.
+
+The local FHIR utility contract already checks the appointment and calendar
+Bundle, including rejection of `text/calendar` as a direct Communication
+payload. The bidirectional cross-space ICS workflow still needs implementation
+and composed acceptance through encrypted Antifraud Communications and the
+shared BFF. Verify exact byte readback in both directions, multiple
+Communications with independent attachment bindings, separate delivery and
+filing permissions, cross-organization denial and withdrawal of read access.
 
 ### Verified invoice originals for healthcare presentation
 
-The current direct HTTP implementation supports
-`GET /v1/document-index/invoices/{artifactId}/verification?originals=1`.
-A verified result supplies the exact PDF and UBL identifiers from the same
-issuer manifest only when both entries are currently readable in that
-organization's index. This returns references. Each later download requires
-current access. This path is an Antifraud Gateway route called by the Node
-SDK and tested as direct REST. It is outside the encrypted Communication
-contract required for private index operations.
+A browser may use GET to download a file or projection from its BFF. The BFF
+verifies the portal session and subject authorization before serving either
+representation. The release contract for BFF and authorized ERP access to
+private Gateway index operations is encrypted DIDComm over HTTPS POST, with
+the ordered Communication and attachment bindings described above. The
+Gateway creates its own jobs after authenticating and validating the
+Communications. Submission acknowledgment and correlated result retrieval
+are separate exchanges.
 
-The browser calls its own backend for frontend (BFF). A download or FHIR
-projection can use HTTP GET at that boundary. A clinical BFF verifies its
-own subject authorization before serving either representation. The BFF or
-an authorized ERP installation must send private index work to the Gateway
-in an encrypted DIDComm message over HTTPS POST. Its `body` is the outer
-JSON:API primary document. Its `data[]` contains one or more Communication
-entries. Each Communication can carry text and reference an attached
-document, or reference an inner JSON:API batch that describes index work.
-An inner work entry carries the operation and exact protected reference,
-including any requested invoice version. Its logical `request.method` may
-be `GET` for a read. The Gateway creates its own execution jobs after
-authenticating and validating the Communications. An HTTP delivery
-acknowledgment is separate from the correlated result message.
-[DIDComm Messaging 2.1](https://identity.foundation/didcomm-messaging/spec/v2.1/)
+**Registered path.** The configured Antifraud Gateway serves invoice
+verification and original downloads through
+`POST /v1/didcomm/communications` and
+`POST /v1/didcomm/communications/_result`. The shared CH handler uses the
+registered path when configured. CH Personal and Professional recovered the
+exact PDF through that path in the local composition. They also served
+separate, unsigned R4 and R5 Invoice projections linked to the original.
 
-For Antifraud, the Communication and Schema.org `DigitalDocument` and
-`MediaObject` identify the document, exact version and attachment. The PDF
-or UBL bytes travel in the same DIDComm message's top-level `attachments[]`,
-outside `body.data[]` and covered by the envelope's encryption. A governed
-attachment may carry a protected reference and digest in place of inline
-bytes. In the native FHIR profile the inner document or Bundle can instead
-be carried in `Communication.payload.contentAttachment`.
-
-Both Connect Health portals already call the same injectable Node invoice
-document handler for their PDF and FHIR routes. It uses the shared Antifraud
-PDF handler and carries the FHIR projection in the health layer. The two
-Antifraud portals already share the SDK handlers for sections, standing
-invoice disclosures, fulfillment, agreements and education booklets. Each
-Antifraud portal still implements its own invoice intake and verification
-BFF handler. These handlers directly call Gateway REST routes for parts of
-that flow. The Professional checkout receipt path also calls those routes
-through the SDK. Reuse the shared framework-independent handlers for the
-portals and virtual BFF tests, with injected session and permission
-resolvers for each portal.
-
-Operational acceptance requires the real reusable BFF and ERP SDK to submit
-and recover the encrypted Communication batch. Verify multiple Communications
-and reject an attachment reference that crosses between entries. The Gateway
-must bind the sender to the current assignment and apply the existing exact-original and issuer
-verification checks. Test that foreign, expired and revoked grants withhold
-the result and that the retired direct Gateway route yields no private
-data. The current REST results below cover the business behavior before
-this transport migration.
+**Legacy compatibility path.**
+`GET /v1/document-index/invoices/{artifactId}/verification?originals=1`
+still exists in the Gateway as direct REST. It returns authorized references
+to the PDF and UBL from the same issuer manifest. Download is a separate
+authorization check. This GET is neither a BFF route nor part of the
+registered encrypted profile. Some Antifraud portal invoice handlers still
+use direct REST. Move those consumers to shared injectable SDK handlers and
+prove that the legacy route no longer exposes private data before retiring the
+compatibility path. Virtual BFF tests can mount the same handlers with
+injected trusted sessions and transport. They complement the real
+portal-to-Gateway acceptance.
 
 The invoice proof manager can execute the invoice work selected by the
 dispatcher from an authenticated and admitted Communication batch. The

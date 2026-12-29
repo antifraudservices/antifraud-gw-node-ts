@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Specify the attachment binding for Antifraud and the SOS clinical profile, including iCalendar delivery, separate index authorization and cross-space adapter acceptance.
+
 - Serve delegated invoice discovery, proof, original bytes and paired checkout receipts through registered encrypted Communications. Bind the current recipient role or workload, source authorization and installation to replies.
 
 - Return bounded encrypted attachments for exact indexed PDF, UBL and checkout receipt reads over registered invoice Communications. Recheck the current buyer and issuer proof for each reply.
