@@ -112,10 +112,18 @@ export class InvoiceDocumentIndex {
     return {...page, entries: page.entries.map(publicInvoice)}
   }
 
-  async exactEntry(actor: WorkforceActor, artifactId: string): Promise<IndexedInvoice> {
+  async contains(actor: WorkforceActor, artifactId: string): Promise<boolean> {
+    return !!await this.#findEntry(actor, artifactId)
+  }
+
+  #findEntry(actor: WorkforceActor, artifactId: string) {
     const source = requireScope(actor, 'confidential-artifact:read')
     requireInvoiceId(artifactId)
-    const entry = await this.deps.repository.get(source, artifactId)
+    return this.deps.repository.get(source, artifactId)
+  }
+
+  async exactEntry(actor: WorkforceActor, artifactId: string): Promise<IndexedInvoice> {
+    const entry = await this.#findEntry(actor, artifactId)
     if (!entry) throw new InvoiceIndexError('unavailable')
     return publicInvoice(entry)
   }

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Confirm manual invoice upload on its POST after exact scoped storage readback, and protect indexed invoice files and checkout receipts from generic downloads.
+
 - Require registered document custody on hosted invoice, section and accounting profiles, and disable direct indexed invoice downloads on the registered Gateway profile.
 
 - Verify emergency invoice recipient readback and withdrawal using the Professional worker against the registered HTTPS Gateway.

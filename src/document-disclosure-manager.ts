@@ -1,5 +1,5 @@
 import {isDeepStrictEqual} from 'node:util'
-import {readSandboxCheckoutReference} from './addressed-invoice-intake.js'
+import {isSandboxCheckoutReceipt, readSandboxCheckoutReference} from './addressed-invoice-intake.js'
 import type {InvoiceProofReceipt, InvoiceProofVerification} from './invoice-proof-verification.js'
 import {createHash, createHmac, randomBytes, randomUUID, timingSafeEqual} from 'node:crypto'
 import {
@@ -435,11 +435,13 @@ export class DocumentDisclosureManager {
   ): ReturnType<ConfidentialArtifactRepository['get']> {
     const {isIndexedInvoice} = this.#dependencies
     if (!isIndexedInvoice) throw new DocumentDisclosureError('unavailable')
-    return this.#readGrantedFile(principal, id, reauthenticate, async record => {
+    const file = await this.#readGrantedFile(principal, id, reauthenticate, async record => {
       if (record.indexedInvoice || await isIndexedInvoice(record.source, record.entry.artifactId)) {
         throw new DocumentDisclosureError('unavailable')
       }
     })
+    if (isSandboxCheckoutReceipt(file)) throw new DocumentDisclosureError('unavailable')
+    return file
   }
 
   #readGrantedFile(

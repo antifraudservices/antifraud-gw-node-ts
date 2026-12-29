@@ -436,3 +436,14 @@ export function readSandboxCheckoutReference(bytes: Uint8Array): string {
     throw new AddressedInvoiceIntakeError('invalid')
   }
 }
+
+/** Recognize the same receipt format admitted by addressed intake, including existing originals. */
+export function isSandboxCheckoutReceipt(original: {mediaType: string; bytes: Uint8Array}): boolean {
+  if (original.mediaType !== 'application/json' || original.bytes.byteLength > checkoutReceiptLimit) return false
+  try {
+    readSandboxCheckoutReference(original.bytes)
+    return true
+  } catch {
+    return false
+  }
+}
