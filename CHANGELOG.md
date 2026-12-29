@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Exercise emergency invoice delivery and payer adjudication for the same encounter. Refuse another visit of the same patient before storing originals or an issuer proof.
+
 - Prove the Professional browser can recover the three exact licence purchase documents from the configured local Gateway, with foreign-tenant and withdrawn-session denial.
 
 - Return the bound sandbox checkout receipt identifier when an authorized buyer verifies both signed invoice originals. Reject foreign, mismatched and withdrawn receipt selections.

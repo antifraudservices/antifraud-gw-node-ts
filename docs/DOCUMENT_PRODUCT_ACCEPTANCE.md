@@ -2870,9 +2870,11 @@ The Professional billing worker reads the issued FHIR collection from a
 synthetic HTTPS EHR. It delivers the PDF and UBL to the holder's index and
 registers the clinic's detached organization proof. Exact retries preserve
 the two delivery receipts and proof. An invoice collection for a different
-patient with the same billing recipient files nothing. The payer issues a
-separate versioned response and the billing authority uses it to resolve
-responsibility amounts for that exact signed invoice.
+patient with the same billing recipient files nothing. The emergency invoice
+worker also rejects a charge for another encounter of the same patient.
+The approved Claim and the successful invoice select the same encounter.
+The payer issues a separate versioned response. The billing authority uses
+it to resolve responsibility amounts for that exact signed invoice.
 R4 and R5 collections use the authority's mapped clinical issuer
 and link the original without carrying an issuer signature on the projected
 data. The holder retains access to the original during payer outage. Removing

@@ -8,7 +8,7 @@
 // 7. Bind the holder and professional tokens to different portal sessions. Closing either session removes its access while the signed token, assignment and any disclosure remain valid.
 // 8. A requested signed version must match before provider receipt access. Denial leaves the authorized settlement and original PDF unchanged.
 // 9. The healthcare composition submits a synthetic Claim, reads the versioned payer decision for the exact invoice, and exercises both portal handlers against its committed reimbursement and original.
-// 10. The healthcare composition starts with an empty recipient index for this invoice and obtains the two originals and proof through the clinic billing worker.
+// 10. The healthcare composition starts with an empty recipient index for this invoice and obtains the two originals and proof through the clinic billing worker. The Claim and invoice charges select the same encounter. A different patient or another encounter for the same patient leaves the recipient index empty.
 import assert from 'node:assert/strict'
 import {createHash, generateKeyPairSync, randomBytes, randomUUID, sign} from 'node:crypto'
 import test from 'node:test'
@@ -148,11 +148,12 @@ test('reconciles direct payment and reimbursement independently across Gateway c
     insurerResponsibilityMinor: 10000 - allocations.get(invoiceReference),
     mode: invoiceReference === reimbursement ? 'owner-reimbursement' : 'direct-payment',
   })
+  const clinical = {patient: 'Patient/synthetic', provider: 'Organization/clinic', encounter: 'Encounter/synthetic-closed'}
   let readHealthAdjudication
   if (fixtureRoot) {
     const {openHealthPortalPayer} = await import('./helpers/health-portal-payer.mjs')
     readHealthAdjudication = await openHealthPortalPayer(t, {
-      fixtureRoot, invoice: binding(reimbursement), isAvailable: () => payerAvailable,
+      fixtureRoot, invoice: binding(reimbursement), isAvailable: () => payerAvailable, clinical,
     })
   }
   const authority = {
@@ -332,7 +333,7 @@ test('reconciles direct payment and reimbursement independently across Gateway c
       senderReference: clinicalIntake.senderReference, recipientReference: clinicalIntake.recipientReference,
       deliveryToken: clinicalIntake.deliveryToken, signingToken: token('clinic'), privateKey: signer.privateKey,
       invoiceReference: reimbursement, manifestVersion, documents: clinicInvoice.documents,
-      issuerReference: clinic.organizationReference, assertNotFiled,
+      issuerReference: clinic.organizationReference, assertNotFiled, clinical,
     })
     assert.equal((await db.collection(prefix + 'addressed_invoice_receipts').get()).size, 2)
     assert.equal((await request(path + '/file', 'foreign')).status, 404)

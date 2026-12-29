@@ -1,6 +1,6 @@
 // Flow contract: the Professional worker reads the issued FHIR collection from a scoped loopback EHR and delivers
 // both exact originals to the enrolled recipient through HTTPS. The Gateway registers the clinic proof and preserves it on replay.
-// An encounter for another patient with the same billing recipient produces no indexed original.
+// A different patient or another encounter for the same patient produces no indexed original.
 import assert from 'node:assert/strict'
 import {execFile, execFileSync} from 'node:child_process'
 import {randomBytes} from 'node:crypto'
@@ -87,7 +87,7 @@ export async function createClinicIntake({
 
 export async function deliverClinicInvoice(t, {
   fixtureRoot, gatewayHandler, senderReference, recipientReference, deliveryToken, signingToken, privateKey,
-  invoiceReference, manifestVersion, documents, issuerReference, assertNotFiled,
+  invoiceReference, manifestVersion, documents, issuerReference, assertNotFiled, clinical,
 }) {
   assert.ok(isAbsolute(fixtureRoot) && process.env.NODE_ENV === 'test')
   const root = process.env.ANTIFRAUD_TEST_PROFESSIONAL_PORTAL_ROOT
@@ -98,30 +98,35 @@ export async function deliverClinicInvoice(t, {
   const cert = join(directory, 'loopback.pem')
   execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
     '-subj', '/CN=127.0.0.1', '-addext', 'subjectAltName=IP:127.0.0.1', '-keyout', key, '-out', cert], {stdio: 'ignore'})
-  const selection = {invoiceIdentifier: invoiceReference, issuerReference: 'Organization/clinic',
-    recipientReference: 'Patient/synthetic', subjectReference: 'Patient/synthetic',
+  const selection = {invoiceIdentifier: invoiceReference, issuerReference: clinical.provider,
+    recipientReference: clinical.patient, subjectReference: clinical.patient,
     recipientIndexReference: recipientReference, pdfIdentifier: 'ehr-invoice-pdf', ublIdentifier: 'ehr-invoice-ubl'}
-  const collection = subjectReference => {
+  const collection = (subjectReference, encounterReference) => {
     const subject = {reference: subjectReference}
     const invoice = {resourceType: 'Invoice', identifier: [{value: invoiceReference}], status: 'issued',
-      issuer: {reference: selection.issuerReference}, recipient: {reference: selection.recipientReference}, subject}
+      issuer: {reference: selection.issuerReference}, recipient: {reference: selection.recipientReference}, subject,
+      lineItem: [{chargeItemReference: {reference: 'ChargeItem/clinic-care'}}]}
+    const charge = {resourceType: 'ChargeItem', id: 'clinic-care', status: 'billed', subject,
+      code: {text: 'Emergency service'}, context: {reference: encounterReference}}
     const refs = documents.map(({role, mediaType, bytes}) => ({
       resourceType: 'DocumentReference', status: 'current', subject,
       identifier: [{value: role === 'invoice-pdf' ? selection.pdfIdentifier : selection.ublIdentifier}],
       content: [{attachment: {contentType: mediaType, data: bytes.toString('base64')}}],
     }))
-    return {resourceType: 'Bundle', type: 'collection', entry: [invoice, ...refs].map(resource => ({resource}))}
+    return {resourceType: 'Bundle', type: 'collection', entry: [invoice, charge, ...refs].map(resource => ({resource}))}
   }
   const workReference = 'synthetic-clinical-invoice'
   const wrongSubject = 'synthetic-wrong-subject'
+  const wrongEncounter = 'synthetic-wrong-encounter'
   const ehrToken = randomBytes(24).toString('base64url')
   const server = createServer({key: await readFile(key), cert: await readFile(cert)}, (request, reply) => {
     if (!request.url.startsWith('/fixture/issued-invoice/')) return gatewayHandler(request, reply)
     if (request.headers.authorization !== 'Bearer ' + ehrToken) return reply.writeHead(401).end()
     const job = request.url.split('/').at(-1)
-    if (request.method !== 'GET' || (job !== workReference && job !== wrongSubject)) return reply.writeHead(404).end()
+    if (request.method !== 'GET' || ![workReference, wrongSubject, wrongEncounter].includes(job)) return reply.writeHead(404).end()
     return reply.writeHead(200, {'content-type': 'application/fhir+json'}).end(JSON.stringify(
-      collection(job === wrongSubject ? 'Patient/unrelated' : selection.subjectReference),
+      collection(job === wrongSubject ? 'Patient/unrelated' : selection.subjectReference,
+        job === wrongEncounter ? 'Encounter/same-patient-another-visit' : clinical.encounter),
     ))
   })
   server.listen(0, '127.0.0.1')
@@ -131,7 +136,8 @@ export async function deliverClinicInvoice(t, {
   const authority = join(directory, 'authority.cjs')
   const proofFile = join(directory, 'proof.json')
   const signer = privateKey.export({format: 'pem', type: 'pkcs8'})
-  const config = {selection, enrolledIssuerReference: issuerReference, signingGatewayOrigin: origin,
+  const config = {selection, kind: 'emergency', encounter: {reference: clinical.encounter, fhirVersion: '4.0'},
+    enrolledIssuerReference: issuerReference, signingGatewayOrigin: origin,
     destination: {senderReference, recipientReference, serviceReference: origin + '/v1/didcomm/invoice-intake'}}
   await writeFile(authority, `
     const {createPrivateKey, sign} = require('node:crypto')
@@ -168,6 +174,8 @@ export async function deliverClinicInvoice(t, {
     timeout: 12_000,
   })
   await assert.rejects(run(wrongSubject), {code: 1, stderr: 'clinic_invoice_delivery_unavailable\n'})
+  await assertNotFiled()
+  await assert.rejects(run(wrongEncounter), {code: 1, stderr: 'clinic_invoice_delivery_unavailable\n'})
   await assertNotFiled()
   const expected = {status: 'registered', invoiceReference, manifestVersion}
   assert.deepEqual(JSON.parse((await run(workReference)).stdout), expected)
