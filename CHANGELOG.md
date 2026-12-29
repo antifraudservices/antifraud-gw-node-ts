@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Exercise the Professional receipt executable against the configured HTTPS Gateway with exact receipt readback and fresh-process retry.
+
 - Pin the published Antifraud Node SDK 0.10.0 for registered settlement reads.
 
 - Record the exact provider receipt through registered encrypted Communications and confirm its durable readback without repeating the write.

@@ -17,6 +17,7 @@
 // 16. A registered settlement reader uses encrypted POST for the exact invoice balance. Direct GET, stale replies, other tenants and document-only scopes are denied.
 // 17. The registered balance browser profile uses the same live Gateway with settlement GET disabled and separately enrolled billing custody.
 // 18. Record the provider-verified reimbursement over encrypted POST. Replay the committed result without another write.
+// 19. The deployed-style Professional receipt executable records the owner payment using the packed SDK. Fresh process replay and withdrawn billing jobs do not add another receipt.
 import assert from 'node:assert/strict'
 import {createHash, generateKeyPairSync, randomBytes, randomUUID, sign} from 'node:crypto'
 import test from 'node:test'
@@ -40,6 +41,7 @@ const outOfPocketMaximum = 'invoice:out-of-pocket-maximum'
 const personalBrowser = process.env.ANTIFRAUD_TEST_HEALTH_PERSONAL_BROWSER === 'true'
 const professionalBrowser = process.env.ANTIFRAUD_TEST_HEALTH_PROFESSIONAL_BROWSER === 'true'
 const browserAcceptance = personalBrowser || professionalBrowser
+const receiptWorker = process.env.ANTIFRAUD_TEST_HEALTH_SETTLEMENT_WORKER === 'true'
 const registeredSettlement = process.env.ANTIFRAUD_TEST_HEALTH_REGISTERED_SETTLEMENT === 'true'
 const allocations = new Map([[direct, 2000], [reimbursement, 2000], [deductible, 10000], [outOfPocketMaximum, 0]])
 
@@ -72,7 +74,7 @@ test('reconciles direct payment and reimbursement independently across Gateway c
   const insurer = fixtureRoot ? 'org:human-insurer' : 'org:animal-insurer'
   const billingScopeFile = process.env.ANTIFRAUD_TEST_EMERGENCY_BILLING_SCOPE
   const billingScope = billingScopeFile && JSON.parse(await readFile(billingScopeFile, 'utf8'))
-  if (browserAcceptance || registeredSettlement) {
+  if (browserAcceptance || registeredSettlement || receiptWorker) {
     assert.ok(fixtureRoot && billingScopeFile, 'The portal gate requires the real emergency Task handoff.')
   }
   if (billingScopeFile) {
@@ -524,10 +526,6 @@ test('reconciles direct payment and reimbursement independently across Gateway c
   register(reimbursement, 'wrong-payee', insurer, clinic.organizationReference, 8000)
   assert.equal(await ledger.record(clinic, reimbursement, 'wrong-payee'), undefined)
   await assert.rejects(() => ledger.record(clinic, reimbursement, 'insurer-reimbursed'), /owner.*payment/i)
-  const ownerPaid = await ledger.record(clinic, reimbursement, 'owner-paid')
-  assertAllocation(ownerPaid, [10000, 2000, 8000, 0, 0, 8000])
-  assert.equal(ownerPaid.invoiceBalanceMinor, 0)
-  assert.equal(ownerPaid.ownerReimbursementBalanceMinor, 8000)
   let final
   await t.test('records and reads the exact settlement through registered encrypted Communications', async child => {
     const enroll = await createHealthInvoiceCustody(cryptography)
@@ -573,6 +571,20 @@ test('reconciles direct payment and reimbursement independently across Gateway c
       method: 'POST', headers: headers('recorder'), body: JSON.stringify({receiptReference: 'insurer-reimbursed'}),
     })
     assert.equal(legacyRecord.status, 404)
+    let ownerPaid
+    if (receiptWorker) {
+      const {verifyHealthSettlementReceiptWorker} = await import('./helpers/health-settlement-receipt-worker.mjs')
+      ownerPaid = await verifyHealthSettlementReceiptWorker(child, {
+        fixtureRoot, gatewayHandler: settlementServer.listeners('request')[0],
+        selection: {invoiceReference: reimbursement, invoiceVersion}, receiptReference: 'owner-paid',
+        credential: token('recorder'), transport: credentials.get('recorder').transport, readSettlement,
+      })
+    } else {
+      ownerPaid = await ledger.record(clinic, reimbursement, 'owner-paid')
+    }
+    assertAllocation(ownerPaid, [10000, 2000, 8000, 0, 0, 8000])
+    assert.equal(ownerPaid.invoiceBalanceMinor, 0)
+    assert.equal(ownerPaid.ownerReimbursementBalanceMinor, 8000)
     const forbidden = await prepare('owner', invoiceVersion, 'insurer-reimbursed')
     const wrongVersion = await prepare('recorder', hash('other version'), 'insurer-reimbursed')
     const record = await prepare('recorder', invoiceVersion, 'insurer-reimbursed')
