@@ -168,14 +168,26 @@ cross-host indexes carry protected organization references instead of raw
 legal identifiers. Tenant controllers see only delivery state and safe errors
 for items addressed to their organization.
 
-Reuse the audited communication layering where compatible. DIDComm is the
-authenticated and optionally encrypted delivery envelope and the binary-file
-transport. The Antifraud body is a JSON:API primary document of neutral
-Communication and Schema.org `DigitalDocument`/`MediaObject` resources. PDF,
-spreadsheet, Word, image, video and other governed bytes travel only in
-DIDComm `attachments[]`, as bounded base64url or protected links plus
-multihash. No FHIR resource or `DocumentReference` belongs in Antifraud. A
-governed `CommMsgExtended` event and durable outbox provide the atomic
+Send private Gateway operations over HTTPS POST in an encrypted DIDComm
+envelope. The Antifraud body is a JSON:API primary document whose `data[]`
+contains one or more Communications. Each Communication can carry text,
+reference documents, or reference an operation batch. A logical `GET` inside
+an operation batch describes a read. It does not change the HTTP transport.
+Schema.org `DigitalDocument` and `MediaObject` identify governed files and their
+versions. Original file bytes or protected links with a multihash are carried
+in the envelope's top-level DIDComm `attachments[]` and referenced by the
+relevant Communication.
+
+At the clinical boundary, a shared server-side adapter maps the attachment
+references and metadata to the supported HL7 FHIR profile. For an iCalendar
+appointment, the clinical Communication carries a Bundle with an
+`Appointment` and a `DocumentReference` for the same `.ics` original. The
+Antifraud Communication instead references the original DIDComm attachment.
+The same distinction applies to document delivery and index updates. See
+the [attachment compatibility case](DOCUMENT_PRODUCT_ACCEPTANCE.md#hl7-fhir-attachment-compatibility)
+for the acceptance criteria and current evidence.
+
+A governed `CommMsgExtended` event and durable outbox provide the atomic
 confidential event. Preserve queued time, attempt count, last
 attempt, next retry, delivered or failed state, safe error category, source and
 destination host references and receipt reference. Never expose bearer tokens,

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Exercise the CH Personal invoice handler through registered encrypted verification over HTTPS. Check exact PDF readback, unsigned R4 and R5 projections and denial before file access after withdrawal.
+- Clarify the encrypted Antifraud Communication batch and top-level file attachments, with the matching HL7 FHIR appointment attachment profile at the clinical boundary.
+
 - Exercise the packed Node SDK and reusable indexed PDF BFF against encrypted invoice verification over HTTPS, including exact retries, PDF byte equality and revocation.
 
 - Add opt-in encrypted Communication submission and reply retrieval to the HTTP Gateway. Persist invoice work in Firestore and withhold a cached reply when its enrollment or currently authorized invoice evidence changes.
