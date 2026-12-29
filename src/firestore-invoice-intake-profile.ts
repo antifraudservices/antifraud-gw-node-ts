@@ -34,6 +34,7 @@ export function createFirestoreInvoiceIntakeProfile({
     now: trust.now,
     resolveSourceAssignment: authority.tokenAdmissions.resolveSourceAssignment.bind(authority.tokenAdmissions),
     resolveDisclosureRecipient: authority.tokenAdmissions.resolveDisclosureRecipient.bind(authority.tokenAdmissions),
+    resolvePortalSession: authority.tokenAdmissions.resolvePortalSession?.bind(authority.tokenAdmissions),
     resolveInvoiceSender: services.resolve,
   })
   const source = {

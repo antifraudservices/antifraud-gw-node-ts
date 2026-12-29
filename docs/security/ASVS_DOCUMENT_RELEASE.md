@@ -121,6 +121,14 @@ allocated responsibility conflicts without changing the ledger. When the final
 allocation is unavailable, the local API withholds settlement data and
 continues to verify document access independently. See the
 [settlement emulator test](../../test/firestore-invoice-settlement.emulator.mjs).
+The same local test verifies operation-level portal session checks. It
+revokes the professional session during original retrieval while retaining
+the role, installation and disclosure, and denies later downloads. Loss
+of the holder session denies original and settlement reads. These are
+partial controls V8.3.1 and V8.3.2. A local HTTPS portal adapter using the
+packed SOS and Antifraud SDKs also withheld the PDF and derived FHIR
+export after session loss. The deployed portal authorities still need
+verification. [OWASP ASVS authorization](https://github.com/OWASP/ASVS/blob/v5.0.0/5.0/en/0x17-V8-Authorization.md)
 
 ## Next release checks
 

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Bind protected holder and delegated professional document tokens to current portal sessions through trusted admission writers. Recheck the exact session on Gateway authorization and preserve separate assignment, disclosure and token revocation.
+
 - Expose the final owner and insurer responsibilities alongside the remaining clinic and reimbursement balances on the protected invoice settlement endpoint.
 
 - Recheck invoice access after ERPNext draft and attachment readback. Withhold draft confirmation if either disclosure or the required checkout receipt was withdrawn during reconciliation.

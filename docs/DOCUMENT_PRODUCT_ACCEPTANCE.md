@@ -1497,6 +1497,35 @@ connection withdrawal. Both events blocked further listing and downloads.
 Test Network still needs the actual identity, controller and ERP
 enrollment sources.
 
+#### Portal session continuity
+
+For a holder reading documents from their index, a trusted portal enrollment
+service uses `admitPortalSource`. For a professional with an approved role
+and installation, it uses `admitPortalRecipient`. Both record an opaque
+server-side session reference with the exact issuer, subject, client,
+token, assignment and expiry. The professional also needs an active
+connection and the disclosure for the original. The browser does not
+select any of these bindings.
+
+Configure `authority.tokenAdmissions.resolvePortalSession` to look up
+the current session at its trusted authority. It confirms the same
+identity, profile and document assignment, together with the approved
+connection for professional access. Pass an opaque reference to that
+authority and keep the browser cookie and bearer token in their existing
+custody. The Gateway checks the session before and after admitting a token,
+and checks it alongside assignment, connection, expiry and withdrawal on
+protected requests. When confirmation is unavailable, the existing token
+cannot authenticate through that admission. The session reference is
+encrypted with the admission record.
+
+The local veterinary settlement test exercised both admissions through
+the normal Gateway HTTP routes. The holder and professional initially
+received the exact PDF. Withdrawal during a professional download withheld
+the original, and the holder could still open it. When the Gateway could
+no longer confirm the holder's session, both PDF and settlement requests
+were denied. Hosted CH enrollment and authoritative session lookup remain
+deployment acceptance checks.
+
 | Scope | Gateway capability |
 | --- | --- |
 | `document:register` | Register linked originals or upload an original when the enrollment also allows that action. |

@@ -12,8 +12,10 @@ type SourceAdmission = AdmissionBase & Readonly<{identity: SourceIdentity}>
 type RecipientAdmission = AdmissionBase & Readonly<{identity: DocumentDisclosureRecipient; connectionReference: string}>
 type InvoiceSenderIdentity = VerifiedInvoiceSender & Readonly<{serviceReference: string}>
 type InvoiceSenderAdmission = AdmissionBase & Readonly<{identity: InvoiceSenderIdentity}>
+type PortalSession = Readonly<{sessionReference: string}>
+type PortalAdmission = ((SourceAdmission & {kind: 'source'}) | (RecipientAdmission & {kind: 'recipient'})) & PortalSession
 type Admission = (SourceAdmission & {kind: 'source'}) | (RecipientAdmission & {kind: 'recipient' | 'workload'})
-  | (InvoiceSenderAdmission & {kind: 'invoice-sender'})
+  | (InvoiceSenderAdmission & {kind: 'invoice-sender'}) | PortalAdmission
 type AdmissionKind = Admission['kind']
 type IndexScope = Readonly<{kind: AdmissionKind; binding: DocumentAccessTokenBinding}>
 type Revocation = Readonly<{tokenId: string; expiresAt: number}>
@@ -25,6 +27,8 @@ type AdmissionAuthority = Readonly<{
   resolveDisclosureRecipient(reference: string): Promise<DocumentDisclosureRecipient | undefined>
   /** Resolve current verification and delivery privileges for the exact supplier service. */
   resolveInvoiceSender?(identity: Pick<InvoiceSenderIdentity, 'senderReference' | 'serviceReference'>): Promise<InvoiceSenderIdentity | undefined>
+  /** Resolve the live portal session and its exact subject, client and document assignment from trusted state. */
+  resolvePortalSession?(admission: PortalAdmission): Promise<boolean>
   /** Unix time in seconds. */
   now?: () => number
 }>
@@ -50,6 +54,11 @@ function identityOf(actor: Pick<WorkforceActor, keyof SourceIdentity>): SourceId
   const {tenantId, organizationReference, employeeReference, assignmentReference} = actor
   if (!assignmentReference || ![tenantId, organizationReference, employeeReference, assignmentReference].every(isReference)) return
   return {tenantId, organizationReference, employeeReference, assignmentReference}
+}
+
+function portalSessionReference(value: string): string {
+  if (!isReference(value)) throw new TypeError('Invalid document portal session reference.')
+  return value
 }
 
 /**
@@ -90,12 +99,17 @@ export function createFirestoreDocumentAccessAdmissions(
     return !!await revocations.get(scope, scope.binding.tokenId)
   }
 
+  async function isCurrentPortalSession(entry: Admission) {
+    if (!('sessionReference' in entry)) return true
+    return await authority.resolvePortalSession?.(structuredClone(entry)) === true
+  }
+
   async function save(entry: Admission) {
     checkExpiry(entry.expiresAt)
     const scope = {kind: entry.kind, binding: entry.binding}
-    if (await isRevoked(scope)) return false
+    if (await isRevoked(scope) || !await isCurrentPortalSession(entry)) return false
     const stored = await admissions.record(scope, entry)
-    return isDeepStrictEqual(stored, entry) && !await isRevoked(scope) && entry.expiresAt > now()
+    return isDeepStrictEqual(stored, entry) && await isCurrentPortalSession(entry) && !await isRevoked(scope) && entry.expiresAt > now()
   }
 
   async function currentAdmission(scope: IndexScope) {
@@ -104,12 +118,23 @@ export function createFirestoreDocumentAccessAdmissions(
     return entry
   }
 
-  function admitAccounting({binding, identity: supplied, connectionReference, expiresAt}: RecipientAdmission, kind: 'recipient' | 'workload') {
+  function admitSource({binding, identity: supplied, expiresAt}: SourceAdmission, sessionReference?: string) {
+    const identity = identityOf(supplied)
+    if (!identity) throw new TypeError('Invalid source assignment binding.')
+    return save({kind: 'source', binding: safeBinding(binding), identity, expiresAt,
+      ...(sessionReference === undefined ? {} : {sessionReference})})
+  }
+
+  function admitAccounting(
+    {binding, identity: supplied, connectionReference, expiresAt}: RecipientAdmission,
+    kind: 'recipient' | 'workload', sessionReference?: string,
+  ) {
     const identity = normalizeDocumentRecipient(supplied)
     if (!identity || !isReference(connectionReference) || (identity.principalType === 'workload') !== (kind === 'workload')) {
       throw new TypeError('Invalid recipient connection binding.')
     }
-    return save({kind, binding: safeBinding(binding), identity, connectionReference, expiresAt})
+    const entry = {kind, binding: safeBinding(binding), identity, connectionReference, expiresAt}
+    return save(kind === 'recipient' && sessionReference !== undefined ? {...entry, kind, sessionReference} : entry)
   }
 
   async function resolveAccounting(binding: DocumentAccessTokenBinding, kind: 'recipient' | 'workload') {
@@ -117,7 +142,7 @@ export function createFirestoreDocumentAccessAdmissions(
     const entry = await currentAdmission(scope)
     if (entry?.kind !== kind) return undefined
     const live = await authority.resolveDisclosureRecipient(entry.connectionReference)
-    if (!live || await isRevoked(scope) || entry.expiresAt <= now()) return undefined
+    if (!live || !await isCurrentPortalSession(entry) || await isRevoked(scope) || entry.expiresAt <= now()) return undefined
     const current = normalizeDocumentRecipient(live)
     if (!current || !sameDocumentRecipient(current, entry.identity)) return undefined
     if (current.principalType !== 'workload' || entry.identity.principalType !== 'workload') return current
@@ -127,12 +152,12 @@ export function createFirestoreDocumentAccessAdmissions(
   }
 
   return {
-    async admitSource({binding, identity: supplied, expiresAt}: SourceAdmission) {
-      const identity = identityOf(supplied)
-      if (!identity) throw new TypeError('Invalid source assignment binding.')
-      return save({kind: 'source', binding: safeBinding(binding), identity, expiresAt})
-    },
+    admitSource: (admission: SourceAdmission) => admitSource(admission),
     admitRecipient: (admission: RecipientAdmission) => admitAccounting(admission, 'recipient'),
+    admitPortalSource: (admission: SourceAdmission & PortalSession) =>
+      admitSource(admission, portalSessionReference(admission.sessionReference)),
+    admitPortalRecipient: (admission: RecipientAdmission & PortalSession) =>
+      admitAccounting(admission, 'recipient', portalSessionReference(admission.sessionReference)),
     admitWorkload: (admission: RecipientAdmission) => admitAccounting(admission, 'workload'),
     async admitInvoiceSender({binding, identity, expiresAt}: InvoiceSenderAdmission) {
       const {senderReference, serviceReference, capabilities} = identity
@@ -157,7 +182,7 @@ export function createFirestoreDocumentAccessAdmissions(
       const entry = await currentAdmission(scope)
       if (entry?.kind !== 'source') return undefined
       const live = await authority.resolveSourceAssignment(structuredClone(entry.identity))
-      if (!live || await isRevoked(scope) || entry.expiresAt <= now()) return undefined
+      if (!live || !await isCurrentPortalSession(entry) || await isRevoked(scope) || entry.expiresAt <= now()) return undefined
       const current = structuredClone(live)
       if (!current.active || !isDeepStrictEqual(identityOf(current), entry.identity)) return undefined
       return current
