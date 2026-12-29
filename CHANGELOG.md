@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Verify emergency invoice recipient readback and withdrawal using the Professional worker against the registered HTTPS Gateway.
+
 - Exercise the Professional licence worker’s exact buyer readback against the registered HTTPS Gateway and deny confirmation after withdrawal.
 
 - Verify committed qualification and global identity writes and peer block readback with the packed section-upload SDK candidate on isolated local Fabric.

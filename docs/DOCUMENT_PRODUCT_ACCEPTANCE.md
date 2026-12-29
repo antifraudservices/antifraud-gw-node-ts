@@ -3485,6 +3485,16 @@ Set `ANTIFRAUD_TEST_HEALTH_SETTLEMENT_WORKER=true` for the receipt worker.
 The authority fixture uses the same exact npm version to record the provider
 receipt, read it back and retry from a fresh Professional process.
 
+The local HTTPS readback also exercised the real Professional emergency
+invoice worker. Set `ANTIFRAUD_TEST_PROFESSIONAL_CLINIC_WORKER` to its
+absolute module path alongside the SDK test input. The fixture bound
+the emergency billing job to an encounter and began with an already
+filed invoice. The worker confirmed the version only after the authorized
+recipient read the exact PDF and UBL through encrypted Gateway POSTs.
+Withdrawal during the read withheld the result. This covers registered
+recipient readback with Firestore emulation. The hosted billing authority,
+EHR and recipient enrollment need a full deployed acceptance journey.
+
 ### Professional licence purchase and accounting retrieval
 
 A separate worker readback test starts from an already filed invoice
