@@ -8,6 +8,7 @@
 // 7. Bind the holder and professional tokens to different portal sessions. Closing either session removes its access while the signed token, assignment and any disclosure remain valid.
 // 8. A requested signed version must match before provider receipt access. Denial leaves the authorized settlement and original PDF unchanged.
 // 9. The healthcare composition submits a synthetic Claim, reads the versioned payer decision for the exact invoice, and exercises both portal handlers against its committed reimbursement and original.
+// 10. The healthcare composition starts with an empty recipient index for this invoice and obtains the two originals and proof through the clinic billing worker.
 import assert from 'node:assert/strict'
 import {createHash, generateKeyPairSync, randomBytes, randomUUID, sign} from 'node:crypto'
 import test from 'node:test'
@@ -20,7 +21,7 @@ import * as gw from '../dist/index.js'
 
 const hash = value => buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update(value).digest())
 const owner = {tenantId: 'tenant:owner', organizationReference: 'org:owner', employeeReference: 'actor:owner', assignmentReference: 'assignment:owner', active: true, groupReferences: ['group:personal'], capabilities: ['invoice:settlement:read', 'confidential-artifact:read', 'document-disclosure:manage']}
-const clinic = {tenantId: 'tenant:clinic', organizationReference: 'org:clinic', employeeReference: 'employee:accounts', assignmentReference: 'assignment:billing', active: true, groupReferences: ['group:billing'], capabilities: ['invoice:settlement:read', 'invoice:settlement:record']}
+const clinic = {tenantId: 'tenant:clinic', organizationReference: 'org:clinic', employeeReference: 'employee:accounts', assignmentReference: 'assignment:billing', active: true, groupReferences: ['group:billing'], capabilities: ['invoice:settlement:read', 'invoice:settlement:record', 'invoice:issue-proof']}
 const foreign = {...owner, tenantId: 'tenant:foreign'}
 const insurer = 'org:animal-insurer'
 const direct = 'invoice:direct'
@@ -54,6 +55,8 @@ test('recognizes the sealed settlement envelope without treating ciphertext text
 
 test('reconciles direct payment and reimbursement independently across Gateway clients', {timeout: 45000}, async t => {
   assert.match(process.env.FIRESTORE_EMULATOR_HOST || '', /^127\.0\.0\.1:[0-9]+$/u)
+  const fixtureRoot = process.env.ANTIFRAUD_TEST_HEALTH_PORTAL_PACKAGES
+  const clinicDelivery = fixtureRoot && await import('./helpers/health-clinic-invoice-delivery.mjs')
   const db = new Firestore({projectId: 'gudi-invoice-settlement-test'})
   const other = new Firestore({projectId: 'gudi-invoice-settlement-test'})
   t.after(async () => { await db.terminate(); await other.terminate() })
@@ -83,8 +86,10 @@ test('reconciles direct payment and reimbursement independently across Gateway c
   })
   const header = Buffer.from(JSON.stringify({alg: 'ML-DSA-65', kid: key.kid, b64: false, crit: ['b64']})).toString('base64url')
   const signingInput = manifest => Buffer.concat([Buffer.from(header + '.'), manifest])
+  let clinicInvoice
   for (const reference of allocations.keys()) {
-    const files = [
+    const throughIntake = clinicDelivery && reference === reimbursement
+    const files = throughIntake ? await clinicDelivery.clinicalInvoiceOriginals(reference) : [
       {bytes: Buffer.from('%PDF-1.4\n' + reference + '\n%%EOF'), role: 'invoice-pdf', mediaType: 'application/pdf'},
       {bytes: Buffer.from('<Invoice>' + reference + '</Invoice>'), role: 'invoice-ubl', mediaType: 'application/xml'},
     ]
@@ -96,6 +101,11 @@ test('reconciles direct payment and reimbursement independently across Gateway c
     })
     const manifestBytes = Buffer.from(JSON.stringify({issuerReference: clinic.organizationReference, invoiceReference: reference, documents}))
     const artifactIds = documents.map(document => document.contentId)
+    invoices.set(reference, {pdfArtifactId: artifactIds[0], invoiceVersion: hash(manifestBytes)})
+    if (throughIntake) {
+      clinicInvoice = {manifestBytes, documents: documents.map((document, index) => ({...document, bytes: files[index].bytes}))}
+      continue
+    }
     const proof = header + '..' + sign(null, signingInput(manifestBytes), signer.privateKey).toString('base64url')
     for (const {contentId, mediaType} of documents) {
       await invoiceIndexRepository.record(invoiceScope, {artifactId: contentId, classification: gw.invoiceClassification,
@@ -103,7 +113,6 @@ test('reconciles direct payment and reimbursement independently across Gateway c
     }
     assert.equal(await proofs.bind(invoiceScope, artifactIds, {issuerReference: clinic.organizationReference,
       manifestBytes, proof, originals: artifactIds.map(artifactId => ({artifactId, origin: 'uploaded'}))}), true)
-    invoices.set(reference, {pdfArtifactId: artifactIds[0], invoiceVersion: hash(manifestBytes)})
   }
   const invoiceProofs = {
     resolveEvidence: proofs.get,
@@ -139,7 +148,6 @@ test('reconciles direct payment and reimbursement independently across Gateway c
     insurerResponsibilityMinor: 10000 - allocations.get(invoiceReference),
     mode: invoiceReference === reimbursement ? 'owner-reimbursement' : 'direct-payment',
   })
-  const fixtureRoot = process.env.ANTIFRAUD_TEST_HEALTH_PORTAL_PACKAGES
   let readHealthAdjudication
   if (fixtureRoot) {
     const {openHealthPortalPayer} = await import('./helpers/health-portal-payer.mjs')
@@ -251,11 +259,17 @@ test('reconciles direct payment and reimbursement independently across Gateway c
     const message = parts.join('.')
     return message + '.' + sign('sha256', Buffer.from(message), privateKey).toString('base64url')
   }
+  const clinicalIntake = clinicDelivery && await clinicDelivery.createClinicIntake({
+    fixtureRoot, firestore: other, prefix, keys, ...clinicInvoice, invoiceReference: reimbursement,
+    participant: assignment(clinic), recipient: invoiceScope, beneficiary: owner,
+    issuerKey: key, proofAuthority: invoiceProofs, registration: proofs,
+  })
   const environment = {
     ANTIFRAUD_RUNTIME: 'documents', ANTIFRAUD_NETWORK_KIND: 'local-network', ANTIFRAUD_TEST_NETWORK_ENABLED: 'true',
     ANTIFRAUD_DOCUMENT_SOURCE_MODULE: '/run/invoice-settlement-fixture.mjs',
   }
   const source = {
+    ...clinicalIntake?.source,
     authentication, invoiceIndexRepository, invoiceProofs: {...invoiceProofs, accountingSupplierIdentity: undefined},
     invoiceSettlements: {firestore: other, prefix, keys, authority},
     disclosureRepository: gw.createFirestoreDocumentDisclosureRepository(other, prefix, keys),
@@ -304,6 +318,31 @@ test('reconciles direct payment and reimbursement independently across Gateway c
     assert.equal(result.ownerPayableToClinicMinor, ownerDue)
     assert.equal(result.insurerPayableToClinicMinor, insurerDue)
     assert.equal(result.ownerReimbursementBalanceMinor, reimbursementDue)
+  }
+  if (clinicalIntake) {
+    const {pdfArtifactId, invoiceVersion: manifestVersion} = invoices.get(reimbursement)
+    const path = '/v1/document-index/invoices/' + pdfArtifactId
+    const assertNotFiled = async () => {
+      assert.equal((await request(path + '/file', 'owner')).status, 404)
+      assert.equal(await proofs.get(invoiceScope, pdfArtifactId), undefined)
+    }
+    await assertNotFiled()
+    await clinicDelivery.deliverClinicInvoice(t, {
+      fixtureRoot, gatewayHandler: server.listeners('request')[0],
+      senderReference: clinicalIntake.senderReference, recipientReference: clinicalIntake.recipientReference,
+      deliveryToken: clinicalIntake.deliveryToken, signingToken: token('clinic'), privateKey: signer.privateKey,
+      invoiceReference: reimbursement, manifestVersion, documents: clinicInvoice.documents,
+      issuerReference: clinic.organizationReference, assertNotFiled,
+    })
+    assert.equal((await db.collection(prefix + 'addressed_invoice_receipts').get()).size, 2)
+    assert.equal((await request(path + '/file', 'foreign')).status, 404)
+    const reopenedProofs = gw.createFirestoreInvoiceProofRepository(other, prefix, keys)
+    for (const {contentId, bytes} of clinicInvoice.documents) {
+      const indexed = await request('/v1/document-index/invoices/' + contentId + '/file', 'owner')
+      assert.equal(indexed.status, 200)
+      assert.deepEqual(Buffer.from(await indexed.arrayBuffer()), bytes)
+      assert.equal(hash((await reopenedProofs.get(invoiceScope, contentId)).manifestBytes), manifestVersion)
+    }
   }
 
   for (const [invoice, ownerShare] of allocations) {

@@ -161,8 +161,13 @@ operation-level coverage for ASVS 5.0.0 V8.2.2 and V8.3.1.
 
 The composed local run submitted a synthetic billing Claim, read the
 correlated versioned payer decision and used those amounts for one signed
-invoice. The health portal handlers used independent holder and professional
-sessions and read the same confirmed reimbursement. They retrieved the exact PDF and emitted unsigned
+invoice. The normal clinic worker read the exact originals from a synthetic
+EHR, delivered them to the holder index and registered a clinic proof with
+the governed signing route. A wrong clinical subject with the same billing
+recipient produced no index entry or proof for that invoice. Exact redelivery
+preserved the two delivery receipts and the registered proof. The health
+portal handlers used independent holder and professional sessions and read
+the same confirmed reimbursement. They retrieved the exact PDF and emitted unsigned
 R4 and R5 views linked to it. During payer outage the holder retained the PDF
 and derived view. Withdrawing the professional disclosure blocked both
 document representations while the separate finance grant still served
