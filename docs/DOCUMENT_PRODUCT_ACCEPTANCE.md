@@ -240,8 +240,18 @@ changed receipt, unavailable provider or revoked enrollment withholds the
 reply. A recording job contains one operation and cannot partially commit a
 mixed batch. The local reimbursement test proves the configured Gateway
 path, including concurrent identical submissions and provider readback.
-The worker SDK still uses the separate compatibility endpoint until it is
-upgraded. [Registered receipt composition](../test/firestore-invoice-settlement.emulator.mjs)
+
+Set `ANTIFRAUD_TEST_HEALTH_SETTLEMENT_WORKER=true` with the recording-capable
+Node SDK and the Professional source checkout that includes
+`scripts/professional-settlement-receipt.cjs`. This runs that executable
+twice as fresh processes against the real HTTPS Gateway and the same
+protected settlement store. The billing job selects the owner payment and
+reuses the same provider receipt across both processes. The Gateway reads
+back one stored receipt. A different or withdrawn job sends no request.
+The trace accepts only the registered submit and result POST routes. The
+insurer reimbursement then exercises the same Gateway's exact sealed
+request retry. The worker and receipt provider are tested with synthetic
+approval and settlement data. [Registered receipt composition](../test/firestore-invoice-settlement.emulator.mjs)
 
 ### United States payer interoperability boundaries
 
