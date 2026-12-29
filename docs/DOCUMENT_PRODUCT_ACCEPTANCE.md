@@ -3229,6 +3229,27 @@ identifier and byte count. The portal SDK validates those fields and
 uses the upload response for confirmation. An unreadable or different
 original leaves no new index entry and yields no success response.
 
+The local browser run exercised the real Documents forms in Personal
+`1976307` and Professional `f9f9738` with an immutable SDK candidate
+from `3848c0b`. Both used the effective Next.js and React versions from
+their lockfiles. Personal filed a synthetic PDF and Professional filed
+synthetic invoice XML. Each browser got its confirmation after a single
+Gateway POST. The scoped, encrypted artifact store in the Firestore
+emulator reread the exact original, and the persisted index remained
+visible after reloading the portal. The Professional index excluded the
+Personal upload even though the synthetic organization reference was the
+same in both tenants. Each withdrawn portal session lost index access.
+After each filing, a direct generic Gateway GET for that invoice returned
+404 for the same authenticated holder.
+
+This run proves the manual upload and confirmation through the actual
+browser, BFF, SDK and Gateway. The manual upload uses HTTPS POST with its
+inline attachment structure. The saved-invoice list still uses a
+compatibility Gateway GET. Neither path was exercised here over the
+registered encrypted Communication exchange. The separately tested
+registered download serves signed originals after verification.
+
+
 **Legacy compatibility path.** On a Gateway configured for registered
 invoice Communications, direct GET on
 `/v1/document-index/invoices/{artifactId}/verification` returns the same
