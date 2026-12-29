@@ -1440,10 +1440,26 @@ Gateway revalidates current section access and the indexed original on both
 submission and result retrieval. The SDK verifies the full content digest
 before releasing the assembled file.
 
+To file a governed external link, use the logical GET operation
+`preview-document-section-link` with the section ID and the document
+reference, classification, provider reference and provider document
+reference. The result returns the exact provider version as a content
+identifier. File that version with the logical POST operation
+`register-document-section-link` and its `meta.artifactId`. Each
+operation uses one Communication and a separate encrypted POST for its
+result. Filing checks the exact bytes before recording the binding.
+Receipt retrieval reads the existing entry, verifies the binding against
+the current provider and rechecks filing authority. Both operations
+require section write and governed link registration scopes.
+The local shared BFF and SDK composition registered and downloaded an
+exact provider link for separate synthetic Personal and Professional
+accounts. It denied downloads after withdrawal and retained 16 encrypted
+jobs in the Firestore emulator across the two accounts and all reads.
+
 The registered section profile disables all direct section routes when
-enabled. Upload and external link filing require registered Communications
-before a portal can enable the profile for general section use. The
-compatibility contract is available where the registered profile is disabled.
+enabled. A registered upload operation and exact SDK pins remain
+necessary before enabling this profile for general section use.
+The compatibility contract is available where the profile is disabled.
 The [local HTTP contract test](../test/registered-document-sections.test.mjs)
 sends a signed and encrypted batch, checks ordered catalog and page readback
 and exercises direct GET denial and scope withdrawal.

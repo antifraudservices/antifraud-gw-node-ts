@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Preview and file exact governed section links through registered encrypted Communications, with read-only receipt recovery and live provider authorization.
+
 - Exercise the enrolled ERPNext worker with the exact licence invoice and receipt from a completed CAD 2.50 Stripe Sandbox Checkout.
 
 - Recover version-pinned section originals as bounded DIDComm attachments with current authorization on each encrypted result retrieval.

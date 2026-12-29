@@ -3,6 +3,7 @@
 // A changed policy, foreign tenant or missing section scope cannot recover the earlier result.
 // Registered deployments reject every direct section route before handling its operation.
 // An original is version pinned, and only its correlated binary attachment crosses the encrypted reply.
+// Filing a governed link binds the previewed provider bytes; retrieving its receipt rechecks the binding without writing again.
 import assert from 'node:assert/strict'
 import {createHash, randomBytes, randomUUID} from 'node:crypto'
 import {once} from 'node:events'
@@ -13,7 +14,8 @@ import {buildSha3_384EvidenceContentIdFromDigest} from 'antifraud-data-utils-ts'
 import {readDidCommCommunicationBatch} from 'antifraud-data-utils-ts/didcomm-contracts'
 import {EncryptedInvoiceCommunicationExchange} from '../dist/encrypted-invoice-communication-exchange.js'
 import {createAntifraudGatewayHttpHandler} from '../dist/index.js'
-import {SectionDocumentIndex} from '../dist/section-document-index.js'
+import {InMemorySectionDocumentIndexRepository, SectionDocumentIndex} from '../dist/section-document-index.js'
+import {InMemoryLinkedDocumentRepository, LinkedDocumentManager} from '../dist/linked-document-manager.js'
 import {createHealthInvoiceCustody} from './helpers/registered-health-invoice-custody.mjs'
 
 const actor = {
@@ -34,6 +36,69 @@ const pageOperation = {type: 'DocumentSection', id: policy.id,
 const entry = (id, operation) => ({communication: {id}, attachments: [], operations: [operation]})
 const batch = {messageId: 'message:sections', threadId: 'thread:sections', expiresAt: 1800000060,
   entries: [entry('communication:catalog', catalogOperation), entry('communication:page', pageOperation)]}
+
+test('pins a governed link to previewed bytes and reads its receipt without repeating the filing', async () => {
+  const writer = {...actor, capabilities: ['document-section:write', 'linked-document:register']}
+  let current = writer
+  let providerBytes = bytes
+  let providerAdmitted = true
+  let bindings = 0
+  const linked = new InMemoryLinkedDocumentRepository()
+  const sections = new SectionDocumentIndex({
+    resolvePolicy: async () => [{...policy, write: true}],
+    repository: new InMemorySectionDocumentIndexRepository(),
+    linkedDocuments: new LinkedDocumentManager({
+      repository: {get: linked.get.bind(linked), async bind(...input) {bindings++; return linked.bind(...input)}},
+      async resolveProvider(scope, provider, section, reference) {
+        assert.equal(scope.tenantId, actor.tenantId)
+        assert.deepEqual([provider, section, reference], ['provider:one', policy.id, 'file:one'])
+        if (providerAdmitted) return {async read() {
+          return {bytes: providerBytes, fileName: 'Agreement.pdf', mediaType: 'application/pdf'}
+        }}
+      },
+    }),
+  })
+  const metadata = {documentReference: document.documentReference, classification: classification.id,
+    providerReference: 'provider:one', providerDocumentReference: 'file:one'}
+  const messages = new Map()
+  const replies = new Map()
+  const exchange = new EncryptedInvoiceCommunicationExchange({
+    sections, now: () => 1800000000,
+    jobs: {async admit() {return 'admitted'}, async claim(_scope, id) {return {ciphertext: id, token: 'lease'}},
+      async complete(_scope, id, _token, result) {replies.set(id, result); return true},
+      async readReply(_scope, request) {return replies.get(request.messageId)}},
+    verification: {async executeCommunicationBatch() {assert.fail('Section link used the invoice reader')}},
+    async authenticate() {return {actor: current, clientId: 'client:links', enrollmentVersion: 'binding:1',
+      async open(id) {return messages.get(id)}, async seal(reply) {return JSON.stringify(reply)}}},
+  })
+  function request(id, method, operation, fields) {
+    messages.set(id, {...batch, messageId: id, entries: [entry('communication:link', {type: 'DocumentSection',
+      id: policy.id, meta: {request: {method, operation}, ...metadata, ...fields}})]})
+    return async () => id
+  }
+  const preview = request('message:preview', 'GET', 'preview-document-section-link', {})
+  await exchange.submit('writer', preview)
+  const previewed = JSON.parse(await exchange.retrieve('writer', preview)).results[0].preview
+  assert.deepEqual(previewed, {artifactId: document.artifactId, mediaType: 'application/pdf', fileName: 'Agreement.pdf'})
+  assert.equal(bindings, 0)
+  const file = request('message:file', 'POST', 'register-document-section-link', {artifactId: previewed.artifactId})
+  providerBytes = Buffer.from('changed')
+  await assert.rejects(exchange.submit('writer', file), {code: 'unavailable'})
+  assert.equal(bindings, 0)
+  providerBytes = bytes
+  await exchange.submit('writer', file)
+  const filed = JSON.parse(await exchange.retrieve('writer', file)).results[0].entry
+  assert.equal(filed.artifactId, previewed.artifactId)
+  assert.equal(filed.origin, 'linked')
+  assert.deepEqual(JSON.parse(await exchange.retrieve('writer', file)).results[0].entry, filed)
+  assert.equal(bindings, 1)
+  providerAdmitted = false
+  await assert.rejects(exchange.retrieve('writer', file), {code: 'unavailable'})
+  providerAdmitted = true
+  current = {...writer, capabilities: ['document-section:write']}
+  await assert.rejects(exchange.retrieve('writer', file), {code: 'unavailable'})
+  assert.equal(bindings, 1)
+})
 
 test('returns ordered catalog and page results only while the registered section reader stays authorized', async () => {
   let principal = actor
