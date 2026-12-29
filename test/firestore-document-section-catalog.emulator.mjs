@@ -1,4 +1,4 @@
-// Flow contract: a trusted deployment records immutable organization catalog revisions. A verified actor receives approved display labels and only sections allowed by their current groups and approved revision. Conflicts, unknown revisions and another tenant or organization never widen access. Protected selection survives restart, rejects stale controller decisions and fails closed when authorization changes during readback.
+// Flow contract: a trusted deployment records immutable organization catalog revisions. A verified actor receives approved display labels and only sections allowed by their current groups and approved revision. Conflicts, unknown revisions and another tenant or organization never widen access. Protected selection survives restart, rejects stale controller decisions and fails closed when authorization changes during readback. A catalog addendum preserves existing sections, types and access and only becomes visible after its own approval.
 import assert from 'node:assert/strict'
 import {randomBytes, randomUUID} from 'node:crypto'
 import test from 'node:test'
@@ -80,6 +80,66 @@ test('resolves the exact approved organization catalog after Firestore reconnect
       assert.equal(JSON.stringify(row.data()).includes(value), false)
     }
   }
+})
+
+test('records an additive draft without altering the source catalog or activating it', async t => {
+  assert.match(process.env.FIRESTORE_EMULATOR_HOST || '', /^127\.0\.0\.1:[0-9]+$/u)
+  const firestore = new Firestore({projectId:'gudi-disclosures-emulator'})
+  const prefix = 'catalog_addenda_' + randomUUID().replaceAll('-', '') + '_'
+  const keys = {encryptionKey: randomBytes(32), indexKey: randomBytes(32)}
+  const catalog = gateway.createFirestoreDocumentSectionCatalog(firestore, prefix, keys)
+  t.after(async () => {
+    try {
+      for (const name of ['document_section_catalog','document_section_catalog_approvals']) {
+        await firestore.recursiveDelete(firestore.collection(prefix + name))
+      }
+    }
+    finally {await firestore.terminate()}
+  })
+  const published = {revision:'catalog:base',sourceReference:'urn:source:existing',sections:[activeSection,anotherSection]}
+  await catalog.record(owner, published)
+  const authorizedDecisions = new Set(['decision:base'])
+  const approvals = gateway.createFirestoreDocumentSectionCatalogApprovals(firestore,prefix,keys,{
+    catalog,
+    async authorizeChange(command) {return authorizedDecisions.has(command.decisionReference)},
+    async isApprovalCurrent(command) {return authorizedDecisions.has(command.decisionReference)},
+  })
+  const baseApproval = await approvals.change({scope:owner, expectedRevision:null,
+    catalogRevision:published.revision, decisionReference:'decision:base'})
+  assert.ok(baseApproval)
+  const policy = gateway.createDocumentSectionPolicyResolver(catalog, approvals.resolveApprovedRevision)
+  const supplement = {id:'urn:synthetic:due-diligence-note',label:'Supplementary note', mediaTypes:['application/pdf']}
+  const additional = {...activeSection, id:'supporting-records', label:'Supporting records'}
+  const draft = {revision:'catalog:extended',sourceReference:'urn:source:approved-reconciliation',
+    sections:[{...activeSection,classifications:[supplement]},additional]}
+
+  await assert.rejects(catalog.recordAdditions({...owner,tenantId:'tenant:other'}, published.revision,draft), {code:'unavailable'})
+  await assert.rejects(catalog.recordAdditions(owner, published.revision,
+    {...draft,sections:[{...draft.sections[0],writeGroups:['group:foreign']}]}), {code:'conflict'})
+  await assert.rejects(catalog.recordAdditions(owner, published.revision,
+    {...draft,sections:[{...activeSection,classifications:[{...matching,mediaTypes:['application/json']}]}]}), {code:'conflict'})
+  const expected = {...draft,baseRevision:published.revision,sections:[{...activeSection,classifications:[matching,supplement]},anotherSection,additional]}
+  assert.deepEqual(await catalog.recordAdditions(owner,published.revision,draft), expected)
+  assert.deepEqual(await catalog.recordAdditions(owner,published.revision,draft), expected)
+  assert.deepEqual(await catalog.get(owner,published.revision), published)
+  assert.deepEqual(await approvals.resolveApprovedRevision(owner), published.revision)
+  assert.deepEqual((await policy(actor)).map(section => section.id), ['agreements'])
+  const candidateApproval = {scope:owner,expectedRevision:baseApproval,
+    catalogRevision:draft.revision,decisionReference:'decision:extend'}
+  assert.equal(await approvals.change(candidateApproval), undefined)
+  authorizedDecisions.add(candidateApproval.decisionReference)
+  const activeRevision = await approvals.change(candidateApproval)
+  assert.ok(activeRevision)
+  const stale = {...draft,revision:'catalog:stale',sections:[{...additional,id:'another-record'}]}
+  await catalog.recordAdditions(owner,published.revision,stale)
+  const staleApproval = {...candidateApproval, expectedRevision:activeRevision,
+    catalogRevision:stale.revision, decisionReference:'decision:stale'}
+  authorizedDecisions.add(staleApproval.decisionReference)
+  assert.equal(await approvals.change(staleApproval), undefined)
+  assert.deepEqual((await policy(actor)).map(section => section.id), ['agreements','supporting-records'])
+  assert.deepEqual((await policy(actor))[0].classifications, [matching,supplement])
+  const reader = {...actor,groupReferences:['group:readers']}
+  assert.ok((await policy(reader)).every(section => section.read && !section.write))
 })
 
 test('persists only the currently authorized organization catalog selection', async t => {

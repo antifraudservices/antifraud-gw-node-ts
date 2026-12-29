@@ -1420,6 +1420,23 @@ revision, and a filing request from a previously open form was denied.
 The original investor classification remains pending as a source for a
 reviewed revision.
 
+Use `catalog.recordAdditions(owner, baseRevision, additions)` when importing
+an approved taxonomy that supplements an existing catalog. Select the base
+from the current approved catalog for that tenant and organization. Supply a
+new revision and a `sourceReference` pointing to the reviewed reconciliation
+with the original taxonomy. The addendum can propose new sections and
+classifications. A reused section must keep its label and groups. A reused
+classification must keep its label and media types. The protected revision
+records its base revision and retains all prior sections and classifications.
+Existing index entry identifiers and document bytes are unaffected.
+
+Recording the candidate does not activate it. The controller must explicitly
+approve the new revision. Approval rejects an addendum prepared from a
+superseded base even if its request names the current selection revision.
+Reconcile it against the current catalog before submitting a new approval.
+Synthetic fixtures exercise this process while the original investor taxonomy
+remains unavailable.
+
 The compatibility section HTTP contract is under
 `/v1/document-index/sections`. The configured source can enable
 `invoiceCommunications.sectionReads` to route catalog and page reads only

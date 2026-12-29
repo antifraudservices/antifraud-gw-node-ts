@@ -19,6 +19,7 @@ type CatalogSection = Readonly<{
 export type DocumentSectionCatalogRevision = Readonly<{
   revision: string
   sourceReference: string
+  baseRevision?: string
   sections: readonly CatalogSection[]
 }>
 
@@ -45,16 +46,27 @@ export function createFirestoreDocumentSectionCatalog(
       invalidCursor: () => new SectionDocumentError('invalid'),
     },
   )
+  async function record(owner: CatalogScope, candidate: DocumentSectionCatalogRevision): Promise<DocumentSectionCatalogRevision> {
+    if (!matches(reference, owner.tenantId) || !matches(reference, owner.organizationReference)) {
+      throw new SectionDocumentError('invalid')
+    }
+    const catalog = projectCatalog(candidate)
+    const existing = await protectedIndex.record(owner, catalog)
+    if (!isDeepStrictEqual(existing, catalog)) throw new SectionDocumentError('conflict')
+    return existing
+  }
+
   return {
     get: protectedIndex.get,
-    async record(owner: CatalogScope, candidate: DocumentSectionCatalogRevision): Promise<DocumentSectionCatalogRevision> {
-      if (!matches(reference, owner.tenantId) || !matches(reference, owner.organizationReference)) {
-        throw new SectionDocumentError('invalid')
-      }
-      const catalog = projectCatalog(candidate)
-      const existing = await protectedIndex.record(owner, catalog)
-      if (!isDeepStrictEqual(existing, catalog)) throw new SectionDocumentError('conflict')
-      return existing
+    record,
+    async recordAdditions(owner: CatalogScope, baseRevision: string, additions: Omit<DocumentSectionCatalogRevision, 'baseRevision'>) {
+      if (!matches(reference, owner.tenantId) || !matches(reference, owner.organizationReference)
+        || !matches(reference, baseRevision)) throw new SectionDocumentError('invalid')
+      const draft = projectCatalog({...additions, baseRevision})
+      if (!draft.sections.length) throw new SectionDocumentError('invalid')
+      const base = await protectedIndex.get(owner, baseRevision)
+      if (!base || base.revision !== baseRevision) throw new SectionDocumentError('unavailable')
+      return record(owner, {...draft, sections: mergeAdditions(base.sections, draft.sections)})
     },
   }
 }
@@ -122,8 +134,15 @@ export function createFirestoreDocumentSectionCatalogApprovals(
       const current = await index.get(scope, entryId)
       if (current && isDeepStrictEqual(current.decision, decision)) return current.revision
       if ((current?.revision ?? null) !== expectedRevision) return undefined
-      if (catalogRevision !== null && ((await authority.catalog.get(scope, catalogRevision))?.revision !== catalogRevision
-        || !await authority.isApprovalCurrent(approvedCommand))) return undefined
+      if (catalogRevision !== null) {
+        const candidate = await authority.catalog.get(scope, catalogRevision)
+        if (!candidate || candidate.revision !== catalogRevision) return undefined
+        const selected = current?.decision.catalogRevision
+        if (candidate.baseRevision !== undefined && selected !== candidate.baseRevision && selected !== catalogRevision) {
+          return undefined
+        }
+        if (!await authority.isApprovalCurrent(approvedCommand)) return undefined
+      }
 
       const next = {revision: randomUUID(), decision}
       if (await index.replaceIf(scope, next, row => (row?.revision ?? null) === expectedRevision)) return next.revision
@@ -155,12 +174,37 @@ export function createDocumentSectionPolicyResolver(
   }
 }
 
+function mergeAdditions(base: readonly CatalogSection[], additions: readonly CatalogSection[]): CatalogSection[] {
+  const sections = new Map(base.map(section => [section.id, section]))
+  for (const addition of additions) {
+    const previous = sections.get(addition.id)
+    if (!previous) {
+      sections.set(addition.id, addition)
+      continue
+    }
+    // An addendum must never change the policy or meaning of an existing identifier.
+    const {classifications: extra, ...incomingPolicy} = addition
+    const {classifications: originals, ...existingPolicy} = previous
+    if (!isDeepStrictEqual(incomingPolicy, existingPolicy)) throw new SectionDocumentError('conflict')
+    const classifications = new Map(originals.map(item => [item.id, item]))
+    for (const item of extra) {
+      const prior = classifications.get(item.id)
+      if (prior && !isDeepStrictEqual(prior, item)) throw new SectionDocumentError('conflict')
+      classifications.set(item.id, item)
+    }
+    sections.set(addition.id, {...previous, classifications: [...classifications.values()]})
+  }
+  return [...sections.values()]
+}
+
 function projectCatalog(candidate: DocumentSectionCatalogRevision): DocumentSectionCatalogRevision {
   if (!candidate || typeof candidate !== 'object') throw new SectionDocumentError('invalid')
-  const {revision, sourceReference, sections} = candidate
+  const {revision, sourceReference, baseRevision, sections} = candidate
   if (!matches(reference, revision) || !matches(reference, sourceReference) || !Array.isArray(sections)
+    || (baseRevision !== undefined && (!matches(reference, baseRevision) || baseRevision === revision))
     || !unique(sections.map(section => section?.id))) throw new SectionDocumentError('invalid')
-  const projected = {revision, sourceReference, sections: sections.map(projectSection)}
+  const projected = {revision, sourceReference, ...(baseRevision === undefined ? {} : {baseRevision}),
+    sections: sections.map(projectSection)}
   if (Buffer.byteLength(JSON.stringify(projected)) > catalogLimitBytes) throw new SectionDocumentError('invalid')
   return projected
 }
