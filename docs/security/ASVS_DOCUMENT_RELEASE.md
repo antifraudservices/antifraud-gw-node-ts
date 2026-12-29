@@ -280,7 +280,12 @@ then reused its own recorded Claim on retry. Different invoice versions,
 a withdrawn subject authorization and unavailable payer data withheld
 settlement without granting extra access to the original. The exact
 reimbursement invoice and its projections were checked through both Connect
-Health handlers. This adds local evidence for V8.2.2 and V8.3.1.
+Health handlers. The registered composition traced the exact PDF and FHIR
+projection reads through encrypted POST. It denied direct verification GET
+and withheld the signed original and the linked projection after the delegated
+grant was withdrawn. The separately authorized settlement summary and the
+holder's own original remained available. This adds local evidence for
+V8.2.2 and V8.3.1 with synthetic payer and credential authorities.
 [Human adjudication matrix](../../test/firestore-invoice-settlement.emulator.mjs)
 
 The macOS verifier also tested the image-input path with networking denied.

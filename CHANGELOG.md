@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Verify the reimbursed emergency invoice and linked FHIR R4 and R5 projections through registered encrypted Communications in both Connect Health handlers.
+
 - Record the local SDK and CH Professional browser evidence for CRD order-sign coverage requirements.
 
 - Require registered encrypted Communications for delegated invoice proof, indexed originals and the checkout receipt. Keep authorized ordinary file downloads available.

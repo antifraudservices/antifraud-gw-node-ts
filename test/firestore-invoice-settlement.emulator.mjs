@@ -11,6 +11,7 @@
 // 10. The healthcare composition starts with an empty recipient index for this invoice and obtains the two originals and proof through the clinic billing worker. The Claim and invoice charges select the same encounter. A different patient or another encounter for the same patient leaves the recipient index empty.
 // 11. With browser evidence, both workers must use the exact patient, clinic and service request read back after care starts.
 // 12. Coinsurance, deductible and out-of-pocket scenarios each cross the same worker and payer boundary on their own encounter, claim and signed invoice.
+// 13. Registered holder and delegated staff recover representations exclusively through encrypted POST. Direct invoice GET cannot disclose evidence.
 import assert from 'node:assert/strict'
 import {createHash, generateKeyPairSync, randomBytes, randomUUID, sign} from 'node:crypto'
 import test from 'node:test'
@@ -20,6 +21,7 @@ import {Firestore} from '@google-cloud/firestore'
 import {buildSha3_384EvidenceContentIdFromDigest} from 'antifraud-data-utils-ts'
 import {verifyPinnedDetachedJws} from 'antifraud-data-utils-ts/clearing-house'
 import {CryptographyService} from 'antifraud-data-utils-ts/cryptography'
+import {createHealthInvoiceCustody} from './helpers/registered-health-invoice-custody.mjs'
 import * as gw from '../dist/index.js'
 
 const hash = value => buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update(value).digest())
@@ -528,9 +530,37 @@ test('reconciles direct payment and reimbursement independently across Gateway c
     const disclosure = await request(path, 'owner', 'POST', {recipientReference: connection, expiresAt: Date.now() + 60_000})
     assert.equal(disclosure.status, 201)
     const {id: grantId} = await disclosure.json()
+    const enroll = await createHealthInvoiceCustody(cryptography)
+    const [holder, staff] = await Promise.all([enroll(tokenBinding('owner')), enroll(professionalBinding)])
+    const registered = await gw.createConfiguredAntifraudServer(environment, {async openDocuments() {
+      return {...source, invoiceCommunications: {firestore: other, prefix,
+        async resolveEnrollment(binding, actor) {
+          if (binding.subject !== 'owner') return
+          assert.deepEqual(binding, tokenBinding('owner'))
+          assert.equal(actor.assignmentReference, owner.assignmentReference)
+          return holder.enrollment
+        },
+        async resolveDisclosureEnrollment(binding, assignedRecipient) {
+          assert.deepEqual(binding, professionalBinding)
+          assert.deepEqual(assignedRecipient, recipient)
+          return staff.enrollment
+        },
+      }}
+    }})
+    const registeredServer = registered.server
+    registeredServer.listen(0, '127.0.0.1')
+    child.after(() => {registeredServer.closeAllConnections(); return registered.close()})
+    await once(registeredServer, 'listening')
+    const gatewayEndpoint = 'http://127.0.0.1:' + registeredServer.address().port
+    const directVerification = await fetch(gatewayEndpoint + '/v1/document-index/invoices/' + pdfArtifactId
+      + '/verification?originals=1', {headers: {authorization: 'Bearer ' + token('owner')}})
+    assert.equal(directVerification.status, 404, 'The registered holder must verify by encrypted Communication.')
+    const requests = []
+    registeredServer.on('request', ({method, url}) => {requests.push([method, url])})
     try {
       await verifyHealthPortalInvoice(child, {
-        fixtureRoot, gatewayEndpoint: 'http://127.0.0.1:' + server.address().port, invoiceReference: reimbursement,
+        fixtureRoot, gatewayEndpoint, invoiceReference: reimbursement,
+        transports: {indexed: holder.transport, disclosed: staff.transport},
         pdfArtifactId, manifestVersion, differentVersion: hash('another signed version'), grantId,
         issuerReference: clinic.organizationReference, pdf: originals.get(pdfArtifactId), clinical,
         holderToken: token('owner'), disclosedToken: token('professional'), billingToken: token('clinic'),
@@ -539,6 +569,10 @@ test('reconciles direct payment and reimbursement independently across Gateway c
           assert.equal((await request(path + '/' + grantId, 'owner', 'DELETE')).status, 204)
         },
       })
+      const representationRequests = requests.filter(([, url]) => !url.startsWith('/v1/document-index/invoice-settlements/'))
+      const paths = new Set(representationRequests.map(([method, url]) => method + ' ' + url))
+      assert.deepEqual(paths, new Set(['POST /v1/didcomm/communications', 'POST /v1/didcomm/communications/_result']))
+      assert.ok(representationRequests.length >= 12)
     } finally {
       await request(path + '/' + grantId, 'owner', 'DELETE')
     }

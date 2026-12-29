@@ -177,8 +177,10 @@ The payer fixture supplies each final amount. The Gateway does not derive
 these allocations from the eligibility balances. An unavailable payer
 withholds all four settlements and leaves a separately authorized original
 readable. Both Connect Health handlers recover the reimbursed original and
-its separate, unsigned FHIR R4 and R5 projections. This run uses synthetic
-payer and payment evidence. [Gateway and payer composition](../test/firestore-invoice-settlement.emulator.mjs)
+its separate, unsigned FHIR R4 and R5 projections. They use registered
+encrypted Communications to obtain the invoice evidence. The settlement
+summary uses its separately authorized route. This run uses synthetic payer
+and payment evidence. [Gateway and payer composition](../test/firestore-invoice-settlement.emulator.mjs)
 
 ### United States payer interoperability boundaries
 
@@ -193,7 +195,7 @@ adjudicated version.
 | Boundary | Current scope and remaining acceptance |
 | --- | --- |
 | Coverage eligibility | The local browser sends FHIR coverage eligibility to a synthetic enrolled payer and presents the returned deductible, coinsurance and out-of-pocket data. The balances are payer-reported and carry no adjudicated payment amount. |
-| Coverage Requirements Discovery (CRD) | The [SOS Node SDK](https://github.com/soschain/sos-sdk-node-ts/blob/f2cf200/src/payer-coverage-requirements.ts) exercises the Da Vinci CRD 2.2.1 CDS Hooks order-sign request against a local payer fixture. It binds the reply to one R4 draft ServiceRequest, the encounter and its primary coverage. The real local CH Professional browser exercised the assigned Task with a synthetic payer, withheld the result after revocation, and read the persisted start of care during a payer outage. Provider enrollment, deployed acceptance and use of the assertion in later workflows remain to be tested. [HL7 CRD supported hooks](https://hl7.org/fhir/us/davinci-crd/2.2.1/en/hooks.html) |
+| Coverage Requirements Discovery (CRD) | The SOS Node SDK at `f2cf200` exercises the Da Vinci CRD 2.2.1 CDS Hooks order-sign request against a local payer fixture. It binds the reply to one R4 draft ServiceRequest, the encounter and its primary coverage. The real local CH Professional browser exercised the assigned Task with a synthetic payer, withheld the result after revocation, and read the persisted start of care during a payer outage. Provider enrollment, deployed acceptance and use of the assertion in later workflows remain to be tested. [HL7 CRD supported hooks](https://hl7.org/fhir/us/davinci-crd/2.2.1/en/hooks.html) |
 | Documentation Templates and Rules (DTR) | When the payer requests additional documentation, its DTR workflow uses computable questionnaires. Local emergency acceptance supplies no questionnaire or response for a payer. [HL7 DTR guide](https://hl7.org/fhir/us/davinci-dtr/) |
 | Prior Authorization Support (PAS) | The local browser exercises the inquiry for an existing authorization and its pending status. A live authorization submission and partner conformance are separate acceptance steps. The ordinary claim and its adjudication follow their own workflow. [HL7 PAS inquiry](https://hl7.org/fhir/us/davinci-pas/en/OperationDefinition-Claim-inquiry.html) |
 | Patient Cost Transparency (PCT) | Use the estimate workflow when applicable to the selected service. A good faith estimate and advanced explanation of benefits belong to that workflow. The signed invoice and its settlement are separate records. [HL7 PCT guide](https://hl7.org/fhir/us/davinci-pct/en/index.html) |
@@ -3230,9 +3232,14 @@ and exact patient and service request read back from the committed Task after
 starting care. The EHR fixture supplies a synthetic Encounter associated with
 that Task. Claim submission, issued invoice intake and both portal FHIR
 projections use that patient and clinic. The other source fixtures are the
-payer and the payment receipt provider. The final PDF and FHIR reads use the
-real portal handlers directly. Rendering those reads in the browser and
-the encrypted Communication migration remain separate acceptance checks.
+payer and the payment receipt provider. The final PDF and FHIR reads invoke
+the real portal handlers directly. Each handler reuses the shared SDK to
+request the signed invoice evidence over encrypted DIDComm POST. The patient
+and delegated clinic have independent registered credentials and keys.
+Direct invoice verification GET is denied on the registered Gateway. Grant
+withdrawal removes the clinic's invoice access and preserves the patient's
+access and the clinic's separately authorized settlement summary. Rendering
+the invoice reads in the browser remains a separate acceptance check.
 
 The 2026-12-29 composition used Personal at `224cbe0` and Professional
 at `5d29d117`, with packed SOS Node `0.11.2` (`e315f24`), Antifraud Node
@@ -3245,6 +3252,15 @@ Professional handlers and separately checked direct payment and reimbursement
 against the configured local Gateway. The payer and payment evidence were
 synthetic. This is local composition evidence for the same candidate used
 to verify the registered Antifraud browser downloads.
+
+The registered emergency invoice run used CH Personal at `422a51b`
+and CH Professional at `0b7c54b8`. The local trusted authority loaded
+published `antifraud-sdk-node-ts@0.9.1`, `sos-sdk-node-ts@0.11.2` and
+`fhir-data-utils-ts@0.8.8`. The configured Gateway used Firestore Emulator
+for admitted sessions, grants and Communication jobs. The test traced both
+portal handlers to the submit and result POST routes on the loopback
+Gateway and compared the recovered PDF byte for byte. The synthetic payer
+and payment evidence remained independent of the signed document.
 
 ### Professional licence purchase and accounting retrieval
 
