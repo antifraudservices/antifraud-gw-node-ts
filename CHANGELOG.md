@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Prove the veterinary settlement and original download journeys with independent protected token admissions and verify that disclosure withdrawal and token revocation prevent subsequent downloads.
+
 - Require the configured settlement endpoint to verify the exact indexed clinic PDF, its current issuer and signed version before reconciling a payer receipt.
 
 - Resolve the PDF and UBL identifiers for one verified invoice under current access to both originals in the same private index.

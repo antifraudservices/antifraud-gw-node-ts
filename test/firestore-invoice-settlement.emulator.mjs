@@ -1,7 +1,8 @@
 // Flow contract: 1. Reopen the exact signed PDF in the owner index and finalized synthetic adjudication under current owner/clinic authority.
 // 2. Record independently verified receipts for insurer-to-clinic and owner-to-clinic payments, using one protected row across retries and concurrent workers.
 // 3. In reimbursement mode, settle the clinic invoice with the owner's payment, then record the insurer-to-owner transfer without reducing the invoice balance again.
-// 4. Across independent clients, deny another tenant, changed evidence, excess amounts and withdrawn access. Preserve exact amount, participants and receipt identities.
+// 4. Read the same signed PDF using independently persisted holder and professional token admissions. Both paths recover identical bytes.
+// 5. Across independent clients, deny another tenant, changed evidence, excess amounts, withdrawn disclosure and revoked token. Preserve exact amount, participants and receipt identities.
 import assert from 'node:assert/strict'
 import {createHash, generateKeyPairSync, randomBytes, randomUUID, sign} from 'node:crypto'
 import test from 'node:test'
@@ -13,9 +14,9 @@ import {CryptographyService} from 'antifraud-data-utils-ts/cryptography'
 import * as gw from '../dist/index.js'
 
 const hash = value => buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update(value).digest())
-const owner = {tenantId: 'tenant:owner', organizationReference: 'org:owner', employeeReference: 'actor:owner', assignmentReference: 'assignment:owner', active: true, groupReferences: ['group:personal'], capabilities: ['invoice:settlement:read']}
+const owner = {tenantId: 'tenant:owner', organizationReference: 'org:owner', employeeReference: 'actor:owner', assignmentReference: 'assignment:owner', active: true, groupReferences: ['group:personal'], capabilities: ['invoice:settlement:read', 'confidential-artifact:read', 'document-disclosure:manage']}
 const clinic = {tenantId: 'tenant:clinic', organizationReference: 'org:clinic', employeeReference: 'employee:accounts', assignmentReference: 'assignment:billing', active: true, groupReferences: ['group:billing'], capabilities: ['invoice:settlement:read', 'invoice:settlement:record']}
-const foreign = {...owner, tenantId: 'tenant:foreign', organizationReference: 'org:foreign'}
+const foreign = {...owner, tenantId: 'tenant:foreign'}
 const insurer = 'org:animal-insurer'
 const direct = 'invoice:direct'
 const reimbursement = 'invoice:reimbursement'
@@ -38,6 +39,7 @@ test('reconciles direct payment and reimbursement independently across Gateway c
   const invoiceIndexRepository = gw.createFirestoreInvoiceDocumentIndexRepository(db, prefix, keys)
   const proofs = gw.createFirestoreInvoiceProofRepository(db, prefix, keys)
   const originals = new Map()
+  const mediaTypes = new Map()
   const invoices = new Map()
   const signer = generateKeyPairSync('ml-dsa-65')
   const key = {...signer.publicKey.export({format: 'jwk'}), kid: 'clinic-signing-key'}
@@ -56,6 +58,7 @@ test('reconciles direct payment and reimbursement independently across Gateway c
     const documents = files.map(({bytes, mediaType, role}) => {
       const contentId = hash(bytes)
       originals.set(contentId, bytes)
+      mediaTypes.set(contentId, mediaType)
       return {contentId, mediaType, role}
     })
     const manifestBytes = Buffer.from(JSON.stringify({issuerReference: clinic.organizationReference, invoiceReference: reference, documents}))
@@ -123,21 +126,56 @@ test('reconciles direct payment and reimbursement independently across Gateway c
   const jwks = {keys: [{...publicKey.export({format: 'jwk'}), kid: 'settlement-fixture', alg: 'RS256'}]}
   const issuer = 'https://issuer.example.invalid'
   const audience = 'https://gateway.example.invalid/document-source'
+  const recipientAudience = 'https://gateway.example.invalid/document-recipient'
   const epoch = 1800000000
+  const assignment = ({tenantId, organizationReference, employeeReference, assignmentReference}) =>
+    ({tenantId, organizationReference, employeeReference, assignmentReference})
+  const sourceActors = {owner, clinic, foreign, unscoped: {...clinic, assignmentReference: 'assignment:read-only',
+    capabilities: ['confidential-artifact:read']}}
+  const recipient = {...assignment(clinic), roleReference: 'role:billing', installationReference: 'installation:professional'}
+  const connection = 'connection:clinic-professional'
+  async function resolveRecipient(reference) {
+    if (reference === connection && clinicAccess) return recipient
+  }
+  const admissionAuthority = {
+    now: () => epoch,
+    async resolveSourceAssignment(identity) {
+      return Object.values(sourceActors).find(actor => actor.tenantId === identity.tenantId
+        && actor.employeeReference === identity.employeeReference && actor.assignmentReference === identity.assignmentReference)
+    },
+    resolveDisclosureRecipient: resolveRecipient,
+  }
+  const admissionWriter = gw.createFirestoreDocumentAccessAdmissions(db, prefix, keys, admissionAuthority)
+  const admissionReader = gw.createFirestoreDocumentAccessAdmissions(other, prefix, keys, admissionAuthority)
+  const tokenBinding = (subject, clientId = 'settlement-demo') => ({issuer, subject, clientId, tokenId: clientId + ':' + subject})
+  for (const [subject, actor] of Object.entries(sourceActors)) {
+    assert.equal(await admissionWriter.admitSource({binding: tokenBinding(subject), identity: assignment(actor), expiresAt: epoch + 60}), true)
+  }
+  const professionalBinding = tokenBinding('professional', 'veterinary-portal')
+  assert.equal(await admissionWriter.admitRecipient({
+    binding: professionalBinding, identity: recipient, connectionReference: connection, expiresAt: epoch + 60,
+  }), true)
   const authentication = {
     source: {issuer, audience, clients: ['settlement-demo'], jwks},
-    recipient: {issuer, audience: 'https://gateway.example.invalid/document-recipient', clients: ['accounting-demo'], jwks},
+    recipient: {issuer, audience: recipientAudience, clients: ['veterinary-portal'], jwks},
     now: () => epoch,
-    resolveSource: async ({subject}) => ({owner, clinic, foreign,
-      unscoped: {...clinic, capabilities: ['confidential-artifact:read']}})[subject],
-    async resolveRecipient() {return undefined},
+    resolveSource: admissionReader.resolveSource,
+    resolveRecipient: admissionReader.resolveRecipient,
   }
   function token(subject) {
-    const scope = subject === 'clinic' ? clinic.capabilities.join(' ')
-      : subject === 'unscoped' ? 'document:read-own' : 'invoice:settlement:read'
+    const professional = subject === 'professional'
+    const {clientId, tokenId} = professional ? professionalBinding : tokenBinding(subject)
+    const scopes = {
+      owner: 'invoice:settlement:read document:read-own document:disclose',
+      foreign: 'invoice:settlement:read document:read-own',
+      clinic: clinic.capabilities.join(' '),
+      unscoped: 'document:read-own',
+      professional: 'document:retrieve',
+    }
     const parts = [{typ: 'at+jwt', alg: 'RS256', kid: 'settlement-fixture'},
-      {iss: issuer, aud: audience, sub: subject, iat: epoch - 5, exp: epoch + 60, client_id: 'settlement-demo',
-        jti: 'settlement-demo:' + subject, scope}].map(value => Buffer.from(JSON.stringify(value)).toString('base64url'))
+      {iss: issuer, aud: professional ? recipientAudience : audience, sub: subject, iat: epoch - 5, exp: epoch + 60,
+        client_id: clientId, jti: tokenId, scope: scopes[subject] ?? 'invoice:settlement:read'}
+        ].map(value => Buffer.from(JSON.stringify(value)).toString('base64url'))
     const message = parts.join('.')
     return message + '.' + sign('sha256', Buffer.from(message), privateKey).toString('base64url')
   }
@@ -146,11 +184,18 @@ test('reconciles direct payment and reimbursement independently across Gateway c
     ANTIFRAUD_DOCUMENT_SOURCE_MODULE: '/run/invoice-settlement-fixture.mjs',
   }
   const source = {
-    authentication, invoiceIndexRepository, invoiceProofs,
+    authentication, invoiceIndexRepository, invoiceProofs: {...invoiceProofs, accountingSupplierIdentity: undefined},
     invoiceSettlements: {firestore: other, prefix, keys, authority},
     disclosureRepository: gw.createFirestoreDocumentDisclosureRepository(other, prefix, keys),
-    async resolveDisclosureRecipient() {},
-    artifacts: {async get() {assert.fail('Fixture originals are read from the proof source.')}, async put() {assert.fail('No uploads.')}},
+    resolveDisclosureRecipient: resolveRecipient,
+    artifacts: {
+      async get(id, organizationReference) {
+        assert.equal(organizationReference, owner.organizationReference)
+        const mediaType = mediaTypes.get(id)
+        assert.ok(mediaType)
+        return {bytes: originals.get(id), mediaType, fileName: mediaType === 'application/pdf' ? 'clinic.pdf' : 'clinic.xml'}
+      },
+      async put() {assert.fail('No uploads.')}},
     linkedDocuments: new gw.LinkedDocumentManager({repository: gw.createFirestoreLinkedDocumentRepository(other, prefix, keys),
       async resolveProvider() {}}),
     async close() {},
@@ -163,11 +208,12 @@ test('reconciles direct payment and reimbursement independently across Gateway c
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   t.after(() => {server.closeAllConnections(); return runtime.close()})
-  const send = (invoice, subject, body) => fetch('http://127.0.0.1:' + server.address().port
-    + '/v1/document-index/invoice-settlements/' + invoice, {
-      headers: {authorization: 'Bearer ' + token(subject), 'content-type': 'application/json'},
-      ...(body && {method: 'POST', body: JSON.stringify(body)}),
-    })
+  const request = (path, subject, method = 'GET', body) => fetch('http://127.0.0.1:' + server.address().port + path, {
+    method, headers: {authorization: 'Bearer ' + token(subject), 'content-type': 'application/json'},
+    ...(body && {body: JSON.stringify(body)}),
+  })
+  const send = (invoice, subject, body) => request('/v1/document-index/invoice-settlements/' + invoice,
+    subject, body ? 'POST' : 'GET', body)
 
   register(direct, 'direct-insurer', insurer, clinic.organizationReference, 8000)
   register(direct, 'direct-owner', owner.organizationReference, clinic.organizationReference, 2000)
@@ -180,6 +226,30 @@ test('reconciles direct payment and reimbursement independently across Gateway c
   assert.equal((await send(direct, 'owner', {receiptReference: 'direct-owner'})).status, 403)
   assert.equal((await send(direct, 'clinic', {receiptReference: 'direct-owner', amountMinor: 10})).status, 400)
   assert.equal(await reopened.read(foreign, direct), undefined)
+  const {pdfArtifactId, invoiceVersion} = invoices.get(direct)
+  const invoicePath = '/v1/document-index/invoices/' + pdfArtifactId
+  const holderProof = await request(invoicePath + '/verification?originals=1', 'owner')
+  assert.equal(holderProof.status, 200)
+  const verified = await holderProof.json()
+  assert.equal(verified.manifestVersion, invoiceVersion)
+  assert.equal(verified.invoiceOriginals.pdfArtifactId, pdfArtifactId)
+  assert.equal((await request(invoicePath + '/file', 'foreign')).status, 404)
+  const granted = await request(invoicePath + '/disclosures', 'owner', 'POST', {
+    recipientReference: connection, expiresAt: Date.now() + 60_000,
+  })
+  assert.equal(granted.status, 201)
+  const grant = await granted.json()
+  const grantPath = '/v1/document-disclosures/' + grant.id
+  const staffProof = await request(grantPath + '/verification?representation=1', 'professional')
+  assert.equal(staffProof.status, 200)
+  assert.deepEqual(await staffProof.json(), {status: 'verified', artifactId: pdfArtifactId, manifestVersion: invoiceVersion,
+    representation: 'invoice-pdf'})
+  for (const [path, subject] of [[invoicePath, 'owner'], [grantPath, 'professional']]) {
+    const downloaded = await request(path + '/file', subject)
+    assert.equal(downloaded.status, 200)
+    assert.equal(downloaded.headers.get('cache-control'), 'no-store')
+    assert.deepEqual(Buffer.from(await downloaded.arrayBuffer()), originals.get(pdfArtifactId))
+  }
   assert.equal(await ledger.record(owner, direct, 'direct-insurer'), undefined)
   assert.equal(await ledger.record(clinic, direct, 'direct-pending'), undefined)
   await assert.rejects(() => ledger.record(clinic, direct, 'direct-excess'), /exceeds/i)
@@ -237,8 +307,13 @@ test('reconciles direct payment and reimbursement independently across Gateway c
   assert.equal(final.ownerReimbursementBalanceMinor, 0)
   assert.deepEqual(await reopened.read(owner, reimbursement), final)
 
+  assert.equal((await request(invoicePath + '/disclosures/' + grant.id, 'owner', 'DELETE')).status, 204)
+  assert.equal((await request(grantPath + '/file', 'professional')).status, 404)
+  assert.equal((await request(invoicePath + '/file', 'owner')).status, 200)
+  await admissionWriter.revoke('source', tokenBinding('owner'))
+  assert.equal((await request(invoicePath + '/file', 'owner')).status, 401)
+  assert.equal((await send(direct, 'owner')).status, 401)
   ownerAccess = false
-  assert.equal((await send(direct, 'owner')).status, 404)
   assert.equal(await reopened.read(owner, direct), undefined)
   activeVersion = 'revised'
   assert.equal(await reopened.read(clinic, reimbursement), undefined)

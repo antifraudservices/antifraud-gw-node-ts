@@ -125,10 +125,14 @@ across independent clients. A revised invoice version has independent state.
 The [local veterinary test](../test/firestore-invoice-settlement.emulator.mjs)
 uses clinic-signed synthetic PDF and UBL files, pre-established adjudications
 and simulated provider receipts. It verifies both payment modes through the
-configured Gateway and protected Firestore storage. A changed PDF, another
-invoice, another owner index, a changed adjudication version or withdrawn
-issuer trust blocks access to the affected settlement. Connecting partner
-payment feeds and showing settlements in the personal and
+configured Gateway and protected Firestore storage. The holder and the
+professional recover the same exact PDF using independently admitted OAuth
+access tokens. A second tenant with the same organization reference is denied.
+Withdrawing the professional disclosure leaves the holder's access available.
+Revoking the holder's token then blocks both download and settlement access.
+A changed PDF, another invoice, another owner index, a changed adjudication
+version or withdrawn issuer trust blocks access to the affected settlement.
+Connecting partner payment feeds and showing settlements in the personal and
 professional portals remain separate acceptance steps.
 
 ### Authorized access and delivered copies
