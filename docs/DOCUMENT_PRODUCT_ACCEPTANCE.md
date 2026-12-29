@@ -2924,8 +2924,10 @@ portal-to-Gateway acceptance.
 The invoice proof manager can execute the invoice work selected by the
 dispatcher from an authenticated and admitted Communication batch. The
 `DigitalDocument` operation uses `meta.request` with method `GET` and
-operation `verify-invoice`. `meta.manifestVersion` identifies the requested
-signed version. The manager checks every operation before beginning reads,
+operation `verify-invoice`. Omit `meta.manifestVersion` to discover the
+current verified version for the exact indexed original. If supplied, it
+must match the signed version. Chunk reads always require the exact version.
+The manager checks every operation before beginning reads,
 then uses the existing proof, trust and exact-original checks. Results
 retain Communication order and the request and thread identifiers. A changed
 assignment or unavailable selected version withholds the batch result.

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Discover the current signed invoice version over registered encrypted Communications. Keep every original download version-pinned, and withhold a cached proof when the live result changes.
+
 - Pin the published Antifraud Node SDK 0.8.0 for registered encrypted invoice proof and original retrieval.
 
 - Specify the attachment binding for Antifraud and the SOS clinical profile, including iCalendar delivery, separate index authorization and cross-space adapter acceptance.

@@ -1,6 +1,6 @@
 // Flow contract: the owner requests verification for the exact indexed original. An issuer key comes only from the current authority directory, and the proof must cover the selected invoice and all declared originals. Trusted registration writes both representations only after verification. Untrusted, revoked, missing or unrelated proofs never produce a verified receipt or registration. Live verification suppresses the receipt after an in-flight withdrawal and uses current rights for the export hint. Offline export has a separate current privilege, includes only verified source material and stops on withdrawal. The printable PDF is an alternative export of those same detached proofs and respects that authorization. Already registered proofs remain verifiable after rotation only while their exact historical issuer key is trusted. Historical trust does not register new invoices. A verified invoice can identify both original representations only when they are present in the same current index. A checkout receipt is disclosed only for the exact signed pair in the current owner index.
 // An admitted Communication batch runs in its registered buyer assignment, in order. Confirm the
-// exact manifest version and recheck the buyer after processing. An unauthorized operation or a
+// current manifest for an unpinned proof discovery, enforce exact pins for downloads, and recheck the buyer after processing. An unauthorized operation or a
 // changed assignment withholds the entire reply. A chunk read carries exact bytes in a top-level
 // attachment and denies unrecognized offsets, representations and withdrawn read authority.
 import assert from 'node:assert/strict'
@@ -136,8 +136,17 @@ test('executes ordered invoice reads from a verified Communication batch under c
     {code: 'invalid'})
   assert.equal(reads, 2)
   await assert.rejects(() => run({...batch, entries: [entry('stale', operation(selected, cid('old-version')))]}), {code: 'unavailable'})
+  const {request} = operation(selected).meta
+  const discover = {...batch, entries: [entry('version-discovery', {type: 'DigitalDocument', id: selected, meta: {request}})]}
+  const discovered = await run(discover)
+  assert.equal(discovered.results[0].receipt.manifestVersion, version)
+  assert.equal(discovered.attachments, undefined)
+  await assert.rejects(() => readChunk({...chunk('invoice-pdf'), meta: {...chunk('invoice-pdf').meta, manifestVersion: undefined}}),
+    {code: 'invalid'})
+  await assert.rejects(() => run({...batch, entries: [entry('invalid-version', operation(selected, null))]}), {code: 'invalid'})
   const foreign = {...buyer, tenantId: 'tenant:other'}
   current = foreign
+  await assert.rejects(() => run(discover, foreign), {code: 'unavailable'})
   await assert.rejects(() => run(batch, foreign), {code: 'unavailable'})
   current = buyer
   const download = await readChunk()

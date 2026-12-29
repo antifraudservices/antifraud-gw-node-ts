@@ -258,6 +258,13 @@ from the document authority in Firestore and the private files from
 ERPNext independently. It uses synthetic admissions and no hosted
 provider or ledger.
 
+Registered index proof discovery applies the same source assignment and issuer
+checks as exact-version verification. The HTTPS and Firestore composition checks
+foreign-organization denial and withholds a cached discovery reply when the
+verified checkout receipt binding changes. File reads still require the exact
+manifest version. This evidence applies to ASVS 5.0.0 V8.2.2 and V8.3.1. See the
+[HTTPS and Firestore test](../../test/firestore-invoice-communication-http.emulator.mjs).
+
 ## Next release checks
 
 | Boundary | Evidence needed in Test Network |
