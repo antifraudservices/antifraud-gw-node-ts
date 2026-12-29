@@ -255,6 +255,25 @@ approval and settlement data. [Registered receipt composition](../test/firestore
 
 ### United States payer interoperability boundaries
 
+HL7 Da Vinci publishes guides for exchanging information between health care
+providers and insurers in the United States using Fast Healthcare Interoperability
+Resources (FHIR). The guides answer different questions in the care and billing
+journey.
+
+| Guide | Question it answers |
+| --- | --- |
+| Coverage Requirements Discovery (CRD) | When a clinician orders a service, what does the patient's plan require for that service? The insurer may indicate that prior authorization or additional information is needed. |
+| Documentation Templates and Rules (DTR) | What evidence does the insurer ask for, and how does the clinic provide it? The clinic can use the insurer's questionnaire and fill applicable answers from the clinical record. |
+| Prior Authorization Support (PAS) | How does the clinic submit a prior authorization request or check its status? The insurer can return a pending or completed decision. |
+| Patient Cost Transparency (PCT) | What might scheduled or expected care cost? The clinic can prepare a good faith estimate, and an insurer can use it to provide an advance explanation of estimated benefits. |
+| Payer Data Exchange (PDex) | How can authorized recipients obtain records held by a health plan? For example, a provider can obtain available clinical history, or a new insurer can receive permitted data when a member changes plans. |
+
+In the emergency journey, the clinician can begin care while the coverage or
+authorization inquiry is pending or unavailable. After the encounter, the
+clinic submits a claim and the insurer adjudicates it to determine each party's
+responsibility. Antifraud delivers the verified clinic invoice. A separate
+receipt records actual payment to the clinic or reimbursement to the patient.
+
 The clinical Task records that care started under the assigned responder.
 Eligibility and prior authorization are separate reads. A payer outage or
 a pending prior authorization leaves the transition to in-progress
