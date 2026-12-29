@@ -2989,8 +2989,8 @@ withdrawal before delivery and during signing, and withdrawal of a linked
 checkout receipt. Set `ANTIFRAUD_TEST_COMMUNICATION_CANDIDATE` to the isolated
 candidate consumer and run the test with a loopback Firestore emulator.
 
-The same local test used the Antifraud Node SDK `0.7.0` candidate. Install
-its tarball in the isolated consumer and set
+The same local test uses the published Antifraud Node SDK `0.7.0`. Install
+the registry version in the isolated consumer and set
 `ANTIFRAUD_TEST_NODE_SDK_CANDIDATE` to that directory. The SDK resent the
 same prepared envelope and recovered the matched checkout receipt
 identifier with one committed response. The virtual BFF used the shared
