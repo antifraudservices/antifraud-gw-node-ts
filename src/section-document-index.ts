@@ -100,6 +100,23 @@ export class SectionDocumentIndex {
     return this.#publish(actor, section, request, request, 'uploaded', refreshActor)
   }
 
+  async readFiledUpload(section: string, request: Upload, refreshActor: () => Promise<WorkforceActor>) {
+    const current = await refreshActor()
+    const allowed = requireClassification(await this.#policy(current, section, 'write'), request)
+    const source = scope(current, section)
+    const entry = await this.deps.repository.get(source, indexedEntryId(request.documentReference, request.artifactId))
+    if (!entry || entry.origin !== 'uploaded' || entry.artifactId !== request.artifactId
+      || entry.documentReference !== request.documentReference || entry.classification !== request.classification
+      || entry.mediaType !== request.mediaType || !allowed.mediaTypes.includes(entry.mediaType)) {
+      throw new SectionDocumentError('unavailable')
+    }
+    const original = await this.deps.artifactsForTenant(source.tenantId).get(entry.artifactId, source.organizationReference)
+      .catch(() => undefined)
+    if (!original || original.mediaType !== entry.mediaType || contentId(original.bytes) !== entry.artifactId) throw new SectionDocumentError('unavailable')
+    await this.#confirmFiling(await refreshActor(), section, entry, 'uploaded')
+    return entry
+  }
+
   async link(actor: WorkforceActor, section: string, request: Link,
     refreshActor: () => Promise<WorkforceActor> = async () => actor, expectedArtifactId?: string): Promise<IndexedSectionDocument> {
     const current = await refreshActor()

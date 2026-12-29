@@ -1,6 +1,6 @@
 import {renderInvoiceProofAnnex, type ProofAnnexPaper} from './document-proof-annex.js'
 import {AddressedInvoiceIntakeError, addressedInvoiceIntakePath, type AddressedInvoiceIntake} from './addressed-invoice-intake.js'
-import {readInlineDocumentAttachment} from './inline-document-attachment.js'
+import {parseConfidentialArtifactInput} from './confidential-artifact-input.js'
 import {ConfidentialArtifactMissingError} from './demo-persistence.js'
 import {DocumentUploadQuotaError, type AdmitDocumentUpload} from './document-upload-quota.js'
 import {DocumentFileScanError} from './document-file-scanner.js'
@@ -14,7 +14,6 @@ import {EducationBookletExportError, educationBookletMediaType, type EducationBo
 import {AgreementProofError, agreementOfflineMediaType, type AgreementProofManager} from './agreement-proof-manager.js'
 import {invoiceOfflineCapability, invoiceOfflineMediaType, type InvoiceProofVerification} from './invoice-proof-verification.js'
 import {invoiceCommunicationPath, invoiceCommunicationResultPath, type EncryptedInvoiceCommunicationExchange} from './encrypted-invoice-communication-exchange.js'
-import {maximumInvoiceCommunicationEnvelopeBytes} from './firestore-invoice-communication-jobs.js'
 import {InvoiceIndexError, invoiceClassification, invoicePdfLimit, validateInvoiceOriginal, type IndexedInvoice, type InvoiceDocumentIndex} from './invoice-document-index.js'
 import {LinkedDocumentError, type LinkedDocumentManager} from './linked-document-manager.js'
 import {
@@ -32,14 +31,11 @@ import type { OrganizationControllerGateway } from './controller-administration.
 import {
   IdentityAttestationCapability,
   assertSha3_384EvidenceContentId,
-  buildSchemaOrgConfidentialDocumentGraph,
   buildSha3_384EvidenceContentIdFromDigest,
   defineAuthorizedWorkforceIdentityEvidenceStatement,
-  type DidCommInlineBinaryAttachment,
   type IdentityAttestationCapabilityValue,
   type IdentityEvidenceInput,
   type IdentityEvidenceTarget,
-  type SchemaOrgConfidentialDocumentGraphInput,
   type ManagedSignatureProof,
   type SocialPublicationContent,
 } from 'antifraud-data-utils-ts'
@@ -880,11 +876,11 @@ async function handleGatewayRequest(
         writeAuthRejection(response, 401, 'protected_request', 'bearer_required', 'Authentication is required.')
         return
       }
-      const readRequest = async () => {
+      const readRequest = async (maximumEnvelopeBytes: number) => {
         if (url.search || request.headers['content-type']?.split(';')[0].trim() !== 'application/json') throw new InvoiceIndexError('invalid')
-        const body = await readJsonObject(request, maximumInvoiceCommunicationEnvelopeBytes + 32)
+        const body = await readJsonObject(request, maximumEnvelopeBytes + 32)
         if (Object.keys(body).length !== 1 || typeof body.request !== 'string'
-          || body.request.length > maximumInvoiceCommunicationEnvelopeBytes) throw new InvoiceIndexError('invalid')
+          || body.request.length > maximumEnvelopeBytes) throw new InvoiceIndexError('invalid')
         return body.request
       }
       if (url.pathname === invoiceCommunicationResultPath) {
@@ -1747,8 +1743,7 @@ async function handleSectionDocumentIndex(
       || !Object.hasOwn(body, 'attachment') || !Object.hasOwn(body, 'fileName')) throw new SectionDocumentError('invalid')
     rejectServerOwnedAuthority(body)
     const {document, ...file} = parseConfidentialArtifactInput(body)
-    const documentReference = (body.document as SchemaOrgConfidentialDocumentGraphInput).documents[0].id
-    writeJson(response, 201, await index.upload(actor, section, {...file, documentReference}, refreshActor))
+    writeJson(response, 201, await index.upload(actor, section, file, refreshActor))
     return
   }
   if (request.method === 'POST' && section && action === 'links') {
@@ -1969,44 +1964,6 @@ export async function handleReviewedWalletApprovalRequest(
     }
     writeJson(response, 503, {error: 'Reviewed authority unavailable.'})
   }
-}
-
-function parseConfidentialArtifactInput(body: Record<string, unknown>): Readonly<{
-  artifactId: string
-  classification: string
-  mediaType: string
-  fileName: string
-  bytes: Uint8Array
-  document: ReturnType<typeof buildSchemaOrgConfidentialDocumentGraph>
-}> {
-  const documentInput = body.document as SchemaOrgConfidentialDocumentGraphInput
-  const attachment = body.attachment as DidCommInlineBinaryAttachment
-  const fileName = typeof body.fileName === 'string' ? body.fileName.trim() : ''
-  if (!fileName || /[\r\n]/u.test(fileName)) throw new GatewayRequestError('A safe artifact fileName is required.')
-  if (!documentInput || !Array.isArray(documentInput.documents) || documentInput.documents.length !== 1) {
-    throw new GatewayRequestError('One Schema.org confidential document is required per artifact upload.')
-  }
-  const descriptor = documentInput.documents[0].attachment
-  const {bytes, digest} = (() => {
-    try {
-      return readInlineDocumentAttachment(attachment, descriptor)
-    } catch (error) {
-      throw new GatewayRequestError(error instanceof TypeError ? error.message : 'Invalid inline attachment.')
-    }
-  })()
-  if (Buffer.from(descriptor.digest, 'base64').length !== 48
-    || !Buffer.from(descriptor.digest, 'base64').equals(digest)) {
-    throw new GatewayRequestError('Artifact bytes do not match the Schema.org SHA3-384 digest.')
-  }
-  const document = buildSchemaOrgConfidentialDocumentGraph(documentInput)
-  return Object.freeze({
-    artifactId: descriptor.contentId,
-    classification: documentInput.documents[0].additionalType,
-    mediaType: descriptor.mediaType,
-    fileName,
-    bytes,
-    document,
-  })
 }
 
 function safeAttachmentFileName(value: string): string {

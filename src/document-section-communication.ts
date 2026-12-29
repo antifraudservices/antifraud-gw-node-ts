@@ -1,4 +1,5 @@
 import {assertSha3_384EvidenceContentId} from 'antifraud-data-utils-ts'
+import {parseConfidentialArtifactInput} from './confidential-artifact-input.js'
 import type {WorkforceActor} from './index.js'
 import {communicationChunkSize, encodeCommunicationChunk, type AdmittedInvoiceCommunicationBatch} from './invoice-communication-attachment.js'
 import {SectionDocumentError, type SectionDocumentIndex} from './section-document-index.js'
@@ -11,6 +12,48 @@ export const sectionLinkPreviewOperation = 'preview-document-section-link'
 export const sectionLinkRegistrationOperation = 'register-document-section-link'
 export const sectionWriteCapability = 'document-section:write'
 const sectionOriginalLimit = 8 * 1024 * 1024
+
+export const sectionUploadOperation = 'upload-document-section'
+const sectionUploadByteLimit = 700 * 1024
+
+export function isSingleSectionUpload(batch: AdmittedInvoiceCommunicationBatch): boolean {
+  const [entry] = batch.entries
+  return batch.entries.length === 1 && entry.operations.length === 1 && entry.attachments.length === 1
+    && entry.operations[0].type === 'DocumentSection' && entry.operations[0].meta.request.method === 'POST'
+    && entry.operations[0].meta.request.operation === sectionUploadOperation
+}
+
+export async function executeSectionUpload(
+  batch: AdmittedInvoiceCommunicationBatch, refresh: () => Promise<WorkforceActor | undefined>,
+  index: Pick<SectionDocumentIndex, 'upload' | 'readFiledUpload'>, phase: 'submit' | 'retrieve',
+) {
+  if (!isSingleSectionUpload(batch)) throw new SectionDocumentError('invalid')
+  const [entry] = batch.entries
+  const {id: section, meta} = entry.operations[0]
+  if (Object.keys(meta).some(key => !['request', 'document', 'fileName'].includes(key))) {
+    throw new SectionDocumentError('invalid')
+  }
+  const file = (() => {
+    try {
+      return parseConfidentialArtifactInput({
+        document: meta.document, fileName: meta.fileName, attachment: entry.attachments[0],
+      })
+    } catch {
+      throw new SectionDocumentError('invalid')
+    }
+  })()
+  if (file.bytes.byteLength > sectionUploadByteLimit) throw new SectionDocumentError('invalid')
+  const refreshWriter = async () => {
+    const actor = await refresh()
+    if (!actor?.capabilities.includes(sectionWriteCapability)) throw new SectionDocumentError('unavailable')
+    return actor
+  }
+  const filed = phase === 'submit'
+    ? await index.upload(await refreshWriter(), section, file, refreshWriter)
+    : await index.readFiledUpload(section, file, refreshWriter)
+  return {inReplyTo: batch.messageId, threadId: batch.threadId,
+    results: [{communicationId: entry.communication.id, entry: filed}]}
+}
 
 export async function executeSectionLink(
   batch: AdmittedInvoiceCommunicationBatch, refresh: () => Promise<WorkforceActor | undefined>,

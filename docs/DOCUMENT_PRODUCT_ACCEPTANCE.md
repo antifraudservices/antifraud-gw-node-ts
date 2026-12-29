@@ -1457,18 +1457,39 @@ accounts. It denied downloads after withdrawal and retained 16 encrypted
 jobs in the Firestore emulator across the two accounts and all reads.
 
 The registered section profile disables all direct section routes when
-enabled. A registered upload operation and exact SDK pins remain
-necessary before enabling this profile for general section use.
-The compatibility contract is available where the profile is disabled.
-The Firestore job store supports a 2 MiB encrypted envelope when the
-server marks an admitted request as a section upload. The store binds
-this marker to the request digest. It stores ciphertext over 512 KiB in
-bounded rows with the same expiry, verifies the reconstructed ciphertext
-before a worker can claim it, and removes the fragments atomically when
-the reply is committed. The emulator test covers cross-scope denial,
-duplicate submission, fragment tampering and recovery by another worker.
-The ordinary request and reply limits remain 128 KiB. The storage limit
-does not enable upload over the registered HTTP route.
+enabled. A deployment can opt into registered section uploads with
+`invoiceCommunications.sectionUploads` alongside `sectionReads`.
+The caller must have an active enrolled assignment with section write
+permission. Submit one Communication with the logical POST operation
+`upload-document-section`, the section ID and `meta.document` and
+`meta.fileName`. The Communication references exactly one inline binary
+attachment in DIDComm `attachments[]`. The Schema.org descriptor must
+identify that attachment, media type, byte count and exact SHA3-384
+content identifier. The file is limited to 700 KiB. Filing uses the same
+section policy, upload admission and storage as direct section intake.
+The separate encrypted result POST revalidates the policy and recovers
+the already filed version and original without repeating upload admission
+or the write.
+
+Only an enrolled section writer can submit an envelope above 128 KiB,
+and a larger envelope must carry a single registered section upload. The
+enrollment custody must honor the Gateway-supplied envelope limit.
+Firestore supports a 2 MiB encrypted upload envelope in bounded rows
+with the same expiry. A worker verifies the reconstructed ciphertext
+before claiming it, and completing the reply removes the fragments
+atomically. Ordinary request and reply limits stay at 128 KiB. The
+emulator test covers cross-scope denial, duplicate submission, fragment
+tampering and recovery by another worker. Compatibility routes remain
+available on deployments without the registered section profile.
+The local shared BFF composition used the packed SDK candidate, signed
+encrypted requests, the live Gateway handler and Firestore emulation.
+Synthetic Personal and Professional assignments filed and recovered
+700 KiB and 40 KiB originals respectively, with exact byte comparison.
+Both were denied the other assignment's version, and the Professional
+assignment lost access after withdrawal. Firestore retained 26 completed
+encrypted replies and no upload fragments. Rendered portal, pinned SDK
+and deployed acceptance are separate gates.
+
 The [local HTTP contract test](../test/registered-document-sections.test.mjs)
 sends a signed and encrypted batch, checks ordered catalog and page readback
 and exercises direct GET denial and scope withdrawal.

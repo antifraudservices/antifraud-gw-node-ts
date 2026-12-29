@@ -1,6 +1,7 @@
 import {canonicalRequestDigest} from 'antifraud-data-utils-ts/clearing-house'
 import {assertSameActor} from './credential-presentation-verification.js'
-import type {FirestoreInvoiceCommunicationJobs, InvoiceCommunicationJobScope} from './firestore-invoice-communication-jobs.js'
+import {maximumInvoiceCommunicationEnvelopeBytes, maximumSectionUploadCommunicationEnvelopeBytes,
+  type FirestoreInvoiceCommunicationJobs, type InvoiceCommunicationJobScope} from './firestore-invoice-communication-jobs.js'
 import type {WorkforceActor} from './index.js'
 import {InvoiceIndexError} from './invoice-document-index.js'
 import type {InvoiceProofVerification} from './invoice-proof-verification.js'
@@ -11,7 +12,7 @@ import {
   invoiceSettlementRecordOperation, type SettlementRecording,
 } from './invoice-settlement-communication.js'
 import {invoiceSettlementReadCapability, invoiceSettlementRecordCapability} from './firestore-invoice-settlement.js'
-import {executeSectionLink, executeSectionOriginalRead, executeSectionReadBatch, sectionCatalogOperation, sectionListOperation,
+import {executeSectionUpload, isSingleSectionUpload, sectionUploadOperation, executeSectionLink, executeSectionOriginalRead, executeSectionReadBatch, sectionCatalogOperation, sectionListOperation,
   sectionLinkPreviewOperation, sectionLinkRegistrationOperation, sectionOriginalOperation, sectionReadCapability,
   sectionWriteCapability} from './document-section-communication.js'
 
@@ -23,18 +24,18 @@ type Batch = Parameters<VerificationWorker['executeCommunicationBatch']>[1] & Re
 type DisclosedWorker = Pick<DocumentDisclosureManager, 'executeInvoiceCommunicationBatch'>
 type Reply = Awaited<ReturnType<VerificationWorker['executeCommunicationBatch']
   | DisclosedWorker['executeInvoiceCommunicationBatch'] | typeof executeInvoiceSettlementBatch | typeof executeInvoiceSettlementReceipt
-  | typeof executeSectionReadBatch | typeof executeSectionOriginalRead | typeof executeSectionLink>>
+  | typeof executeSectionReadBatch | typeof executeSectionOriginalRead | typeof executeSectionLink | typeof executeSectionUpload>>
 export type RegisteredInvoiceCommunicationEnrollment = Readonly<{
   /** Changes with registered keys or enrollment authority. */
   enrollmentVersion: string
-  open(encrypted: string, now: number): Promise<Batch>
+  open(encrypted: string, now: number, maximumEnvelopeBytes: number): Promise<Batch>
   seal(reply: Reply): Promise<string>
 }>
 type SourceEnrollment = RegisteredInvoiceCommunicationEnrollment & Readonly<{actor: WorkforceActor; clientId: string}>
 type DisclosedEnrollment = RegisteredInvoiceCommunicationEnrollment & Readonly<{recipient: DocumentDisclosureRecipient; clientId: string}>
 type CurrentEnrollment = SourceEnrollment | DisclosedEnrollment
 
-type ReadEnvelope = () => Promise<string>
+type ReadEnvelope = (maximumEnvelopeBytes: number) => Promise<string>
 
 export class EncryptedInvoiceCommunicationExchange {
   readonly #now: () => number
@@ -46,6 +47,7 @@ export class EncryptedInvoiceCommunicationExchange {
     settlementRecording?: SettlementRecording
     sections?: Parameters<typeof executeSectionReadBatch>[2] & Parameters<typeof executeSectionOriginalRead>[2]
       & Parameters<typeof executeSectionLink>[2]
+    sectionUploads?: Parameters<typeof executeSectionUpload>[2]
     authenticate(credential: string): Promise<SourceEnrollment | undefined>
     disclosures?: Readonly<{
       manager: DisclosedWorker
@@ -110,7 +112,7 @@ export class EncryptedInvoiceCommunicationExchange {
     const source = plane === 'disclosed' ? undefined : await this.ports.authenticate(credential)
     if (source?.actor.active && source.actor.assignmentReference && source.actor.groupReferences.length
       && canUseRegisteredInvoiceSource(source.actor, this.servesInvoiceSettlements, this.servesInvoiceSettlementRecording,
-        this.servesDocumentSectionReads)
+        this.servesDocumentSectionReads, this.ports.sectionUploads !== undefined)
       && source.clientId && source.enrollmentVersion) return source
     const disclosed = plane === 'source' ? undefined : await this.ports.disclosures?.authenticate(credential)
     if (disclosed?.clientId && disclosed.enrollmentVersion && canPerformInvoiceOperation(disclosed.recipient, 'verify')) return disclosed
@@ -126,19 +128,29 @@ export class EncryptedInvoiceCommunicationExchange {
     const scope: InvoiceCommunicationJobScope = {tenantId, organizationReference, assignmentReference, clientId,
       employeeReference: 'serviceReference' in principal ? principal.serviceReference : principal.employeeReference,
       ...('recipient' in enrolled ? {recipientContext: canonicalRequestDigest(enrolled.recipient)} : {})}
-    const ciphertext = await read()
-    const batch = await enrolled.open(ciphertext, this.#now()).catch(() => {throw new InvoiceIndexError('invalid')})
-    const request = {messageId: batch.messageId, ciphertext, expiresAt: batch.expiresAt, enrollmentVersion}
+    const canUpload = this.ports.sectionUploads !== undefined && 'actor' in enrolled
+      && enrolled.actor.capabilities.includes(sectionWriteCapability)
+    const limit = canUpload ? maximumSectionUploadCommunicationEnvelopeBytes : maximumInvoiceCommunicationEnvelopeBytes
+    const ciphertext = await read(limit)
+    if (ciphertext.length > limit) throw new InvoiceIndexError('invalid')
+    const batch = await enrolled.open(ciphertext, this.#now(), limit).catch(() => {throw new InvoiceIndexError('invalid')})
     const operations = new Set(batch.entries.flatMap(entry => entry.operations.map(job => job.meta.request.operation)))
+    const uploadSection = operations.has(sectionUploadOperation)
+    if (uploadSection && !canUpload) throw new InvoiceIndexError('unavailable')
+    if (uploadSection ? !isSingleSectionUpload(batch) : ciphertext.length > maximumInvoiceCommunicationEnvelopeBytes) {
+      throw new InvoiceIndexError('invalid')
+    }
+    const request = {messageId: batch.messageId, ciphertext, expiresAt: batch.expiresAt, enrollmentVersion,
+      ...(uploadSection ? {sectionUpload: true} : {})}
     const recordReceipt = operations.has(invoiceSettlementRecordOperation)
     const readSettlement = operations.has(invoiceSettlementReadOperation)
     const readSectionOriginal = operations.has(sectionOriginalOperation)
     const readSections = readSectionOriginal || operations.has(sectionCatalogOperation) || operations.has(sectionListOperation)
     const linkSections = operations.has(sectionLinkPreviewOperation) || operations.has(sectionLinkRegistrationOperation)
     const sourceCapability = recordReceipt ? invoiceSettlementRecordCapability
-      : readSettlement ? invoiceSettlementReadCapability : linkSections ? sectionWriteCapability
+      : readSettlement ? invoiceSettlementReadCapability : (linkSections || uploadSection) ? sectionWriteCapability
         : readSections ? sectionReadCapability : 'confidential-artifact:read'
-    const {settlements, settlementRecording, sections} = this.ports
+    const {settlements, settlementRecording, sections, sectionUploads} = this.ports
     if ((recordReceipt && (!settlementRecording || !('actor' in enrolled)))
       || (readSettlement && (!settlements || !('actor' in enrolled)))) throw new InvoiceIndexError('unavailable')
     if ((readSections || linkSections) && (!sections || !('actor' in enrolled))) throw new InvoiceIndexError('unavailable')
@@ -162,6 +174,7 @@ export class EncryptedInvoiceCommunicationExchange {
           const fresh = await refresh()
           if ('actor' in fresh) return fresh.actor
         }
+        if (uploadSection && sectionUploads) return executeSectionUpload(batch, refreshActor, sectionUploads, phase)
         if (recordReceipt && settlementRecording) {
           return executeInvoiceSettlementReceipt(batch, current.actor, refreshActor, settlementRecording, phase)
         }
@@ -183,10 +196,11 @@ export class EncryptedInvoiceCommunicationExchange {
   }
 }
 
-export function canUseRegisteredInvoiceSource(actor: WorkforceActor, readSettlement: boolean, recordReceipt: boolean, readSections = false) {
+export function canUseRegisteredInvoiceSource(actor: WorkforceActor, readSettlement: boolean, recordReceipt: boolean, readSections = false, uploadSections = false) {
   return actor.capabilities.includes('confidential-artifact:read')
     || (readSettlement && actor.capabilities.includes(invoiceSettlementReadCapability))
     || (recordReceipt && actor.capabilities.includes(invoiceSettlementRecordCapability))
+    || (uploadSections && actor.capabilities.includes(sectionWriteCapability))
     || (readSections && (actor.capabilities.includes(sectionReadCapability)
       || (actor.capabilities.includes(sectionWriteCapability) && actor.capabilities.includes('linked-document:register'))))
 }

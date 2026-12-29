@@ -75,6 +75,7 @@ export type DocumentServiceSource = Readonly<{
     settlements?: true
     receiptRecording?: true
     sectionReads?: true
+    sectionUploads?: true
     resolveEnrollment(binding: DocumentAccessTokenBinding, actor: WorkforceActor): Promise<RegisteredInvoiceCommunicationEnrollment | undefined>
     resolveDisclosureEnrollment?(binding: DocumentAccessTokenBinding,
       recipient: DocumentDisclosureRecipient): Promise<RegisteredInvoiceCommunicationEnrollment | undefined>
@@ -270,6 +271,9 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
       })
       : undefined
     const communicationSource = source.invoiceCommunications
+    if (communicationSource?.sectionUploads && !communicationSource.sectionReads) {
+      throw new Error('Registered section uploads require the registered section profile.')
+    }
     if (communicationSource?.sectionReads && !sectionIndex) {
       throw new Error('Registered section reads require the authoritative document section index.')
     }
@@ -330,11 +334,12 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
       settlements: communicationSource.settlements ? invoiceSettlements : undefined,
       settlementRecording: communicationSource.receiptRecording ? invoiceSettlements : undefined,
       sections: communicationSource.sectionReads ? sectionIndex : undefined,
+      sectionUploads: communicationSource.sectionUploads ? sectionIndex : undefined,
       async authenticate(credential) {
         const authorization = await auth.resolveSourceAuthorization(credential)
         if (!authorization || !canUseRegisteredInvoiceSource(authorization.actor,
           communicationSource.settlements === true, communicationSource.receiptRecording === true,
-          communicationSource.sectionReads === true)) {
+          communicationSource.sectionReads === true, communicationSource.sectionUploads === true)) {
           return undefined
         }
         const {actor, binding} = authorization

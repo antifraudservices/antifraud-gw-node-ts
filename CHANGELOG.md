@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Enable governed section upload over registered encrypted POST for enrolled writers and recover its exact filing receipt without rewriting the artifact.
+
 - Store large encrypted section upload jobs in bounded Firestore rows and verify exact worker recovery, tamper rejection and atomic cleanup.
 
 - Preview and file exact governed section links through registered encrypted Communications, with read-only receipt recovery and live provider authorization.

@@ -25,7 +25,7 @@ export type AdmittedInvoiceCommunicationBatch = Readonly<{
       meta: Readonly<{request: Readonly<{method: string; operation: string}>; manifestVersion?: unknown;
         representation?: unknown; offset?: unknown; grantId?: unknown; ublGrantId?: unknown; cursor?: unknown; receiptReference?: unknown;
         entryId?: unknown; artifactId?: unknown; documentReference?: unknown; classification?: unknown;
-        providerReference?: unknown; providerDocumentReference?: unknown}>
+        providerReference?: unknown; providerDocumentReference?: unknown; document?: unknown; fileName?: unknown}>
     }>[]
   }>[]
 }>
