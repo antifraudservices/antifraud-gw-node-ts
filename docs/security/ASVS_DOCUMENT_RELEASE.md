@@ -288,6 +288,15 @@ holder's own original remained available. This adds local evidence for
 V8.2.2 and V8.3.1 with synthetic payer and credential authorities.
 [Human adjudication matrix](../../test/firestore-invoice-settlement.emulator.mjs)
 
+The Personal browser run went through the actual invoice page and BFF over
+local HTTPS. It checked the exact PDF and the unsigned R4 and R5 downloads,
+withheld the balance during payer outage, and denied invoice and balance
+access to a different session and to the holder after session withdrawal.
+The Gateway trace confirmed encrypted POST for invoice evidence. This adds
+local browser evidence for the same authorization controls with a synthetic
+session authority.
+[Personal browser composition](../../test/helpers/health-personal-invoice-browser.mjs)
+
 The macOS verifier also tested the image-input path with networking denied.
 It verified the same authorized proof packages from rasterized A4 and US
 Letter annexes at 203 and 300 dpi. Missing, repeated and cross-document faces

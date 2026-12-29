@@ -10,7 +10,7 @@ import {pathToFileURL} from 'node:url'
 
 export async function verifyHealthPortalInvoice(t, {
   fixtureRoot, gatewayEndpoint, invoiceReference, manifestVersion, differentVersion, pdfArtifactId, issuerReference, pdf, clinical,
-  holderToken, disclosedToken, billingToken, grantId, withdrawDisclosure, setPayerAvailable, transports,
+  holderToken, disclosedToken, billingToken, grantId, withdrawDisclosure, setPayerAvailable, transports, browserGatewayHandler,
 }) {
   assert.ok(isAbsolute(fixtureRoot) && process.env.NODE_ENV === 'test')
   const directory = await mkdtemp(join(fixtureRoot, 'portal-invoice-'))
@@ -78,6 +78,15 @@ export async function verifyHealthPortalInvoice(t, {
   professional.closeSession()
   assert.equal((await professional.read('settlement')).status, 404)
   await checkReimbursement(personal)
+  if (browserGatewayHandler) {
+    const {verifyHealthPersonalInvoiceBrowser} = await import('./health-personal-invoice-browser.mjs')
+    await verifyHealthPersonalInvoiceBrowser({root: process.env.ANTIFRAUD_TEST_PERSONAL_PORTAL_ROOT, directory,
+      gatewayHandler: browserGatewayHandler, transport: transports.indexed, pdf, setPayerAvailable,
+      selection: {issuerReference, projection, pdf: {...document, kind: 'indexed', issuerReference,
+        artifactId: pdfArtifactId, gatewayAccessToken: holderToken}},
+      settlementSelection: {invoiceReference, invoiceVersion: manifestVersion, gatewayAccessToken: holderToken},
+    })
+  }
   personal.closeSession()
   for (const [kind, options] of [['pdf'], ['fhir', {fhirVersion: '4.0'}], ['settlement']]) {
     assert.equal((await personal.read(kind, options)).status, 404)
