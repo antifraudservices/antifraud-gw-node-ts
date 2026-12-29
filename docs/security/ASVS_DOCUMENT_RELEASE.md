@@ -283,6 +283,14 @@ reimbursement invoice and its projections were checked through both Connect
 Health handlers. This adds local evidence for V8.2.2 and V8.3.1.
 [Human adjudication matrix](../../test/firestore-invoice-settlement.emulator.mjs)
 
+The macOS verifier also tested the image-input path with networking denied.
+It verified the same authorized proof packages from rasterized A4 and US
+Letter annexes at 203 and 300 dpi. Missing, repeated and cross-document faces
+could not satisfy verification. The command exposed only the result after
+checking the exact original and independently provisioned trust. This is
+local offline evidence. Physical print and native phone capture still require
+their own acceptance. [Face-image acceptance](../../test/offline-printed-faces.live.mjs)
+
 ## Next release checks
 
 | Boundary | Evidence needed in Test Network |

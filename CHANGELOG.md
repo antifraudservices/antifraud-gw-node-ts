@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Verify photos of printed proof faces directly in the macOS offline example, with exact pair order and independent trust.
+
 - Exercise four distinct human emergency claim decisions, exact invoice allocations and payer outage through the local billing and document composition. Document the applicable United States payer protocol boundaries.
 
 - Pin the published 0.9.1 accounting SDK for EUR invoice and checkout receipt reconciliation.

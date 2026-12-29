@@ -2695,6 +2695,17 @@ blocked and rejected stale, altered and mismatched evidence in both
 layouts. This run tested digital print rasters of synthetic exports.
 
 
+The [desktop offline verifier](../examples/offline/README.md#check-actual-paper-and-phone-capture)
+also accepts one image per face on macOS. It reads code 1 then code 2 for
+each proof and verifies the resulting set against the saved originals
+and independently provisioned trust. The recorded digital check
+rasterized A4 and US Letter annexes at both 203 and 300 dpi. For each
+paper and resolution it verified an invoice, an ordered agreement and an
+education booklet with networking denied. Missing, repeated and mixed
+faces were rejected. The text-input regression also passed. These runs
+used generated image files. Physical printing and mobile camera acceptance
+remain separate checks. [Face-image acceptance](../test/offline-printed-faces.live.mjs)
+
 The [local cold-start verifier](../examples/offline/README.md) can open
 saved invoice, agreement and education packages with independently
 provisioned trust. The `261228-utc-032444` run started a new process per check
