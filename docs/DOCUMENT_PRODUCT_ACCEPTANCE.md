@@ -1460,6 +1460,15 @@ The registered section profile disables all direct section routes when
 enabled. A registered upload operation and exact SDK pins remain
 necessary before enabling this profile for general section use.
 The compatibility contract is available where the profile is disabled.
+The Firestore job store supports a 2 MiB encrypted envelope when the
+server marks an admitted request as a section upload. The store binds
+this marker to the request digest. It stores ciphertext over 512 KiB in
+bounded rows with the same expiry, verifies the reconstructed ciphertext
+before a worker can claim it, and removes the fragments atomically when
+the reply is committed. The emulator test covers cross-scope denial,
+duplicate submission, fragment tampering and recovery by another worker.
+The ordinary request and reply limits remain 128 KiB. The storage limit
+does not enable upload over the registered HTTP route.
 The [local HTTP contract test](../test/registered-document-sections.test.mjs)
 sends a signed and encrypted batch, checks ordered catalog and page readback
 and exercises direct GET denial and scope withdrawal.

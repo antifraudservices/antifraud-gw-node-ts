@@ -10,18 +10,22 @@ export type InvoiceCommunicationJobScope = Readonly<{
   recipientContext?: string
 }>
 
-type EncryptedRequest = Readonly<{messageId: string; ciphertext: string; expiresAt: number; enrollmentVersion: string}>
+type EncryptedRequest = Readonly<{messageId: string; ciphertext: string; expiresAt: number; enrollmentVersion: string; sectionUpload?: boolean}>
 type EncryptedReply = Readonly<{ciphertext: string; resultDigest: string}>
 type Job = Readonly<{
   requestDigest: string
   expiresAt: number
   deleteAfter: Date
   ciphertext?: string
+  sectionUpload?: true
+  parts?: Readonly<{count: number; digest: string}>
   lease?: Readonly<{tokenDigest: string; until: number}>
   reply?: EncryptedReply
 }>
 
 export const maximumInvoiceCommunicationEnvelopeBytes = 128 * 1024
+export const maximumSectionUploadCommunicationEnvelopeBytes = 2 * 1024 * 1024
+const partSize = 512 * 1024
 const lastFirestoreSecond = 253402300799
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex')
 
@@ -29,8 +33,8 @@ function validTime(value: number): boolean {
   return Number.isSafeInteger(value) && value >= 0 && value <= lastFirestoreSecond
 }
 
-function isEncryptedEnvelope(value: unknown): value is string {
-  return typeof value === 'string' && value.length <= maximumInvoiceCommunicationEnvelopeBytes && /^(?:[A-Za-z0-9_-]+\.){4}[A-Za-z0-9_-]+$/u.test(value)
+function isEncryptedEnvelope(value: unknown, limit = maximumInvoiceCommunicationEnvelopeBytes): value is string {
+  return typeof value === 'string' && value.length <= limit && /^(?:[A-Za-z0-9_-]+\.){4}[A-Za-z0-9_-]+$/u.test(value)
 }
 
 function validReply(reply: EncryptedReply | undefined): reply is EncryptedReply {
@@ -38,9 +42,12 @@ function validReply(reply: EncryptedReply | undefined): reply is EncryptedReply 
 }
 
 function requestDigest(request: EncryptedRequest) {
-  if (!isEncryptedEnvelope(request.ciphertext) || typeof request.enrollmentVersion !== 'string'
+  const limit = request.sectionUpload === true ? maximumSectionUploadCommunicationEnvelopeBytes : maximumInvoiceCommunicationEnvelopeBytes
+  if (!isEncryptedEnvelope(request.ciphertext, limit) || typeof request.enrollmentVersion !== 'string'
     || !request.enrollmentVersion || request.enrollmentVersion.length > 256) throw new TypeError('Invalid encrypted invoice Communication request.')
-  return sha256(JSON.stringify([request.ciphertext, request.enrollmentVersion]))
+  const fields: Array<string | boolean> = [request.ciphertext, request.enrollmentVersion]
+  if (request.sectionUpload === true) fields.push(true)
+  return sha256(JSON.stringify(fields))
 }
 
 function live(job: Job | undefined, now: number): job is Job {
@@ -72,8 +79,22 @@ export class FirestoreInvoiceCommunicationJobs {
         if (!live(current, now)) return 'expired'
         return current.requestDigest === digest && current.expiresAt === request.expiresAt ? 'duplicate' : 'conflict'
       }
-      transaction.create(reference, {requestDigest: digest, expiresAt: request.expiresAt, ciphertext: request.ciphertext,
-        deleteAfter: new Date(request.expiresAt * 1000)} satisfies Job)
+      const deleteAfter = new Date(request.expiresAt * 1000)
+      const job = {requestDigest: digest, expiresAt: request.expiresAt, deleteAfter}
+      if (request.ciphertext.length > partSize) {
+        const count = Math.ceil(request.ciphertext.length / partSize)
+        for (let part = 0; part < count; part++) {
+          const offset = part * partSize
+          transaction.create(this.#partReference(reference.id, part), {
+            part, ciphertext: request.ciphertext.slice(offset, offset + partSize), deleteAfter,
+          })
+        }
+        transaction.create(reference, { ...job, sectionUpload: true,
+          parts: {count, digest: sha256(request.ciphertext)} } satisfies Job)
+      } else {
+        transaction.create(reference, { ...job, ciphertext: request.ciphertext,
+          ...(request.sectionUpload === true ? {sectionUpload: true} : {}) } satisfies Job)
+      }
       return 'accepted'
     })
   }
@@ -85,10 +106,27 @@ export class FirestoreInvoiceCommunicationJobs {
     const token = randomUUID()
     return this.firestore.runTransaction(async transaction => {
       const current = (await transaction.get(reference)).data() as Job | undefined
-      if (!live(current, now) || current.reply !== undefined || !isEncryptedEnvelope(current.ciphertext)
+      if (!live(current, now) || current.reply !== undefined
         || (current.lease && (!validTime(current.lease.until) || current.lease.until > now))) return undefined
+      let ciphertext = current.ciphertext
+      const limit = current.sectionUpload === true ? maximumSectionUploadCommunicationEnvelopeBytes : maximumInvoiceCommunicationEnvelopeBytes
+      if (current.parts !== undefined) {
+        if (!this.#validParts(current)) return undefined
+        const references = Array.from({length: current.parts.count}, (_, part) => this.#partReference(reference.id, part))
+        const rows = await transaction.getAll(...references)
+        const segments: string[] = []
+        for (const [part, snapshot] of rows.entries()) {
+          const row = snapshot.data()
+          if (row?.part !== part || typeof row.ciphertext !== 'string' || !row.ciphertext.length
+            || row.ciphertext.length > partSize || (part < rows.length - 1 && row.ciphertext.length !== partSize)) return undefined
+          segments.push(row.ciphertext)
+        }
+        ciphertext = segments.join('')
+        if (sha256(ciphertext) !== current.parts.digest) return undefined
+      }
+      if (!isEncryptedEnvelope(ciphertext, limit)) return undefined
       transaction.update(reference, {lease: {tokenDigest: sha256(token), until: Math.min(now + leaseSeconds, current.expiresAt)}})
-      return {ciphertext: current.ciphertext, token}
+      return {ciphertext, token}
     })
   }
 
@@ -101,6 +139,12 @@ export class FirestoreInvoiceCommunicationJobs {
       const current = (await transaction.get(reference)).data() as Job | undefined
       if (!live(current, now) || current.reply !== undefined || !current.lease || !validTime(current.lease.until)
         || current.lease.until <= now || current.lease.tokenDigest !== sha256(token)) return false
+      if (current.parts !== undefined) {
+        if (!this.#validParts(current)) return false
+        for (let part = 0; part < current.parts.count; part++) {
+          transaction.delete(this.#partReference(reference.id, part))
+        }
+      }
       transaction.set(reference, {requestDigest: current.requestDigest, expiresAt: current.expiresAt,
         deleteAfter: new Date(current.expiresAt * 1000), reply} satisfies Job)
       return true
@@ -112,6 +156,17 @@ export class FirestoreInvoiceCommunicationJobs {
     const current = (await this.#reference(scope, request.messageId, now).get()).data() as Job | undefined
     return live(current, now) && current.requestDigest === digest && current.expiresAt === request.expiresAt
       && validReply(current.reply) ? current.reply : undefined
+  }
+
+  #validParts(job: Job): job is Job & Required<Pick<Job, 'parts'>> {
+    return job.sectionUpload === true && job.ciphertext === undefined && !!job.parts
+      && Number.isInteger(job.parts.count) && job.parts.count >= 2
+      && job.parts.count <= maximumSectionUploadCommunicationEnvelopeBytes / partSize
+      && /^[a-f0-9]{64}$/u.test(job.parts.digest)
+  }
+
+  #partReference(id: string, part: number) {
+    return this.firestore.collection(this.#collectionName).doc(id + '-part-' + part)
   }
 
   #reference(scope: InvoiceCommunicationJobScope, messageId: string, now: number) {
