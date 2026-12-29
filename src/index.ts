@@ -1,5 +1,5 @@
 import {renderInvoiceProofAnnex, type ProofAnnexPaper} from './document-proof-annex.js'
-import {AddressedInvoiceIntakeError, addressedInvoiceIntakePath, type AddressedInvoiceIntake} from './addressed-invoice-intake.js'
+import {AddressedInvoiceIntakeError, addressedInvoiceIntakePath, isSandboxCheckoutReceipt, type AddressedInvoiceIntake} from './addressed-invoice-intake.js'
 import {parseConfidentialArtifactInput} from './confidential-artifact-input.js'
 import {ConfidentialArtifactMissingError} from './demo-persistence.js'
 import {DocumentUploadQuotaError, type AdmitDocumentUpload} from './document-upload-quota.js'
@@ -1562,13 +1562,23 @@ async function handleGatewayRequest(
         ...(invoiceIndex ? {retryExact: true} : {}),
       })
       let indexEntry: IndexedInvoice | undefined
+      let originalReadback: Readonly<{artifactId: string; byteCount: number}> | undefined
       if (invoiceIndex) {
+        if (stored.artifactId !== parsed.artifactId || stored.byteCount !== parsed.bytes.byteLength) {
+          throw new InvoiceIndexError('unavailable')
+        }
+        const original = await artifacts.get(parsed.artifactId, actor.organizationReference)
+          .catch(() => {throw new InvoiceIndexError('unavailable')})
+        if (!original || original.mediaType !== parsed.mediaType || !Buffer.from(original.bytes).equals(parsed.bytes)) {
+          throw new InvoiceIndexError('unavailable')
+        }
+        originalReadback = {artifactId: parsed.artifactId, byteCount: original.bytes.byteLength}
         const current = await refreshInvoiceActor('confidential-artifact:write')
         indexEntry = await invoiceIndex.recordUploaded(current, stored.artifactId, parsed.mediaType)
         await refreshInvoiceActor('confidential-artifact:write')
       }
       writeJson(response, 201, {
-        document: parsed.document, artifact: stored, ...(indexEntry ? {indexEntry} : {}),
+        document: parsed.document, artifact: stored, ...(indexEntry ? {indexEntry, originalReadback} : {}),
         ...(pdfVerification ? { pdfVerification } : {}),
       })
       return
@@ -1581,12 +1591,16 @@ async function handleGatewayRequest(
       if (!input.artifacts) throw new Error('Confidential artifact storage is not configured.')
       requireActor(actor, 'confidential-artifact:read')
       const artifacts = input.artifactsForTenant?.(actor.tenantId) ?? input.artifacts
-      const artifact = await artifacts.get(decodeURIComponent(artifactMatch[1]), actor.organizationReference).catch(error => {
+      const artifactId = decodeURIComponent(artifactMatch[1])
+      response.setHeader('cache-control', 'no-store')
+      const artifact = await artifacts.get(artifactId, actor.organizationReference).catch(error => {
         if (!(error instanceof ConfidentialArtifactMissingError) || !input.artifactsForTenant) throw error
         return undefined
       })
+      const privateInvoiceFile = input.invoiceCommunications && artifact && (isSandboxCheckoutReceipt(artifact)
+        || await input.invoiceIndex?.contains(actor, artifactId))
       const current = await resolveCurrentDocumentActor(input.resolveActor, bearerCredential, actor)
-      if (!artifact || !current?.active || !current.groupReferences.length || !current.capabilities.includes('confidential-artifact:read')) {
+      if (!artifact || privateInvoiceFile || !current?.active || !current.groupReferences.length || !current.capabilities.includes('confidential-artifact:read')) {
         writeJson(response, 404, {error: 'Document original is unavailable.'})
         return
       }

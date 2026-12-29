@@ -1,4 +1,4 @@
-// Flow contract: the authenticated source grants an exact original to a verified accounting assignment and installation. The same connection discovers and reads it until expiry, assignment suspension or owner revocation. A different source, employee, role or installation cannot discover or read it. In-flight discovery and reads are checked again before metadata or bytes leave. Grant creation rechecks both assignments after the original read and before persistence. Encrypted downloads check the exact signed grant and deny a different installation or an in-flight withdrawal. Compatibility file access checks the canonical source invoice index even for generic grants.
+// Flow contract: the authenticated source grants an exact original to a verified accounting assignment and installation. The same connection discovers and reads it until expiry, assignment suspension or owner revocation. A different source, employee, role or installation cannot discover or read it. In-flight discovery and reads are checked again before metadata or bytes leave. Grant creation rechecks both assignments after the original read and before persistence. Encrypted downloads check the exact signed grant and deny a different installation or an in-flight withdrawal. Compatibility file access checks the canonical source invoice index even for generic grants. Generic GET preserves ordinary files while withholding checkout evidence.
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
 import test from 'node:test'
@@ -181,6 +181,25 @@ test('binds a delegated encrypted invoice chunk to the exact signed grant and li
   await assert.rejects(() => execute({...operation, id: manifestVersion}), {code: 'unavailable'})
   revokeOnRead = true
   await assert.rejects(execute, {code: 'unavailable'})
+})
+
+test('generic file grants retain ordinary JSON access but cannot serve checkout evidence', async () => {
+  const receipt = {invoiceReference:'invoice:exact', receiptReference:'invoice:exact-payment-receipt',
+    environment:'sandbox', currency:'CAD', amountTotalMinor:250, paymentStatus:'paid', verifiedAt:'2026-12-29T12:00:00Z'}
+  for (const payload of [{purpose:'ordinary'}, receipt]) {
+    const bytes = Buffer.from(JSON.stringify(payload))
+    const id = buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update(bytes).digest())
+    const manager = new DocumentDisclosureManager({
+      repository: new InMemoryDocumentDisclosureRepository(),
+      async resolveRecipient() {return recipient},
+      async isIndexedInvoice() {return false},
+      artifacts:{async get(){return {bytes, mediaType:'application/json',fileName:'document.json'}}},
+      now: () => 100,
+    })
+    const grant = await manager.create(owner,{artifactId:id,recipientReference:'connection:erpnext',expiresAt:200})
+    if (payload === receipt) await assert.rejects(manager.readUnindexed(recipient, grant.id), {code:'unavailable'})
+    else assert.deepEqual((await manager.readUnindexed(recipient, grant.id)).bytes, bytes)
+  }
 })
 
 test('direct file access keeps ordinary grants and denies invoice originals regardless of grant type', async () => {

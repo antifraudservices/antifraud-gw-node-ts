@@ -1,4 +1,4 @@
-// Flow contract: the normal Gateway HTTP entry points accept short-lived, correctly purposed OAuth access tokens for an individual controller, a workforce member and an ERP connection. Registered live assignments supply all authority. Stale assignments, wrong audiences, clients, keys and scopes fail before reading a provider. Agreement export requires its own scope and a live grant. An automated invoice workload uses its own audience, exact operation scopes and live service admission. Unapproved provider originals are denied by the configured runtime. Uploaded originals and disclosures bind the exact tenant even if two tenants have the same organization reference. Invalid configured verification keys prevent the document Gateway from opening. An indexed agreement source requires the runtime section index and closes its resources if startup fails. Hosted document intake requires a configured scanner and quota reservation. An education original from a trusted source adapter is scanned before a private download can leave the Gateway. An invoice supplier uses a distinct access token audience and a current supplier admission, scoped to inline or linked delivery. The readiness route performs a bounded clean scan and reports failures without including scanner diagnostics. Configured invoice Communications bind the authenticated client and current assignment before calling registered custody. Hosted document indices require registered custody before enabling document routes.
+// Flow contract: the normal Gateway HTTP entry points accept short-lived, correctly purposed OAuth access tokens for an individual controller, a workforce member and an ERP connection. Registered live assignments supply all authority. Stale assignments, wrong audiences, clients, keys and scopes fail before reading a provider. Agreement export requires its own scope and a live grant. An automated invoice workload uses its own audience, exact operation scopes and live service admission. Unapproved provider originals are denied by the configured runtime. Uploaded originals and disclosures bind the exact tenant even if two tenants have the same organization reference. Invalid configured verification keys prevent the document Gateway from opening. An indexed agreement source requires the runtime section index and closes its resources if startup fails. Hosted document intake requires a configured scanner and quota reservation. An education original from a trusted source adapter is scanned before a private download can leave the Gateway. An invoice supplier uses a distinct access token audience and a current supplier admission, scoped to inline or linked delivery. The readiness route performs a bounded clean scan and reports failures without including scanner diagnostics. Configured invoice Communications bind the authenticated client and current assignment before calling registered custody. Hosted document indices require registered custody before enabling document routes. A successful invoice upload returns evidence of an exact storage reread before publishing the index entry.
 import assert from 'node:assert/strict'
 import {createHash, generateKeyPairSync, sign} from 'node:crypto'
 import {NodeManagedWallet} from 'antifraud-sdk-node-ts'
@@ -464,8 +464,10 @@ test('scopes retained invoice bytes and legacy readback to their admitted tenant
   await wallet.provision(first.organizationReference)
   const objects = new InMemoryGatewayObjectBackend()
   let missingObject
+  let discardWrite = false
   const artifacts = new ConfidentialArtifactStore({
-    objects: {put: objects.put.bind(objects), get: async name => name === missingObject ? undefined : objects.get(name)},
+    objects: {async put(name, value) {if (!discardWrite) await objects.put(name, value)},
+      get: async name => name === missingObject ? undefined : objects.get(name)},
     objectPrefix: 'scoped-invoice:',
     wallet: {
       protectArtifact: (scope, value) => wallet.protectArtifactBytes(scope, value),
@@ -525,10 +527,15 @@ test('scopes retained invoice bytes and legacy readback to their admitted tenant
   const newId = contentId(original)
   const artifactRoute = id => '/v1/confidential-artifacts/' + id
   const invoiceRoute = id => '/v1/document-index/invoices/' + id + '/file'
+  discardWrite = true
+  assert.equal((await upload(own, 'first-tenant.pdf')).status, 404)
+  assert.equal(await index.get(first, newId), undefined)
+  discardWrite = false
   const uploaded = await upload(own, 'first-tenant.pdf')
   assert.equal(uploaded.status, 201, await uploaded.clone().text())
   const uploadedBody = await uploaded.json()
   assert.equal(Object.hasOwn(uploadedBody.indexEntry, 'tenantScopedUpload'), false)
+  assert.deepEqual(uploadedBody.originalReadback, {artifactId: newId, byteCount: original.byteLength})
   assert.equal((await request(other, artifactRoute(newId))).status, 404)
   assert.equal((await request(other, invoiceRoute(newId))).status, 404)
   for (const route of [artifactRoute(legacyId), invoiceRoute(legacyId)]) {

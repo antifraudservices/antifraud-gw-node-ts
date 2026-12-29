@@ -1,6 +1,6 @@
 // Flow contract:
 // 1. A registered accounting client seals an invoice-verification Communication to the Gateway.
-// 2. HTTPS submission acknowledges the admitted request without disclosing invoice data. Direct GET cannot disclose proof, originals or receipt references to the same buyer.
+// 2. HTTPS submission acknowledges the admitted request without disclosing invoice data. Direct GET cannot disclose proof, originals or receipt references to the same buyer, including via generic artifact and disclosure routes.
 // 3. The actual invoice proof manager verifies the signed manifest and exact indexed originals.
 // 4. A restarted Gateway returns the protected reply for the exact request. A concurrent retry cannot commit twice.
 // 5. A substituted envelope, a foreign scope and a revoked assignment cannot retrieve the committed invoice evidence.
@@ -11,7 +11,8 @@
 // 9. Repeat with a zero-EUR sandbox Checkout fixture and preserve the no-payment-required receipt through the real ERP.
 // 10. With the Professional licence worker candidate, finish a filed licence order only after the registered buyer reads the exact PDF, UBL and checkout receipt. A withdrawn buyer read withholds confirmation.
 // 11. The clinic emergency worker reads the filed PDF and UBL through registered recipient custody and withholds confirmation on revocation.
-// 12. With the Antifraud portal candidates, start both real Next.js apps and read the signed PDF, UBL and receipt in Chromium. The registered BFF uses only encrypted POST for proof and original bytes. A foreign tenant and a withdrawn session cannot reuse the download.
+// 12. With the SDK candidate, confirm a manual invoice upload on its POST and deny a subsequent direct GET.
+// 13. With the Antifraud portal candidates, start both real Next.js apps and read the signed PDF, UBL and receipt in Chromium. The registered BFF uses only encrypted POST for proof and original bytes. A foreign tenant and a withdrawn session cannot reuse the download.
 
 import assert from 'node:assert/strict'
 import {execFileSync, spawn} from 'node:child_process'
@@ -44,6 +45,8 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
   for (const worker of [licenceWorkerPath, clinicWorkerPath]) {
     if (worker !== undefined) assert.ok(isAbsolute(worker) && process.env.ANTIFRAUD_TEST_NODE_SDK_CANDIDATE)
   }
+  const verifyUploadPost = process.env.ANTIFRAUD_TEST_VERIFY_UPLOAD_POST === 'true'
+  if (verifyUploadPost) assert.ok(!chRoot && process.env.ANTIFRAUD_TEST_NODE_SDK_CANDIDATE)
   const runAccounting = process.env.ANTIFRAUD_TEST_REAL_ERPNEXT === 'true'
   const zeroCheckout = process.env.ANTIFRAUD_TEST_ZERO_SANDBOX_CHECKOUT === 'true'
   const checkoutBundlePath = process.env.ANTIFRAUD_TEST_ZERO_CHECKOUT_INVOICE_BUNDLE
@@ -253,6 +256,7 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
   const workloadScope = 'document:discover-invoices document:verify-invoices document:retrieve-invoices'
   const erpCredential = issueToken('erp', workloadAudience, workloadScope)
   const otherInstallationCredential = issueToken('different-installation', workloadAudience, workloadScope)
+  const uploadedFiles = new Map()
   async function listen(database) {
     const jobs = new gateway.FirestoreInvoiceCommunicationJobs(database, prefix)
     let runtime
@@ -309,7 +313,22 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
       }})
       handler = runtime.server.listeners('request')[0]
     } else {
+      const artifacts = {
+        async put(file) {
+          assert.ok(verifyUploadPost)
+          uploadedFiles.set(file.artifactId, file)
+          return {artifactId: file.artifactId, objectName: 'synthetic-object', byteCount: file.bytes.byteLength}
+        },
+        async get(artifactId) {
+          if (uploadedFiles.has(artifactId)) return uploadedFiles.get(artifactId)
+          if (artifactId === checkoutId) return {bytes: checkoutReceipt, mediaType: 'application/json', fileName: 'payment.json'}
+          const file = [...files, ordinaryFile].find(item => hash(item.bytes) === artifactId)
+          if (!file) throw new gateway.ConfidentialArtifactMissingError()
+          return file
+        },
+      }
       handler = gateway.createAntifraudGatewayHttpHandler({invoiceIndex: index, invoiceProofVerification: verification,
+        artifacts, artifactsForTenant: () => artifacts,
         resolveActor: async bearer => (await authenticate(bearer))?.actor,
         invoiceCommunications: new gateway.EncryptedInvoiceCommunicationExchange({
           jobs, verification, authenticate, now: () => now,
@@ -370,6 +389,15 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
     const unknown = await restarted.wire(legacyPath + checkoutId + suffix, {method: 'GET', headers})
     assert.deepEqual([unknown.status, unknown.bytes], [legacy.status, legacy.bytes])
   }
+  const genericFile = artifactId => restarted.wire('/v1/confidential-artifacts/' + artifactId, {method: 'GET',
+    headers: {authorization: 'Bearer ' + buyerCredential}})
+  for (const artifactId of [...documents.map(doc => doc.contentId), checkoutId, hash(Buffer.from('missing artifact'))]) {
+    const direct = await genericFile(artifactId)
+    assert.equal(direct.status, 404)
+    assert.equal(direct.headers['cache-control'], 'no-store')
+  }
+  const ordinaryOriginal = await genericFile(hash(ordinaryFile.bytes))
+  assert.deepEqual([ordinaryOriginal.status, ordinaryOriginal.bytes], [200, ordinaryFile.bytes])
   const retrieved = await restarted.post(retrieve)
   assert.equal(retrieved.status, 200)
   assert.equal(retrieved.headers['cache-control'], 'no-store')
@@ -503,6 +531,23 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
     }
     await assert.rejects(prepared.readReply(), {status: 404})
     assert.equal((await download()).status, 404)
+
+    if (verifyUploadPost) await sdkTest.test('the SDK confirms an exact invoice upload on its POST without a raw GET', async () => {
+      const {uploadInvoiceOriginal} = loadSdk('antifraud-sdk-node-ts')
+      const doc = await PDFDocument.create()
+      doc.addPage().drawText('Synthetic invoice for the manual upload route')
+      const original = Buffer.from(await doc.save())
+      const artifactId = hash(original)
+      requests.length = 0
+      current = buyer
+      const filed = await uploadInvoiceOriginal({bytes: original, mediaType:'application/pdf', extension:'pdf'}, {
+        baseUrl: restarted.baseUrl, fetch, bearerCredential: async () => buyerCredential,
+      })
+      assert.deepEqual(filed, {status:201, body:{artifactId, fileSize:original.byteLength}})
+      assert.deepEqual(requests, [['POST', '/v1/confidential-artifacts']])
+      assert.deepEqual(Buffer.from(uploadedFiles.get(artifactId).bytes), original)
+      assert.equal((await genericFile(artifactId)).status, 404)
+    })
 
     if (licenceWorkerPath !== undefined) await sdkTest.test('the Professional licence worker verifies registered buyer readback', async () => {
       const {createProfessionalLicenseInvoiceWorker} = load(licenceWorkerPath)

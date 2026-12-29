@@ -3197,6 +3197,21 @@ unknown artifact identifiers. An authenticated buyer uses the enrolled
 encrypted exchange to recover the exact signed original. The portal BFF
 can still present a normal download link at its own origin.
 
+The generic confidential-artifact download also withholds indexed invoice
+files and addressed Sandbox checkout receipts when registered invoice
+Communications are configured. Ordinary authorized artifact downloads
+and ordinary file grants remain available. A checkout receipt cannot be
+released through a generic file grant. Obtain it through the enrolled
+invoice exchange, bound to the signed invoice pair.
+
+For a manual invoice upload the Gateway rereads the exact bytes from
+the filing tenant's storage, checks the media type and original bytes,
+and rechecks filing authorization before publishing the index entry.
+The upload POST returns `originalReadback` with the verified content
+identifier and byte count. The portal SDK validates those fields and
+uses the upload response for confirmation. An unreadable or different
+original leaves no new index entry and yields no success response.
+
 **Legacy compatibility path.** On a Gateway configured for registered
 invoice Communications, direct GET on
 `/v1/document-index/invoices/{artifactId}/verification` returns the same
