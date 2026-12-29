@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Record the local SDK scope and remaining portal acceptance for CRD order-sign coverage requirements.
+- Record the local SDK and CH Professional browser evidence for CRD order-sign coverage requirements.
 
 - Require registered encrypted Communications for delegated invoice proof, indexed originals and the checkout receipt. Keep authorized ordinary file downloads available.
 
