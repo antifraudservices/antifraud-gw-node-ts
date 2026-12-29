@@ -52,6 +52,7 @@ Record the reason and reviewer for any later inapplicability decision.
 | `issuer-proof` | The Gateway checks the supplier proof against exact invoice representations and returns a limited status. When a source enables accounting supplier validation, the signed UBL identifier and scheme must match the verified issuer in the buyer's approved directory. Tests also bind ordered and independent agreement approvals to their selected version. The local agreement publication journey exercised the distinct filing-owner publication scope, denial of a different organization and late withdrawal before addressing the approved roster. Protected Firestore approval rows bind the exact publisher assignment and agreement version, preserve withdrawals after restart and reject stale retries. The Firestore publication adapter verifies the approval revision in the same transaction that addresses the roster. Revocation committed before that write leaves all recipient inboxes empty for the attempted publication. An indexed agreement source uses the runtime section index. Both local portal journeys denied signing preparation when the filing owner lost permission to read the section. The Firestore emulator confirms protected supplier approvals, buyer and issuer isolation, and withdrawal during a live directory check. The ICA client verifies the expected domain, jurisdiction, sector, network, DID and identifier, requires current evidence, and confirms that the enrolled binding did not change during HTTPS lookup. Production directory enrollment, signer custody and offline trust snapshots require environment evidence. | [Invoice proof tests](../../test/invoice-proof-verification.test.mjs), [accounting supplier and fulfillment tests](../../test/fulfilled-invoice-verification.test.mjs), [protected supplier approval test](../../test/firestore-accounting-supplier-admissions.emulator.mjs), [ICA supplier lookup tests](../../test/ica-accounting-supplier-verifier.test.mjs), [agreement approval tests](../../test/agreement-proof-manager.test.mjs), [durable agreement proof](../../test/firestore-agreement-proofs.emulator.mjs), [protected publication approval](../../test/firestore-agreement-publication-authorizations.emulator.mjs) |
 | `booklets` | The export checks the holder and the exact selection and rechecks access before release. The persisted booklet lab exercised both browsers and separate offline verification. Run `261228-utc-060606` also withheld a collection entry before trusted issuer-proof and holder verification, and revalidated a historical filing before listing it. Physical paper, Expo builds and live trust remain separate checks. | [Booklet export tests](../../test/education-booklet-export.test.mjs), [education booklet acceptance](../DOCUMENT_PRODUCT_ACCEPTANCE.md#education-booklet-verification) |
 | `invoice-issuer-key-lifecycle` | The invoice proof tests distinguish active issuance from historical verification and withhold new offline packages after a withdrawal. Firestore emulator tests confirm encrypted scope, concurrent revision handling, current directory checks, and a revocation during lookup that survives reopening. Review deployed issuer enrollment, rotation and revocation with the target directory and status authority. | [Invoice proof tests](../../test/invoice-proof-verification.test.mjs), [protected issuer registry test](../../test/firestore-invoice-issuer-trust.emulator.mjs) |
+| `invoice-issuance-approval` | The Firestore emulator preserved a supplier decision across independent clients. The Gateway withheld signing from a different assignment, after approval expiry and after withdrawal during the live authority check. It accepted the same ML-DSA-65 proof twice for the exact PDF and XML, kept the committed proof after withdrawal and isolated the buyer's proof storage. This exercises authorization and protected persistence with synthetic authority and originals. SOS purchase binding, production approval authority and ERP acceptance remain open. | [Invoice issuance approval emulator test](../../test/firestore-invoice-issuance-approvals.emulator.mjs) |
 | `offline-cold-start` | Fresh verifier processes ran with network access denied. For each of A4 and US Letter, the exact candidate verifier accepted two invoices, two agreements and two education booklets using QR pairs decoded from new PDF exports and independently provisioned trust. Expired snapshots, changed originals and mismatched codes were refused. Native paper-camera evidence and deployed trust provisioning remain open. | [Cold-start verifier](../../examples/offline/README.md), run `261228-utc-150452` in the local evidence archive |
 | `invoice-offline-status` | The offline status authority verifies detached results from its managed signer and checks current issuer policy and receiving authority after signing. Tests exercise a withheld snapshot after in-flight policy or entitlement changes, expiry, scope mismatch and wrong signer. Deployed signer custody, policy enrolment and mobile trust freshness require environment evidence. | [Offline status authority tests](../../test/invoice-offline-status-authority.test.mjs) |
 | `invoice-status-signer-custody` | A real local OpenBao Transit key signs both invoice status profiles, including a large acceptance snapshot. The scoped token is denied metadata and key export and cannot sign with an unrelated key. The Gateway can verify the returned proof independently. The deployment's TLS, signing credential source and protected public-key pin require Test Network evidence. | [OpenBao live gate](../../test/openbao-offline-invoice-signer.live.mjs) |
@@ -89,6 +90,29 @@ unrelated key. These results apply to invoice status signing and its
 local trust lifecycle. Other signing operations, data-encryption key
 changes, secret stores and the deployed identity boundary retain their
 own review.
+
+### Issued invoice delivery and payment receipts
+
+The focused addressed delivery run used Node.js 26.15.1, the Gateway
+candidate at `2bc108e` and the Node SDK pair-delivery source merged at
+`c75390a`. Through a loopback Gateway backed by the Firestore emulator, a
+synthetic seller sent both invoice originals. A deliberately interrupted
+UBL delivery left the PDF receipt recoverable. The repeat returned stable
+receipts, the buyer retrieved the exact original PDF and UBL, and a different
+buyer received `404` for each document. This provides partial evidence for
+`v5.0.0-8.2.2` and `v5.0.0-8.4.1` at the addressed intake and retrieval
+boundary. The test did not enroll a real seller or validate a production
+network transport. See the [pair delivery contract tests](https://github.com/antifraudservices/antifraud-sdk-node-ts/blob/c75390a/test/issued-invoice-pair-delivery.test.mjs)
+and the [local Gateway intake harness](../../test/firestore-addressed-invoice-intake.emulator.mjs).
+
+The Gateway's [issuance receipt test](../../test/invoice-issuing.test.mjs)
+withholds a positive receipt when issuer authority changes during readback
+or disclosure synchronization. Authorized retries can recover the committed
+proof. This is partial operation-level authorization evidence under
+`v5.0.0-8.3.2`. SOS purchase confirmation and seller proof registration
+retain separate acceptance records. In Test Network, repeat the withdrawal
+cases using the actual admitted seller, buyer, accounting installation and
+signature provider before closing those controls.
 
 ## Next release checks
 

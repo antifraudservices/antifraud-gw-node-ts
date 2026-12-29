@@ -1585,6 +1585,19 @@ reopen the authoritative approval and recheck enrollment. Deployments with
 their own governed request workflow can still use the exact-reference
 review path.
 
+For a trusted issuer integration, `createFirestoreInvoiceIssuanceApprovals`
+provides the addressed `requests` dependency. Its host-side writer records
+a decision for the exact invoice, seller assignment, enrolled buyer, originals
+and expiry. The host supplies the current approval and withdrawal authorities.
+The adapter reopens both the decision and the protected row before releasing
+an approval. A withdrawal leaves the previously registered proof intact and
+prevents reopening or signing again through the withdrawn approval.
+The adapter stores encrypted decision and manifest metadata. The issuer and
+recipient document providers remain responsible for the original files.
+The local Firestore emulator test uses the real signing routes and registered
+proof repository. Acquisition of the seller's order and the partner
+onboarding are separate gates.
+
 In the local Chrome acceptance, Professional staged a request for each
 buyer's filed invoice. A fresh Gateway and Firestore client discovered
 the same request in the supplier inbox before any signing operation.

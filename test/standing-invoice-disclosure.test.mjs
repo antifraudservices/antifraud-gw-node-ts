@@ -1,4 +1,4 @@
-// Flow contract: the owner authorizes future invoices from the issuer of a verified seed invoice for an exact accounting installation. Durable issuance expands the rule only for a newly filed, complete invoice pair. Late acceptance makes the pair visible. The owner can recover active rules by exact seed even when its proof becomes unavailable. Replays are idempotent, and withdrawal, wrong installations, wrong issuers and older filings never disclose either original. A workload can use only an explicit invoice grant for its assigned source, including current proof, acceptance and session. Standing rule withdrawal during discovery removes already checked children.
+// Flow contract: the owner authorizes future invoices from the issuer of a verified seed invoice for an exact accounting installation. Current issuer authority gates each new pair. Durable issuance expands the rule only for a newly filed, complete invoice pair. Late acceptance makes the pair visible. The owner can recover active rules by exact seed even when its proof becomes unavailable. Replays are idempotent, and withdrawal, wrong installations, wrong issuers and older filings never disclose either original. A workload can use only an explicit invoice grant for its assigned source, including current proof, acceptance and session. Standing rule withdrawal during discovery removes already checked children.
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
 import test from 'node:test'
@@ -78,6 +78,12 @@ test('applies and withdraws standing access without granting unrelated or alread
   assert.equal(await manager.applyStandingInvoiceRules(scope, 'issuer:unrelated', version, [pdf, xml]), 0)
   assert.equal(await manager.applyStandingInvoiceRules(scope, approvedIssuer, version, [pdf, old]), 0)
   assert.equal(await manager.applyStandingInvoiceRules(scope, approvedIssuer, version, [pdf]), 0)
+  accepted = true
+  await assert.rejects(manager.applyStandingInvoiceRules(scope, approvedIssuer, version, [pdf, xml], async () => {
+    throw Object.assign(new Error('Issuer authority withdrawn'), {code: 'unavailable'})
+  }), {code: 'unavailable'})
+  assert.deepEqual(await manager.list(recipient), [])
+  accepted = false
   await Promise.all([
     manager.applyStandingInvoiceRules(scope, approvedIssuer, version, [pdf, xml]),
     manager.applyStandingInvoiceRules(scope, approvedIssuer, version, [xml, pdf]),

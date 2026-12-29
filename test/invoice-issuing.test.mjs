@@ -1,4 +1,4 @@
-// Flow contract: only the addressed supplier assignment may review canonical invoice bytes or submit the enrolled organization's detached proof. Stale originals or revoked authority prevent either representation from binding. Success requires exact readback for both PDFs and accounting XML.
+// Flow contract: only the addressed supplier assignment may review canonical invoice bytes or submit the enrolled organization's detached proof. Stale originals or revoked authority prevent either representation from binding. Success requires exact readback for both the PDF and accounting XML and a current issuer through standing access synchronization.
 import assert from 'node:assert/strict'
 import {createHash, generateKeyPairSync, sign, verify} from 'node:crypto'
 import {once} from 'node:events'
@@ -30,6 +30,7 @@ test('supplier proof issuance checks scoped review, detached proof, revocation a
   let state = 'valid'
   let reads = 0
   let writes = 0
+  let synchronized = 0
   const stored = new Map()
   const invoiceIssuing = new gw.InvoiceIssuingManager({
     async resolveRequest(scope, id) {
@@ -73,9 +74,16 @@ test('supplier proof issuance checks scoped review, detached proof, revocation a
       },
       async get(scope, id) {
         assert.deepEqual(scope, recipient)
+        if (state === 'withdraw-during-readback') state = 'request-revoked'
         return state === 'readback-missing' && id === originals[1].artifactId ? undefined : stored.get(id)
       },
     },
+  }, async (_buyer, _issuerReference, _version, _originals, requireCurrent) => {
+    if (state === 'withdraw-during-synchronization') {
+      state = 'request-revoked'
+      await requireCurrent()
+    }
+    synchronized++
   })
   const server = createServer(gw.createAntifraudGatewayHttpHandler({invoiceIssuing,
     resolveActor: async token => ({supplier: issuer,
@@ -111,6 +119,14 @@ test('supplier proof issuance checks scoped review, detached proof, revocation a
     assert.equal((await send('supplier', 'POST')).status, 404, failure)
   }
   assert.equal(writes, 0)
+  for (const withdrawal of ['withdraw-during-readback', 'withdraw-during-synchronization']) {
+    state = withdrawal
+    const denied = await send('supplier', 'POST')
+    assert.equal(denied.status, 404, withdrawal)
+    assert.equal((await denied.text()).includes(version), false)
+    assert.equal(stored.size, 2)
+    assert.equal(synchronized, 0)
+  }
   state = 'valid'
   const result = await send('supplier', 'POST')
   assert.equal(result.status, 200)
