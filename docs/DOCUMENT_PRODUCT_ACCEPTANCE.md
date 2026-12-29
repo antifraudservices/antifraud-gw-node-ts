@@ -2989,8 +2989,17 @@ ciphertext with the same ID, tenant and enrollment changes, assignment
 withdrawal before delivery and during signing, and withdrawal of a linked
 checkout receipt. Set `ANTIFRAUD_TEST_COMMUNICATION_CANDIDATE` to the isolated
 candidate consumer and run the test with a loopback Firestore emulator.
-Hosted runtime enrollment, reusable portal and ERP SDK adoption, and
-retirement of the direct Gateway verification GET remain pending.
+
+The same local test used the Node SDK candidate at `6dfedee`. Install
+its tarball in the isolated consumer and set
+`ANTIFRAUD_TEST_NODE_SDK_CANDIDATE` to that directory. The SDK resent the
+same prepared envelope and recovered the matched checkout receipt
+identifier with one committed response. The virtual BFF used the shared
+PDF handler. It verified the invoice over encrypted POST, downloaded the
+exact indexed PDF, and rechecked the proof before returning the bytes.
+Withdrawing the buyer assignment denied the SDK reply and the BFF download.
+Hosted enrollment and portal configuration, encrypted ERP disclosure,
+and retirement of the direct Gateway verification GET remain pending.
 
 The local healthcare composition exercises the actual Personal and
 Professional invoice handlers with independent portal sessions, the packed
