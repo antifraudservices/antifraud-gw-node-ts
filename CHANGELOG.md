@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Check the caller's exact signed invoice version on settlement reads and receipt writes. Deny a different version before contacting the payment receipt provider.
+
 - Record the SOS billing Claim submission evidence and the remaining portal and payer enrollment acceptance for the human emergency journey.
 
 - Document the locally verified PetChain invoice and reimbursement demonstration and the remaining veterinary insurer pilot checks.

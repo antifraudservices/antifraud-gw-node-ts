@@ -152,8 +152,16 @@ in the deployed Professional portal remain acceptance items.
 
 ### Payer decision bound to the original invoice
 
-The SOS Node SDK at revision `d1a431c` exercised conditional creation of an
-encounter-bound R4 Claim over HTTP against a synthetic payer. An exact retry
+The Firestore emulator journey also requests a different invoice version
+with a currently valid clinic receipt reference. The Gateway denies both the
+versioned read and the write before any receipt provider lookup. A reopened
+authorized settlement has no new receipt. The same version-aware endpoint
+records and reads back the exact authorized reimbursement. This adds local
+operation-level coverage for ASVS 5.0.0 V8.2.2 and V8.3.1.
+
+The health Node SDK regression `tests/payer-claim-submission.test.mjs` at
+revision `d1a431c` exercised conditional creation of an encounter-bound R4
+Claim over HTTP against a synthetic payer. An exact retry
 after a lost reply recovered one payer Claim. The SDK rejected a mismatched
 encounter or insurer before sending and withheld confirmation when the
 returned Claim differed or billing authority was withdrawn in flight.
@@ -161,12 +169,11 @@ The same test separately retrieved the final ClaimResponse once the payer
 published it. These checks give local SDK evidence for V8.2.2 and V8.3.1.
 The billing authority, payer enrollment and composition with encounter close,
 signed invoice delivery and receipt settlement still require acceptance.
-[Claim submission test](https://github.com/soschain/sos-sdk-node-ts/blob/d1a431c6a17cdca68be4deacd44e7c819fde03ad/tests/payer-claim-submission.test.mjs) ·
 [FHIR R4 conditional create](https://hl7.org/fhir/R4/http.html#ccreate)
 
 On 2026-12-29 the local settlement API at Gateway revision `9b57afc`
 read versioned decisions from a synthetic payer over HTTP. The test used
-SOS Node revision `bd65ce6` and the FHIR Data Utils `0.8.8` candidate.
+health Node SDK revision `bd65ce6` and the FHIR Data Utils `0.8.8` candidate.
 The server compared the enrolled insurer and the billing authority's
 approved tenant, recipient, clinic, invoice reference, signed manifest
 and PDF before reading the decision. The SDK regression test withheld
@@ -181,7 +188,8 @@ This provides additional local evidence for ASVS 5.0.0 V8.2.2, V8.3.1
 and V8.4.1 at the billing authority and Gateway boundaries. Test Network
 acceptance requires the deployed authority to resolve these bindings
 independently and repeat the denial and outage checks with its enrolled
-payer. [Exact invoice settlement regression](https://github.com/soschain/sos-sdk-node-ts/blob/bd65ce68d29d559257909965fb22a26c31f186f0/tests/payer-invoice-settlement.test.mjs) ·
+payer. The upstream regression is `tests/payer-invoice-settlement.test.mjs`
+at revision `bd65ce6`.
 [Gateway settlement harness](../../test/firestore-invoice-settlement.emulator.mjs) ·
 [OWASP ASVS authorization](https://github.com/OWASP/ASVS/blob/v5.0.0/5.0/en/0x17-V8-Authorization.md)
 
