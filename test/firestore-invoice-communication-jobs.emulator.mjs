@@ -5,6 +5,7 @@
 // 4. After worker loss, another worker takes the expired lease. A stale worker cannot commit a reply.
 // 5. Independent clients recover the exact committed encrypted reply. Duplicate processing and expired reads are denied.
 // 6. An admitted upload above a Firestore document's size limit is recovered without changing the ciphertext; completion clears its encrypted parts.
+// 7. Only a job admitted as an offline chunk can persist and recover a reply above the ordinary envelope limit.
 import assert from 'node:assert/strict'
 import {createHash, randomBytes, randomUUID} from 'node:crypto'
 import test from 'node:test'
@@ -57,6 +58,9 @@ test('durably admits exact encrypted invoice work and fences reply commits acros
   assert.notEqual(lease.token, original.token)
   assert.equal(await first.complete(scope, request.messageId, original.token, reply, now + 7), false)
   await assert.rejects(() => recovered.complete(scope, request.messageId, lease.token, {...reply, ciphertext: 'plaintext reply'}, now + 7), TypeError)
+  const largeReply = {...reply, ciphertext: await seal('z'.repeat(400 * 1024))}
+  assert.ok(largeReply.ciphertext.length > 128 * 1024 && largeReply.ciphertext.length < 768 * 1024)
+  await assert.rejects(recovered.complete(scope, request.messageId, lease.token, largeReply, now + 7), /admitted limit/u)
   assert.equal(await recovered.complete(scope, request.messageId, lease.token, reply, now + 7), true)
   assert.equal(await recovered.complete(scope, request.messageId, lease.token, {...reply, ciphertext: await seal('replacement')}, now + 7), false)
   assert.equal(await first.admit(scope, request, now + 7), 'duplicate')
@@ -78,6 +82,13 @@ test('durably admits exact encrypted invoice work and fences reply commits acros
   const persisted = JSON.stringify(docs[0].data())
   for (const privateValue of [request.messageId, scope.tenantId, scope.employeeReference, lease.token,
     request.ciphertext, 'synthetic invoice selection', 'synthetic invoice evidence']) assert.ok(!persisted.includes(privateValue))
+
+  const offlineChunk = {...request, messageId: 'offline-chunk-1', offlineChunk: true}
+  assert.equal(await first.admit(scope, offlineChunk, now + 1), 'accepted')
+  const offlineLease = await second.claim(scope, offlineChunk.messageId, now + 2, 5)
+  assert.equal(await first.complete(scope, offlineChunk.messageId, offlineLease.token, largeReply, now + 3), true)
+  assert.deepEqual(await restarted.readReply(scope, offlineChunk, now + 4), largeReply)
+  assert.equal(await restarted.readReply(scope, {...offlineChunk, offlineChunk: false}, now + 4), undefined)
 
   const upload = {...request, messageId: 'document-upload-1',
     ciphertext: await seal('x'.repeat(1050 * 1024)), sectionUpload: true}
@@ -103,5 +114,5 @@ test('durably admits exact encrypted invoice work and fences reply commits acros
   assert.equal(uploadLease.ciphertext, upload.ciphertext)
   assert.equal(await first.complete(scope, upload.messageId, uploadLease.token, reply, now + 3), true)
   assert.deepEqual(await second.readReply(scope, upload, now + 3), reply)
-  assert.equal((await collection.get()).docs.length, 2)
+  assert.equal((await collection.get()).docs.length, 3)
 })

@@ -58,6 +58,7 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
   const registeredInvoiceIndex = process.env.ANTIFRAUD_TEST_REGISTERED_INVOICE_INDEX === 'true'
   const registeredInvoiceUpload = process.env.ANTIFRAUD_TEST_REGISTERED_INVOICE_UPLOAD === 'true'
   const registeredInvoiceLinks = process.env.ANTIFRAUD_TEST_REGISTERED_INVOICE_LINKS === 'true'
+  const largeOfflinePackage = process.env.ANTIFRAUD_TEST_LARGE_OFFLINE_PACKAGE === 'true'
   const registeredOfflinePackage = process.env.ANTIFRAUD_TEST_REGISTERED_OFFLINE_PACKAGE === 'true'
   const registeredInvoiceAnnex = process.env.ANTIFRAUD_TEST_REGISTERED_INVOICE_ANNEX === 'true'
   const registeredInvoiceGrants = process.env.ANTIFRAUD_TEST_REGISTERED_INVOICE_GRANTS === 'true'
@@ -154,6 +155,9 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
       for (let line = 0; line < 35; line++) {
         evidence.drawText(randomBytes(450).toString('hex'), {x: 56, y: 716 - line * 17, size: 7, maxWidth: 475})
       }
+    }
+    if (largeOfflinePackage) {
+      await invoicePdf.attach(randomBytes(1664 * 1024), 'synthetic-receipt-evidence.bin')
     }
     pdfBytes = Buffer.from(await invoicePdf.save())
     assert.ok(pdfBytes.length > 32 * 1024)
@@ -1289,7 +1293,9 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
     assert.equal((await restarted.post(submit, file, credential)).status, 202)
     assert.deepEqual((await open(file)).results[0].archive, archive)
     const chunks = []
-    for (let offset = 0; offset < archive.totalBytes; offset += 32768) {
+    const chunkBytes = archive.chunkBytes ?? 32768
+    const began = Date.now()
+    for (let offset = 0; offset < archive.totalBytes; offset += chunkBytes) {
       const chunk = freshMessage()
       chunk.id = chunk.jti = randomUUID()
       chunk.attachments[0].data.json.data = [{type: 'InvoiceIndex', id: artifactId, meta: {
@@ -1313,6 +1319,12 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
     const bytes = Buffer.concat(chunks)
     assert.equal(hash(bytes), archive.contentId)
     assert.equal(bytes.length, archive.totalBytes)
+    if (largeOfflinePackage) {
+      t.diagnostic('Recovered ' + bytes.length + ' offline package bytes in ' + chunks.length +
+        ' encrypted slices over ' + (Date.now() - began) + ' ms.')
+      assert.ok(bytes.length > 2 * 1024 * 1024)
+      assert.ok(chunks.length <= 12, 'The large export should use bounded 256 KiB replies.')
+    }
     const bundle = JSON.parse(bytes.toString())
     assert.equal(bundle.proof, proof)
     assert.equal(bundle.manifest, manifestBytes.toString('base64'))

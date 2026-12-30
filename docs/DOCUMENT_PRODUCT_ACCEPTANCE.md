@@ -2324,10 +2324,17 @@ single `InvoiceIndex` preparation binds the artifact, manifest version and
 current protected status snapshots. Use
 `prepare-indexed-invoice-offline-package` with logical `POST`. The result
 identifies the export handle, expiry, byte count and exact content ID. Read
-each 32 KiB slice with `read-indexed-invoice-offline-package`, logical
+each advertised 256 KiB slice with `read-indexed-invoice-offline-package`, logical
 `GET`, the same artifact and manifest version, the handle and offset. The
 client checks the complete digest before returning the JSON. The profile
-disables the direct JSON export GET.
+disables the direct JSON export GET. Only replies to the admitted offline-chunk
+operation can use the 768 KiB encrypted envelope limit. Ordinary replies
+retain the 128 KiB limit. Both limits apply to the sealed response.
+
+A local HTTPS comparison used a synthetic verification package of about
+2.37 MB. Increasing the slice size reduced its download from 73 encrypted
+replies in 27.4 seconds to 10 in 6.8 seconds. The same run verified the
+complete archive digest and blocked stale authority and withdrawn access.
 
 The runtime configuration supplies Firestore and independent encryption and
 blind-index keys. It must enable `deleteAfter` expiration for the
@@ -4218,6 +4225,18 @@ blocks agreed on the transaction IDs and validation code 0.
 | `qualification-education-na` | 4 | `32f0275b51b6c06632438fb71af1e259f8c7a8a90c3c2b76f53650c12810a8d7` |
 | `qualification-education-na` | 5 | `c628c9b9a02069398ca9e3fa8f5567e8936e9ba3886fdbffa54924b7cc398a77` |
 | `identity-global` | 3 | `d9b924c123f2777d2ae6f960ce047425d839b30b75801eb297d5c1e188de3296` |
+
+Run `261230-utc-015329` replayed qualification and global identity with the
+SDK candidate that increased encrypted offline slice size. The enrolled
+Gateway read back all four transactions. The verifier matched the peer and
+orderer blocks with validation code 0.
+
+| Channel | Block | Committed transaction ID |
+| --- | ---: | --- |
+| `qualification-education-na` | 3 | `7d8adeba7e8dbc795472e23f9b8af24a6911d0580d7213e3e6851090730777e3` |
+| `qualification-education-na` | 4 | `afaa89febcd516479c0a9b7fc6c8b074f8285db911c48b3e5e8afabea4da8348` |
+| `qualification-education-na` | 5 | `bcb92b5c8013793ad6e029e86d66f51c5a71072457db281225d2828828a3cab7` |
+| `identity-global` | 3 | `b6ce5f457c2668fb60ab2fcc43e6a29cbe7eaaf6059fb8522ee69d250d7f14fb` |
 
 This evidence covers the local qualification and global identity adapters.
 Deployed Gateway identities, independent regional peer membership, and
