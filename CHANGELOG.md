@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Verify a hosted CAD 2.50 Stripe Sandbox payment against the exact SOS professional Offer. Record idempotent retry and denial of an unpaid session, a different tenant and a changed amount.
+
 - Pin the published Antifraud Node SDK 0.13.0 for the Gateway runtime and acceptance clients.
 
 - Bound offline invoice chunks at 256 KiB with a larger encrypted reply allowed only for an admitted offline-chunk operation.
