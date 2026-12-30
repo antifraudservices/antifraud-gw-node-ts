@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Compare the paid licence redirect address with the hosted URL independently returned by the open Stripe Sandbox session.
+
 - Compose Firebase cookie enrollment, document assignment verification and session revocation with shared protected Firestore state across portal and Gateway processes.
 
 - Resolve Firebase document assignments from a protected directory with explicit operator decisions, revision checks and live assignment verification.

@@ -144,8 +144,10 @@ test('withholds issuer signing without the exact current approval and after with
 })
 
 
-test('a configured offer verifier checks the new session against enrollment before releasing Checkout', async () => {
-  const checkout = {checkoutSessionId: 'cs_test_new_offer', quantity: 2, amountTotalMinor: 250, currency: 'CAD'}
+test('a configured offer verifier checks the new session and redirect against enrollment before releasing Checkout', async () => {
+  const checkout = {checkoutSessionId: 'cs_test_new_offer', quantity: 2, amountTotalMinor: 250, currency: 'CAD',
+    checkoutUrl: 'https://checkout.stripe.com/c/pay/cs_test_new_offer#opaque'}
+  assert.equal(await fixture().authority.resolveLicenseInvoiceDeliveryReadiness({...offer, checkout}), undefined)
   const seen = []
   const {authority, withdraw} = fixture(async (issuer, binding) => {
     seen.push({issuer, binding})

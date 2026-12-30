@@ -85,12 +85,13 @@ export function createProfessionalLicenceInvoiceAuthority({
       const isCurrent = async () => await authorizeOffer({issuerReference, recipientReference, offerId}) === true
         && await current.isCurrent()
       if (!await isCurrent()) return
+      if (checkout?.checkoutUrl !== undefined && !verifyOpenCheckout) return
       if (verifyOpenCheckout) {
         const tenantPrefix = 'urn:tenant:'
         if (!checkout || !recipientReference.startsWith(tenantPrefix)) return
-        const {checkoutSessionId, amountTotalMinor, currency, quantity} = checkout
+        const {checkoutSessionId, amountTotalMinor, currency, quantity, checkoutUrl} = checkout
         const binding = {checkoutSessionId, amountTotalMinor, currency, quantity, offerId,
-          tenantId: recipientReference.slice(tenantPrefix.length)}
+          tenantId: recipientReference.slice(tenantPrefix.length), ...(checkoutUrl === undefined ? {} : {checkoutUrl})}
         if (await verifyOpenCheckout(issuerReference, binding) !== true || !await isCurrent()) return
       }
       return {
