@@ -1,10 +1,11 @@
-// Flow contract: sign in a synthetic Firebase account, create its Admin session cookie and bind it to an independently enrolled portal subject. The verifier rejects the ID token as a cookie and a different portal client. The protected Firestore session caps its expiry at the Firebase cookie's expiry. Disabling the account stops both new session resolution and admission readback without relying on expiry.
+// Flow contract: sign in a synthetic Firebase account and exchange its verified ID token for a host-only session cookie bound to an independently enrolled portal subject. Reject unapproved login, an ID token supplied as a cookie and a different portal client. The protected Firestore session caps its expiry at the Firebase cookie's expiry. Disabling the account stops both new session resolution and admission readback without relying on expiry.
 import assert from 'node:assert/strict'
 import {createHash, randomBytes, randomUUID} from 'node:crypto'
 import {createRequire} from 'node:module'
 import test from 'node:test'
 import {Firestore} from '@google-cloud/firestore'
-import {createFirebaseDocumentPortalLogin, createFirestoreDocumentPortalSourceSessions} from '../dist/index.js'
+import {createFirebaseDocumentPortalLogin, createFirebaseDocumentPortalSessionExchange,
+  createFirestoreDocumentPortalSourceSessions} from '../dist/index.js'
 
 test('verifies a Firebase Admin session cookie and withholds it after account disablement', {timeout:30_000}, async t => {
   const provider = process.env.FIREBASE_AUTH_EMULATOR_HOST ?? ''
@@ -29,31 +30,22 @@ test('verifies a Firebase Admin session cookie and withholds it after account di
   })
   assert.equal(created.status,200)
   const {idToken, localId:uid} = await created.json()
-  const cookie = await auth.createSessionCookie(idToken,{expiresIn:300_000})
-  const fingerprint = createHash('sha256').update(cookie).digest('base64url')
   const approval = {subject:'approved-employee', sessionReference:'protected-session'}
   let approvalInput
   assert.throws(() => createFirebaseDocumentPortalLogin({
     projectId, clientId, cookieName, auth, resolveEnrolledLogin:async () => approval,
   }), /configuration/u)
-  const adapter = createFirebaseDocumentPortalLogin({
+  const configuration = {
     projectId, clientId, cookieName, auth, allowLocalEmulator:true,
     async resolveEnrolledLogin(input) {
-      if (input.uid !== uid || input.cookieFingerprint !== fingerprint) return undefined
-      approvalInput = input
-      return approval
+      if (input.uid === uid && input.cookieFingerprint === approvalInput?.cookieFingerprint) return approval
     },
-  })
-  assert.equal(await adapter.verifyBrowserSession(cookieName+'='+idToken,clientId),undefined)
-  assert.equal(await adapter.verifyBrowserSession(cookieName+'='+cookie,'other-client'),undefined)
-  const resolved = await adapter.verifyBrowserSession(cookieName+'='+cookie,clientId)
-  assert.deepEqual(resolved,{...approval, expiresAt:approvalInput.expiresAt})
-  assert.equal(await adapter.isCurrentLogin(approvalInput),true)
+  }
+  const adapter = createFirebaseDocumentPortalLogin(configuration)
   const firestore = new Firestore({projectId})
   t.after(() => firestore.terminate())
   const identity = {tenantId:'tenant:synthetic', organizationReference:'org:synthetic',
     employeeReference:'employee:synthetic', assignmentReference:'assignment:synthetic'}
-  const scope = {...approval, identity, clientId, scopes:['document:read-own'], expiresAt:resolved.expiresAt+60}
   const registry = createFirestoreDocumentPortalSourceSessions(firestore,
     'auth_fixture_' + randomUUID().replaceAll('-','') + '_', {encryptionKey:randomBytes(32), indexKey:randomBytes(32)}, {
       verifyBrowserSession:adapter.verifyBrowserSession, authorizeWithdrawal:async () => false,
@@ -62,7 +54,33 @@ test('verifies a Firebase Admin session cookie and withholds it after account di
           && session.sessionReference === approval.sessionReference && await adapter.isCurrentLogin(approvalInput)
       },
     })
-  assert.equal(await registry.admit(scope),true)
+  const portalOrigin = 'http://127.0.0.1:48980'
+  let approved = false
+  const exchange = createFirebaseDocumentPortalSessionExchange({...configuration, portalOrigin, provider:'password',
+    sessionLifetimeSeconds:300,
+    async authorizeLogin(input) {if (approved && input.uid === uid) return approval},
+    async admitLogin(input, binding) {
+      approvalInput = input
+      return registry.admit({...binding, clientId, identity, scopes:['document:read-own'], expiresAt:input.expiresAt+60})
+    },
+  })
+  const request = () => new Request(portalOrigin+'/api/documents/session',{
+    method:'POST',headers:{origin:portalOrigin,Authorization:'Bearer '+idToken},
+  })
+  const denied = await exchange(request())
+  assert.equal(denied.status,403)
+  assert.equal(denied.headers.has('set-cookie'),false)
+  approved = true
+  const issued = await exchange(request())
+  assert.equal(issued.status,204)
+  const cookiePair = issued.headers.get('set-cookie').split(';')[0]
+  const cookie = cookiePair.slice(cookieName.length+1)
+  assert.equal(approvalInput.cookieFingerprint,createHash('sha256').update(cookie).digest('base64url'))
+  assert.equal(await adapter.verifyBrowserSession(cookieName+'='+idToken,clientId),undefined)
+  assert.equal(await adapter.verifyBrowserSession(cookiePair,'other-client'),undefined)
+  const resolved = await adapter.verifyBrowserSession(cookiePair,clientId)
+  assert.deepEqual(resolved,{...approval, expiresAt:approvalInput.expiresAt})
+  assert.equal(await adapter.isCurrentLogin(approvalInput),true)
   assert.equal((await registry.resolveSession(cookieName+'='+cookie,clientId)).expiresAt,resolved.expiresAt)
   const admission = {binding:{issuer:'https://document-issuer.example.invalid', subject:approval.subject, clientId, tokenId:'protected-token'},
     identity, expiresAt:resolved.expiresAt, sessionReference:approval.sessionReference}

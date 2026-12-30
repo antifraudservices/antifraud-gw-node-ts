@@ -91,9 +91,13 @@ opaque session reference. The browser supplies neither. The issued
 document token is capped by the Firebase cookie's expiry. Use the
 adapter's current-login check on the corresponding protected login
 record during session approval and readback to catch account disablement
-or revoked sign-in without storing the cookie. The deployment still
-supplies the login flow, approved document assignments and Communication
-custody.
+or revoked sign-in without storing the cookie. Use
+`createFirebaseDocumentPortalSessionExchange` behind the portal's
+`POST /api/documents/session`. It validates the exact portal origin,
+sign-in provider and a recent Firebase login before authorizing an
+assignment, enrolling the new cookie fingerprint and issuing the
+host-only cookie. The deployment supplies the browser sign-in flow,
+the trusted assignment and enrollment callbacks, and Communication custody.
 [Firebase session cookies](https://firebase.google.com/docs/auth/admin/manage-cookies)
 
 Issue on initial document access or renewal. Keep the same bearer for the
@@ -193,6 +197,8 @@ with the configuration rendered for both profiles. The image's bundled
 database 28210 was rejected. FreshClam validated and updated the database
 to 28226. With that database mounted read-only, the daemon accepted harmless
 input and detected the standard EICAR test string over the Unix socket.
+EICAR is a harmless pattern that antivirus software recognizes to exercise
+the detection path. It is used only to test the scanner.
 Release acceptance still requires the immutable image containing the
 refreshed database.
 

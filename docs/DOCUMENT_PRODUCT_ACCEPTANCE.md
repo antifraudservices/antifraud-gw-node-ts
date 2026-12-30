@@ -35,6 +35,14 @@ and each proof. Link alternative encodings in an immutable manifest with a
 digest per file. A correction or credit note has its own identity and
 references the earlier document. Preserve issuer, source provenance and version.
 
+For an invoice with a PDF and a Universal Business Language (UBL) XML file,
+the manifest is a small record that identifies the invoice version and the
+digital fingerprint of each file. The organization signs that record.
+Verification checks the signature and compares each original file with its
+recorded fingerprint. The application handles the manifest as part of
+verification. The invoice recipient can use the original file and the
+verification package, including the printed QR codes when available.
+
 Resolve existing document classifications before adding section identifiers.
 The prior investor document classification remains an input to locate and
 validate. Local repository and filename searches have not located its
