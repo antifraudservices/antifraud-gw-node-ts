@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add opt-in registered encrypted retrieval of version-pinned A4 and US Letter signature annexes. Recheck issuer and holder authority before releasing each sealed result.
+
 - Pin the published Antifraud Node SDK 0.12.0 for the Gateway runtime and integration clients.
 
 - Record the parallel synthetic emergency acceptance through both Connect Health browsers, including payer outage, independent settlement access and withdrawal.

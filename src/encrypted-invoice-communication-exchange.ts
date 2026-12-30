@@ -6,7 +6,8 @@ import {maximumInvoiceCommunicationEnvelopeBytes, maximumSectionUploadCommunicat
 import type {WorkforceActor} from './index.js'
 import {InvoiceIndexError, type InvoiceDocumentIndex, type IndexedInvoicePage} from './invoice-document-index.js'
 import {communicationChunkSize, encodeCommunicationChunk} from './invoice-communication-attachment.js'
-import type {InvoiceProofVerification} from './invoice-proof-verification.js'
+import {invoiceOfflineCapability, type InvoiceProofVerification} from './invoice-proof-verification.js'
+import {executeInvoiceAnnex, invoiceAnnexOperation, type RegisteredInvoiceAnnex} from './invoice-annex-communication.js'
 import type {DocumentDisclosureManager} from './document-disclosure-manager.js'
 import {canPerformInvoiceOperation, sameDocumentRecipient, type DocumentDisclosureRecipient} from './document-disclosure-principal.js'
 import {
@@ -41,7 +42,7 @@ type InvoicePageReply = Readonly<{inReplyTo: string; threadId: string;
   results: readonly Readonly<{communicationId: string; page: IndexedInvoicePage}>[]}>
 type Reply = InvoicePageReply | Awaited<ReturnType<typeof readIndexedInvoiceOriginalChunk>> | Awaited<ReturnType<VerificationWorker['executeCommunicationBatch']
   | DisclosedWorker['executeInvoiceCommunicationBatch'] | typeof executeInvoiceSettlementBatch | typeof executeInvoiceSettlementReceipt
-  | typeof executeSectionReadBatch | typeof executeSectionOriginalRead | typeof executeSectionLink | typeof executeSectionUpload | typeof executeManualInvoiceUpload | typeof executeInvoiceLink | typeof executeInvoiceGrant>>
+  | typeof executeSectionReadBatch | typeof executeSectionOriginalRead | typeof executeSectionLink | typeof executeSectionUpload | typeof executeManualInvoiceUpload | typeof executeInvoiceLink | typeof executeInvoiceGrant | typeof executeInvoiceAnnex>>
 export type RegisteredInvoiceCommunicationEnrollment = Readonly<{
   /** Changes with registered keys or enrollment authority. */
   enrollmentVersion: string
@@ -64,6 +65,7 @@ export class EncryptedInvoiceCommunicationExchange {
     invoiceUploads?: ManualInvoiceUpload
     invoiceLinks?: RegisteredInvoiceLinks
     invoiceGrants?: RegisteredInvoiceGrants
+    invoiceAnnex?: RegisteredInvoiceAnnex
     settlements?: Parameters<typeof executeInvoiceSettlementBatch>[3]
     settlementRecording?: SettlementRecording
     sections?: Parameters<typeof executeSectionReadBatch>[2] & Parameters<typeof executeSectionOriginalRead>[2]
@@ -78,6 +80,10 @@ export class EncryptedInvoiceCommunicationExchange {
     now?: () => number
   }>) {
     this.#now = ports.now ?? (() => Math.floor(Date.now() / 1000))
+  }
+
+  get servesInvoiceAnnex(): boolean {
+    return this.ports.invoiceAnnex !== undefined
   }
 
   get servesInvoiceGrants(): boolean {
@@ -175,6 +181,9 @@ export class EncryptedInvoiceCommunicationExchange {
     if (ciphertext.length > limit) throw new InvoiceIndexError('invalid')
     const batch = await enrolled.open(ciphertext, this.#now(), limit).catch(() => {throw new InvoiceIndexError('invalid')})
     const operations = new Set(batch.entries.flatMap(entry => entry.operations.map(job => job.meta.request.operation)))
+    const invoiceAnnex = this.ports.invoiceAnnex
+    const readAnnex = operations.has(invoiceAnnexOperation)
+    if (readAnnex && (!invoiceAnnex || !('actor' in enrolled))) throw new InvoiceIndexError('unavailable')
     const invoiceIndex = this.ports.invoiceIndex
     const listInvoices = operations.has(invoiceIndexListOperation)
     const readInvoiceOriginal = operations.has(invoiceIndexOriginalOperation)
@@ -202,7 +211,7 @@ export class EncryptedInvoiceCommunicationExchange {
       || operations.has(invoiceGrantRevokeOperation)
     if (manageGrant && (!invoiceGrants || !('actor' in enrolled))) throw new InvoiceIndexError('unavailable')
     const linkSections = operations.has(sectionLinkPreviewOperation) || operations.has(sectionLinkRegistrationOperation)
-    const sourceCapability = manageGrant ? invoiceGrantCapability : linkInvoice ? invoiceLinkCapability : uploadInvoice ? manualInvoiceUploadCapability : recordReceipt ? invoiceSettlementRecordCapability
+    const sourceCapability = readAnnex ? invoiceOfflineCapability : manageGrant ? invoiceGrantCapability : linkInvoice ? invoiceLinkCapability : uploadInvoice ? manualInvoiceUploadCapability : recordReceipt ? invoiceSettlementRecordCapability
       : readSettlement ? invoiceSettlementReadCapability : (linkSections || uploadSection) ? sectionWriteCapability
         : readSections ? sectionReadCapability : 'confidential-artifact:read'
     const {settlements, settlementRecording, sections, sectionUploads} = this.ports
@@ -234,6 +243,7 @@ export class EncryptedInvoiceCommunicationExchange {
           if (!actor) throw new InvoiceIndexError('unavailable')
           return actor
         }
+        if (readAnnex && invoiceAnnex) return executeInvoiceAnnex(batch, requireCurrentActor, invoiceAnnex)
         if (pageRequest && invoiceIndex) {
           const page = await invoiceIndex.list(current.actor, pageRequest.cursor, requireCurrentActor)
           return {inReplyTo: batch.messageId, threadId: batch.threadId,

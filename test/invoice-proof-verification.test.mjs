@@ -372,7 +372,11 @@ test('reports proof status for the scoped invoice without leaking signer keys or
   assert.equal(annex.headers.get('content-type'), 'application/pdf')
   assert.equal(annex.headers.get('content-disposition'), 'attachment; filename="invoice-signature-annex.pdf"')
   assert.equal(annex.headers.get('cache-control'), 'no-store')
-  assert.match(Buffer.from(await annex.arrayBuffer()).toString('latin1'), /^%PDF-/u)
+  const firstAnnex = Buffer.from(await annex.arrayBuffer())
+  assert.match(firstAnnex.toString('latin1'), /^%PDF-/u)
+  // Independent requests must produce identical bytes for encrypted chunk assembly.
+  await new Promise(resolve => setTimeout(resolve, 1100))
+  assert.deepEqual(Buffer.from(await (await download('exporter', annexFormat)).arrayBuffer()), firstAnnex)
   exportState = 'withdrawn-session'
   assert.equal((await download('exporter', annexFormat)).status, 404)
   exportState = 'active'

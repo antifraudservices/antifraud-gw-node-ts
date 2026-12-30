@@ -2309,6 +2309,30 @@ recipient acceptance. Each page names the invoice version. The PDF
 contains the detached proofs. Open the separate saved package to verify
 the original documents and consult the signed trust snapshots.
 
+A registered Gateway can enable `invoiceCommunications.invoiceAnnex`.
+It then uses its encrypted submission and result POSTs to retrieve the
+printable PDF. Send one `InvoiceIndex` entry with
+`read-indexed-invoice-annex`, its logical `GET` method, the selected invoice
+artifact ID, exact manifest version, `a4` or `letter` and a 32 KiB-aligned
+offset. Each reply carries the complete PDF content ID and one binary
+attachment. The client checks the complete digest before returning the PDF.
+The profile disables the direct printable GET. The JSON verification package
+has its own export path.
+
+The configured HTTPS test verified both paper sizes, rejected a different
+manifest version, and withheld a previously sealed reply after the issuer or
+holder lost authority. The local Chromium run downloaded both PDFs from each
+real Antifraud portal using the exact verified manifest version and compared
+the downloads byte for byte. A copied URL failed under a foreign holder and
+after session withdrawal. The trace from the BFF to the Gateway contained
+only the registered submit and result POSTs. The browser's same-origin
+download remains a GET. This supplies local ASVS 5.0.0 V8 authorization and
+V12 transport evidence for the tested connection.
+
+An independent macOS decoder recovered both exact signature halves from A4
+and US Letter at 203 and 300 DPI with networking denied. It used generated
+print rasters. Physical printer and phone camera acceptance remain open.
+
 Both local portal candidates downloaded two-page A4 annexes for ERPNext
 invoices. The verifier recovered both codes for each signature from
 200 DPI PDF rasters, matched the exact detached signatures, and checked
@@ -3654,8 +3678,9 @@ the real portal handlers directly. Each handler reuses the shared SDK to
 request the signed invoice evidence over encrypted DIDComm POST. The patient
 and delegated clinic have independent registered credentials and keys.
 Direct invoice verification GET is denied on the registered Gateway. Grant
-withdrawal removes the clinic's invoice access and preserves the patient's
-access and the clinic's separately authorized settlement summary.
+withdrawal removes the clinic's delegated route to the patient's index.
+The patient retains access. The clinic retains access to its separately
+authorized settlement summary.
 
 The 2026-12-29 composition used Personal at `224cbe0` and Professional
 at `5d29d117`, with packed SOS Node `0.11.2` (`e315f24`), Antifraud Node
@@ -3694,9 +3719,13 @@ Professional browser case against the same committed invoice. Chromium
 opens the real Professional portal and uses its same-origin invoice API.
 The delegated installation recovers the exact PDF and both linked,
 unsigned FHIR exports. A separate session is denied. After the holder
-withdraws the live grant, the same Professional session loses the documents
-while its independently authorized settlement summary remains available.
-Withdrawing that session removes the settlement read as well. This case
+withdraws the copy-access grant from the patient's Antifraud Personal
+index, the same Professional session can no longer download the patient's
+indexed PDF or derived FHIR representations. The clinic's own issued
+invoice and the documents already delivered to the payer are outside this
+grant. The clinic's separately authorized settlement summary remains
+available until the test withdraws the Professional session. The case
+does not change the policy or the payer's claim-specific permissions. This case
 covers browser requests to the Professional BFF with a synthetic session
 authority. An invoice control in the Professional workspace and hosted
 sign-in are separate acceptance work.
@@ -3717,9 +3746,9 @@ The December 30 UTC browser recheck used the same committed CH Personal
 persisted emergency Task handoff with synthetic EHR and payer sources.
 Both browsers recovered the confirmed reimbursement, exact PDF and linked
 unsigned R4 and R5 projections through the registered Gateway. During payer
-outage, the patient's PDF remained available. Withdrawing the clinic's
-document grant withheld its original and projections while preserving its
-separate settlement access. Withdrawing the session then denied that
+outage, the patient's PDF remained available. Withdrawing the clinic
+session's delegated grant to the patient's index withheld the indexed
+PDF and derived projections while preserving separate settlement access. Withdrawing the session then denied that
 access. The settlement worker recorded and recovered the receipt through
 encrypted Communications.
 
@@ -4126,6 +4155,18 @@ code 0.
 | `qualification-education-na` | 4 | `2b4a9e84a2f8447b5f70319fa7697c931d3515a9fed621c4688494a46a37e6ad` |
 | `qualification-education-na` | 5 | `aac4cc3acd524972a54abc8f4a5c217f3eccf93f16000ad04f8c8d65697f7df0` |
 | `identity-global` | 3 | `645f2d74e8a5ff027ed0675455315ef9a56746094ce0eebe6237344ee77c62dc` |
+
+Run `261230-utc-012218` repeated local qualification and global identity with the
+packed SDK candidate used by both printable annex buttons. The enrolled
+Gateway read all four writes back and the verifier matched both peer and
+orderer blocks with validation code 0.
+
+| Channel | Block | Committed transaction ID |
+| --- | ---: | --- |
+| `qualification-education-na` | 3 | `5957fe21f8761090e82acdc2aefaa10f1742682949726b1c3cabc368479e9b39` |
+| `qualification-education-na` | 4 | `c6ec19b92c43a4ade12f1f4a5c0ac95527356fa05e98e99abca5641fd061448e` |
+| `qualification-education-na` | 5 | `1e9d812f0c32e01a8f06cf09728e3fda8190b8aaddb73e78e52ed9465c4811af` |
+| `identity-global` | 3 | `dd36310140a3ef9095e4ce0c02b9993fb2f4c1087f87c3af4d752881ed075654` |
 
 This evidence covers the local qualification and global identity adapters.
 Deployed Gateway identities, independent regional peer membership, and

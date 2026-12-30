@@ -47,7 +47,7 @@ export type ProofAnnexPaper = 'a4' | 'letter'
 async function renderProofAnnex(
   title: string, item: string, versionLabel: string, entries: readonly ProofEntry[], paper: ProofAnnexPaper,
 ) {
-  const pdf = await PDFDocument.create()
+  const pdf = await PDFDocument.create({updateMetadata: false})
   pdf.setTitle(title)
   const regular = await pdf.embedFont(StandardFonts.Helvetica)
   const bold = await pdf.embedFont(StandardFonts.HelveticaBold)
