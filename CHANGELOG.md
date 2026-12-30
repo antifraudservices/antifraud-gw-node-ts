@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add a real local ERPNext acceptance run against the SOS PostgreSQL Vault for exact encrypted PDF, UBL and checkout receipt retrieval, draft idempotency and withdrawal.
+
 - Store configured Gateway disclosure grants, revocations and standing approvals in the host-scoped SOS Vault. Preserve exact retry, protected pagination and atomic PDF and UBL grant creation.
 
 - Commit configured Gateway invoice settlements and unique provider receipt bindings together through the host-scoped SOS Vault. Preserve replay, current authorization and exact balance readback over encrypted POST.

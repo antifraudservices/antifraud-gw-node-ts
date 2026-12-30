@@ -3834,6 +3834,26 @@ withholds the receipt and prevents the accounting worker from confirming
 another import. This evidence uses synthetic parties and an invoice
 fixture. The ERPNext installation is real.
 
+The local Vault repeat on 30 December 2026 used the SOS PostgreSQL Vault for
+both invoice originals, the checkout receipt, the protected index, the
+issuer proof and the accounting grants. The worker used the published
+Antifraud Node SDK 0.14.0 and the real loopback ERPNext installation. It
+reopened a 2.50 CAD draft and compared the PDF, UBL and receipt with the
+original bytes. An exact retry returned the same draft. Another installation
+could not discover or read the originals. Revoking the UBL grant blocked
+checkout-receipt recovery and prevented a further import. An independent
+Vault client confirmed the persisted revocation, while the PDF grant
+remained active. The invoice and checkout evidence were synthetic.
+
+Repeat this case with `ANTIFRAUD_TEST_VAULT_ERPNEXT=true`,
+`ANTIFRAUD_TEST_REAL_ERPNEXT=true` and
+`ANTIFRAUD_TEST_REGISTERED_INVOICE_GRANTS=true` in the HTTPS composition.
+Use the isolated PostgreSQL Vault fixture and loopback Firestore emulator
+described in the [architecture guide](ARCHITECTURE.md). Set
+`ANTIFRAUD_TEST_COMMUNICATION_CANDIDATE` and
+`ANTIFRAUD_TEST_NODE_SDK_CANDIDATE` to the installed exact dependencies.
+The ERPNext test uses the dedicated local fixture account.
+
 The connector CLI now requires registered Communications custody before
 contacting either the Gateway or ERPNext. An explicit invoice version
 selects the exact source and proof returned by discovery. If a subsequent
