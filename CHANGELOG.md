@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Clarify the tested organization registration, key-trust and protected signature writes, and the proposed commercial Fabric anchor.
+
 - Document the verified regional identity, global evidence, qualification and confidential invoice write boundaries.
 
 - Record the browser-to-settlement emergency run using the exact clinical handoff generated while the payer was still pending.
