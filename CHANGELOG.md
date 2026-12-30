@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Exercise the exact approved buyer intake service in the real Stripe Sandbox and ERPNext composition, including denial before staging an invoice at a changed destination.
+
 - Exercise the Professional invoice review downloads in Chromium through the registered Gateway and verify that withdrawing the copy grant preserves separate settlement access.
 
 - Prepare the exact addressed Professional licence invoice approval through the existing protected repository after an independent payment decision for the enrolled buyer. Record the exercised boundary in the ASVS evidence register.
