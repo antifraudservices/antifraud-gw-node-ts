@@ -1,3 +1,4 @@
+import {RegisteredAddressedInvoiceIntake, type ResolveInvoiceIntakeCustody} from './registered-addressed-invoice-intake.js'
 import {createFirestoreInvoiceOfflineExports} from './firestore-invoice-offline-exports.js'
 import {AddressedInvoiceIntake, type AddressedInvoiceIntakeSource, type InvoiceDeliveryDirectory} from './addressed-invoice-intake.js'
 import type {AdmitDocumentUpload, ReserveDocumentUpload} from './document-upload-quota.js'
@@ -66,6 +67,7 @@ export type DocumentServiceSource = Readonly<{
   disclosureRepository: DocumentDisclosureRepository
   reserveDocumentUpload?: ReserveDocumentUpload
   invoiceIndexRepository?: InvoiceDocumentIndexRepository
+  resolveInvoiceIntakeCustody?: ResolveInvoiceIntakeCustody
   addressableInvoiceIntake?: AddressedInvoiceIntakeSource | ManagedInvoiceDeliverySource
   sectionDocuments?: Omit<SectionIndexDependencies, 'linkedDocuments' | 'admitDocumentUpload' | 'artifactsForTenant'>
     & Partial<Pick<SectionIndexDependencies, 'artifactsForTenant'>>
@@ -283,6 +285,19 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
       repository: intake.repository, resolveProviderLink: intake.resolveProviderLink?.bind(intake),
       ...intakeAuthority, index: invoiceIndex, linkedDocuments, artifactsForTenant, admitUpload: admitDocumentUpload,
     })
+    const resolveInvoiceIntakeCustody = source.resolveInvoiceIntakeCustody?.bind(source)
+    if (resolveInvoiceIntakeCustody && (!managedSender || !addressedInvoiceIntake)) {
+      throw new Error('Registered invoice intake requires an admitted sending service and authoritative filing.')
+    }
+    if (resolveInvoiceIntakeCustody && typeof intake?.repository.readReceipt !== 'function') {
+      throw new Error('Registered invoice intake requires durable receipt readback.')
+    }
+    if (addressedInvoiceIntake && network.networkKind !== 'local-network' && !resolveInvoiceIntakeCustody) {
+      throw new Error('Hosted invoice intake requires registered encrypted Communications.')
+    }
+    const registeredInvoiceIntake = addressedInvoiceIntake && resolveInvoiceIntakeCustody
+      ? new RegisteredAddressedInvoiceIntake(addressedInvoiceIntake, auth.resolveInvoiceSenderAuthorization, resolveInvoiceIntakeCustody)
+      : undefined
     const scopedInvoiceOriginals = <T extends Pick<InvoiceProofDependencies, 'readOriginal'>>(authority: T): T => ({
       ...authority,
       async readOriginal(scope: Parameters<T['readOriginal']>[0], original: Parameters<T['readOriginal']>[1]) {
@@ -490,7 +505,8 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
       return scannerReady && storageReady
     }
     const server = createServer(createAntifraudGatewayHttpHandler({
-      artifacts, artifactsForTenant, linkedDocuments, invoiceIndex, addressedInvoiceIntake, invoiceProofVerification, admitDocumentUpload, sectionIndex,
+      artifacts, artifactsForTenant, linkedDocuments, invoiceIndex, registeredInvoiceIntake,
+      addressedInvoiceIntake: registeredInvoiceIntake ? undefined : addressedInvoiceIntake, invoiceProofVerification, admitDocumentUpload, sectionIndex,
       invoiceIssuing: invoiceIssuingManager,
       invoiceSettlements, invoiceCommunications,
       fulfillmentRequests: requests,

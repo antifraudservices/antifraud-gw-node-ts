@@ -85,6 +85,8 @@ type SourceAuthorization = Readonly<{
   actor: WorkforceActor
 }>
 
+export type InvoiceSenderAuthorization = Readonly<{binding: DocumentAccessTokenBinding; sender: VerifiedInvoiceSender}>
+
 type RecipientAuthorization = Readonly<{
   binding: DocumentAccessTokenBinding
   recipient: DocumentDisclosureRecipient
@@ -94,6 +96,7 @@ type RecipientAuthorization = Readonly<{
 export function createDocumentAccessTokenResolvers(input: AccessTokenDependencies): Readonly<{
   resolveActor(credential: string): Promise<WorkforceActor | undefined>
   resolveSourceAuthorization(credential: string): Promise<SourceAuthorization | undefined>
+  resolveInvoiceSenderAuthorization(credential: string): Promise<InvoiceSenderAuthorization | undefined>
   authenticateInvoiceSender(credential: string): Promise<VerifiedInvoiceSender | undefined>
   resolveRecipientAuthorization(credential: string, operation?: InvoiceWorkloadOperation): Promise<RecipientAuthorization | undefined>
   authenticateRecipient(credential: string, operation?: InvoiceWorkloadOperation): Promise<DocumentDisclosureRecipient | undefined>
@@ -162,25 +165,32 @@ export function createDocumentAccessTokenResolvers(input: AccessTokenDependencie
     }
   }
 
+  async function resolveInvoiceSenderAuthorization(credential: string): Promise<InvoiceSenderAuthorization | undefined> {
+    if (!invoiceSender || !invoiceSenderTrust) return undefined
+    const verified = await verifyDocumentToken(credential, invoiceSenderTrust, now(), 'invoice-sender')
+    if (!verified) return undefined
+    try {
+      const admission = await invoiceSender.resolveAdmission(verified.binding)
+      if (!admission || !isReference(admission.senderReference) || verified.expiresAt <= now()
+        || (admission.serviceReference !== undefined && !isReference(admission.serviceReference))) return undefined
+      const permitted = new Set(verified.scopes.map(scope => invoiceDeliveryCapabilities.get(scope)))
+      const capabilities = [...new Set(admission.capabilities.filter(capability => permitted.has(capability)))]
+      if (!capabilities.length) return undefined
+      const sender = Object.freeze({
+        senderReference: admission.senderReference,
+        ...(admission.serviceReference ? {serviceReference: admission.serviceReference} : {}),
+        capabilities: Object.freeze(capabilities),
+      })
+      return {binding: Object.freeze(verified.binding), sender}
+    } catch {
+      return undefined
+    }
+  }
+
   return Object.freeze({
-    async authenticateInvoiceSender(credential: string): Promise<VerifiedInvoiceSender | undefined> {
-      if (!invoiceSender || !invoiceSenderTrust) return undefined
-      const verified = await verifyDocumentToken(credential, invoiceSenderTrust, now(), 'invoice-sender')
-      if (!verified) return undefined
-      try {
-        const admission = await invoiceSender.resolveAdmission(verified.binding)
-        if (!admission || !isReference(admission.senderReference) || verified.expiresAt <= now()
-          || (admission.serviceReference !== undefined && !isReference(admission.serviceReference))) return undefined
-        const permitted = new Set(verified.scopes.map(scope => invoiceDeliveryCapabilities.get(scope)))
-        const capabilities = [...new Set(admission.capabilities.filter(capability => permitted.has(capability)))]
-        return capabilities.length ? Object.freeze({
-          senderReference: admission.senderReference,
-          ...(admission.serviceReference ? {serviceReference: admission.serviceReference} : {}),
-          capabilities: Object.freeze(capabilities),
-        }) : undefined
-      } catch {
-        return undefined
-      }
+    resolveInvoiceSenderAuthorization,
+    async authenticateInvoiceSender(credential: string) {
+      return (await resolveInvoiceSenderAuthorization(credential))?.sender
     },
     resolveSourceAuthorization,
     async resolveActor(credential: string): Promise<WorkforceActor | undefined> {

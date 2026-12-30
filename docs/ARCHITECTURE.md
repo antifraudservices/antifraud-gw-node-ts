@@ -178,6 +178,18 @@ versions. Original file bytes or protected links with a multihash are carried
 in the envelope's top-level DIDComm `attachments[]` and referenced by the
 relevant Communication.
 
+For supplier invoice delivery, POST `{request}` to
+`/v1/didcomm/invoice-intake`. Inside the encrypted request, one
+Communication references an operation document with an `InvoiceDelivery`
+resource. Its logical operation is `POST deliver-addressed-invoice` and
+`attributes.document` carries the canonical Schema.org graph. The
+Communication references the original separately as a binary attachment.
+The enrolled custody fixes the recipient. HTTP 202 acknowledges durable
+acceptance. POST the same request to `/v1/didcomm/invoice-intake/_result`
+to obtain `{response}` with the signed, encrypted receipt. The result
+requires the original fingerprint, current sender and destination, and
+the matching delivery and thread identifiers.
+
 At the clinical interoperability boundary, use a shared server-side
 transformer for supported profiles. The SOS clinical profile carries
 `application/fhir+json` in `Communication.payload.contentAttachment`.

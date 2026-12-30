@@ -37,13 +37,13 @@ function validTime(value: number): boolean {
   return Number.isSafeInteger(value) && value >= 0 && value <= lastFirestoreSecond
 }
 
-function isEncryptedEnvelope(value: unknown, limit = maximumInvoiceCommunicationEnvelopeBytes): value is string {
+export function isEncryptedInvoiceCommunicationEnvelope(value: unknown, limit = maximumInvoiceCommunicationEnvelopeBytes): value is string {
   return typeof value === 'string' && value.length <= limit && /^(?:[A-Za-z0-9_-]+\.){4}[A-Za-z0-9_-]+$/u.test(value)
 }
 
 function validReply(reply: EncryptedReply | undefined, job: Pick<EncryptedRequest, 'offlineChunk'>): reply is EncryptedReply {
   const limit = job.offlineChunk ? maximumOfflinePackageReplyEnvelopeBytes : maximumInvoiceCommunicationEnvelopeBytes
-  return !!reply && isEncryptedEnvelope(reply.ciphertext, limit) && typeof reply.resultDigest === 'string' && /^[0-9a-f]{64}$/u.test(reply.resultDigest)
+  return !!reply && isEncryptedInvoiceCommunicationEnvelope(reply.ciphertext, limit) && typeof reply.resultDigest === 'string' && /^[0-9a-f]{64}$/u.test(reply.resultDigest)
 }
 
 function envelopeLimit(request: Pick<EncryptedRequest, 'sectionUpload' | 'invoiceUpload'>): number {
@@ -53,7 +53,7 @@ function envelopeLimit(request: Pick<EncryptedRequest, 'sectionUpload' | 'invoic
 
 function requestDigest(request: EncryptedRequest) {
   const limit = envelopeLimit(request)
-  if (!isEncryptedEnvelope(request.ciphertext, limit) || typeof request.enrollmentVersion !== 'string'
+  if (!isEncryptedInvoiceCommunicationEnvelope(request.ciphertext, limit) || typeof request.enrollmentVersion !== 'string'
     || !request.enrollmentVersion || request.enrollmentVersion.length > 256) throw new TypeError('Invalid encrypted invoice Communication request.')
   const fields: Array<string | boolean> = [request.ciphertext, request.enrollmentVersion]
   if (request.sectionUpload === true) fields.push(true)
@@ -138,7 +138,7 @@ export class FirestoreInvoiceCommunicationJobs {
         ciphertext = segments.join('')
         if (sha256(ciphertext) !== current.parts.digest) return undefined
       }
-      if (!isEncryptedEnvelope(ciphertext, limit)) return undefined
+      if (!isEncryptedInvoiceCommunicationEnvelope(ciphertext, limit)) return undefined
       transaction.update(reference, {lease: {tokenDigest: sha256(token), until: Math.min(now + leaseSeconds, current.expiresAt)}})
       return {ciphertext, token}
     })

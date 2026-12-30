@@ -46,6 +46,7 @@ type AddressedInvoiceReceiptRepository = Readonly<{
   findCheckoutReceipt?(owner: InvoiceOwner, originals: InvoiceOriginals): Promise<string | undefined>
   reserve(scope: DeliveryScope, binding: Binding): Promise<DeliveryRecord>
   finish(scope: DeliveryScope, binding: Binding, completion: DeliveryCompletion): Promise<Receipt>
+  readReceipt?(scope: DeliveryScope, binding: Binding, completion: DeliveryCompletion): Promise<Receipt | undefined>
   readCompleted?(scope: DeliveryScope, messageId: string): Promise<Pick<Binding, 'artifactId' | 'documentReference'> & {completion?: DeliveryCompletion} | undefined>
 }>
 
@@ -138,6 +139,18 @@ export function createFirestoreAddressedInvoiceReceiptRepository(
       if (completed?.receipt && completed.artifactId === entry.artifactId
         && isDeepStrictEqual(completed.invoiceOriginals, originals)) return entry.artifactId
     },
+    async readReceipt(scope: DeliveryScope, binding: Binding, completion: DeliveryCompletion) {
+      const completed = await ledger.get(scope, binding.messageId)
+      if (!completed?.receipt || completed.fingerprint !== binding.fingerprint
+        || completed.artifactId !== binding.artifactId || completed.documentReference !== binding.documentReference
+        || !isDeepStrictEqual(completed.completion, completion)) return undefined
+      if (completed.invoiceOriginals) {
+        const association = await checkouts.get(scope, checkoutPairReference(completed.invoiceOriginals))
+        if (!association || association.messageId !== binding.messageId || association.artifactId !== completed.artifactId
+          || !isDeepStrictEqual(association.scope, scope)) return undefined
+      }
+      return completed.receipt
+    },
     async readCompleted(scope: DeliveryScope, messageId: string) {
       const stored = await ledger.get(scope, messageId)
       if (stored?.receipt) return {
@@ -194,6 +207,7 @@ export class AddressedInvoiceIntake {
 
   async receive(
     credential: string, authentication: DeliveryAuthentication, message: Record<string, unknown>, extendedEnvelope: boolean,
+    requireCurrentTransport?: () => Promise<void>, phase: 'submit' | 'result' = 'submit',
   ) {
     if (message.from !== authentication.senderReference || !Array.isArray(message.to)
       || message.to.length !== 1 || !isReference(message.to[0])) throw new AddressedInvoiceIntakeError('unavailable')
@@ -205,19 +219,29 @@ export class AddressedInvoiceIntake {
     if (authentication.kind === 'directory' && !authentication.capabilities.includes(capability)) {
       throw new AddressedInvoiceIntakeError('forbidden')
     }
-    const refreshAuthority = () => this.#assertAuthority(credential, authority, capability)
+    const refreshAuthority = async () => {
+      await requireCurrentTransport?.()
+      return this.#assertAuthority(credential, authority, capability)
+    }
+    const completionFor = (current: ResolvedAddressedAuthority): DeliveryCompletion => ({
+      kind: delivery.kind,
+      ...(current.senderServiceReference ? {senderServiceReference: current.senderServiceReference} : {}),
+      filingAccountReference: current.actor.employeeReference,
+      filingAssignmentReference: current.actor.assignmentReference,
+    })
+    if (phase === 'result') {
+      const current = await refreshAuthority()
+      const receipt = await this.deps.repository.readReceipt?.(scope, delivery, completionFor(current))
+      if (!receipt) throw new AddressedInvoiceIntakeError('unavailable')
+      await refreshAuthority()
+      return receipt
+    }
     const recorded = delivery.kind === 'linked'
       ? await this.#receiveLink(authority, scope, delivery, refreshAuthority)
       : await this.#receiveInline(authority, scope, delivery, refreshAuthority)
     const current = await refreshAuthority()
     if (recorded.receipt && !recorded.invoiceOriginals) return recorded.receipt
-    const completion = {
-      kind: delivery.kind,
-      ...(current.senderServiceReference ? {senderServiceReference: current.senderServiceReference} : {}),
-      filingAccountReference: current.actor.employeeReference,
-      filingAssignmentReference: current.actor.assignmentReference,
-    }
-    const receipt = await this.deps.repository.finish(scope, recorded, completion)
+    const receipt = await this.deps.repository.finish(scope, recorded, completionFor(current))
     await refreshAuthority()
     return receipt
   }

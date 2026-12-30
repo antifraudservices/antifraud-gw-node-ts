@@ -37,6 +37,7 @@ export type FirestoreDocumentServiceConfiguration = Omit<FirestoreInvoiceIntakeC
   cryptography: ICryptography
   invoiceIssuerEnrollment: InvoiceIssuerEnrollmentAuthority
   invoiceProofs?: InvoiceProofOptions
+  resolveInvoiceIntakeCustody?: DocumentServiceSource['resolveInvoiceIntakeCustody']
   invoiceIssuanceAuthority?: InvoiceIssuanceAuthority
   invoiceSettlementAuthority?: InvoiceSettlementAuthority
   communicationAuthority: InvoiceCommunicationAdmissionAuthority
@@ -47,7 +48,7 @@ export type FirestoreDocumentServiceConfiguration = Omit<FirestoreInvoiceIntakeC
 /** Compose the durable document adapters under the Gateway's named deployment profile. */
 export function createFirestoreDocumentServiceSource({
   firestore, persistence, keys, trust, authority, wallet, limitsFor, openLinkedReader, cryptography, invoiceIssuerEnrollment,
-  invoiceProofs, invoiceIssuanceAuthority, invoiceSettlementAuthority, communicationAuthority, invoiceCommunications,
+  invoiceProofs, resolveInvoiceIntakeCustody, invoiceIssuanceAuthority, invoiceSettlementAuthority, communicationAuthority, invoiceCommunications,
 }: FirestoreDocumentServiceConfiguration) {
   const {collectionPrefix: prefix, documentIndexProfile: profile, environment} = persistence
   const namespace = environment === 'test-network' ? 'test_network' : environment
@@ -97,6 +98,7 @@ export function createFirestoreDocumentServiceSource({
   })
   const source = {
     ...intake.source,
+    resolveInvoiceIntakeCustody,
     artifacts,
     disclosureRepository: createFirestoreDocumentDisclosureRepository(firestore, prefix, keys),
     reserveDocumentUpload: createFirestoreDocumentUploadQuota(firestore, prefix, keys, limitsFor),

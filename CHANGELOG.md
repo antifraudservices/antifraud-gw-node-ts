@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Require registered encrypted submission and separate encrypted receipt readback for hosted supplier invoice intake.
+
 - Use registered encrypted Communications for named invoice grants and require a fulfillment policy before enabling accounting workloads.
 
 - Compose governed invoice issuance from the named document profile and use the canonical PDF and UBL manifest for paid licence approvals.

@@ -11,6 +11,7 @@
 // 11. File the exact sandbox checkout receipt only after both bound invoice representations reach the same recipient, and recover it under recipient authorization. A separate protected lookup resolves only the exact invoice pair in that organization. The buyer verifies its signed invoice and resolves the matching receipt, including after replay, while a foreign or revoked buyer cannot.
 // 12. With the Professional portal candidate, download the committed checkout receipt from a verified invoice in Chromium. A different organization and a withdrawn browser session cannot reuse the URL.
 // 13. When supplied, bind the exact SOS Gateway collection from a paid Stripe session to the enrolled test supplier and repeat the same delivery, proof and revocation checks.
+// 14. Deliver an addressed invoice through a registered encrypted Communication, recover the sealed receipt after restart, and deny plaintext, a changed document and withdrawn custody. When the packed Node candidate is supplied, deliver and replay its exact PDF, UBL and checkout receipt.
 // Persistence: confidential originals and encrypted delivery continuity are durable and distinct from issuer signature verification.
 import assert from 'node:assert/strict'
 import {spawn} from 'node:child_process'
@@ -27,6 +28,7 @@ import {verifyPinnedDetachedJws} from 'antifraud-data-utils-ts/clearing-house'
 import {CryptographyService} from 'antifraud-data-utils-ts/cryptography'
 import {createTrustedDocumentDeliveryController, NodeManagedWallet} from 'antifraud-sdk-node-ts'
 import * as gateway from '../dist/index.js'
+import {createHealthInvoiceCustody} from './helpers/registered-health-invoice-custody.mjs'
 
 const paidCheckoutBundlePath = process.env.ANTIFRAUD_TEST_PAID_CHECKOUT_INVOICE_BUNDLE
 const authority = {senderReference: paidCheckoutBundlePath ? 'did:web:gw.example.test' : 'did:example:supplier',
@@ -431,7 +433,7 @@ test('receives one exact supplier invoice through the SDK transport and recovers
     assert.equal(recoveredLarge.status, 200)
     assert.deepEqual(Buffer.from(await recoveredLarge.arrayBuffer()), large)
   })
-  await t.test('boots the composed invoice intake profile using the protected enrollment writers', async () => {
+  await t.test('boots the composed invoice intake profile using the protected enrollment writers', async profileTest => {
     const loginProfile = login()
     const supplierAudience = 'urn:example:profile:invoice-delivery'
     const supplierBinding = {issuer: loginProfile.source.issuer, subject: 'service:profile-supplier',
@@ -494,6 +496,106 @@ test('receives one exact supplier invoice through the SDK transport and recovers
     assert.equal(await evidence.readCompleted({...deliveryScope, tenantId: 'tenant:other'}, input.messageId), undefined)
     assert.equal(receipt.completion, undefined)
     assert.equal(receipt.senderServiceReference, undefined)
+    await profileTest.test('uses encrypted submission and receipt readback for a registered supplier', async () => {
+      const raw = lastWire
+      const cryptography = new CryptographyService({
+        async getRandomBytes(length) {return randomBytes(length)},
+        async digestString(value, algorithm) {
+          return createHash(algorithm.replaceAll('-', '').toLowerCase()).update(value).digest('hex')
+        },
+        randomUUID,
+      })
+      const {enrollment, transport} = await (await createHealthInvoiceCustody(cryptography))(supplierBinding)
+      let custodyActive = true
+      let sealReceipt = enrollment.seal
+      const registeredSource = {...profile.source, async resolveInvoiceIntakeCustody(binding, sender) {
+        if (!custodyActive || binding.subject !== supplierBinding.subject || binding.clientId !== supplierBinding.clientId
+          || sender.serviceReference !== senderService.serviceReference) return undefined
+        return {...enrollment, seal: sealReceipt, recipientReference: recipient}
+      }}
+      await assert.rejects(start(undefined, undefined, {...registeredSource, addressableInvoiceIntake: {
+        ...registeredSource.addressableInvoiceIntake, repository: {
+          ...registeredSource.addressableInvoiceIntake.repository, readReceipt: undefined,
+        },
+      }}), /registered invoice intake requires durable receipt readback/iu)
+      const runtime = await start(undefined, undefined, registeredSource)
+      const id = 'encrypted-profile-invoice'
+      const attachment = raw.attachments[0]
+      const payload = {id, thid: id, body: {data: [{id: 'delivery', type: 'Communication', relationships: {
+        attachments: {data: [{type: 'Attachment', id: attachment.id}]},
+        operationDocument: {data: {type: 'Attachment', id: 'operation'}},
+      }}]}, attachments: [attachment, {id: 'operation', media_type: 'application/vnd.api+json', data: {json: {data: [{
+        id: raw.body.document.data[1].id, type: 'InvoiceDelivery', attributes: {document: raw.body.document},
+        meta: {request: {method: 'POST', operation: 'deliver-addressed-invoice'}},
+      }]}}}]}
+      const request = await transport.seal(payload)
+      const submit = (target, body, suffix = '') => fetch(target.origin + '/v1/didcomm/invoice-intake' + suffix,
+        {method: 'POST', headers: {authorization: 'Bearer ' + supplierToken, 'content-type': 'application/json'},
+          body: JSON.stringify(body)})
+      assert.equal((await submit(runtime, raw)).status, 400)
+      assert.equal((await submit(runtime, {request}, '/_result')).status, 404)
+      assert.equal((await submit(runtime, {request})).status, 202)
+      assert.equal((await submit(runtime, {request})).status, 202)
+      await runtime.close()
+      const restarted = await start(undefined, undefined, registeredSource)
+      const readback = await submit(restarted, {request}, '/_result')
+      assert.equal(readback.status, 200)
+      const reply = await transport.openVerifiedReply((await readback.json()).response)
+      assert.equal(reply.inReplyTo, id)
+      assert.equal(reply.threadId, id)
+      assert.match(reply.receipt.deliveryReference, /^urn:antifraud:delivery:/u)
+      assert.notEqual(reply.receipt.deliveryReference, receipt.deliveryReference)
+      const changed = structuredClone(payload)
+      changed.attachments[1].data.json.data[0].attributes.document.data[1].attributes.name = 'Substituted invoice'
+      assert.equal((await submit(restarted, {request: await transport.seal(changed)}, '/_result')).status, 404)
+      const sdkEntry = process.env.ANTIFRAUD_TEST_REGISTERED_INTAKE_NODE_ENTRY
+      if (sdkEntry !== undefined) {
+        assert.ok(isAbsolute(sdkEntry))
+        const {deliverIssuedInvoicePair} = await import(pathToFileURL(sdkEntry).href)
+        const invoiceReference = 'encrypted-licence-invoice'
+        const pdf = Buffer.from('%PDF-1.4\nEncrypted synthetic licence invoice\n%%EOF')
+        const ubl = Buffer.from('<Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2"/>')
+        const checkoutReceipt = Buffer.from(JSON.stringify({receiptReference: invoiceReference + '-payment-receipt',
+          invoiceReference, verifiedAt: '2026-12-29T11:00:00Z', environment: 'sandbox',
+          paymentStatus: 'paid', amountTotalMinor: 250, currency: 'CAD'}))
+        const binding = {invoiceReference, pdfContentId: contentId(pdf), ublContentId: contentId(ubl),
+          checkoutReceiptContentId: contentId(checkoutReceipt)}
+        const wire = []
+        const deliver = () => deliverIssuedInvoicePair({binding,
+          destination: {senderReference: senderService.senderReference, recipientReference: recipient, serviceReference: endpoint},
+          readOriginals: async () => ({pdf, ubl, checkoutReceipt}), bearerCredential: async () => supplierToken,
+          deliveryCommunication: transport,
+          fetch(target, options) {
+            assert.equal(new URL(target).origin, 'https://partner.example.invalid')
+            assert.deepEqual(Object.keys(JSON.parse(options.body)), ['request'])
+            wire.push([options.method, new URL(target).pathname])
+            return fetch(restarted.origin + new URL(target).pathname, options)
+          },
+        })
+        const committed = await deliver()
+        assert.ok(committed.checkoutReceipt.deliveryReference)
+        assert.deepEqual(await deliver(), committed)
+        assert.equal(wire.length, 12)
+        assert.ok(wire.every(([method]) => method === 'POST'))
+        assert.equal(await evidence.findCheckoutReceipt(recipientOwner,
+          {pdfArtifactId: binding.pdfContentId, ublArtifactId: binding.ublContentId}), binding.checkoutReceiptContentId)
+        for (const original of [pdf, ubl, checkoutReceipt]) {
+          const file = await fetch(restarted.origin + '/v1/confidential-artifacts/' + contentId(original), {
+            headers: {authorization: 'Bearer ' + ownerToken},
+          })
+          assert.equal(file.status, 200)
+          assert.deepEqual(Buffer.from(await file.arrayBuffer()), original)
+        }
+      }
+      sealReceipt = async () => 'unsealed-fixture-receipt'
+      const refusedReceipt = await submit(restarted, {request}, '/_result')
+      assert.equal(refusedReceipt.status, 404)
+      assert.doesNotMatch(await refusedReceipt.text(), /unsealed-fixture-receipt/u)
+      custodyActive = false
+      assert.equal((await submit(restarted, {request}, '/_result')).status, 404)
+      assert.equal((await evidence.readCompleted(deliveryScope, id)).receipt.deliveryReference, reply.receipt.deliveryReference)
+      await restarted.close()
+    })
     const revoked = await profile.enrollment.destinations.change({...command, filing: null,
       decisionReference: 'controller:disable-profile', expectedRevision: initial})
     assert.ok(revoked)
