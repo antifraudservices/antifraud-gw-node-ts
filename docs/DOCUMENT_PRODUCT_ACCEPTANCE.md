@@ -3015,7 +3015,9 @@ and independently provisioned trust. The recorded digital check
 rasterized A4 and US Letter annexes at both 203 and 300 dpi. For each
 paper and resolution it verified an invoice, an ordered agreement and an
 education booklet with networking denied. Missing, repeated and mixed
-faces were rejected. The text-input regression also passed. These runs
+faces were rejected. The automated check also measures both dark symbols
+and their surrounding quiet margins at the centers of the two folded faces,
+independently of scan success. The text-input regression also passed. These runs
 used generated image files. Physical printing and mobile camera acceptance
 remain separate checks. [Face-image acceptance](../test/offline-printed-faces.live.mjs)
 
