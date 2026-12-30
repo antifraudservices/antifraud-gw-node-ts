@@ -1,4 +1,6 @@
 import type {Firestore} from '@google-cloud/firestore'
+import {verifyInvoiceDocumentManifest} from 'antifraud-data-utils-ts'
+import type {ICryptography} from 'antifraud-data-utils-ts/cryptography'
 import type {DocumentServiceSource} from './configured-server.js'
 import {
   ConfidentialArtifactStore, FirestoreGatewayDocumentBackend, NamespacedGatewayDocumentStore,
@@ -8,24 +10,31 @@ import {createFirestoreDocumentUploadQuota} from './document-upload-quota.js'
 import {GatewayDocumentObjectBackend} from './durable-demo-adapters.js'
 import {createFirestoreDocumentDisclosureRepository} from './firestore-document-disclosure-repository.js'
 import {createFirestoreInvoiceIntakeProfile, type FirestoreInvoiceIntakeConfiguration} from './firestore-invoice-intake-profile.js'
+import {createFirestoreInvoiceIssuerTrust, type InvoiceIssuerEnrollmentAuthority} from './firestore-invoice-issuer-trust.js'
 import {createFirestoreInvoiceProofRepository} from './firestore-invoice-proof-repository.js'
 import {createFirestoreInvoiceWorkloadAudit} from './firestore-invoice-workload-audit.js'
 import {createFirestoreLinkedDocumentRepository} from './firestore-linked-document-repository.js'
-import {createFirestoreLinkedProviderAdmissions} from './firestore-linked-provider-admissions.js'
+import {createAdmittedLinkedProviderResolver, createFirestoreLinkedProviderAdmissions} from './firestore-linked-provider-admissions.js'
+import {LinkedDocumentManager} from './linked-document-manager.js'
 
+type InvoiceProofOptions = Pick<NonNullable<DocumentServiceSource['invoiceProofs']>,
+  'fulfillmentAcceptance' | 'accountingSupplierIdentity' | 'readOfflineStatus' | 'readOfflineFulfillmentStatus'>
 export type FirestoreDocumentServiceConfiguration = Omit<FirestoreInvoiceIntakeConfiguration, 'firestore' | 'prefix'> & Readonly<{
   firestore: Firestore
   persistence: GatewayPersistenceProfile
   wallet: ConfidentialArtifactWallet
   limitsFor: Parameters<typeof createFirestoreDocumentUploadQuota>[3]
   openLinkedReader: NonNullable<DocumentServiceSource['linkedProviderAuthority']>['openReader']
-  invoiceProofs: Omit<NonNullable<DocumentServiceSource['invoiceProofs']>, 'resolveEvidence'>
+  cryptography: ICryptography
+  invoiceIssuerEnrollment: InvoiceIssuerEnrollmentAuthority
+  invoiceProofs?: InvoiceProofOptions
   invoiceCommunications: Omit<NonNullable<DocumentServiceSource['invoiceCommunications']>, 'firestore' | 'prefix' | 'indexReads'>
 }>
 
 /** Compose the durable document adapters under the Gateway's named deployment profile. */
 export function createFirestoreDocumentServiceSource({
-  firestore, persistence, keys, trust, authority, wallet, limitsFor, openLinkedReader, invoiceProofs, invoiceCommunications,
+  firestore, persistence, keys, trust, authority, wallet, limitsFor, openLinkedReader, cryptography, invoiceIssuerEnrollment,
+  invoiceProofs, invoiceCommunications,
 }: FirestoreDocumentServiceConfiguration) {
   const {collectionPrefix: prefix, documentIndexProfile: profile, environment} = persistence
   const namespace = environment === 'test-network' ? 'test_network' : environment
@@ -33,25 +42,43 @@ export function createFirestoreDocumentServiceSource({
     || (profile !== 'personal' && profile !== 'professional') || prefix !== `antifraud_${namespace}_${profile}_`) {
     throw new Error('Document service storage requires a named, enabled deployment profile.')
   }
+  if (typeof cryptography?.verifyDetachedJws !== 'function'
+    || typeof invoiceIssuerEnrollment?.resolveVerifiedIssuer !== 'function'
+    || typeof invoiceIssuerEnrollment?.readEnrolledKey !== 'function'
+    || typeof invoiceIssuerEnrollment?.authorizeChange !== 'function') {
+    throw new Error('Document invoice proof requires a configured issuer enrollment and detached verifier.')
+  }
   const intake = createFirestoreInvoiceIntakeProfile({firestore, prefix, keys, trust, authority})
   const proofRepository = createFirestoreInvoiceProofRepository(firestore, prefix, keys)
+  const invoiceIssuers = createFirestoreInvoiceIssuerTrust(firestore, prefix, keys, invoiceIssuerEnrollment)
   const providers = createFirestoreLinkedProviderAdmissions(firestore, prefix, keys)
+  const linkedDocuments = new LinkedDocumentManager({
+    repository: createFirestoreLinkedDocumentRepository(firestore, prefix, keys),
+    resolveProvider: createAdmittedLinkedProviderResolver(providers, openLinkedReader),
+  })
   const documents = new NamespacedGatewayDocumentStore(new FirestoreGatewayDocumentBackend(firestore), prefix)
+  const artifacts = new ConfidentialArtifactStore({objects: new GatewayDocumentObjectBackend(documents), objectPrefix: prefix, wallet})
   const source = {
     ...intake.source,
-    artifacts: new ConfidentialArtifactStore({objects: new GatewayDocumentObjectBackend(documents), objectPrefix: prefix, wallet}),
+    artifacts,
     disclosureRepository: createFirestoreDocumentDisclosureRepository(firestore, prefix, keys),
     reserveDocumentUpload: createFirestoreDocumentUploadQuota(firestore, prefix, keys, limitsFor),
     recordWorkloadAccess: createFirestoreInvoiceWorkloadAudit(firestore, prefix, keys),
     resolveDisclosureRecipient: authority.tokenAdmissions.resolveDisclosureRecipient.bind(authority.tokenAdmissions),
-    linkedProviderAuthority: {
-      repository: createFirestoreLinkedDocumentRepository(firestore, prefix, keys),
-      admissions: providers,
-      openReader: openLinkedReader,
+    linkedDocuments,
+    invoiceProofs: {
+      ...invoiceProofs,
+      resolveEvidence: proofRepository.get,
+      resolveTrustedIssuer: invoiceIssuers.resolveTrustedIssuer,
+      resolveTrustedIssuerKey: invoiceIssuers.resolveTrustedIssuerKey,
+      verify: input => verifyInvoiceDocumentManifest(input, cryptography),
+      async readOriginal(scope, original) {
+        if (original.origin === 'linked') return (await linkedDocuments.read(scope, original.artifactId))?.bytes
+        return (await artifacts.forTenant(scope.tenantId).get(original.artifactId, scope.organizationReference)).bytes
+      },
     },
-    invoiceProofs: {...invoiceProofs, resolveEvidence: proofRepository.get},
     invoiceCommunications: {...invoiceCommunications, firestore, prefix, indexReads: true},
     close: () => firestore.terminate(),
   } satisfies DocumentServiceSource
-  return {source, enrollment: {...intake.enrollment, providers}, proofRepository}
+  return {source, enrollment: {...intake.enrollment, providers, invoiceIssuers}, proofRepository}
 }

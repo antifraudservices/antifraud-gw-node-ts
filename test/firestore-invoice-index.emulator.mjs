@@ -1,10 +1,11 @@
-// Flow contract: tenant-scoped invoice metadata remains encrypted and discoverable after reopening the Firestore index. Concurrent registration is idempotent, a same-named organization in another tenant stays isolated, and pagination neither loses nor repeats references. Personal and Professional preserve independent protected records even with the same tenant, organization and original. The hosted source assigns the same governed profile to metadata, originals, quotas and token admissions and preserves them across independent clients.
+// Flow contract: tenant-scoped invoice metadata remains encrypted and discoverable after reopening the Firestore index. Concurrent registration is idempotent, a same-named organization in another tenant stays isolated, and pagination neither loses nor repeats references. Personal and Professional preserve independent protected records even with the same tenant, organization and original. The hosted source assigns the same governed profile to metadata, originals, quotas and token admissions and preserves them across independent clients. The named runtime uses canonical detached proof verification and buyer-scoped issuer enrollment. Exact originals verify after reopening, fail under another profile, and are withheld when the enrolled key is withdrawn.
 import assert from 'node:assert/strict'
 import {createHash, generateKeyPairSync, randomBytes, randomUUID} from 'node:crypto'
 import test from 'node:test'
 import {Firestore} from '@google-cloud/firestore'
 import {NodeManagedWallet} from 'antifraud-sdk-node-ts'
-import {buildSha3_384EvidenceContentIdFromDigest} from 'antifraud-data-utils-ts'
+import {CryptographyService} from 'antifraud-data-utils-ts/cryptography'
+import {buildSha3_384EvidenceContentIdFromDigest, encodeInvoiceDocumentManifest} from 'antifraud-data-utils-ts'
 import * as gateway from '../dist/index.js'
 const {createFirestoreInvoiceDocumentIndexRepository, invoiceClassification, resolveGatewayPersistenceProfile} = gateway
 
@@ -78,6 +79,17 @@ test('the two Test Network profiles retain separate exact invoice records across
   const {publicKey} = generateKeyPairSync('rsa', {modulusLength: 2048})
   const jwks = {keys: [{...publicKey.export({format: 'jwk'}), alg: 'RS256', kid: 'synthetic-key'}]}
   const tokenTrust = audience => ({issuer: tokenIssuer, audience, clients: ['synthetic-client'], jwks})
+  const cryptography = new CryptographyService({
+    async getRandomBytes(length) {return randomBytes(length)},
+    async digestString(value, algorithm) {
+      return createHash(algorithm.replaceAll('-', '').toLowerCase()).update(value).digest('hex')
+    },
+    randomUUID,
+  })
+  const signing = await cryptography.generateKeyPairMlDsa(undefined, 'ML-DSA-65')
+  const replacementKey = (await cryptography.generateKeyPairMlDsa(undefined, 'ML-DSA-65')).publicJWKey
+  const issuerKeys = new Map([signing.publicJWKey, replacementKey].map(key => [key.kid, key]))
+  const issuerReference = 'did:web:synthetic.example'
   const options = {
     keys, trust: {source: tokenTrust('urn:synthetic:source'), recipient: tokenTrust('urn:synthetic:recipient'),
       invoiceSender: tokenTrust('urn:synthetic:supplier')},
@@ -93,7 +105,17 @@ test('the two Test Network profiles retain separate exact invoice records across
     },
     async limitsFor() {return {files: 1, bytes: 1024}},
     async openLinkedReader() {},
-    invoiceProofs: {async resolveTrustedIssuer() {}, async readOriginal() {}, async verify() {}},
+    cryptography,
+    invoiceIssuerEnrollment: {
+      async authorizeChange(command) {return command.decisionReference === 'approved:' + command.operation},
+      async resolveVerifiedIssuer(reference, recipient) {
+        return reference === issuerReference && recipient.tenantId === scope.tenantId
+          && recipient.organizationReference === scope.organizationReference
+      },
+      async readEnrolledKey(reference, kid) {
+        if (reference === issuerReference) return issuerKeys.get(kid)
+      },
+    },
     invoiceCommunications: {async resolveEnrollment() {}},
   }
   const compose = (firestore, persistence) => gateway.createFirestoreDocumentServiceSource({...options, firestore, persistence})
@@ -144,6 +166,49 @@ test('the two Test Network profiles retain separate exact invoice records across
   assert.deepEqual(await reopened.source.invoiceIndexRepository.list({...scope, tenantId: 'different-tenant'}), {entries: []})
   await assert.rejects(reopened.source.artifacts.forTenant('different-tenant').get(artifactId, scope.organizationReference),
     gateway.ConfidentialArtifactMissingError)
+  const keyId = signing.publicJWKey.kid
+  const admission = {
+    scope, issuerReference, keyId, operation: 'activate', decisionReference: 'approved:activate', expectedRevision: null,
+  }
+  const revision = await first.enrollment.invoiceIssuers.change(admission)
+  assert.ok(revision)
+  assert.equal(await second.source.invoiceProofs.resolveTrustedIssuer(issuerReference, scope), undefined)
+  const ubl = Buffer.from('<Invoice>synthetic</Invoice>')
+  const hash = value => buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update(value).digest())
+  const ublId = hash(ubl)
+  await first.source.artifacts.forTenant(scope.tenantId).put({
+    ...original, artifactId: ublId, mediaType: 'application/xml', fileName: 'invoice.xml', bytes: ubl,
+  })
+  const invoiceReference = 'synthetic-invoice-proof'
+  const manifestBytes = encodeInvoiceDocumentManifest({
+    issuerReference, invoiceReference, documents: [
+      {role: 'invoice-pdf', documentReference: invoiceReference, contentId: artifactId, mediaType: 'application/pdf'},
+      {role: 'invoice-ubl', documentReference: invoiceReference, contentId: ublId, mediaType: 'application/xml'},
+    ],
+  })
+  const header = Buffer.from(JSON.stringify({alg: 'ML-DSA-65', kid: keyId, b64: false, crit: ['b64']})).toString('base64url')
+  const signed = await cryptography.signBytes(Buffer.concat([Buffer.from(header + '.'), manifestBytes]),
+    signing.secretKeyBytes, 'ML-DSA-65')
+  const proof = header + '..' + Buffer.from(signed).toString('base64url')
+  const evidence = {issuerReference, manifestBytes, proof, originals: [artifactId, ublId].map(artifactId => ({artifactId, origin: 'uploaded'}))}
+  const verification = {...reopened.source.invoiceProofs, repository: reopened.proofRepository}
+  assert.deepEqual(await gateway.registerInvoiceProof(verification, scope, evidence),
+    {status: 'registered', manifestVersion: hash(manifestBytes)})
+  const persisted = await reopened.source.invoiceProofs.resolveEvidence(scope, artifactId)
+  assert.equal(persisted.proof, proof)
+  const verifier = new gateway.InvoiceProofVerification({...reopened.source.invoiceProofs, index: {
+    exactEntry: reopened.source.invoiceIndexRepository.get,
+  }})
+  assert.equal((await verifier.checkForGrant(scope, artifactId, 'uploaded')).status, 'verified')
+  const rotated = await first.enrollment.invoiceIssuers.change({...admission, keyId: replacementKey.kid,
+    expectedRevision: revision})
+  assert.ok(rotated)
+  assert.equal((await reopened.source.invoiceProofs.resolveTrustedIssuer(issuerReference, scope)).key.kid, replacementKey.kid)
+  assert.equal((await verifier.checkForGrant(scope, artifactId, 'uploaded')).status, 'verified')
+  assert.ok(await first.enrollment.invoiceIssuers.change({...admission, expectedRevision: rotated,
+    operation: 'revoke', decisionReference: 'approved:revoke'}))
+  assert.equal((await verifier.checkForGrant(scope, artifactId, 'uploaded')).status, 'unavailable')
+
   const [personalRows, professionalRows] = await Promise.all(
     [personal, professional].map(profile => reader.collection(profile.collectionPrefix + 'invoice_document_index').get()),
   )

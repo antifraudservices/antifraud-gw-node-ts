@@ -26,11 +26,15 @@ The private module can return the `source` from
 proofs, admissions, grants, quotas, linked provider admissions, workload
 audit and encrypted Communication jobs to that profile. Supply the
 deployment Firestore client, tenant wallet, protected storage keys, current
-enrollment and issuer trust, provider reader and quota policy from the
-private module. The returned `enrollment` and `proofRepository` are for the
-trusted registration and issuance processes. Additional section and
-settlement adapters can be supplied by the private module using the same
-profile. [Local Firestore profile test](../../test/firestore-invoice-index.emulator.mjs)
+enrollment, approved issuer decision and key resolvers, registered
+cryptography, provider reader and quota policy from the private module.
+The helper verifies the canonical detached proof against enrolled issuer keys
+and exact originals. A superseded key can verify its historical original
+while its enrollment remains trusted. Withdrawal stops verification in that
+index. The returned `enrollment` and `proofRepository` are for the trusted
+registration and issuance processes. Additional section and settlement
+adapters can be supplied by the private module using the same profile.
+[Local Firestore profile test](../../test/firestore-invoice-index.emulator.mjs)
 
 ### Compose the release image
 
