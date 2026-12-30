@@ -73,7 +73,7 @@ const providerReferenceShape = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/u
 const scopeReferenceShape = /^[^\s\p{Cc}]{1,256}$/u
 const mediaTypeShape = /^[a-z0-9][a-z0-9!#$&^_.+-]*\/[a-z0-9][a-z0-9!#$&^_.+-]*$/u
 const safeFileName = /^[A-Za-z0-9_(). -]{1,160}$/u
-const maxDocumentByteCount = 8 * 1024 * 1024
+export const maximumLinkedDocumentBytes = 8 * 1024 * 1024
 
 export class LinkedDocumentManager {
   constructor(private readonly dependencies: LinkedDocumentDependencies) {}
@@ -105,15 +105,27 @@ export class LinkedDocumentManager {
     return this.#register(actor, reference, expectedId, validate, section)
   }
 
-  async previewInSection(actor: WorkforceActor, reference: ProviderDocumentReference,
+  previewInSection(actor: WorkforceActor, reference: ProviderDocumentReference,
     section: string): Promise<RegisteredLinkedDocument> {
+    return this.previewRegistration(actor, reference, undefined, section)
+  }
+
+  async previewRegistration(actor: WorkforceActor, reference: ProviderDocumentReference,
+    validate?: ValidateLinkedOriginal, section?: string): Promise<RegisteredLinkedDocument> {
     const source = this.#registrationSource(actor, reference)
-    const {artifactId, mediaType, fileName} = await this.#recover(source, reference, undefined, section)
+    const original = await this.#recover(source, reference, undefined, section)
+    await validate?.(original)
+    const {artifactId, mediaType, fileName} = original
     return {artifactId, mediaType, fileName}
   }
 
-  async confirmInSection(actor: WorkforceActor, reference: ProviderDocumentReference,
+  confirmInSection(actor: WorkforceActor, reference: ProviderDocumentReference,
     section: string, artifactId: string): Promise<RegisteredLinkedDocument> {
+    return this.confirmRegistration(actor, reference, artifactId, section)
+  }
+
+  async confirmRegistration(actor: WorkforceActor, reference: ProviderDocumentReference,
+    artifactId: string, section?: string): Promise<RegisteredLinkedDocument> {
     const source = this.#registrationSource(actor, reference)
     const binding = await this.dependencies.repository.get({...source, section}, artifactId)
     if (!binding || binding.providerReference !== reference.providerReference || binding.documentReference !== reference.documentReference) {
@@ -180,7 +192,7 @@ export class LinkedDocumentManager {
       }
       const original = await provider.read(candidate.documentReference)
       if (!(original.bytes instanceof Uint8Array) || !original.bytes.byteLength
-        || original.bytes.byteLength > maxDocumentByteCount || !mediaTypeShape.test(original.mediaType)
+        || original.bytes.byteLength > maximumLinkedDocumentBytes || !mediaTypeShape.test(original.mediaType)
         || !safeFileName.test(original.fileName) || !original.fileName.trim()) throw new LinkedDocumentError('unavailable')
       const bytes = new Uint8Array(original.bytes)
       const computed = buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update(bytes).digest())
@@ -249,9 +261,9 @@ function createHttpDocumentReader(config: HttpLinkedDocumentProviderConfig, quic
     || endpoint.search || endpoint.hash || !endpoint.pathname.endsWith('/')) {
     throw new TypeError('A configured HTTPS document collection endpoint is required.')
   }
-  const maxBytes = config.maxBytes ?? maxDocumentByteCount
+  const maxBytes = config.maxBytes ?? maximumLinkedDocumentBytes
   const timeoutMs = config.timeoutMs ?? 8000
-  if (!Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > maxDocumentByteCount
+  if (!Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > maximumLinkedDocumentBytes
     || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 30000) {
     throw new TypeError('Linked document provider limits are invalid.')
   }

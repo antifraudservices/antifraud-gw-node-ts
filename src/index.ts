@@ -1165,6 +1165,7 @@ async function handleGatewayRequest(
         return
       }
       if (request.method === 'POST') {
+        if (input.invoiceCommunications?.servesInvoiceLinks) throw new InvoiceIndexError('unavailable')
         const body = await readJsonObject(request, 4096)
         if (url.search) throw new InvoiceIndexError('invalid')
         const {artifactId, providerReference, documentReference} = body

@@ -15,6 +15,7 @@
 // 13. An enrolled owner reads a bounded invoice page by encrypted POST. The same source cannot use direct GET and a withdrawn or foreign session cannot recover the reply.
 // 14. Start both real Antifraud portals. In Chromium, read the signed PDF, UBL and receipt, file and download fresh PDF and XML originals, and confirm the exact protected bytes. With registered invoice paging enabled, the BFF uses only encrypted POST for the index, proof and original bytes. A foreign tenant and a withdrawn session cannot reuse the download.
 // 15. An enrolled invoice writer submits the maximum-size PDF as a DIDComm attachment. The protected vault and index retain the exact bytes once, a foreign source or withdrawn writer cannot recover the receipt, and the direct upload route refuses the invoice.
+// 17. Preview and file a provider invoice through registered Communications. Deny substitutions, cross-tenant retrieval and revoked provider access.
 // 16. Recover a version-pinned original through encrypted chunks with source read scope. A foreign or withdrawn source cannot recover the same sealed response.
 
 import assert from 'node:assert/strict'
@@ -52,6 +53,7 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
   if (verifyUploadPost) assert.ok(!chRoot && process.env.ANTIFRAUD_TEST_NODE_SDK_CANDIDATE)
   const registeredInvoiceIndex = process.env.ANTIFRAUD_TEST_REGISTERED_INVOICE_INDEX === 'true'
   const registeredInvoiceUpload = process.env.ANTIFRAUD_TEST_REGISTERED_INVOICE_UPLOAD === 'true'
+  const registeredInvoiceLinks = process.env.ANTIFRAUD_TEST_REGISTERED_INVOICE_LINKS === 'true'
   const runAccounting = process.env.ANTIFRAUD_TEST_REAL_ERPNEXT === 'true'
   const zeroCheckout = process.env.ANTIFRAUD_TEST_ZERO_SANDBOX_CHECKOUT === 'true'
   const checkoutBundlePath = process.env.ANTIFRAUD_TEST_ZERO_CHECKOUT_INVOICE_BUNDLE
@@ -92,7 +94,7 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
     async digestString(data, algorithm) {return createHash(algorithm.replace('-', '').toLowerCase()).update(data).digest('hex')}, randomUUID,
   })
   const buyer = {tenantId: 'tenant:buyer', organizationReference: 'org:buyer', employeeReference: 'actor:buyer',
-    assignmentReference: 'assignment:buyer', groupReferences: ['group:billing'], capabilities: ['confidential-artifact:read', 'confidential-artifact:write', 'document-disclosure:manage'], active: true}
+    assignmentReference: 'assignment:buyer', groupReferences: ['group:billing'], capabilities: ['confidential-artifact:read', 'confidential-artifact:write', 'linked-document:register', 'document-disclosure:manage'], active: true}
   let current = buyer
   const foreign = {...buyer, tenantId: 'tenant:foreign'}
   const client = 'client:accounting'
@@ -234,7 +236,7 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
   const gatewayRequests = []
   const tokenIssuer = 'https://issuer.example.invalid/'
   const tokenAudience = 'https://gateway.example.invalid/document-source'
-  const tokenKeys = (chRoot || registeredInvoiceUpload) && generateKeyPairSync('rsa', {modulusLength: 2048})
+  const tokenKeys = (chRoot || registeredInvoiceUpload || registeredInvoiceLinks) && generateKeyPairSync('rsa', {modulusLength: 2048})
   const professionalRecipient = {tenantId: 'tenant:professional', organizationReference: 'org:clinic',
     employeeReference: 'employee:clinic', roleReference: 'role:clinician',
     assignmentReference: 'assignment:clinic', installationReference: 'installation:clinical'};
@@ -264,6 +266,12 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
   const erpCredential = issueToken('erp', workloadAudience, workloadScope)
   const otherInstallationCredential = issueToken('different-installation', workloadAudience, workloadScope)
   const uploadedFiles = new Map()
+  const providerReference = 'invoice-provider'
+  const documentReference = 'provider-invoice-42'
+  const linkRepository = new gateway.InMemoryLinkedDocumentRepository()
+  let providerBytes = Buffer.from('%PDF-1.4\nOriginal external invoice\n%%EOF')
+  let allowProvider = true
+  let providerReads = 0
   let putCount = 0
   async function listen(database) {
     const jobs = new gateway.FirestoreInvoiceCommunicationJobs(database, prefix)
@@ -305,6 +313,7 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
           invoiceIndexRepository: repository, invoiceProofs,
           invoiceCommunications: {firestore: database, prefix, ...(registeredInvoiceIndex ? {indexReads: true} : {}),
             ...(registeredInvoiceUpload ? {invoiceUploads: true} : {}),
+            ...(registeredInvoiceLinks ? {invoiceLinks: true} : {}),
             async resolveEnrollment(binding, actor) {
               const enrollment = await authenticate(binding.subject)
               assert.equal(actor.tenantId, enrollment.actor.tenantId)
@@ -323,8 +332,17 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
           artifacts, artifactsForTenant,
           disclosureRepository: gateway.createFirestoreDocumentDisclosureRepository(database, prefix, disclosureKeys),
           async recordWorkloadAccess(event) {assert.ok(event.actor.installationReference.startsWith('installation:'))},
-          linkedDocuments: new gateway.LinkedDocumentManager({repository: new gateway.InMemoryLinkedDocumentRepository(),
-            async resolveProvider() {}}),
+          linkedDocuments: new gateway.LinkedDocumentManager({repository: linkRepository,
+            async resolveProvider(source, provider, section, reference) {
+              if (!registeredInvoiceLinks || !allowProvider || source.tenantId !== buyer.tenantId
+                || source.organizationReference !== buyer.organizationReference || provider !== providerReference
+                || section !== undefined || reference !== documentReference) return
+              return {authorizationRevision: 'provider:active', async read() {
+                providerReads++
+                return {fileName: 'external.pdf', mediaType: 'application/pdf', bytes: providerBytes}
+              }}
+            },
+          }),
           async resolveDisclosureRecipient(reference) {return recipients.get(reference)}, async close() {},
         }
       }})
@@ -690,16 +708,23 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
           ].map(({name, mediaType, file}) => ({name, mediaType, artifactId: hash(file), original: file.toString('base64')})) : []
           const script = join(portals[0], 'tests/professional-checkout-receipt.browser.mjs')
           const browser = spawn(process.execPath, [script], {cwd: portal, stdio: ['pipe', 'inherit', 'inherit'], timeout: 75_000})
+          if (registeredInvoiceLinks) providerBytes = Buffer.from('%PDF-1.4\nGoverned invoice ' + label + '\n%%EOF')
+          const providerInvoice = registeredInvoiceLinks ? {providerReference, documentReference,
+            artifactId: hash(providerBytes), original: providerBytes.toString('base64')} : undefined
           browser.stdin.end(JSON.stringify({gatewayOrigin: restarted.baseUrl,
             artifactId: documents[0].contentId, ublArtifactId: documents[1].contentId,
             pdfBytes: pdfBytes.toString('base64'), ublBytes: files[1].bytes.toString('base64'), expectedBytes: checkoutReceipt.toString('base64'),
-            manualUploads,
-            buyerToken: registeredInvoiceUpload ? issueToken('buyer', tokenAudience, 'document:read-own document:register') : buyerCredential,
+            manualUploads, providerInvoice,
+            buyerToken: registeredInvoiceUpload || registeredInvoiceLinks ? issueToken('buyer', tokenAudience, 'document:read-own document:register') : buyerCredential,
             foreignToken: foreignCredential,
             custodyOrigin: 'http://127.0.0.1:' + custody.address().port, custodyKey: bridgeKey}))
           const [code, signal] = await once(browser, 'exit')
           assert.equal(signal, null)
           assert.equal(code, 0)
+          if (providerInvoice) {
+            assert.equal((await index.exactEntry(buyer, providerInvoice.artifactId)).origin, 'linked')
+            assert.equal(uploadedFiles.has(buyer.tenantId + '/' + providerInvoice.artifactId), false)
+          }
           for (const upload of manualUploads) {
             const filed = uploadedFiles.get(buyer.tenantId + '/' + upload.artifactId)
             assert.equal(filed.mediaType, upload.mediaType)
@@ -1012,6 +1037,56 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
     assert.equal((await restarted.post(retrieve, sealedDownload, buyerCredential)).status, 404)
     assert.equal((await restarted.post(retrieve, encrypted, uploadCredential)).status, 404)
     assert.equal(putCount, priorWrites + 1)
+  })
+
+  if (registeredInvoiceLinks) await t.test('pins the governed provider invoice and protects the filed reply', async () => {
+    current = buyer
+    providerBytes = Buffer.from('%PDF-1.4\nExternal invoice for the provider replacement check\n%%EOF')
+    const prepare = async (id, artifactId) => {
+      const message = structuredClone(payload)
+      message.id = message.jti = id
+      message.attachments[0].data.json.data = [{type: 'InvoiceIndex', id: 'invoices',
+        meta: {providerReference, documentReference, ...(artifactId ? {artifactId} : {}),
+          request: artifactId ? {method:'POST', operation:'register-indexed-invoice-link'}
+            : {method:'GET', operation:'preview-indexed-invoice-link'}}}]
+      return encrypt(await signRequest(message), sender, receiver)
+    }
+    const data = async envelope => {
+      const response = await restarted.post(retrieve, envelope, uploadCredential)
+      assert.equal(response.status, 200)
+      const decrypted = await cryptography.decryptJwe(JSON.parse(response.body).response,
+        {...sender.publicJWKey, dBytes:sender.secretKeyBytes})
+      const reply = Buffer.from(decrypted.decryptedBytes).toString()
+      assert.equal(await cryptography.verifyJws(reply, gatewaySigning.publicJWKey), true)
+      return cryptography.parseCompactJws(reply).payload.results[0]
+    }
+    const firstBytes = providerBytes
+    const preview = await prepare('external-invoice-preview')
+    assert.equal((await restarted.post(submit, preview, uploadCredential)).status, 202)
+    const {preview: inspected} = await data(preview)
+    assert.equal(inspected.artifactId, hash(firstBytes))
+    assert.equal(inspected.mediaType, 'application/pdf')
+    const stale = await prepare('external-stale-version', inspected.artifactId)
+    providerBytes = Buffer.from('%PDF-1.4\nReplacement external invoice\n%%EOF')
+    assert.equal((await restarted.post(submit, stale, uploadCredential)).status, 404)
+    const scope = {tenantId:buyer.tenantId, organizationReference:buyer.organizationReference}
+    assert.equal(await linkRepository.get(scope, inspected.artifactId), undefined)
+    providerBytes = firstBytes
+    const registered = await prepare('external-invoice-register', inspected.artifactId)
+    assert.equal((await restarted.post(submit, registered, uploadCredential)).status, 202)
+    assert.equal((await restarted.post(submit, registered, uploadCredential)).status, 202)
+    const {entry} = await data(registered)
+    assert.equal(entry.artifactId, inspected.artifactId)
+    assert.equal(entry.origin, 'linked')
+    const direct = await restarted.wire('/v1/document-index/invoices', {method:'POST', headers:{
+      authorization:'Bearer ' + uploadCredential, 'content-type':'application/json',
+    }, body:JSON.stringify({providerReference, documentReference})})
+    assert.equal(direct.status, 404)
+    const count = providerReads
+    assert.equal((await restarted.post(retrieve, registered, foreignUploadCredential)).status, 404)
+    allowProvider = false
+    assert.equal((await restarted.post(retrieve, registered, uploadCredential)).status, 404)
+    assert.equal(providerReads, count)
   })
 
 })
