@@ -1,4 +1,5 @@
 // Flow contract: the normal Gateway HTTP entry points accept short-lived, correctly purposed OAuth access tokens for an individual controller, a workforce member and an ERP connection. Registered live assignments supply all authority. Stale assignments, wrong audiences, clients, keys and scopes fail before reading a provider. Agreement export requires its own scope and a live grant. An automated invoice workload uses its own audience, exact operation scopes and live service admission. Unapproved provider originals are denied by the configured runtime. Uploaded originals and disclosures bind the exact tenant even if two tenants have the same organization reference. Invalid configured verification keys prevent the document Gateway from opening. An indexed agreement source requires the runtime section index and closes its resources if startup fails. Hosted document intake requires a configured scanner and quota reservation. An education original from a trusted source adapter is scanned before a private download can leave the Gateway. An invoice supplier uses a distinct access token audience and a current supplier admission, scoped to inline or linked delivery. The readiness route performs a bounded clean scan and fails if the named storage probe fails and withholds both scanner and storage diagnostics. Configured invoice Communications bind the authenticated client and current assignment before calling registered custody. Hosted invoice indices require the encrypted index read operation as well as registered custody before enabling document routes. A successful invoice upload returns evidence of an exact storage reread before publishing the index entry. The portal credential issuer admits only the live browser session with the signed source token claims.
+// A named Firestore runtime uses the exact client created at startup and closes the authority on a mismatched store.
 import assert from 'node:assert/strict'
 import {createHash, generateKeyPairSync, sign} from 'node:crypto'
 import {NodeManagedWallet} from 'antifraud-sdk-node-ts'
@@ -877,4 +878,19 @@ test('a named Personal deployment refuses jobs or settlement storage from anothe
     }}), /different document index profile/u)
   }
   assert.equal(closed, 2)
+})
+
+test('a named Firestore document runtime refuses another authority database before serving', async () => {
+  const environment = {ANTIFRAUD_RUNTIME:'documents', ANTIFRAUD_NETWORK_KIND:'test-network',
+    ANTIFRAUD_TEST_NETWORK_ENABLED:'true', ANTIFRAUD_DOCUMENT_INDEX_PROFILE:'personal',
+    ANTIFRAUD_DOCUMENT_SOURCE_MODULE:'/trusted/documents.mjs',
+    ANTIFRAUD_DOCUMENT_FIRESTORE_PROJECT_ID:'test-documents-project',
+    ANTIFRAUD_DOCUMENT_FIRESTORE_DATABASE_ID:'personal-documents-test'}
+  let closed = 0
+  await assert.rejects(createConfiguredAntifraudServer(environment, {async openDocuments(_path,_network,persistence,firestore) {
+    assert.equal(firestore.databaseId, 'personal-documents-test')
+    assert.equal(persistence.documentFirestore.projectId, 'test-documents-project')
+    return {documentFirestore:{databaseId:'professional-documents-test'}, async close(){ closed++ }}
+  }}), /configured Firestore client/u)
+  assert.equal(closed, 1)
 })

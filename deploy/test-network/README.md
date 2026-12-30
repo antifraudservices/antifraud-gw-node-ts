@@ -31,6 +31,8 @@ account. Run this separately for each profile with its own enrollment.
 node deploy/test-network/render-documents.mjs \
   --google-federation "$APPROVED_PERSONAL_PROVIDER_RESOURCE" \
   --google-service-account "$APPROVED_PERSONAL_SERVICE_ACCOUNT" \
+  --firestore-project "$APPROVED_PERSONAL_FIRESTORE_PROJECT" \
+  --firestore-database "$APPROVED_PERSONAL_FIRESTORE_DATABASE" \
   personal "$GATEWAY_IMAGE_BY_DIGEST" "$SCANNER_IMAGE_BY_DIGEST"
 ```
 
@@ -69,6 +71,18 @@ index. The returned `enrollment` and `proofRepository` are for the trusted
 registration and issuance processes. Additional section and settlement
 adapters can be supplied by the private module using the same profile.
 [Local Firestore profile test](../../test/firestore-invoice-index.emulator.mjs)
+
+The renderer's paired `--firestore-project` and `--firestore-database`
+flags configure an explicit named cloud database. Use each profile's
+approved resource from the private deployment inventory. The Gateway opens
+the Firestore client with those settings and passes it as the third argument
+to the authority module's `createDocumentServiceSource(networkKind,
+persistence, firestore)` export. Use that exact client in
+`createFirestoreDocumentServiceSource` and for the module's document,
+session, invoice job and settlement storage. The source returns
+`documentFirestore` and closes the client on shutdown. Startup rejects a
+different client for the source, invoice jobs or settlements. A deployment
+without named database settings retains its existing client ownership.
 
 Supply `communicationAuthority` from the deployment module. It authorizes
 registration changes and opens the approved custody reference for the

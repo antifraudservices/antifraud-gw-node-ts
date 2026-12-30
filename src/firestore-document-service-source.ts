@@ -98,6 +98,7 @@ export function createFirestoreDocumentServiceSource({
   })
   const source = {
     ...intake.source,
+    documentFirestore: firestore,
     resolveInvoiceIntakeCustody,
     artifacts,
     disclosureRepository: createFirestoreDocumentDisclosureRepository(firestore, prefix, keys),

@@ -8,6 +8,7 @@ export type GatewayPersistenceProfile = Readonly<{
   environment: GatewayPersistenceEnvironment
   collectionPrefix: string
   documentIndexProfile?: DocumentIndexProfile
+  documentFirestore?: Readonly<{projectId: string; databaseId: string}>
   enabled: boolean
   disposable: boolean
   retentionDays: number | null
@@ -34,7 +35,20 @@ export function resolveGatewayPersistenceProfile(
   )) {
     throw new Error('Unsupported document index profile for the configured runtime.')
   }
-  const scope: Pick<GatewayPersistenceProfile, 'documentIndexProfile'> = documentIndexProfile ? {documentIndexProfile} : {}
+  const projectId = environment.ANTIFRAUD_DOCUMENT_FIRESTORE_PROJECT_ID
+  const databaseId = environment.ANTIFRAUD_DOCUMENT_FIRESTORE_DATABASE_ID
+  let documentFirestore: GatewayPersistenceProfile['documentFirestore']
+  if (projectId !== undefined || databaseId !== undefined) {
+    if (!documentIndexProfile || !projectId || !databaseId || !/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/u.test(projectId)
+      || !/^[a-z][a-z0-9-]{2,61}[a-z0-9]$/u.test(databaseId)) {
+      throw new Error('A named Firestore project and database are required for the configured document profile.')
+    }
+    documentFirestore = {projectId, databaseId}
+  }
+  const scope: Pick<GatewayPersistenceProfile, 'documentIndexProfile' | 'documentFirestore'> = {
+    ...(documentIndexProfile ? {documentIndexProfile} : {}),
+    ...(documentFirestore ? {documentFirestore} : {}),
+  }
   const suffix = documentIndexProfile ? documentIndexProfile + '_' : ''
   if (networkKind === 'demo' || networkKind === 'test') {
     return {
