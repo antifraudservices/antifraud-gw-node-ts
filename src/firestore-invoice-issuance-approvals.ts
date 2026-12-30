@@ -1,6 +1,6 @@
 import {isDeepStrictEqual} from 'node:util'
 import type {Firestore} from '@google-cloud/firestore'
-import {assertSha3_384EvidenceContentId} from 'antifraud-data-utils-ts'
+import {assertSha3_384EvidenceContentId, encodeInvoiceDocumentManifest} from 'antifraud-data-utils-ts'
 import type {AgreementParticipant} from './agreement-proof-manager.js'
 import {participantKey} from './fulfillment-request-manager.js'
 import {filingReference, matches} from './governed-section-original.js'
@@ -162,12 +162,18 @@ export function createProfessionalLicenceInvoicePreparer({resolvePaymentDecision
     if (ids.size !== 3) return false
     try { for (const id of ids) assertSha3_384EvidenceContentId(id) } catch { return false }
 
-    const documents = [
-      {contentId: pdfContentId, role: 'invoice-pdf', mediaType: 'application/pdf'},
-      {contentId: ublContentId, role: 'invoice-ubl', mediaType: 'application/xml'},
-    ]
     const invoiceReference = invoiceIdentifier
-    const manifestBytes = new TextEncoder().encode(JSON.stringify({issuerReference, invoiceReference, documents}))
+    const documents = [
+      {contentId: pdfContentId, role: 'invoice-pdf', documentReference: invoiceReference, mediaType: 'application/pdf'},
+      {contentId: ublContentId, role: 'invoice-ubl', documentReference: invoiceReference, mediaType: 'application/xml'},
+    ] as const
+    let manifestBytes: Uint8Array
+    try {
+      manifestBytes = encodeInvoiceDocumentManifest({issuerReference, invoiceReference, documents})
+    } catch (error) {
+      if (error instanceof TypeError) return false
+      throw error
+    }
     const decision = await resolvePaymentDecision(exact)
     if (!decision) return false
     return approve({decisionReference: decision.decisionReference, request: {

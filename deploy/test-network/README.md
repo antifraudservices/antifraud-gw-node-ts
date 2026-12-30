@@ -90,6 +90,16 @@ both profiles use the same Firestore project. Existing unqualified stores
 require an explicit migration before their records can appear in these
 new profile-specific indexes.
 
+Enable signed invoice issuance by supplying `invoiceIssuanceAuthority`
+when composing the named Firestore source. Supply the current approval and
+withdrawal checks and a signer-key resolver bound to the exact employee
+assignment. The source returns a trusted `invoiceIssuanceApprovals` writer
+for the billing authority. The Gateway uses the same protected profile for
+the approval, signing request, recipient originals and proof. Review and
+registration use registered encrypted Communications. Paid licence approvals
+use the canonical invoice manifest for the PDF and UBL. The payment receipt
+remains separate evidence linked to that invoice.
+
 The approved scanner image must contain `clamd` and a current verified
 signature database accessible to UID 1000 at `/var/lib/clamav`. The
 scanner receives original bytes over a pod-local Unix socket. The readiness

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Compose governed invoice issuance from the named document profile and use the canonical PDF and UBL manifest for paid licence approvals.
+
 - Bind invoice settlement and receipt recording to the named Firestore document profile and registered encrypted Communications.
 
 - Require a successful read of the named invoice index as well as a clean scanner probe for document Gateway readiness.
