@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Require the host-scoped SOS Vault for configured invoice originals, protected metadata, issuance approvals, signing requests and signature evidence. Check Vault and authority storage readiness and close both connections on shutdown.
+
 - Bind the exact PDF and UBL invoice proof in one SOS Vault transaction and preserve the committed pair after issuance approval withdrawal.
 
 - Store invoice signing approvals and addressed signing requests in the SOS Vault with the existing approval and withdrawal policy.

@@ -58,19 +58,24 @@ counting the cloud identity as verified.
 
 The private module can return the `source` from
 `createFirestoreDocumentServiceSource`. Pass through the Gateway's
-`persistence` argument. The helper binds invoice metadata, originals,
-proofs, admissions, grants, quotas, linked provider admissions, workload
-audit and encrypted Communication jobs to that profile. Supply the
-deployment Firestore client, tenant wallet, protected storage keys, current
+`persistence` argument. Open the deployment's SOS PostgreSQL Vault under
+`persistence.vaultScope` and pass its repository as `invoiceVault` and its
+pool cleanup as `closeInvoiceVault`. The Vault holds invoice metadata,
+originals, issuance approvals, signing requests and proofs. The named
+Firestore client still provides admissions, grants, quotas, linked provider
+admissions, workload audit, settlement and encrypted Communication jobs.
+Supply the tenant wallet, protected storage keys, current
 enrollment, approved issuer decision and key resolvers, registered
 cryptography, provider reader and quota policy from the private module.
 The helper verifies the canonical detached proof against enrolled issuer keys
 and exact originals. A superseded key can verify its historical original
 while its enrollment remains trusted. Withdrawal stops verification in that
 index. The returned `enrollment` and `proofRepository` are for the trusted
-registration and issuance processes. Additional section and settlement
-adapters can be supplied by the private module using the same profile.
-[Local Firestore profile test](../../test/firestore-invoice-index.emulator.mjs)
+registration and issuance processes. Before switching an existing host,
+verify whether its former stores contain data. If they do, reconcile
+originals, invoice metadata, approvals, requests and proof pairs into the
+approved Vault and verify exact readback before cutover.
+[Local configured profile test](../../test/firestore-invoice-index.emulator.mjs)
 
 The renderer's paired `--firestore-project` and `--firestore-database`
 flags configure an explicit named cloud database. Use each profile's
@@ -82,7 +87,9 @@ Firestore adapter opens the named client through
 adapter for the module's document and session storage. Pass the adapter as
 `storage` to `createFirestoreDocumentServiceSource`. The source reports its
 database target and closes the client on shutdown. Startup rejects an adapter
-with a different target.
+with a different target or a missing invoice Vault. Readiness requires both
+backends. The local configured profile test uses a loopback PostgreSQL Vault
+and a local Firestore emulator.
 
 Supply `communicationAuthority` from the deployment module. It authorizes
 registration changes and opens the approved custody reference for the

@@ -3,32 +3,34 @@ import {decodeInvoiceDocumentManifest, verifyInvoiceDocumentManifest} from 'anti
 import type {ICryptography} from 'antifraud-data-utils-ts/cryptography'
 import type {DocumentServiceSource} from './configured-server.js'
 import {
-  ConfidentialArtifactStore, FirestoreGatewayDocumentBackend, NamespacedGatewayDocumentStore, isScopedVaultPrefix,
+  FirestoreGatewayDocumentBackend, NamespacedGatewayDocumentStore, isScopedVaultPrefix,
   type ConfidentialArtifactWallet, type GatewayPersistenceProfile,
 } from './demo-persistence.js'
 import {createFirestoreDocumentUploadQuota} from './document-upload-quota.js'
-import {GatewayDocumentObjectBackend} from './durable-demo-adapters.js'
 import {createFirestoreDocumentDisclosureRepository} from './firestore-document-disclosure-repository.js'
 import {createFirestoreInvoiceCommunicationAdmissions, type InvoiceCommunicationAdmissionAuthority} from './firestore-invoice-communication-admissions.js'
 import {FirestoreInvoiceCommunicationJobs} from './firestore-invoice-communication-jobs.js'
 import {createInvoiceOfflineExports} from './invoice-offline-exports.js'
-import {firestoreInvoiceDocumentIndexCollection} from './firestore-invoice-document-index.js'
 import {createFirestoreInvoiceIntakeProfile, type FirestoreInvoiceIntakeConfiguration} from './firestore-invoice-intake-profile.js'
-import {createFirestoreInvoiceIssuanceApprovals} from './firestore-invoice-issuance-approvals.js'
 import {createFirestoreInvoiceIssuerTrust, type InvoiceIssuerEnrollmentAuthority} from './firestore-invoice-issuer-trust.js'
-import {createFirestoreInvoiceProofRepository} from './firestore-invoice-proof-repository.js'
 import {createFirestoreInvoiceSettlements, type InvoiceSettlementAuthority} from './firestore-invoice-settlement.js'
 import {createFirestoreInvoiceWorkloadAudit} from './firestore-invoice-workload-audit.js'
 import {createFirestoreLinkedDocumentRepository} from './firestore-linked-document-repository.js'
 import {createAdmittedLinkedProviderResolver, createFirestoreLinkedProviderAdmissions} from './firestore-linked-provider-admissions.js'
+import type {InvoiceIssuanceApprovalAuthority} from './invoice-issuance-approvals.js'
 import type {InvoiceIssuingDependencies} from './invoice-issuing-manager.js'
 import type {InvoiceProofAuthority} from './invoice-proof-verification.js'
 import {LinkedDocumentManager} from './linked-document-manager.js'
 import {createStripeSandboxProfessionalLicenceInvoiceAuthority} from './professional-licence-invoice-authority.js'
+import {createVaultConfidentialArtifactStore} from './vault-confidential-artifacts.js'
+import {createVaultInvoiceDocumentIndexRepository} from './vault-invoice-document-index.js'
+import {createVaultInvoiceIssuanceApprovals} from './vault-invoice-issuance-approvals.js'
+import {createVaultInvoiceProofRepository} from './vault-invoice-proof-repository.js'
+import type {ProtectedIndexVault} from './vault-protected-document-index.js'
 
 type InvoiceProofOptions = Pick<NonNullable<DocumentServiceSource['invoiceProofs']>,
   'fulfillmentAcceptance' | 'accountingSupplierIdentity' | 'readOfflineStatus' | 'readOfflineFulfillmentStatus'>
-type InvoiceIssuanceAuthority = Pick<Parameters<typeof createFirestoreInvoiceIssuanceApprovals>[3],
+type InvoiceIssuanceAuthority = Pick<InvoiceIssuanceApprovalAuthority,
   'authorizeApproval' | 'authorizeWithdrawal'> & Pick<InvoiceIssuingDependencies, 'resolveSignerKey'>
 
 type ProfessionalLicenceAuthorityOptions = Omit<Parameters<typeof createStripeSandboxProfessionalLicenceInvoiceAuthority>[0],
@@ -41,10 +43,12 @@ export function openFirestoreDocumentStorage(target: NonNullable<GatewayPersiste
   return Object.freeze({client: new Firestore(settings), target: settings})
 }
 
-export type FirestoreDocumentServiceConfiguration = Omit<FirestoreInvoiceIntakeConfiguration, 'firestore' | 'prefix'> & Readonly<{
+export type FirestoreDocumentServiceConfiguration = Omit<FirestoreInvoiceIntakeConfiguration, 'firestore' | 'prefix' | 'invoiceIndexRepository'> & Readonly<{
   firestore?: Firestore
   storage?: FirestoreDocumentStorage
   persistence: GatewayPersistenceProfile
+  invoiceVault: ProtectedIndexVault
+  closeInvoiceVault?: () => Promise<void>
   wallet: ConfidentialArtifactWallet
   limitsFor: Parameters<typeof createFirestoreDocumentUploadQuota>[3]
   openLinkedReader: NonNullable<DocumentServiceSource['linkedProviderAuthority']>['openReader']
@@ -61,13 +65,17 @@ export type FirestoreDocumentServiceConfiguration = Omit<FirestoreInvoiceIntakeC
 
 /** Compose the durable document adapters under the Gateway's named deployment profile. */
 export function createFirestoreDocumentServiceSource({
-  firestore: injectedFirestore, storage, persistence, keys, trust, authority, wallet, limitsFor, openLinkedReader, cryptography, invoiceIssuerEnrollment,
+  firestore: injectedFirestore, storage, persistence, invoiceVault, closeInvoiceVault, keys, trust, authority, wallet, limitsFor, openLinkedReader, cryptography, invoiceIssuerEnrollment,
   invoiceProofs, resolveInvoiceIntakeCustody, invoiceIssuanceAuthority, invoiceSettlementAuthority, communicationAuthority, invoiceCommunications,
 }: FirestoreDocumentServiceConfiguration) {
-  const {collectionPrefix: prefix, documentIndexProfile: profile, environment, documentFirestore: target} = persistence
-  if (!persistence.enabled || persistence.disposable || environment === 'demo' || prefix !== persistence.vaultScope + '__'
+  const {collectionPrefix: prefix, documentIndexProfile: profile, environment, documentFirestore: target, vaultScope} = persistence
+  if (!persistence.enabled || persistence.disposable || environment === 'demo' || !vaultScope || prefix !== vaultScope + '__'
     || (profile !== 'personal' && profile !== 'professional') || !isScopedVaultPrefix(prefix)) {
     throw new Error('Document service storage requires a named, enabled deployment profile.')
+  }
+  if (!invoiceVault || typeof invoiceVault.get !== 'function' || typeof invoiceVault.query !== 'function'
+    || typeof invoiceVault.transactVaultDocuments !== 'function') {
+    throw new Error('Document service storage requires the configured invoice Vault repository.')
   }
   const firestore = storage?.client ?? injectedFirestore
   if (!firestore || (storage && injectedFirestore)
@@ -94,9 +102,10 @@ export function createFirestoreDocumentServiceSource({
     || typeof invoiceSettlementAuthority.readVerifiedReceipt !== 'function')) {
     throw new Error('Invoice settlements require authoritative adjudication and receipt readback.')
   }
-  const intake = createFirestoreInvoiceIntakeProfile({firestore, prefix, keys, trust, authority})
+  const invoiceIndexRepository = createVaultInvoiceDocumentIndexRepository(invoiceVault, vaultScope, keys)
+  const intake = createFirestoreInvoiceIntakeProfile({firestore, prefix, keys, trust, authority, invoiceIndexRepository})
   const communications = createFirestoreInvoiceCommunicationAdmissions(firestore, prefix, keys, communicationAuthority)
-  const proofRepository = createFirestoreInvoiceProofRepository(firestore, prefix, keys)
+  const proofRepository = createVaultInvoiceProofRepository(invoiceVault, vaultScope, keys)
   const invoiceIssuers = createFirestoreInvoiceIssuerTrust(firestore, prefix, keys, invoiceIssuerEnrollment)
   const providers = createFirestoreLinkedProviderAdmissions(firestore, prefix, keys)
   const linkedDocuments = new LinkedDocumentManager({
@@ -104,7 +113,7 @@ export function createFirestoreDocumentServiceSource({
     resolveProvider: createAdmittedLinkedProviderResolver(providers, openLinkedReader),
   })
   const documents = new NamespacedGatewayDocumentStore(new FirestoreGatewayDocumentBackend(firestore), prefix)
-  const artifacts = new ConfidentialArtifactStore({objects: new GatewayDocumentObjectBackend(documents), objectPrefix: prefix, wallet})
+  const artifacts = createVaultConfidentialArtifactStore({vault: invoiceVault, vaultScope, wallet})
   const proofAuthority = {
     resolveTrustedIssuer: invoiceIssuers.resolveTrustedIssuer,
     verify: input => verifyInvoiceDocumentManifest(input, cryptography),
@@ -114,7 +123,7 @@ export function createFirestoreDocumentServiceSource({
     },
   } satisfies InvoiceProofAuthority
   const decodeManifest: InvoiceIssuingDependencies['decodeManifest'] = bytes => decodeInvoiceDocumentManifest(bytes).manifest
-  const invoiceIssuanceApprovals = invoiceIssuanceAuthority && createFirestoreInvoiceIssuanceApprovals(firestore, prefix, keys, {
+  const invoiceIssuanceApprovals = invoiceIssuanceAuthority && createVaultInvoiceIssuanceApprovals(invoiceVault, vaultScope, keys, {
     decodeManifest,
     authorizeApproval: invoiceIssuanceAuthority.authorizeApproval.bind(invoiceIssuanceAuthority),
     authorizeWithdrawal: invoiceIssuanceAuthority.authorizeWithdrawal.bind(invoiceIssuanceAuthority),
@@ -155,9 +164,18 @@ export function createFirestoreDocumentServiceSource({
       resolveDisclosureEnrollment: communications.resolveDisclosureEnrollment,
     },
     async checkStorageReadiness() {
-      await firestore.collection(prefix + firestoreInvoiceDocumentIndexCollection).select().limit(1).get()
+      await Promise.all([
+        invoiceVault.get(prefix + 'documents', 'storage-readiness', 'invoice_document_index'),
+        firestore.collection(prefix + 'invoice_communication_admissions').select().limit(1).get(),
+      ])
     },
-    close: () => firestore.terminate(),
+    async close() {
+      try {
+        await closeInvoiceVault?.()
+      } finally {
+        await firestore.terminate()
+      }
+    },
   } satisfies DocumentServiceSource
   function openProfessionalLicenceInvoiceAuthority({
     buyerGatewayOrigin, readActiveEnrollment, ...paymentAuthority

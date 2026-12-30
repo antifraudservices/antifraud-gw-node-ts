@@ -1786,16 +1786,15 @@ the same delivery complete to the original recipient. Both recipients
 downloaded their exact PDFs and ERPNext enforced the separate accounting
 grants. This run used a synthetic controller and local Firestore.
 
-Use `createFirestoreInvoiceIntakeProfile` in the deployment-owned
-module exported as `createDocumentServiceSource`. Pass the authorized
-Firestore client, collection prefix, protected index keys, four distinct
-token trust configurations when the accounting workload is enabled, and
-the deployment's current controller, assignment and identity authorities.
-The returned `source` provides document token authentication, addressed
-intake and the private invoice index. Compose it with the deployment's
-confidential artifact storage, approved link reader, disclosure repository,
-quota, proof authorities and lifecycle cleanup. The hosted runtime still
-requires the configured scanner and tenant-scoped original storage.
+Use `createFirestoreDocumentServiceSource` in the deployment-owned
+module exported as `createDocumentServiceSource`. Supply the named
+Firestore authority storage and the host's SOS Vault repository with ordered
+cursor support. The Vault owns confidential originals, invoice metadata,
+issuance approvals, signing requests and proofs. The module also supplies
+the protected index keys, tenant wallet, approved link reader, token trust
+configurations and current controller, assignment and identity authorities.
+The hosted runtime requires the configured scanner and tenant-scoped
+original storage.
 
 The returned `enrollment` exposes writers for the supplier service,
 recipient destination and exact token bindings. Keep them in trusted
