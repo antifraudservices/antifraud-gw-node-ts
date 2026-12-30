@@ -83,7 +83,16 @@ export async function importDisclosedInvoices({discover, readInvoice, manifestVe
   const pairs = (await discover()).filter(
     pair => pair.sourceOrganizationReference === destination.profile.source_organization_reference,
   )
-  const importPair = pair => importAuthorizedInvoice({...destination, read: () => readInvoice(pair)})
+  const importPair = pair => {
+    const {sourceOrganizationReference, manifestVersion} = pair
+    return importAuthorizedInvoice({...destination, async read() {
+      const current = await readInvoice(pair)
+      if (current.sourceOrganizationReference !== sourceOrganizationReference || current.manifestVersion !== manifestVersion) {
+        throw new Error('The verified invoice does not match the selected source and version.')
+      }
+      return current
+    }})
+  }
   if (manifestVersion !== undefined) {
     const pair = pairs.find(candidate => candidate.manifestVersion === manifestVersion)
     if (!pair) throw new Error('No verified invoice matches the selected source and version.')
@@ -127,24 +136,21 @@ async function run(configPath, manifestVersion) {
     throw new Error('Install the approved SDK with invoice discovery and draft readback.')
   }
   const custodyPath = process.env.ANTIFRAUD_ACCOUNTING_COMMUNICATION_MODULE
-  let invoiceCommunication
-  if (custodyPath !== undefined) {
-    if (!isAbsolute(custodyPath) || !/\.m?js$/u.test(custodyPath)
-      || typeof sdk.AntifraudGatewayClient.prototype.prepareDisclosedInvoiceVerification !== 'function') {
-      throw new Error('Encrypted accounting requires an approved custody module and compatible SDK.')
-    }
-    const {openRegisteredInvoiceCommunication} = await import(pathToFileURL(custodyPath).href)
-    if (typeof openRegisteredInvoiceCommunication !== 'function') throw new Error('Missing registered accounting custody.')
-    invoiceCommunication = await openRegisteredInvoiceCommunication()
-    if (typeof invoiceCommunication?.seal !== 'function' || typeof invoiceCommunication?.openVerifiedReply !== 'function') {
-      throw new Error('Missing registered accounting custody.')
-    }
+  if (!custodyPath || !isAbsolute(custodyPath) || !/\.m?js$/u.test(custodyPath)
+    || typeof sdk.AntifraudGatewayClient.prototype.prepareDisclosedInvoiceVerification !== 'function') {
+    throw new Error('Encrypted accounting requires an approved custody module and compatible SDK.')
+  }
+  const {openRegisteredInvoiceCommunication} = await import(pathToFileURL(custodyPath).href)
+  if (typeof openRegisteredInvoiceCommunication !== 'function') throw new Error('Missing registered accounting custody.')
+  const invoiceCommunication = await openRegisteredInvoiceCommunication()
+  if (typeof invoiceCommunication?.seal !== 'function' || typeof invoiceCommunication?.openVerifiedReply !== 'function') {
+    throw new Error('Missing registered accounting custody.')
   }
   const client = new sdk.AntifraudGatewayClient({
     baseUrl: config.gatewayOrigin,
     bearerCredential: async () => bearer,
     allowLocalTestEndpoint: config.allowLoopbackTest === true,
-    ...(invoiceCommunication ? {invoiceCommunication} : {}),
+    invoiceCommunication,
   })
   return importDisclosedInvoices({
     ...createDisclosedInvoiceSource(sdk, client, config.profile?.require_checkout_receipt === true),
