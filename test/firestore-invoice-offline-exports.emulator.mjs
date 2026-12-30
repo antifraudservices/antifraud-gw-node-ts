@@ -8,7 +8,8 @@ import {createHash, randomBytes, randomUUID} from 'node:crypto'
 import test from 'node:test'
 import {Firestore} from '@google-cloud/firestore'
 import {buildSha3_384EvidenceContentIdFromDigest} from 'antifraud-data-utils-ts'
-import {createFirestoreInvoiceOfflineExports, offlineExportChunkSize} from '../dist/firestore-invoice-offline-exports.js'
+import {FirestoreGatewayDocumentBackend, NamespacedGatewayDocumentStore} from '../dist/demo-persistence.js'
+import {createInvoiceOfflineExports, offlineExportChunkSize} from '../dist/invoice-offline-exports.js'
 
 const contentId = bytes => buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update(bytes).digest())
 
@@ -18,10 +19,10 @@ test('persists only a complete encrypted version-bound export across Gateway rec
   const database = new Firestore({projectId})
   const independent = new Firestore({projectId})
   t.after(() => Promise.all([database.terminate(), independent.terminate()]))
-  const prefix = 'offline_' + randomUUID().replaceAll('-', '') + '_'
+  const prefix = 'dev_test_offline-' + randomUUID().replaceAll('-', '') + '__'
   const keys = {encryptionKey: randomBytes(32), indexKey: randomBytes(32)}
-  const writer = createFirestoreInvoiceOfflineExports(database, prefix, keys)
-  const reader = createFirestoreInvoiceOfflineExports(independent, prefix, keys)
+  const writer = createInvoiceOfflineExports(new NamespacedGatewayDocumentStore(new FirestoreGatewayDocumentBackend(database), prefix), keys)
+  const reader = createInvoiceOfflineExports(new NamespacedGatewayDocumentStore(new FirestoreGatewayDocumentBackend(independent), prefix), keys)
   const scope = {tenantId: 'tenant:holder', organizationReference: 'org:holder', employeeReference: 'actor:holder',
     assignmentReference: 'assignment:holder', clientId: 'client:personal', enrollmentVersion: 'enrollment:current'}
   const selection = {handle: randomUUID(), artifactId: contentId('invoiced PDF'), manifestVersion: contentId('signed version')}

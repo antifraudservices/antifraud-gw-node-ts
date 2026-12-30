@@ -108,7 +108,8 @@ type DocumentCreate = Readonly<{collection: string; id: string; value: object}>
 
 export interface GatewayDocumentBackend {
   createBatch?(documents: readonly DocumentCreate[]): Promise<void>
-  update?<T extends object>(collection: string, id: string, apply: (current: T | undefined) => T): Promise<T>
+  /** Returning the current value leaves the record untouched. */
+  update?<T extends object>(collection: string, id: string, apply: (current: Readonly<T> | undefined) => T): Promise<T>
   create(collection: string, id: string, value: object): Promise<void>
   read(collection: string, id: string): Promise<object | undefined>
   list(collection: string): Promise<readonly Readonly<{id: string; value: object}>[]>
@@ -137,11 +138,11 @@ export class InMemoryGatewayDocumentBackend implements GatewayDocumentBackend {
     target.set(id, structuredClone(value))
   }
 
-  async update<T extends object>(collection: string, id: string, apply: (current: T | undefined) => T): Promise<T> {
+  async update<T extends object>(collection: string, id: string, apply: (current: Readonly<T> | undefined) => T): Promise<T> {
     const target = this.#collection(collection)
-    const current = target.get(id) as T | undefined
-    const next = apply(structuredClone(current))
-    target.set(id, structuredClone(next))
+    const current = structuredClone(target.get(id) as T | undefined)
+    const next = apply(current)
+    if (next !== current) target.set(id, structuredClone(next))
     return next
   }
 
@@ -247,14 +248,14 @@ export class FirestoreGatewayDocumentBackend implements GatewayDocumentBackend {
     }
   }
 
-  async update<T extends object>(collection: string, id: string, apply: (current: T | undefined) => T): Promise<T> {
+  async update<T extends object>(collection: string, id: string, apply: (current: Readonly<T> | undefined) => T): Promise<T> {
     if (!this.firestore.runTransaction) throw new Error('Document storage requires transaction support.')
     const reference = this.firestore.collection(collection).doc(id)
     return this.firestore.runTransaction(async transaction => {
       const snapshot = await transaction.get(reference)
-      const current = snapshot.exists ? snapshot.data() as T | undefined : undefined
-      const next = apply(structuredClone(current))
-      transaction.set(reference, structuredClone(next))
+      const current = structuredClone(snapshot.exists ? snapshot.data() as T | undefined : undefined)
+      const next = apply(current)
+      if (next !== current) transaction.set(reference, structuredClone(next))
       return next
     })
   }
@@ -308,7 +309,7 @@ export class NamespacedGatewayDocumentStore {
     return this.backend.create(this.#collection(collection), id, value)
   }
 
-  update<T extends object>(collection: string, id: string, apply: (current: T | undefined) => T): Promise<T> {
+  update<T extends object>(collection: string, id: string, apply: (current: Readonly<T> | undefined) => T): Promise<T> {
     if (!this.backend.update) throw new Error('Document storage requires transaction support.')
     return this.backend.update(this.#collection(collection), id, apply)
   }

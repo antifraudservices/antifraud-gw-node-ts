@@ -11,7 +11,7 @@ import {GatewayDocumentObjectBackend} from './durable-demo-adapters.js'
 import {createFirestoreDocumentDisclosureRepository} from './firestore-document-disclosure-repository.js'
 import {createFirestoreInvoiceCommunicationAdmissions, type InvoiceCommunicationAdmissionAuthority} from './firestore-invoice-communication-admissions.js'
 import {FirestoreInvoiceCommunicationJobs} from './firestore-invoice-communication-jobs.js'
-import {createFirestoreInvoiceOfflineExports} from './firestore-invoice-offline-exports.js'
+import {createInvoiceOfflineExports} from './invoice-offline-exports.js'
 import {firestoreInvoiceDocumentIndexCollection} from './firestore-invoice-document-index.js'
 import {createFirestoreInvoiceIntakeProfile, type FirestoreInvoiceIntakeConfiguration} from './firestore-invoice-intake-profile.js'
 import {createFirestoreInvoiceIssuanceApprovals} from './firestore-invoice-issuance-approvals.js'
@@ -52,7 +52,7 @@ export type FirestoreDocumentServiceConfiguration = Omit<FirestoreInvoiceIntakeC
   invoiceSettlementAuthority?: InvoiceSettlementAuthority
   communicationAuthority: InvoiceCommunicationAdmissionAuthority
   invoiceCommunications?: Omit<NonNullable<DocumentServiceSource['invoiceCommunications']>,
-    'jobs' | 'prefix' | 'invoiceOfflinePackages' | 'indexReads' | 'invoiceGrants' | 'invoiceIssuance' | 'settlements' | 'receiptRecording' | 'resolveEnrollment' | 'resolveDisclosureEnrollment'> & Readonly<{invoiceOfflinePackages?: {keys: Parameters<typeof createFirestoreInvoiceOfflineExports>[2]}}>
+    'jobs' | 'prefix' | 'invoiceOfflinePackages' | 'indexReads' | 'invoiceGrants' | 'invoiceIssuance' | 'settlements' | 'receiptRecording' | 'resolveEnrollment' | 'resolveDisclosureEnrollment'> & Readonly<{invoiceOfflinePackages?: {keys: Parameters<typeof createInvoiceOfflineExports>[1]}}>
 }>
 
 /** Compose the durable document adapters under the Gateway's named deployment profile. */
@@ -142,7 +142,7 @@ export function createFirestoreDocumentServiceSource({
     invoiceCommunications: {
       ...invoiceCommunications, jobs: new FirestoreInvoiceCommunicationJobs(firestore, prefix), prefix, indexReads: true, invoiceGrants: true,
       invoiceOfflinePackages: invoiceCommunications?.invoiceOfflinePackages
-        ? createFirestoreInvoiceOfflineExports(firestore, prefix, invoiceCommunications.invoiceOfflinePackages.keys)
+        ? createInvoiceOfflineExports(documents, invoiceCommunications.invoiceOfflinePackages.keys)
         : undefined,
       invoiceIssuance: invoiceIssuanceApprovals ? true : undefined,
       settlements: invoiceSettlementAuthority ? true : undefined,

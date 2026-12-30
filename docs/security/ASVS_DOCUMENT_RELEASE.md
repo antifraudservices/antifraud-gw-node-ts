@@ -466,6 +466,15 @@ V8.3.1. [Configured runtime](../../test/document-access-token-resolver.test.mjs)
 [storage scope](../../test/firestore-invoice-index.emulator.mjs) and
 [encrypted transport](../../test/firestore-invoice-communication-http.emulator.mjs).
 
+The offline export manager uses the existing host-scoped document store in
+memory and Firestore. The local checks verify that concurrent preparations
+yield one complete archive, that an independent reader receives the exact
+bytes, and that alternate tenant or host scope, expired access and
+substituted Firestore chunks fail closed. The Firestore integration also
+checks that stored publication and part records carry the configured
+expiration field. [In-memory host isolation](../../test/invoice-offline-export-storage.test.mjs),
+[Firestore restart and protected parts](../../test/firestore-invoice-offline-exports.emulator.mjs).
+
 ## Next release checks
 
 | Boundary | Evidence needed in Test Network |
