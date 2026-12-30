@@ -1,4 +1,4 @@
-// Flow contract: the same registered seller, delivery custody and buyer enrollment serves quote readiness and addressed invoice approval. Missing custody, a mismatched invoice or Offer, and enrollment changes withhold delivery before consulting the payment provider. A withdrawn Offer stops release during Stripe verification or at the final Checkout handoff.
+// Flow contract: the same registered seller, delivery custody and buyer enrollment serves quote readiness and addressed invoice approval. Missing custody, a mismatched invoice or Offer, and enrollment changes withhold delivery before consulting the payment provider. A withdrawn Offer stops release during Stripe verification or at the final Checkout handoff. The composed Stripe authority uses the enrolled issuer credential at the open and paid boundaries before releasing the destination or preparing invoice issuance.
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
 import test from 'node:test'
@@ -21,7 +21,7 @@ const payment = {...invoice, offerId, checkoutSessionId: 'cs_test_registered_che
     paymentStatus: 'paid', amountTotalMinor: 250, currency: 'CAD', verifiedAt: '2026-12-29T22:00:00.000Z'}}
 const communication = {async seal() {return 'sealed-fixture'}, async openVerifiedReply() {return 'reply-fixture'}}
 
-function fixture(verifyOpenCheckout) {
+function fixture(verifyOpenCheckout, buildAuthority = gateway.createProfessionalLicenceInvoiceAuthority) {
   const stages = []
   const reads = []
   const signed = []
@@ -49,7 +49,7 @@ function fixture(verifyOpenCheckout) {
   let present = true
   let offerActive = true
   let expireDuringOffer = false
-  const authority = gateway.createProfessionalLicenceInvoiceAuthority({
+  const authority = buildAuthority({
     verifyOpenCheckout,
     async readActiveEnrollment(input) {
       if (present && input.issuerReference === issuerReference) return enrollment
@@ -179,4 +179,54 @@ test('withdraws Checkout when Offer authority changes during provider verificati
   assert.ok(ready)
   available.withdrawOffer()
   assert.equal(await ready.isCurrent(), false)
+})
+
+test('composes the open and paid Stripe checks with the same independently enrolled issuer', async () => {
+  const checkoutUrl = 'https://checkout.stripe.com/c/pay/' + payment.checkoutSessionId + '#opaque'
+  const checkout = {checkoutSessionId: payment.checkoutSessionId, amountTotalMinor: 250,
+    quantity: 2, currency: 'CAD', checkoutUrl}
+  const approvals = []
+  const credentialReads = []
+  const providerReads = []
+  let paid = false
+  let withdrawDuringProviderRead = false
+  const {authority, stages, withdrawOffer} = fixture(undefined, dependencies =>
+    gateway.createStripeSandboxProfessionalLicenceInvoiceAuthority({
+      ...dependencies,
+      async readCurrentApproval(input) {
+        approvals.push(input)
+        return {decisionReference: 'approval:confirmed-order', expiresAt: 1924992000000}
+      },
+      async readStripeCredential(issuer) {
+        credentialReads.push(issuer)
+        return 'rk_test_issuer_fixture'
+      },
+      async fetch(url, request) {
+        assert.equal(url, 'https://api.stripe.com/v1/checkout/sessions/' + payment.checkoutSessionId)
+        assert.equal(request.headers.authorization, 'Bearer rk_test_issuer_fixture')
+        providerReads.push(paid ? 'paid' : 'open')
+        if (withdrawDuringProviderRead) withdrawOffer()
+        return Response.json({id: payment.checkoutSessionId, mode: 'payment', livemode: false,
+          client_reference_id: 'professional-buyer', metadata: {offerId, quantity: '2'},
+          amount_total: 250, currency: 'cad', url: paid ? null : checkoutUrl,
+          status: paid ? 'complete' : 'open', payment_status: paid ? 'paid' : 'unpaid'})
+      },
+    }))
+  assert.equal(await authority.resolveLicenseInvoiceDeliveryReadiness({...offer, checkout: {...checkout, checkoutUrl: undefined}}), undefined)
+  assert.equal(providerReads.length, 0)
+  assert.equal((await authority.resolveLicenseInvoiceDeliveryReadiness({...offer, checkout})).recipientIndexReference, recipientIndexReference)
+  const delivery = await authority.resolveLicenseInvoiceDelivery(invoice)
+  await assert.rejects(delivery.prepareInvoiceIssuance(payment), /does not match the issued/u)
+  assert.equal(stages.length, 0)
+  paid = true
+  assert.equal(await delivery.prepareInvoiceIssuance(payment), true)
+  assert.deepEqual(providerReads, ['open', 'open', 'paid'])
+  assert.deepEqual(credentialReads, [issuerReference, issuerReference, issuerReference])
+  assert.deepEqual(approvals, [payment, payment, payment])
+  assert.equal(stages.length, 1)
+  withdrawDuringProviderRead = true
+  assert.equal(await delivery.prepareInvoiceIssuance(payment), false)
+  assert.equal(stages.length, 1)
+  assert.equal(await delivery.prepareInvoiceIssuance(payment), false)
+  assert.equal(providerReads.length, 4)
 })

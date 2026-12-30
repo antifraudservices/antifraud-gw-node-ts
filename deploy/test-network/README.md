@@ -253,6 +253,18 @@ registration use registered encrypted Communications. Paid licence approvals
 use the canonical invoice manifest for the PDF and UBL. The payment receipt
 remains separate evidence linked to that invoice.
 
+For Professional Stripe Sandbox purchases, the mounted issuer module can
+compose `createStripeSandboxProfessionalLicenceInvoiceAuthority` with the
+current issuer and buyer enrollments, approved Offer and payment decision
+readers, and the trusted invoice approval writer. Export its
+`resolveLicenseInvoiceDeliveryReadiness` and `resolveLicenseInvoiceDelivery`
+functions to the CH Professional worker. The supplied
+`readStripeCredential(issuerReference)` resolves the authorized test
+credential for the same enrolled issuer at both boundaries. The open check
+requires the exact hosted Checkout URL. The filing check requires a paid
+provider read and a current independent decision for the exact Order. Keep
+the credential in the issuer runtime. [Stripe Checkout session readback](https://docs.stripe.com/api/checkout/sessions/retrieve)
+
 For hosted supplier intake, supply `resolveInvoiceIntakeCustody` from the
 private module. It binds the authenticated sender service and OAuth client
 to the enrolled recipient reference and signing and encryption custody.
