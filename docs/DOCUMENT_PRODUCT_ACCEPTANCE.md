@@ -73,10 +73,11 @@ snapshot available to the verifier. Each required ML-DSA-65 proof can be
 rendered as two version 33-L labels for the tested fixture. Retest actual
 metadata and camera scans. A paper copy alone cannot establish a digital
 file's exact bytes. Offline verification reports the freshness of its trust
-and revocation snapshot. The ledger records a privacy-minimized integrity
-anchor and proof references. Contracts, invoices and proof bodies belong in
-protected storage. A digest alone provides neither availability nor trusted
-issuer identity.
+and revocation snapshot. The proposed commercial ledger profile would hold
+a privacy-minimized integrity anchor and proof references. The current
+commercial implementation keeps contracts, invoices, document digests and
+proof bodies in protected storage. A digest alone provides neither
+availability nor trusted issuer identity.
 
 [UBL 2.3](https://docs.oasis-open.org/ubl/os-UBL-2.3/UBL-2.3.html) ·
 [W3C Data Integrity](https://www.w3.org/TR/vc-data-integrity/) ·
@@ -4453,6 +4454,42 @@ accounting grants, supplier receipts and recipient and supplier token revocation
 backup and object stores, standing rules and current linked providers
 still need environment acceptance.
 [Firestore emulator export and import](https://firebase.google.com/docs/emulator-suite/connect_firestore#import_and_export_data)
+
+### Organization signing keys and commercial signature evidence
+
+The regional local Fabric write exercised `organization-sc` with a
+synthetic organization credential. It did not exercise
+`cryptographickey-sc` or `subjectkeybinding-sc`. In the SOS Gateway
+organization registration flow those two contracts hold the public key
+thumbprint and metadata, and bind that key identifier to the organization,
+purpose and DID verification method. The verification method supplies the
+public key. A regional acceptance run must read the key and its organization
+binding back alongside the organization record.
+
+The Antifraud invoice issuer policy uses a protected trust index. It checks
+the verified issuer and the enrolled public key against the stored key
+thumbprint. The encrypted proof repository stores one signed invoice manifest
+that identifies the SHA3-384 digests of the exact PDF and UBL. The proof is
+issued for that manifest, with the receipt linked separately to the invoice.
+
+The contract manager stores a detached signature for each authorized signer
+in the protected agreement proof repository. Each row binds the signer
+and the signing key thumbprint to the agreement manifest version and
+records the server receipt time. Independent signers sign the same
+manifest. For ordered signing the countersignature binds the manifest
+digest and the digest of the preceding proof. A detached signature can
+accompany a verifiable credential when that profile calls for one.
+The stored contract proofs are detached signatures under the agreement
+profile. The two QR labels carry the applicable proof for offline
+verification with the exact file, manifest and trusted key material.
+
+A commercial Fabric profile remains a separate implementation and
+acceptance item. Its minimal write would bind one document or manifest
+version to the digest of each proof, a governed signer/key reference and
+the preceding proof digest where order applies. An approved ledger profile
+and historical key status or trusted time evidence would be needed for a
+claim that a key was valid when the document was signed. A server receipt
+time and a current key status alone do not establish that claim.
 
 ### Where the acceptance writes land
 
