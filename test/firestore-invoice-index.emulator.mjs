@@ -1,13 +1,14 @@
-// Flow contract: tenant-scoped invoice metadata remains encrypted and discoverable after reopening the Firestore index. Concurrent registration is idempotent, a same-named organization in another tenant stays isolated, and pagination neither loses nor repeats references. Personal and Professional preserve independent protected records even with the same tenant, organization and original. The hosted source assigns the same governed profile to metadata, originals, quotas and token admissions and preserves them across independent clients. The named runtime uses canonical detached proof verification and buyer-scoped issuer enrollment. Readiness queries the selected Firestore profile even before any invoice exists. Exact originals verify after reopening, fail under another profile, and are withheld when the enrolled key is withdrawn.
+// Flow contract: tenant-scoped invoice metadata remains encrypted and discoverable after reopening the Firestore index. Concurrent registration is idempotent, a same-named organization in another tenant stays isolated, and pagination neither loses nor repeats references. Personal and Professional preserve independent protected records even with the same tenant, organization and original. The hosted source assigns the same governed profile to metadata, originals, quotas and token admissions and preserves them across independent clients. The named runtime uses canonical detached proof verification and buyer-scoped issuer enrollment. Readiness queries the selected Firestore profile even before any invoice exists. Exact originals verify after reopening, fail under another profile, and are withheld when the enrolled key is withdrawn. The named settlement runtime records a provider-verified patient payment and reimbursement over registered encrypted POST, reopens the resulting balance with a new Firestore client, and never exposes it through a direct Gateway route.
 import assert from 'node:assert/strict'
 import {once} from 'node:events'
-import {createHash, generateKeyPairSync, randomBytes, randomUUID} from 'node:crypto'
+import {createHash, generateKeyPairSync, randomBytes, randomUUID, sign} from 'node:crypto'
 import test from 'node:test'
 import {Firestore} from '@google-cloud/firestore'
 import {NodeManagedWallet} from 'antifraud-sdk-node-ts'
 import {CryptographyService} from 'antifraud-data-utils-ts/cryptography'
 import {buildSha3_384EvidenceContentIdFromDigest, encodeInvoiceDocumentManifest} from 'antifraud-data-utils-ts'
 import * as gateway from '../dist/index.js'
+import {createHealthInvoiceCustody} from './helpers/registered-health-invoice-custody.mjs'
 const {createFirestoreInvoiceDocumentIndexRepository, invoiceClassification, resolveGatewayPersistenceProfile} = gateway
 
 test('retains protected tenant invoice metadata and paginates after a new client connects', async t => {
@@ -67,7 +68,7 @@ test('the two Test Network profiles retain separate exact invoice records across
   const keys = {encryptionKey: randomBytes(32), indexKey: randomBytes(32)}
   const scope = {tenantId: 'synthetic-tenant', organizationReference: 'synthetic-org'}
   const actor = {...scope, employeeReference: 'employee:synthetic', assignmentReference: 'assignment:synthetic',
-    active: true, groupReferences: [], capabilities: []}
+    active: true, groupReferences: ['group:billing'], capabilities: ['invoice:settlement:read', 'invoice:settlement:record']}
   const bytes = Buffer.from('%PDF-1.4\nSame synthetic original\n%%EOF')
   const artifactId = buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update(bytes).digest())
   const environment = {ANTIFRAUD_RUNTIME: 'documents', ANTIFRAUD_NETWORK_KIND: 'test-network',
@@ -77,7 +78,7 @@ test('the two Test Network profiles retain separate exact invoice records across
   const wallet = new NodeManagedWallet()
   await wallet.provision(scope.organizationReference)
   const tokenIssuer = 'https://issuer.example.invalid/'
-  const {publicKey} = generateKeyPairSync('rsa', {modulusLength: 2048})
+  const {publicKey, privateKey} = generateKeyPairSync('rsa', {modulusLength: 2048})
   const jwks = {keys: [{...publicKey.export({format: 'jwk'}), alg: 'RS256', kid: 'synthetic-key'}]}
   const tokenTrust = audience => ({issuer: tokenIssuer, audience, clients: ['synthetic-client'], jwks})
   const cryptography = new CryptographyService({
@@ -91,7 +92,30 @@ test('the two Test Network profiles retain separate exact invoice records across
   const replacementKey = (await cryptography.generateKeyPairMlDsa(undefined, 'ML-DSA-65')).publicJWKey
   const issuerKeys = new Map([signing.publicJWKey, replacementKey].map(key => [key.kid, key]))
   const issuerReference = 'did:web:synthetic.example'
+  const binding = {issuer: tokenIssuer, subject: 'synthetic', clientId: 'synthetic-client', tokenId: 'synthetic-session'}
+  const {enrollment, transport} = await (await createHealthInvoiceCustody(cryptography))(binding)
+  const invoiceReference = 'synthetic-invoice-proof'
+  let manifestVersion
+  let payerAvailable = true
+  const insurerReference = 'insurer:synthetic'
+  const invoiceSettlementAuthority = {
+    async resolveAuthorizedInvoice(current, reference) {
+      if (!payerAvailable || reference !== invoiceReference || !manifestVersion || current.tenantId !== scope.tenantId
+        || current.organizationReference !== scope.organizationReference) return undefined
+      return {owner: scope, invoiceReference, invoiceVersion: manifestVersion, adjudicationReference: 'payer:approved',
+        clinicReference: issuerReference, insurerReference, currency: 'USD', invoiceTotalMinor: 10000,
+        ownerResponsibilityMinor: 2000, insurerResponsibilityMinor: 8000, mode: 'owner-reimbursement', pdfArtifactId: artifactId}
+    },
+    async readVerifiedReceipt(invoice, receiptReference) {
+      const reimbursement = receiptReference === 'synthetic-reimbursement'
+      if (!reimbursement && receiptReference !== 'synthetic-payment') return undefined
+      return {...invoice, receiptReference, status: 'settled', amountMinor: reimbursement ? 8000 : 10000,
+        payerReference: reimbursement ? insurerReference : scope.organizationReference,
+        payeeReference: reimbursement ? scope.organizationReference : issuerReference}
+    },
+  }
   const options = {
+    invoiceSettlementAuthority,
     keys, trust: {source: tokenTrust('urn:synthetic:source'), recipient: tokenTrust('urn:synthetic:recipient'),
       invoiceSender: tokenTrust('urn:synthetic:supplier')},
     wallet: {
@@ -122,7 +146,7 @@ test('the two Test Network profiles retain separate exact invoice records across
       async openCustody(selection, reference) {
         if (selection.principal.kind === 'source' && selection.binding.clientId === 'synthetic-client'
           && reference === 'registered-source-custody') {
-          return {enrollmentVersion: 'synthetic-key', async open() {}, async seal() {}}
+          return enrollment
         }
       },
     },
@@ -136,24 +160,11 @@ test('the two Test Network profiles retain separate exact invoice records across
   assert.equal(first.source.invoiceCommunications.indexReads, true)
   assert.equal(first.source.invoiceCommunications.prefix, personal.collectionPrefix)
   for (const profile of ['personal', 'professional']) {
-    const runtime = await gateway.createConfiguredAntifraudServer({
-      ...environment, ANTIFRAUD_NETWORK_KIND: 'local-network', ANTIFRAUD_DOCUMENT_INDEX_PROFILE: profile,
-      ANTIFRAUD_DOCUMENT_SOURCE_MODULE: '/trusted/document-authority.mjs',
-    }, {async openDocuments(_path, _network, persistence) {
-      return compose(new Firestore({projectId}), persistence).source
-    }})
-    try {
-      assert.equal(runtime.runtime, 'documents')
-      runtime.server.listen(0, '127.0.0.1')
-      await once(runtime.server, 'listening')
-      const origin = 'http://127.0.0.1:' + runtime.server.address().port
+    await withRuntime(profile, async origin => {
       assert.equal((await fetch(origin + '/readyz')).status, 200)
-    } finally {
-      await runtime.close()
-    }
+    })
   }
 
-  const binding = {issuer: tokenIssuer, subject: 'synthetic', clientId: 'synthetic-client', tokenId: 'synthetic-session'}
   assert.equal(await first.enrollment.admissions.admitSource({
     binding, identity: actor, expiresAt: Math.floor(Date.now() / 1000) + 120,
   }), true)
@@ -201,7 +212,6 @@ test('the two Test Network profiles retain separate exact invoice records across
   await first.source.artifacts.forTenant(scope.tenantId).put({
     ...original, artifactId: ublId, mediaType: 'application/xml', fileName: 'invoice.xml', bytes: ubl,
   })
-  const invoiceReference = 'synthetic-invoice-proof'
   const manifestBytes = encodeInvoiceDocumentManifest({
     issuerReference, invoiceReference, documents: [
       {role: 'invoice-pdf', documentReference: invoiceReference, contentId: artifactId, mediaType: 'application/pdf'},
@@ -216,12 +226,100 @@ test('the two Test Network profiles retain separate exact invoice records across
   const verification = {...reopened.source.invoiceProofs, repository: reopened.proofRepository}
   assert.deepEqual(await gateway.registerInvoiceProof(verification, scope, evidence),
     {status: 'registered', manifestVersion: hash(manifestBytes)})
+  manifestVersion = hash(manifestBytes)
   const persisted = await reopened.source.invoiceProofs.resolveEvidence(scope, artifactId)
   assert.equal(persisted.proof, proof)
   const verifier = new gateway.InvoiceProofVerification({...reopened.source.invoiceProofs, index: {
     exactEntry: reopened.source.invoiceIndexRepository.get,
   }})
   assert.equal((await verifier.checkForGrant(scope, artifactId, 'uploaded')).status, 'verified')
+  const epoch = Math.floor(Date.now() / 1000)
+  const signedTokenPayload = [{typ: 'at+jwt', alg: 'RS256', kid: 'synthetic-key'},
+    {iss: tokenIssuer, aud: 'urn:synthetic:source', sub: binding.subject, client_id: binding.clientId,
+      jti: binding.tokenId, iat: epoch - 1, exp: epoch + 60, scope: actor.capabilities.join(' ')}]
+    .map(value => Buffer.from(JSON.stringify(value)).toString('base64url')).join('.')
+  const token = signedTokenPayload + '.' + sign('sha256', Buffer.from(signedTokenPayload), privateKey).toString('base64url')
+  async function withRuntime(profile, run) {
+    const runtime = await gateway.createConfiguredAntifraudServer({
+      ...environment, ANTIFRAUD_NETWORK_KIND: 'local-network', ANTIFRAUD_DOCUMENT_INDEX_PROFILE: profile,
+      ANTIFRAUD_DOCUMENT_SOURCE_MODULE: '/trusted/document-authority.mjs',
+    }, {async openDocuments(_path, _network, persistence) {
+      return compose(new Firestore({projectId}), persistence).source
+    }})
+    try {
+      runtime.server.listen(0, '127.0.0.1')
+      await once(runtime.server, 'listening')
+      const origin = 'http://127.0.0.1:' + runtime.server.address().port
+      await run(origin)
+    } finally {
+      await runtime.close()
+    }
+  }
+  async function exchangeSettlement(origin, receiptReference, invoiceVersion = manifestVersion) {
+    const id = randomUUID()
+    const request = receiptReference
+      ? {method: 'POST', operation: 'record-invoice-settlement-receipt'}
+      : {method: 'GET', operation: 'read-invoice-settlement'}
+    const envelope = await transport.seal({id, thid: id, body: {
+      data: [{id: 'balance', type: 'Communication', relationships: {
+        operationDocument: {data: {type: 'Attachment', id: 'work'}},
+      }}],
+    }, attachments: [{id: 'work', media_type: 'application/vnd.api+json', data: {json: {data: [{
+      type: 'Invoice', id: invoiceReference, meta: {request, manifestVersion: invoiceVersion,
+        ...(receiptReference && {receiptReference})},
+    }]}}}]})
+    const exchange = (suffix = '') => fetch(origin + '/v1/didcomm/communications' + suffix, {
+      method: 'POST', headers: {authorization: 'Bearer ' + token, 'content-type': 'application/json'},
+      body: JSON.stringify({request: envelope}),
+    })
+    const submitted = await exchange()
+    if (submitted.status !== 202) return {status: submitted.status}
+    const result = await exchange('/_result')
+    assert.equal(result.status, 200)
+    const reply = await transport.openVerifiedReply((await result.json()).response)
+    assert.equal(reply.inReplyTo, id)
+    assert.equal(reply.threadId, id)
+    return {status: result.status, ...reply.results[0]}
+  }
+  await withRuntime('personal', async origin => {
+    const legacy = await fetch(origin + '/v1/document-index/invoice-settlements/' + invoiceReference,
+      {headers: {authorization: 'Bearer ' + token}})
+    assert.equal(legacy.status, 404)
+    const directRecord = await fetch(origin + '/v1/document-index/invoice-settlements/' + invoiceReference, {
+      method: 'POST', headers: {authorization: 'Bearer ' + token, 'content-type': 'application/json'},
+      body: JSON.stringify({receiptReference: 'synthetic-payment'}),
+    })
+    assert.equal(directRecord.status, 404)
+    assert.deepEqual(await exchangeSettlement(origin, undefined, hash('wrong invoice version')), {status: 404})
+    const paid = await exchangeSettlement(origin, 'synthetic-payment')
+    assert.equal(paid.receiptRecorded, true)
+    assert.equal(paid.settlement.invoiceBalanceMinor, 0)
+    assert.equal(paid.settlement.ownerReimbursementBalanceMinor, 8000)
+    const reimbursed = await exchangeSettlement(origin, 'synthetic-reimbursement')
+    assert.equal(reimbursed.receiptRecorded, true)
+    assert.equal(reimbursed.settlement.ownerReimbursementBalanceMinor, 0)
+  })
+  assert.equal(await second.enrollment.admissions.admitSource({
+    binding, identity: actor, expiresAt: Math.floor(Date.now() / 1000) + 120,
+  }), true)
+  assert.ok(await second.enrollment.communications.change({
+    selection: {binding, principal: {kind: 'source', actor}}, custodyReference: 'registered-source-custody',
+    expectedRevision: null, decisionReference: 'approved:communication',
+  }))
+  await withRuntime('professional', async origin => {
+    assert.deepEqual(await exchangeSettlement(origin), {status: 404})
+  })
+  await withRuntime('personal', async origin => {
+    const {status, settlement} = await exchangeSettlement(origin)
+    assert.equal(status, 200)
+    assert.equal(settlement.invoiceVersion, manifestVersion)
+    assert.equal(settlement.ownerResponsibilityMinor, 2000)
+    assert.equal(settlement.insurerResponsibilityMinor, 8000)
+    assert.equal(settlement.ownerReimbursementBalanceMinor, 0)
+    payerAvailable = false
+    assert.deepEqual(await exchangeSettlement(origin), {status: 404})
+    payerAvailable = true
+  })
   const rotated = await first.enrollment.invoiceIssuers.change({...admission, keyId: replacementKey.kid,
     expectedRevision: revision})
   assert.ok(rotated)

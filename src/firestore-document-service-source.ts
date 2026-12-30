@@ -14,6 +14,7 @@ import {firestoreInvoiceDocumentIndexCollection} from './firestore-invoice-docum
 import {createFirestoreInvoiceIntakeProfile, type FirestoreInvoiceIntakeConfiguration} from './firestore-invoice-intake-profile.js'
 import {createFirestoreInvoiceIssuerTrust, type InvoiceIssuerEnrollmentAuthority} from './firestore-invoice-issuer-trust.js'
 import {createFirestoreInvoiceProofRepository} from './firestore-invoice-proof-repository.js'
+import type {InvoiceSettlementAuthority} from './firestore-invoice-settlement.js'
 import {createFirestoreInvoiceWorkloadAudit} from './firestore-invoice-workload-audit.js'
 import {createFirestoreLinkedDocumentRepository} from './firestore-linked-document-repository.js'
 import {createAdmittedLinkedProviderResolver, createFirestoreLinkedProviderAdmissions} from './firestore-linked-provider-admissions.js'
@@ -30,15 +31,16 @@ export type FirestoreDocumentServiceConfiguration = Omit<FirestoreInvoiceIntakeC
   cryptography: ICryptography
   invoiceIssuerEnrollment: InvoiceIssuerEnrollmentAuthority
   invoiceProofs?: InvoiceProofOptions
+  invoiceSettlementAuthority?: InvoiceSettlementAuthority
   communicationAuthority: InvoiceCommunicationAdmissionAuthority
   invoiceCommunications?: Omit<NonNullable<DocumentServiceSource['invoiceCommunications']>,
-    'firestore' | 'prefix' | 'indexReads' | 'resolveEnrollment' | 'resolveDisclosureEnrollment'>
+    'firestore' | 'prefix' | 'indexReads' | 'settlements' | 'receiptRecording' | 'resolveEnrollment' | 'resolveDisclosureEnrollment'>
 }>
 
 /** Compose the durable document adapters under the Gateway's named deployment profile. */
 export function createFirestoreDocumentServiceSource({
   firestore, persistence, keys, trust, authority, wallet, limitsFor, openLinkedReader, cryptography, invoiceIssuerEnrollment,
-  invoiceProofs, communicationAuthority, invoiceCommunications,
+  invoiceProofs, invoiceSettlementAuthority, communicationAuthority, invoiceCommunications,
 }: FirestoreDocumentServiceConfiguration) {
   const {collectionPrefix: prefix, documentIndexProfile: profile, environment} = persistence
   const namespace = environment === 'test-network' ? 'test_network' : environment
@@ -85,8 +87,13 @@ export function createFirestoreDocumentServiceSource({
         return (await artifacts.forTenant(scope.tenantId).get(original.artifactId, scope.organizationReference)).bytes
       },
     },
+    invoiceSettlements: invoiceSettlementAuthority
+      ? {firestore, prefix, keys, authority: invoiceSettlementAuthority}
+      : undefined,
     invoiceCommunications: {
       ...invoiceCommunications, firestore, prefix, indexReads: true,
+      settlements: invoiceSettlementAuthority ? true : undefined,
+      receiptRecording: invoiceSettlementAuthority ? true : undefined,
       resolveEnrollment: communications.resolveEnrollment,
       resolveDisclosureEnrollment: communications.resolveDisclosureEnrollment,
     },

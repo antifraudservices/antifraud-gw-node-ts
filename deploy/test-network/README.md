@@ -78,7 +78,14 @@ The deployment fixes `ANTIFRAUD_DOCUMENT_INDEX_PROFILE` to `personal` or
 source for its Firestore adapters. The resulting prefixes are
 `antifraud_test_network_personal_` and `antifraud_test_network_professional_`.
 Startup checks that the configured invoice jobs and settlement storage use
-the selected prefix. Use separate credential enrollment and keys even when
+the selected prefix. To enable settlement in a profile, supply
+`invoiceSettlementAuthority` when composing the named Firestore source.
+Its `resolveAuthorizedInvoice` method reads the currently approved payer
+decision and exact signed invoice version for the selected actor. Its
+`readVerifiedReceipt` method verifies the transfer with the enrolled
+provider. The source binds both operations to the same protected Firestore
+profile as the invoice and sends them through registered encrypted
+Communications. Use separate credential enrollment and keys even when
 both profiles use the same Firestore project. Existing unqualified stores
 require an explicit migration before their records can appear in these
 new profile-specific indexes.
