@@ -2055,6 +2055,24 @@ requires registered custody and returns only the enrolled destination to
 the portal worker. Delivery reopens that enrollment, checks the selected
 invoice and Offer, and withholds approval if the enrollment changes.
 Provider credentials and signing custody remain in their trusted callbacks.
+For newly created Sandbox offers, the deployment can configure
+`verifyOpenCheckout` on the mounted issuer authority. The authenticated
+portal supplies the exact offer and Checkout session, quantity, total in
+minor units and currency. The authority derives the buyer tenant from its
+registered purchase recipient and rereads enrollment after verification.
+Use `verifyOpenStripeCheckout` with the Stripe test credential belonging
+to the enrolled issuer. It reads the exact open, unpaid session and
+checks its buyer, offer, quantity, total and currency. This is a
+provider read in the issuer runtime. The registered Antifraud Gateway
+transport still uses encrypted POST. Issuance requires a separate
+confirmation and verified paid receipt.
+[Stripe Checkout Session attributes](https://docs.stripe.com/api/checkout/sessions/object)
+
+The live readiness check used the mounted issuer and Professional invoice
+module with a new synthetic CAD 2.50 Checkout. It matched the exact offer
+for two seats, refused a different buyer, offer or total, and withheld
+readiness after the session expired. The paid-session verifier rejected
+the open session. No payment was made during this readiness check.
 Connect the mounted issuer's `readApprovedInvoice` to the protected approval
 reader returned by `createFirestoreInvoiceIssuanceApprovals`. The signing
 operation requires issuance to have been prepared for the current delivery.

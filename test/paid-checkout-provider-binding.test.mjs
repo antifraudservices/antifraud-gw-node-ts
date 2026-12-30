@@ -37,6 +37,31 @@ test('authenticates exact paid Sandbox terms and rejects mismatches or a differe
 })
 
 
+test('verifies a fresh open Checkout without accepting it as paid or exposing provider fields', async () => {
+  const {verifyOpenStripeCheckout, verifyPaidStripeCheckout} = await import('../dist/stripe-sandbox-licence-payment.js')
+  const offer = {...expected, quantity: 2}
+  const open = {...response, status: 'open', payment_status: 'unpaid',
+    metadata: {...response.metadata, quantity: '2'}, url: 'https://checkout.stripe.com/private'}
+  let calls = 0
+  const read = data => async (url, options) => {
+    calls++
+    assert.equal(url, 'https://api.stripe.com/v1/checkout/sessions/' + checkoutSessionId)
+    assert.equal(options.redirect, 'error')
+    return Response.json(data)
+  }
+  assert.equal(await verifyOpenStripeCheckout(offer, key, read(open)), checkoutSessionId)
+  for (const changed of [{livemode: true}, {client_reference_id: 'another-buyer'}, {amount_total: 251},
+    {currency: 'usd'}, {metadata: {offerId: expected.offerId, quantity: '1'}},
+    {metadata: {offerId: 'another-offer', quantity: '2'}}, {status: 'expired'}, {payment_status: 'paid'}]) {
+    await assert.rejects(() => verifyOpenStripeCheckout(offer, key, read({...open, ...changed})), /does not match/u)
+  }
+  await assert.rejects(() => verifyPaidStripeCheckout(expected, key, read(open)), /does not match/u)
+  const before = calls
+  await assert.rejects(() => verifyOpenStripeCheckout({...offer, quantity: 0}, key, read(open)), /checkout binding/u)
+  assert.equal(calls, before)
+})
+
+
 const orderPayment = {
   checkoutSessionId, offerId: expected.offerId, recipientReference: 'urn:tenant:buyer-a',
   issuerReference: 'did:web:seller.example', recipientIndexReference: 'did:web:buyer.example',

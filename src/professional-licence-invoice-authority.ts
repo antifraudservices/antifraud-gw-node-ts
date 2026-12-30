@@ -7,9 +7,13 @@ import {
   type LicenceInvoiceEnrollment, type LicenceInvoicePayment,
 } from './firestore-invoice-issuance-approvals.js'
 import {filingReference, matches} from './governed-section-original.js'
+import type {StripeOpenCheckoutBinding} from './stripe-sandbox-licence-payment.js'
 
 type LicenceParties = Pick<LicenceInvoicePayment, 'issuerReference' | 'recipientReference'>
 type LicenceOffer = LicenceParties & Pick<LicenceInvoicePayment, 'offerId'>
+type LicenceOfferReadiness = LicenceOffer & Readonly<{
+  checkout?: Omit<StripeOpenCheckoutBinding, 'offerId' | 'tenantId'>
+}>
 type LicenceInvoice = LicenceParties & Pick<LicenceInvoicePayment, 'invoiceIdentifier'>
 
 type DeliveryPolicy = LicenceInvoiceEnrollment & Readonly<{
@@ -30,6 +34,7 @@ export type RegisteredProfessionalLicenceDelivery = DeliveryPolicy & Readonly<{
 type AuthorityDependencies = Parameters<typeof createProfessionalLicenceInvoicePreparer>[0] & Readonly<{
   readActiveEnrollment(parties: LicenceParties): Promise<RegisteredProfessionalLicenceDelivery | undefined>
   authorizeOffer(offer: LicenceOffer): Promise<boolean>
+  verifyOpenCheckout?(issuerReference: string, checkout: StripeOpenCheckoutBinding): Promise<boolean>
   readApprovedInvoice: ReturnType<typeof createFirestoreInvoiceIssuanceApprovals>['requests']['resolveInvoice']
 }>
 
@@ -43,13 +48,13 @@ type LicenceInvoiceDelivery = LicenceInvoiceReady & Omit<RegisteredProfessionalL
   & Readonly<{prepareInvoiceIssuance(input: LicenceInvoicePayment): Promise<boolean>}>
 
 export type ProfessionalLicenceInvoiceAuthority = Readonly<{
-  resolveLicenseInvoiceDeliveryReadiness(offer: LicenceOffer): Promise<LicenceInvoiceReady | undefined>
+  resolveLicenseInvoiceDeliveryReadiness(offer: LicenceOfferReadiness): Promise<LicenceInvoiceReady | undefined>
   resolveLicenseInvoiceDelivery(invoice: LicenceInvoice): Promise<LicenceInvoiceDelivery | undefined>
 }>
 
 /** Compose a mounted issuer authority from the current cross-space enrollment and trusted payment approval. */
 export function createProfessionalLicenceInvoiceAuthority({
-  readActiveEnrollment, authorizeOffer, resolvePaymentDecision, approve, readApprovedInvoice,
+  readActiveEnrollment, authorizeOffer, verifyOpenCheckout, resolvePaymentDecision, approve, readApprovedInvoice,
 }: AuthorityDependencies): ProfessionalLicenceInvoiceAuthority {
   const prepare = createProfessionalLicenceInvoicePreparer({resolvePaymentDecision, approve})
 
@@ -69,11 +74,20 @@ export function createProfessionalLicenceInvoiceAuthority({
   }
 
   return {
-    async resolveLicenseInvoiceDeliveryReadiness({issuerReference, recipientReference, offerId}: LicenceOffer) {
+    async resolveLicenseInvoiceDeliveryReadiness(input: LicenceOfferReadiness) {
+      const {issuerReference, recipientReference, offerId, checkout} = structuredClone(input)
       if (!matches(filingReference, offerId)) return
       const current = await openEnrollment({issuerReference, recipientReference})
       if (!current || await authorizeOffer({issuerReference, recipientReference, offerId}) !== true
         || !await current.isCurrent()) return
+      if (verifyOpenCheckout) {
+        const tenantPrefix = 'urn:tenant:'
+        if (!checkout || !recipientReference.startsWith(tenantPrefix)) return
+        const {checkoutSessionId, amountTotalMinor, currency, quantity} = checkout
+        const binding = {checkoutSessionId, amountTotalMinor, currency, quantity, offerId,
+          tenantId: recipientReference.slice(tenantPrefix.length)}
+        if (await verifyOpenCheckout(issuerReference, binding) !== true || !await current.isCurrent()) return
+      }
       return {
         issuerReference, recipientReference, recipientIndexReference: current.policy.indexRecipientReference,
         destination: structuredClone(current.policy.destination), isCurrent: current.isCurrent,

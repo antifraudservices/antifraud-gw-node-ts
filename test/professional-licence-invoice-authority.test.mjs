@@ -21,7 +21,7 @@ const payment = {...invoice, offerId, checkoutSessionId: 'cs_test_registered_che
     paymentStatus: 'paid', amountTotalMinor: 250, currency: 'CAD', verifiedAt: '2026-12-29T22:00:00.000Z'}}
 const communication = {async seal() {return 'sealed-fixture'}, async openVerifiedReply() {return 'reply-fixture'}}
 
-function fixture() {
+function fixture(verifyOpenCheckout) {
   const stages = []
   const reads = []
   const signed = []
@@ -49,6 +49,7 @@ function fixture() {
   let present = true
   let expireDuringOffer = false
   const authority = gateway.createProfessionalLicenceInvoiceAuthority({
+    verifyOpenCheckout,
     async readActiveEnrollment(input) {
       if (present && input.issuerReference === issuerReference) return enrollment
     },
@@ -133,4 +134,27 @@ test('withholds issuer signing without the exact current approval and after with
   assert.equal(signed.length, 2)
   await assert.rejects(lease.getOrSignInvoiceProof(intent(approved)), /approval/u)
   assert.equal(signed.length, 2)
+})
+
+
+test('a configured offer verifier checks the new session against enrollment before releasing Checkout', async () => {
+  const checkout = {checkoutSessionId: 'cs_test_new_offer', quantity: 2, amountTotalMinor: 250, currency: 'CAD'}
+  const seen = []
+  const {authority, withdraw} = fixture(async (issuer, binding) => {
+    seen.push({issuer, binding})
+    return binding.checkoutSessionId === checkout.checkoutSessionId
+  })
+  assert.equal(await authority.resolveLicenseInvoiceDeliveryReadiness(offer), undefined)
+  assert.equal(await authority.resolveLicenseInvoiceDeliveryReadiness({...offer, offerId: 'another', checkout}), undefined)
+  assert.equal(seen.length, 0)
+  const ready = await authority.resolveLicenseInvoiceDeliveryReadiness({...offer, checkout})
+  assert.equal(ready.recipientIndexReference, recipientIndexReference)
+  assert.deepEqual(seen, [{issuer: issuerReference,
+    binding: {...checkout, offerId, tenantId: 'professional-buyer'}}])
+  assert.equal(await authority.resolveLicenseInvoiceDeliveryReadiness({...offer,
+    checkout: {...checkout, checkoutSessionId: 'cs_test_other'}}), undefined)
+  const inFlight = fixture(async () => {inFlight.withdraw(); return true})
+  assert.equal(await inFlight.authority.resolveLicenseInvoiceDeliveryReadiness({...offer, checkout}), undefined)
+  withdraw()
+  assert.equal(await ready.isCurrent(), false)
 })
