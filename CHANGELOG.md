@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Exercise emergency invoice review, issuer proof registration and recipient readback through their independent encrypted POST enrollments, including withdrawal and exact replay.
+
 - Verify a live QuickBooks Sandbox invoice through the governed provider and encrypted storage. Confirm that a regenerated PDF cannot replace a linked version and that an explicitly filed copy retains the exact received bytes.
 
 - Trace the fresh Stripe paid invoice and emergency Claim recovery tests to the applicable ASVS input and workflow-order requirements. Keep deployed acceptance pending.
