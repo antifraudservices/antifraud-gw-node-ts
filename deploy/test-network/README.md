@@ -66,6 +66,20 @@ claims and requires a current protected admission before returning the
 token. The bearer expires no later than the session or the Gateway token
 limit.
 
+For a deployment sharing protected Firestore state between the source issuer
+and Gateway, supply `authority.portalSourceSessions`. The browser login
+verifier must return the current subject and opaque session reference for
+the registered client. The approval authority separately checks that
+subject's exact document assignment, scopes and expiry. Enroll and withdraw
+the binding via `enrollment.portalSourceSessions.admit` and `revoke` from
+the trusted authority. With this option, open the managed source issuer
+without a separate `resolveSession` callback. The same protected record is
+checked when issuing the token and serving each source request. It holds
+neither the browser cookie nor the issued token. Withdrawal during an
+approval lookup withholds the original, including for a token already
+issued. Use the deployment's existing session authority for recipient
+admissions.
+
 Issue on initial document access or renewal. Keep the same bearer for the
 duration of an authorized operation and verify the current browser session
 when reusing it. The Gateway checks the live session and assignment again
