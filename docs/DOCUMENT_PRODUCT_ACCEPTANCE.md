@@ -3179,6 +3179,29 @@ checks cleanup of the source adapters when startup fails.
 [OWASP ASVS 5.0.0 token requirements](https://github.com/OWASP/ASVS/blob/v5.0.0/5.0/en/0x18-V9-Self-contained-Tokens.md) ·
 [RFC 9068](https://www.rfc-editor.org/rfc/rfc9068.html#section-4)
 
+The local portal source issuer test rejects a signer that returns different
+scopes and rejects issuance when the protected admission fails. In the
+settlement integration, the issued holder token bound the verified portal
+session to the same protected assignment that the Gateway checked from an
+independent Firestore client. The holder recovered the invoice and payment
+allocation through the registered encrypted route. Ending the session
+withheld access to the still-valid bearer and prevented issuance of a new
+one. This evidence covers the source token and Gateway boundaries. Hosted
+login and deployment-owned session and custody still require their own
+acceptance.
+
+The independent local Fabric regression `261230-utc-185601` matched
+the Gateway's readbacks against the peer and orderer blocks with valid
+transaction codes for the existing qualification and global identity
+contracts.
+
+| Local channel | Block | Committed transaction |
+| --- | ---: | --- |
+| `qualification-education-na` | 3 | `be704a149840f7e7028f6dc7becf9ac8fd5638c7d67df409959dc22b1a9c9f0b` |
+| `qualification-education-na` | 4 | `d7c6b574495370abc493c6481a569c89360fbf08031d9b203223b87f1ea32e61` |
+| `qualification-education-na` | 5 | `12030be3d66010f25ecdcb68739b1996d5e4751bf1234e5af88aef89573bc7c0` |
+| `identity-global` | 3 | `b746b3ac45fb854524e462d10b85f35ed137e18fb05379b726a205e7544991e8` |
+
 The local disclosure evidence exercises parts of ASVS 5.0.0 controls
 8.2.1, 8.2.2, 8.3.1, 8.3.2 and 8.4.1. The controls cover permission to
 invoke an operation, access to a particular item, enforcement at the trusted

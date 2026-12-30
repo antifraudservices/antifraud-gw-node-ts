@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Issue signed document access tokens from a verified portal session and require its current protected admission before returning the token.
+
 - Record fresh Stripe Sandbox licence acceptance through encrypted filing, ERPNext replay and grant withdrawal.
 
 - Require registered supplier custody before approving a professional licence Checkout or authorizing invoice delivery.

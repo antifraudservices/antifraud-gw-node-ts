@@ -5,7 +5,7 @@
 // 4. Read the same signed PDF using independently persisted holder and professional token admissions. Both paths recover identical bytes.
 // 5. Across independent clients, deny another tenant, changed evidence, excess amounts, withdrawn disclosure and revoked token. Preserve exact amount, participants and receipt identities.
 // 6. Expose the payer's final allocation separately from outstanding transfers, including all-owner and all-insurer allocations. An unavailable adjudication leaves the verified original readable.
-// 7. Bind the holder and professional tokens to different portal sessions. Closing either session removes its access while the signed token, assignment and any disclosure remain valid.
+// 7. Issue the holder token through the portal source issuer and bind the holder and professional tokens to different portal sessions. Closing either session removes its access while the signed token, assignment and any disclosure remain valid.
 // 8. A requested signed version must match before provider receipt access. Denial leaves the authorized settlement and original PDF unchanged.
 // 9. The healthcare composition submits a synthetic Claim through the actual Professional billing executable, reads back its committed receipt and uses the versioned payer decision for the exact invoice, and exercises both portal handlers against its committed reimbursement and original.
 // 10. The healthcare composition starts with an empty recipient index for this invoice and obtains the two originals and proof through the clinic billing worker. The Claim and invoice charges select the same encounter. A different patient or another encounter for the same patient leaves the recipient index empty.
@@ -271,7 +271,9 @@ test('reconciles direct payment and reimbursement independently across Gateway c
     async resolvePortalSession(admission) {
       if (admission.kind === 'source') {
         assert.equal(admission.sessionReference, holderSession)
-        assert.deepEqual(admission.binding, tokenBinding('owner'))
+        const {tokenId, ...boundClient} = admission.binding
+        assert.ok(tokenId)
+        assert.deepEqual(boundClient, {issuer, subject: 'owner', clientId: 'settlement-demo'})
         assert.deepEqual(admission.identity, assignment(owner))
       } else {
         assert.equal(admission.kind, 'recipient')
@@ -285,14 +287,14 @@ test('reconciles direct payment and reimbursement independently across Gateway c
   }
   const admissionWriter = gw.createFirestoreDocumentAccessAdmissions(db, prefix, keys, admissionAuthority)
   const admissionReader = gw.createFirestoreDocumentAccessAdmissions(other, prefix, keys, admissionAuthority)
-  const tokenBinding = (subject, clientId = 'settlement-demo') => ({issuer, subject, clientId, tokenId: clientId + ':' + subject})
+  let holderBinding
+  const tokenBinding = (subject, clientId = 'settlement-demo') => subject === 'owner'
+    ? holderBinding : {issuer, subject, clientId, tokenId: clientId + ':' + subject}
   const professionalBinding = tokenBinding('professional', 'veterinary-portal')
   for (const [subject, actor] of Object.entries(sourceActors)) {
+    if (subject === 'owner') continue
     const admission = {binding: tokenBinding(subject), identity: assignment(actor), expiresAt: epoch + 60}
-    const admitted = subject === 'owner'
-      ? await admissionWriter.admitPortalSource({...admission, sessionReference: holderSession})
-      : await admissionWriter.admitSource(admission)
-    assert.equal(admitted, true)
+    assert.equal(await admissionWriter.admitSource(admission), true)
   }
   const staffAdmission = {binding: professionalBinding, identity: recipient, connectionReference: connection,
     expiresAt: epoch + 60, sessionReference: staffSession}
@@ -305,23 +307,41 @@ test('reconciles direct payment and reimbursement independently across Gateway c
     resolveSource: admissionReader.resolveSource,
     resolveRecipient: admissionReader.resolveRecipient,
   }
+  function signSourceClaims(claims) {
+    const parts = [{typ: 'at+jwt', alg: 'RS256', kid: 'settlement-fixture'}, claims]
+      .map(value => Buffer.from(JSON.stringify(value)).toString('base64url'))
+    const message = parts.join('.')
+    return message + '.' + sign('sha256', Buffer.from(message), privateKey).toString('base64url')
+  }
+  const issueHolder = gw.createDocumentPortalSourceIssuer({
+    source: authentication.source, clientId: 'settlement-demo', now: authentication.now,
+    resolveSession: async cookie => cookie === 'session=holder' && activeSessions.has(holderSession)
+      ? {subject: 'owner', sessionReference: holderSession, identity: assignment(owner), expiresAt: epoch + 60,
+        scopes: ['invoice:settlement:read', 'document:read-own', 'document:disclose']} : undefined,
+    signAccessToken: async claims => signSourceClaims(claims),
+    admitPortalSource: admissionWriter.admitPortalSource,
+  })
+  assert.equal(await issueHolder('session=foreign'), undefined)
+  const issuedHolder = await issueHolder('session=holder')
+  assert.ok(issuedHolder?.gatewayAccessToken)
+  const resolvedHolder = await gw.createDocumentAccessTokenResolvers(authentication).resolveSourceAuthorization(issuedHolder.gatewayAccessToken)
+  holderBinding = resolvedHolder?.binding
+  assert.ok(holderBinding)
+
   function token(subject) {
+    if (subject === 'owner') return issuedHolder.gatewayAccessToken
     const professional = subject === 'professional'
     const {clientId, tokenId} = professional ? professionalBinding : tokenBinding(subject)
     const scopes = {
-      owner: 'invoice:settlement:read document:read-own document:disclose',
       foreign: 'invoice:settlement:read document:read-own',
       clinic: clinic.capabilities.join(' '),
       recorder: 'invoice:settlement:record',
       unscoped: 'document:read-own',
       professional: 'document:retrieve',
     }
-    const parts = [{typ: 'at+jwt', alg: 'RS256', kid: 'settlement-fixture'},
-      {iss: issuer, aud: professional ? recipientAudience : audience, sub: subject, iat: epoch - 5, exp: epoch + 60,
-        client_id: clientId, jti: tokenId, scope: scopes[subject] ?? 'invoice:settlement:read'}
-        ].map(value => Buffer.from(JSON.stringify(value)).toString('base64url'))
-    const message = parts.join('.')
-    return message + '.' + sign('sha256', Buffer.from(message), privateKey).toString('base64url')
+    return signSourceClaims({iss: issuer, aud: professional ? recipientAudience : audience,
+      sub: subject, iat: epoch - 5, exp: epoch + 60, client_id: clientId, jti: tokenId,
+      scope: scopes[subject] ?? 'invoice:settlement:read'})
   }
   const clinicalIntake = clinicDelivery && await clinicDelivery.createClinicIntake({
     fixtureRoot, firestore: other, prefix, keys, ...clinicInvoice, invoiceReference: reimbursement,
@@ -789,6 +809,7 @@ test('reconciles direct payment and reimbursement independently across Gateway c
   assert.equal((await request(grantPath + '/file', 'professional')).status, 404)
   assert.equal((await request(invoicePath + '/file', 'owner')).status, 200)
   activeSessions.delete(holderSession)
+  assert.equal(await issueHolder('session=holder'), undefined)
   assert.equal((await request(invoicePath + '/file', 'owner')).status, 401)
   assert.equal((await send(direct, 'owner')).status, 401)
   activeSessions.add(holderSession)
