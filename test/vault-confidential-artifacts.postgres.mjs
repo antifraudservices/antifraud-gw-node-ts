@@ -4,15 +4,16 @@
 // Reopen the separately protected invoice index in PostgreSQL, list across pages and reject lookups from a different scope.
 // Issue and reopen a scoped signing request. Withdraw its protected approval from an independent client during review,
 // so an already staged request and subsequent retries cannot recover the signing material.
+// A committed organization signature binds both originals atomically and remains available after approval withdrawal.
 import assert from 'node:assert/strict'
-import {createHash, generateKeyPairSync, randomBytes, randomUUID} from 'node:crypto'
+import {createHash, generateKeyPairSync, randomBytes, randomUUID, sign, verify} from 'node:crypto'
 import {isAbsolute} from 'node:path'
 import {pathToFileURL} from 'node:url'
 import test from 'node:test'
 import {encodeInvoiceDocumentManifest, decodeInvoiceDocumentManifest} from 'antifraud-data-utils-ts'
 import {NodeManagedWallet} from 'antifraud-sdk-node-ts'
 import {buildSha3_384EvidenceContentIdFromDigest} from 'antifraud-data-utils-ts'
-import {createVaultConfidentialArtifactStore, createVaultInvoiceDocumentIndexRepository, createVaultInvoiceIssuanceApprovals, InvoiceIssuingManager, invoiceClassification} from '../dist/index.js'
+import {createVaultConfidentialArtifactStore, createVaultInvoiceDocumentIndexRepository, createVaultInvoiceIssuanceApprovals, createVaultInvoiceProofRepository, InvoiceIssuingManager, invoiceClassification} from '../dist/index.js'
 
 test('persists exact originals and a protected, paginated invoice index through the SOS PostgreSQL Vault', async t => {
   const fixturePath = process.env.ANTIFRAUD_TEST_SOS_POSTGRES_MODULE ?? ''
@@ -110,20 +111,49 @@ test('persists exact originals and a protected, paginated invoice index through 
   assert.equal(await independentApprovals.approve(approval), true)
   assert.equal(await independentApprovals.requests.resolveInvoice({...participant, assignmentReference: 'other-assignment'}, invoiceReference), undefined)
   assert.deepEqual((await independentApprovals.requests.resolveInvoice(participant, invoiceReference)).manifestBytes, manifestBytes)
-  const {publicKey} = generateKeyPairSync('ml-dsa-65')
+  const {privateKey, publicKey} = generateKeyPairSync('ml-dsa-65')
   const key = {...publicKey.export({format: 'jwk'}), kid: 'synthetic-key'}
+  const proofWriter = createVaultInvoiceProofRepository(peer, host, keys)
+  const proofs = createVaultInvoiceProofRepository(independent, host, keys)
   const manager = new InvoiceIssuingManager({
     requests: independentApprovals.requests, decodeManifest: authority.decodeManifest,
     async resolveSignerKey() {return key},
     async resolveTrustedIssuer(reference) {return {reference, key}},
     async readOriginal(_scope, reference) {return reference.artifactId === artifactId ? original : ubl},
-    repository: {async bind() {assert.fail('Review must not register a proof.')}, async get() {}},
-    async verify() {assert.fail('This trial does not submit a proof.')},
+    repository: proofs,
+    async verify({manifestBytes: payload, originals, proof}) {
+      assert.deepEqual(originals.map(item => buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update(item.bytes).digest())).sort(),
+        [artifactId, ublId].sort())
+      const [header, , signature] = proof.split('.')
+      assert.ok(verify(null, Buffer.concat([Buffer.from(header + '.'), Buffer.from(payload)]),
+        publicKey, Buffer.from(signature, 'base64url')))
+      return {manifest: authority.decodeManifest(payload),
+        versionId: buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update(payload).digest())}
+    },
   })
   const refresh = async () => issuerActor
   const staged = await manager.stage(issuerActor, invoiceReference, refresh)
   const review = await manager.prepareManifest(issuerActor, staged.requestId, refresh)
   assert.equal(review.manifestVersion, staged.manifestVersion)
+  const header = Buffer.from(JSON.stringify({alg: key.alg, kid: key.kid})).toString('base64url')
+  const signature = sign(null, Buffer.concat([Buffer.from(header + '.'), Buffer.from(review.payload)]), privateKey)
+  const proof = header + '..' + signature.toString('base64url')
+  const expected = {status: 'registered', manifestVersion: review.manifestVersion}
+  assert.deepEqual(await manager.submit(issuerActor, staged.requestId, review.manifestVersion, proof, refresh), expected)
+  assert.deepEqual(await manager.submit(issuerActor, staged.requestId, review.manifestVersion, proof, refresh), expected)
+  const proofInAnotherClient = await proofWriter.get(owner, artifactId)
+  assert.deepEqual(proofInAnotherClient, await proofWriter.get(owner, ublId))
+  assert.equal(proofInAnotherClient.proof, proof)
+  assert.equal(await proofWriter.bind(owner, [artifactId, ublId], {...proofInAnotherClient, proof: 'other-proof'}), false)
+  const replacementUbl = buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update('replacement XML').digest())
+  const changedPair = {...proofInAnotherClient, originals: [artifactId, replacementUbl].map(reference => ({
+    artifactId: reference, origin: 'uploaded',
+  }))}
+  assert.equal(await proofWriter.bind(owner, [artifactId, replacementUbl], changedPair), false)
+  assert.equal(await proofs.get(owner, replacementUbl), undefined)
+  assert.equal(await proofWriter.get(differentScope, artifactId), undefined)
+  const otherHostProofs = createVaultInvoiceProofRepository(independent, otherHost, keys)
+  assert.equal(await otherHostProofs.get(owner, ublId), undefined)
   duringApproval = async () => {
     duringApproval = undefined
     assert.equal(await approvals.withdraw({decisionReference: 'withdraw-issued-approval', participant, invoiceReference}), true)
@@ -131,5 +161,7 @@ test('persists exact originals and a protected, paginated invoice index through 
   await assert.rejects(manager.prepareManifest(issuerActor, staged.requestId, refresh), /unavailable/i)
   assert.equal(await approvals.approve(approval), false)
   assert.equal(await independentApprovals.requests.resolveInvoice(participant, invoiceReference), undefined)
+  assert.deepEqual(await proofs.get(owner, artifactId), proofInAnotherClient)
+  assert.deepEqual(await proofs.get(owner, ublId), proofInAnotherClient)
 
 })

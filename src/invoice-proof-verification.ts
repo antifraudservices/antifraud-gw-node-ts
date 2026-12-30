@@ -6,7 +6,7 @@ import {computeRfc7638JwkThumbprint} from 'antifraud-data-utils-ts/jwk-thumbprin
 import {
   checkInvoiceFulfillment, type InvoiceFulfillmentAuthority, type InvoiceFulfillmentReference,
 } from './invoice-fulfillment-verification.js'
-import type {InvoiceProofRepository} from './firestore-invoice-proof-repository.js'
+import type {InvoiceProofRepository} from './invoice-proof-repository.js'
 import {InvoiceIndexError, type InvoiceDocumentIndex} from './invoice-document-index.js'
 import type {WorkforceActor} from './index.js'
 import {readSandboxCheckoutReference, type AddressedInvoiceIntakeSource} from './addressed-invoice-intake.js'
