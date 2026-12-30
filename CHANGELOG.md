@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Exercise Professional paid-Offer enrollment checks before signed invoice delivery, including a withdrawn buyer or issuer, then verify exact originals and one draft through local ERPNext.
+
 - Exercise the Professional worker with a paid SOS invoice, installed SDK candidate, authorized issuer and buyer, registered proof, exact receipt readback and subsequent real ERPNext import.
 
 - Add the opt-in encrypted invoice issuance Gateway profile. Revalidate staging, review and proof receipts on result polling, serve version-pinned chunks and deny direct issuance routes in that profile.
