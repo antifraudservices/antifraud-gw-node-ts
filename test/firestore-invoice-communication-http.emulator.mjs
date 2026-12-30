@@ -22,7 +22,7 @@
 
 // 21. Prepare one trusted offline file, recover all its exact encrypted chunks and deny an old authority revision or revoked holder.
 // 22. Stage, preview, read exact originals and submit the enrolled issuer proof through registered encrypted POST jobs. After approval withdrawal, withhold sealed reviews and receipts while retaining the committed buyer proof.
-// 23. With the Professional worker and its installed candidate, file the confirmed paid Order, sign and read back all three exact originals with separate issuer and buyer authorization, then import into ERPNext. Deny further filing after issuer enrollment withdrawal.
+// 23. Check current issuer and buyer enrollment for the exact paid Offer before filing. Refuse another buyer and withdrawn enrollment without sending any invoice. With the Professional worker and its installed candidate, file the confirmed paid Order, sign and read back all three exact originals with separate issuer and buyer authorization, then import into ERPNext. Deny further filing after issuer enrollment withdrawal.
 import assert from 'node:assert/strict'
 import {execFileSync, spawn} from 'node:child_process'
 import {createServer as createHttpServer} from 'node:http'
@@ -1268,7 +1268,6 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
         const order = {offerId, receipt: {claims: issued.meta.claims}, result: {poll: {body: {data: [{
           type: GatewayResponseEntryTypes.OrganizationOrder, resource: issued, response: {status: '201'},
         }]}}}}
-        const sellerEnrollment = await authenticate('licence-issuer')
         const registeredCustody = {
           async seal(message) {
             const application = {...message, jti: message.id, type: messageType, from, iss: from, to: [to], aud: audience,
@@ -1282,14 +1281,20 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
             return cryptography.parseCompactJws(signedReply).payload
           },
         }
-        globalThis[Symbol.for(symbol)] = async identity => {
+        const buyerAndIssuerAreCurrent = async () => {
+          const [enrolledIssuer, enrolledBuyer] = await Promise.all([authenticate('licence-issuer'), authenticate('buyer')])
+          return enrolledIssuer?.actor?.active === true && enrolledBuyer?.actor?.active === true
+            && enrolledIssuer.actor.tenantId === seller.tenantId && enrolledBuyer.actor.tenantId === buyer.tenantId
+            && enrolledBuyer.actor.assignmentReference === buyer.assignmentReference
+        }
+        const resolveDelivery = async identity => {
           assert.deepEqual(identity, {invoiceIdentifier: invoiceReference, issuerReference, recipientReference: buyerReference})
           return {...identity, recipientIndexReference: buyerReference,
             destination: {senderReference: issuerReference, recipientReference: buyerReference,
               serviceReference: restarted.baseUrl + '/v1/didcomm/invoice-intake'},
             sellerGatewayOrigin: restarted.baseUrl,
             sellerInvoiceCommunication: registeredCustody, buyerInvoiceCommunication: registeredCustody,
-            async isCurrent() {return issuerEnrolled && sellerEnrollment !== undefined && current.active},
+            isCurrent: buyerAndIssuerAreCurrent,
             async readSellerCredential() {return credential},
             async readDeliveryCredential() {return 'licence-delivery-fixture'},
             async readBuyerCredential() {return buyerCredential},
@@ -1300,7 +1305,15 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
             },
           }
         }
-        await writeFile(authorityModule, 'module.exports.resolveLicenseInvoiceDelivery = globalThis[Symbol.for(' + JSON.stringify(symbol) + ')]',
+        globalThis[Symbol.for(symbol)] = {
+          resolveLicenseInvoiceDelivery: resolveDelivery,
+          async resolveLicenseInvoiceDeliveryReadiness(identity) {
+            if (identity.issuerReference !== issuerReference || identity.recipientReference !== buyerReference
+              || identity.offerId !== offerId) return undefined
+            return {issuerReference, recipientReference: buyerReference, isCurrent: buyerAndIssuerAreCurrent}
+          },
+        }
+        await writeFile(authorityModule, 'module.exports = globalThis[Symbol.for(' + JSON.stringify(symbol) + ')]',
           {mode: 0o600, flag: 'wx'})
         process.env.PROFESSIONAL_STRIPE_INVOICE_AUTHORITY_MODULE = authorityModule
         workerFiling = true
@@ -1310,6 +1323,14 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
           gatewayRequests.length = 0
           const input = {gatewayBaseUrl: 'https://gw.example.test', tenantId: 'sandbox-sos-professional-local',
             checkoutSessionId: 'cs_test_worker_handoff', order}
+          const checkoutScope = {gatewayBaseUrl: input.gatewayBaseUrl, tenantId: input.tenantId, offerId}
+          assert.equal(await worker.checkInvoiceDeliveryReadiness(checkoutScope), true)
+          assert.equal(await worker.checkInvoiceDeliveryReadiness({...checkoutScope, tenantId: 'different-organization'}), false)
+          assert.equal(await worker.checkInvoiceDeliveryReadiness({...checkoutScope, offerId: 'another-offer'}), false)
+          current = {...buyer, active: false}
+          assert.equal(await worker.checkInvoiceDeliveryReadiness(checkoutScope), false)
+          current = buyer
+          assert.equal(gatewayRequests.length, 0, 'Enrollment readiness must not file any invoice.')
           const result = {status: 'registered', invoiceReference, manifestVersion: version}
           assert.deepEqual(await worker.deliverConfirmedLicenseInvoice(input), result)
           assert.deepEqual(await worker.deliverConfirmedLicenseInvoice(input), result)
@@ -1323,6 +1344,7 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
           assert.equal(typeof postDeliveryAccounting, 'function')
           await postDeliveryAccounting()
           issuerEnrolled = false
+          assert.equal(await worker.checkInvoiceDeliveryReadiness(checkoutScope), false)
           await assert.rejects(worker.deliverConfirmedLicenseInvoice(input), /authorization|unauthorized/u)
           issuerEnrolled = true
           t.diagnostic('The Professional worker filed, signed and read back the paid collection through the two registered custody bindings.')

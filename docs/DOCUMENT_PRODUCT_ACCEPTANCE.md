@@ -3989,6 +3989,16 @@ local signing custody. The SOS Professional order UI, real enrolled
 customer and issuer custody, the single deployed transaction through
 delivery and ERP, and deployed ledger write and readback remain open.
 
+The paid-order readiness regression checked the exact Offer, current issuer
+and buyer enrollment before filing. A different buyer, another Offer or a
+withdrawn buyer or issuer could not pass the check. The readiness request sent
+no invoice or filing operation. The Professional worker then signed and
+delivered the unchanged 2.50 CAD paid collection over registered HTTPS.
+ERPNext recovered the three original files and returned the same draft on
+retry. The configured CH Personal handler recovered the PDF and the unsigned
+R4 and R5 views. This run used a previously paid Sandbox collection and
+synthetic enrollments over local Firestore.
+
 A later local run used the registered-request dispatcher with a synthetic
 confirmed FHIR collection and the actual invoice intake and signing routes.
 The ERPNext sandbox returned the same CAD 2.50 draft on retry and each of
