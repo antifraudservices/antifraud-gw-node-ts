@@ -3379,6 +3379,18 @@ exercise V11 cryptography at the message boundary. The HTTPS-only Gateway
 trace supplies partial V12 secure communication evidence for that
 connection. [OWASP ASVS 5.0.0](https://github.com/OWASP/ASVS/releases/tag/v5.0.0).
 
+The combined paid-invoice run on December 30 UTC used packed Antifraud
+Node `0.12.0` candidate `2f0ebed` and the existing Stripe Sandbox collection.
+It ran both Antifraud browsers, the real ERPNext worker, and the committed
+Connect Health Personal `422a51b` and Professional `f54f0974` invoice
+handlers against one local HTTPS Gateway. The two health handler fixtures
+projected the same CAD 2.50 gross amount in R4 and R5, linked to the exact
+PDF and without an issuer signature on the projections. Withdrawal removed
+the clinic's delegated invoice view, and the separate holder still
+retrieved the original. This checks shared document and projection behavior
+with a paid licence fixture. The clinical workflow is covered separately
+by the synthetic emergency composition.
+
 **Legacy compatibility path.** On a Gateway configured for registered
 invoice Communications, direct GET on
 `/v1/document-index/invoices/{artifactId}/verification` returns the same
@@ -3698,6 +3710,18 @@ contain only encrypted Gateway submit and result POSTs for the PDF,
 FHIR projections and balance. The test checks the same persisted
 reimbursement, payer outage, withdrawal of the document grant and
 withdrawal of the browser session.
+
+The December 30 UTC browser recheck used the same committed CH Personal
+`422a51b`, CH Professional `f54f0974` and packed Antifraud Node
+`0.12.0` candidate `2f0ebed` as the paid-invoice run. It reused the
+persisted emergency Task handoff with synthetic EHR and payer sources.
+Both browsers recovered the confirmed reimbursement, exact PDF and linked
+unsigned R4 and R5 projections through the registered Gateway. During payer
+outage, the patient's PDF remained available. Withdrawing the clinic's
+document grant withheld its original and projections while preserving its
+separate settlement access. Withdrawing the session then denied that
+access. The settlement worker recorded and recovered the receipt through
+encrypted Communications.
 
 Set `ANTIFRAUD_TEST_HEALTH_SETTLEMENT_WORKER=true` for the receipt worker.
 The authority fixture uses the same exact npm version to record the provider
