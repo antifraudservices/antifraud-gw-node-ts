@@ -3366,6 +3366,16 @@ the revocation receipt only after confirming that the exact grant is
 withdrawn. After withdrawal the recipient cannot recover a previously sealed
 reply, and replaying creation cannot restore the grant.
 
+The local browser run exercised the same controls in Personal and
+Professional. Each portal granted access to one enrolled ERP installation,
+listed the exact invoice consent, and withdrew it. The installation could
+read the exact original before withdrawal and received a private 404 after
+withdrawal. The Gateway trace contained only the registered encrypted POST
+exchange. A real ERPNext worker also read back the existing 2.50 CAD Stripe
+Sandbox invoice with its PDF, UBL and separate receipt. Repeating the import
+returned the same draft. This provides partial local ASVS 5.0.0 evidence for
+V8 authorization and V11 protected communication.
+
 **Legacy compatibility path.** On a Gateway configured for registered
 invoice Communications, direct GET on
 `/v1/document-index/invoices/{artifactId}/verification` returns the same
@@ -4076,6 +4086,19 @@ transactions against the peer and orderer blocks with validation code 0.
 | `qualification-education-na` | 4 | `6edb689a2a17eacdba384f2130ebb1b9191a4c55ba80a193989343893f8d0fef` |
 | `qualification-education-na` | 5 | `15ca98513e3d44091cd35a5484d2528db61f2fd91a7348fe532e5850ef456d28` |
 | `identity-global` | 3 | `fa7395e145572d3db2ccc0a9b2b6d3bcae3510c4e398111e54263bbe019f1b8e` |
+
+Run `261230-utc-005552` used packed SDK candidate `8fd13ef` for exact invoice
+grant management. The local Fabric repetition covered the existing
+qualification and identity paths. The enrolled Gateway read back all four
+writes. Peer and orderer blocks agreed on the transaction IDs and validation
+code 0.
+
+| Channel | Block | Committed transaction ID |
+| --- | ---: | --- |
+| `qualification-education-na` | 3 | `1e1c78632c0035de31075cc9a4624f91cc5a19dcb48576d58348352778a3db98` |
+| `qualification-education-na` | 4 | `2b4a9e84a2f8447b5f70319fa7697c931d3515a9fed621c4688494a46a37e6ad` |
+| `qualification-education-na` | 5 | `aac4cc3acd524972a54abc8f4a5c217f3eccf93f16000ad04f8c8d65697f7df0` |
+| `identity-global` | 3 | `645f2d74e8a5ff027ed0675455315ef9a56746094ce0eebe6237344ee77c62dc` |
 
 This evidence covers the local qualification and global identity adapters.
 Deployed Gateway identities, independent regional peer membership, and
