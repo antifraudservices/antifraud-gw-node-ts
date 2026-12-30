@@ -4297,6 +4297,20 @@ This run started at the local SOS Gateway service with fixture enrollment,
 and opened Stripe Checkout in Chromium. Browser entry through CH Professional
 and Test Network acceptance remain open.
 
+The Vault delivery composition can revalidate an archived paid Order directly
+with Stripe Sandbox before filing the unchanged PDF, UBL and payment receipt.
+It uses the same authorized Stripe payment verifier as the issuer. The
+document Gateway stores the exact bytes, delivery receipts and checkout
+association in its SOS PostgreSQL Vault. A new Gateway and an independent
+Vault client recover the same receipt. Another recipient cannot recover it,
+and an exact retry preserves the original delivery reference. This is a
+replay of a previously paid Order.
+
+To repeat, run the addressed intake emulator test with the SOS PostgreSQL
+Vault fixture and the archived-Order options above. Pass the Sandbox
+Checkout ID and credential via the private test environment. The browser
+start and ERPNext import for a newly paid Order remain separate gates.
+
 A follow-up reopened the same paid Sandbox session directly from Stripe and
 started with no issuance approval for that invoice. The Professional worker's
 first delivery attempt was blocked before any filing request. Once the

@@ -14,6 +14,7 @@
 // 14. Deliver an addressed invoice through a registered encrypted Communication, recover the sealed receipt after restart, and deny plaintext, a changed document and withdrawn custody. When the packed Node candidate is supplied, deliver and replay its exact PDF, UBL and checkout receipt.
 // 15. Open portal-side invoice custody only for a token admitted by the same current browser session. Reject a different session of the same user and a withdrawal while the custody provider opens.
 // Persistence: confidential originals and encrypted delivery continuity are durable and distinct from issuer signature verification.
+// The Vault checkout fixture preserves both scoped invoice originals and the receipt binding across independent SOS PostgreSQL clients.
 import assert from 'node:assert/strict'
 import {execFileSync, spawn} from 'node:child_process'
 import {isAbsolute, join} from 'node:path'
@@ -93,20 +94,25 @@ test('receives one exact supplier invoice through the SDK transport and recovers
   let failBeforeIndex = true
   let withdrawDuringAdmission = false
   let afterAdmission
-  async function start(directory, invoiceSender, composedSource) {
+  async function start(directory, invoiceSender, composedSource, checkoutVault) {
     const runtime = await gateway.createConfiguredAntifraudServer({
-      STORAGE_LAYOUT: 'scoped-v2', DEPLOYMENT_ENV: 'dev', NETWORK_MODE: 'test', HOST_STORAGE_SCOPE: 'document-fixture', ANTIFRAUD_RUNTIME: 'documents', ANTIFRAUD_NETWORK_KIND: 'local-network',
+      STORAGE_LAYOUT: 'scoped-v2', DEPLOYMENT_ENV: 'dev', NETWORK_MODE: 'test', HOST_STORAGE_SCOPE: checkoutVault?.host ?? 'document-fixture', ANTIFRAUD_RUNTIME: 'documents', ANTIFRAUD_NETWORK_KIND: 'local-network',
       ANTIFRAUD_TEST_NETWORK_ENABLED: 'true', ANTIFRAUD_DOCUMENT_SOURCE_MODULE: '/run/addressed-invoice-fixture.mjs',
     }, {
       async openDocuments() {
         const client = new Firestore({projectId: 'gudi-disclosures-emulator'})
-        const repository = gateway.createFirestoreInvoiceDocumentIndexRepository(client, prefix, keys)
-        const artifacts = new gateway.ConfidentialArtifactStore({
+        const repository = checkoutVault
+          ? gateway.createVaultInvoiceDocumentIndexRepository(checkoutVault.repo, checkoutVault.scope, keys)
+          : gateway.createFirestoreInvoiceDocumentIndexRepository(client, prefix, keys)
+        const protection = {protectArtifact: (owner, value) => wallet.protectArtifactBytes(owner, value),
+          unprotectArtifact: (owner, value) => wallet.unprotectArtifactBytes(owner, value)}
+        const artifacts = checkoutVault
+          ? gateway.createVaultConfidentialArtifactStore({vault: checkoutVault.repo, vaultScope: checkoutVault.scope, wallet: protection})
+          : new gateway.ConfidentialArtifactStore({
           objects: new gateway.GatewayDocumentObjectBackend(new gateway.NamespacedGatewayDocumentStore(
             new gateway.FirestoreGatewayDocumentBackend(client), 'antifraud_demo_')),
           objectPrefix: prefix,
-          wallet: {protectArtifact: (owner, value) => wallet.protectArtifactBytes(owner, value),
-            unprotectArtifact: (owner, value) => wallet.unprotectArtifactBytes(owner, value)},
+          wallet: protection,
         })
         return {
           artifacts, invoiceIndexRepository: {...repository, async record(...args) {
@@ -141,7 +147,9 @@ test('receives one exact supplier invoice through the SDK transport and recovers
                 || link.artifactId !== contentId(providerBytes) || link.documentReference !== SyntheticConfidentialDocumentFixture.document.id) return
               return {providerReference: 'provider:approved', documentReference: 'invoice:opaque-17'}
             },
-            repository: gateway.createFirestoreAddressedInvoiceReceiptRepository(client, prefix, keys),
+            repository: checkoutVault
+              ? gateway.createVaultAddressedInvoiceReceiptRepository(checkoutVault.repo, checkoutVault.scope, keys)
+              : gateway.createFirestoreAddressedInvoiceReceiptRepository(client, prefix, keys),
           },
           async reserveDocumentUpload() {
             submissionsAdmitted++
@@ -722,12 +730,30 @@ test('receives one exact supplier invoice through the SDK transport and recovers
     assert.equal((await fetch(baseUrl + '/v1/document-index/invoices/' + contentId(original) + '/file',
       {headers: {authorization: 'Bearer ' + ownerToken}})).status, 401)
   })
-  await t.test('preserves a sandbox checkout receipt only with the invoice originals delivered by the same sender', async () => {
+  await t.test('preserves a sandbox checkout receipt only with the invoice originals delivered by the same sender', async checkoutTest => {
+    const fixturePath = process.env.ANTIFRAUD_TEST_SOS_POSTGRES_MODULE
+    let checkoutVault
+    if (fixturePath !== undefined) {
+      assert.ok(isAbsolute(fixturePath))
+      const connectionString = new URL(process.env.ANTIFRAUD_TEST_POSTGRES_URL ?? '')
+      assert.equal(connectionString.protocol, 'postgresql:')
+      assert.equal(connectionString.hostname, '127.0.0.1')
+      const {openVault} = await import(pathToFileURL(fixturePath).href)
+      const host = 'receipt-' + randomUUID().slice(0, 8)
+      const scope = 'dev_test_' + host
+      const schema = 'checkout_' + randomUUID().replaceAll('-', '')
+      const writer = await openVault(connectionString.href, scope, schema)
+      const reader = await openVault(connectionString.href, scope, schema)
+      checkoutTest.after(() => Promise.all([reader.close(), writer.close()]))
+      checkoutVault = {host, scope, repo: writer.repository, reader: reader.repository}
+    }
     admitted = true
     inlineAllowed = true
     const actorScope = {tenantId: authority.actor.tenantId, organizationReference: authority.actor.organizationReference}
     const issuer = authority.senderReference
-    const proofRepository = gateway.createFirestoreInvoiceProofRepository(db, prefix, keys)
+    const proofRepository = checkoutVault
+      ? gateway.createVaultInvoiceProofRepository(checkoutVault.reader, checkoutVault.scope, keys)
+      : gateway.createFirestoreInvoiceProofRepository(db, prefix, keys)
     const signer = generateKeyPairSync('ml-dsa-65')
     const issuerKey = {...signer.publicKey.export({format: 'jwk'}), kid: 'synthetic-licence-seller'}
     const cryptography = new CryptographyService({
@@ -754,7 +780,7 @@ test('receives one exact supplier invoice through the SDK transport and recovers
         },
       },
     }
-    const invoiceRuntime = await start(undefined, undefined, source)
+    const invoiceRuntime = await start(undefined, undefined, source, checkoutVault)
     baseUrl = invoiceRuntime.origin
     let invoiceReference = 'professional-licence-test'
     let pdf = Buffer.from('%PDF-1.4\nLicence purchase\n%%EOF')
@@ -781,6 +807,14 @@ test('receives one exact supplier invoice through the SDK transport and recovers
       record = JSON.parse(original.toString())
       assert.deepEqual([record.invoiceReference, record.environment, record.paymentStatus, record.amountTotalMinor, record.currency],
         [invoiceReference, 'sandbox', 'paid', 250, 'CAD'])
+      const checkoutSessionId = process.env.ANTIFRAUD_TEST_PAID_CHECKOUT_SESSION_ID
+      if (checkoutSessionId !== undefined) {
+        await gateway.verifyPaidStripeCheckout({
+          checkoutSessionId, offerId: issued.meta.claims['org.schema.Order.acceptedOffer.identifier'],
+          tenantId: buyer.slice('urn:tenant:'.length), amountTotalMinor: record.amountTotalMinor, currency: record.currency,
+        }, process.env.ANTIFRAUD_TEST_STRIPE_SANDBOX_KEY)
+        checkoutTest.diagnostic('Stripe Sandbox confirmed the exact issued SOS Order, Offer, buyer, currency and amount.')
+      }
     }
     const deliveryKey = createHash('sha256').update(JSON.stringify([
       authority.senderReference, authority.recipientReference, invoiceReference, contentId(pdf), contentId(ubl),
@@ -806,7 +840,7 @@ test('receives one exact supplier invoice through the SDK transport and recovers
     await assert.rejects(sender().deliver(part('payment-receipt',
       Buffer.from(JSON.stringify({...record, amountTotalMinor: 500})), 'application/json')), /HTTP 409/)
     await invoiceRuntime.close()
-    baseUrl = (await start(undefined, undefined, source)).origin
+    baseUrl = (await start(undefined, undefined, source, checkoutVault)).origin
     assert.equal((await sender().deliver(paymentReceipt)).deliveryReference, delivered.deliveryReference)
     const read = (subject, value = original) => fetch(baseUrl + '/v1/confidential-artifacts/' + contentId(value),
       {headers: {authorization: 'Bearer ' + login().token(subject)}})
@@ -819,7 +853,9 @@ test('receives one exact supplier invoice through the SDK transport and recovers
     assert.equal(ownerRead.status, 200)
     assert.deepEqual(Buffer.from(await ownerRead.arrayBuffer()), original)
     assert.equal((await read('other')).status, 404)
-    const store = gateway.createFirestoreAddressedInvoiceReceiptRepository(db, prefix, keys)
+    const store = checkoutVault
+      ? gateway.createVaultAddressedInvoiceReceiptRepository(checkoutVault.reader, checkoutVault.scope, keys)
+      : gateway.createFirestoreAddressedInvoiceReceiptRepository(db, prefix, keys)
     const scope = {...authority.actor, senderReference: authority.senderReference, recipientReference: authority.recipientReference}
     assert.deepEqual((await store.readCompleted(scope, paymentReceipt.messageId)).invoiceOriginals, {
       pdfArtifactId: contentId(pdf), ublArtifactId: contentId(ubl),
@@ -828,10 +864,19 @@ test('receives one exact supplier invoice through the SDK transport and recovers
     assert.equal(await store.findCheckoutReceipt(scope, pair), contentId(original))
     assert.equal(await store.findCheckoutReceipt({...scope, tenantId: 'tenant:other'}, pair), undefined)
     assert.equal(await store.findCheckoutReceipt(scope, {...pair, ublArtifactId: contentId(bytes)}), undefined)
-    const lookup = await db.collection(prefix + 'addressed_checkout_receipts').get()
-    assert.equal(lookup.size, 1)
-    assert.deepEqual(Object.keys(lookup.docs[0].data()).sort(), ['ciphertext', 'iv', 'scopeIndex', 'tag'])
-    await lookup.docs[0].ref.delete()
+    if (checkoutVault) {
+      const vaultName = checkoutVault.scope + '__documents'
+      const rows = await checkoutVault.reader.listContainersInSection(vaultName, 'addressed_checkout_receipts')
+      assert.equal(rows.length, 1)
+      assert.equal(JSON.stringify(rows[0]).includes(invoiceReference), false)
+      assert.equal((await db.collection(prefix + 'addressed_checkout_receipts').get()).empty, true)
+      await checkoutVault.reader.delete(vaultName, rows[0].id, 'addressed_checkout_receipts')
+    } else {
+      const lookup = await db.collection(prefix + 'addressed_checkout_receipts').get()
+      assert.equal(lookup.size, 1)
+      assert.deepEqual(Object.keys(lookup.docs[0].data()).sort(), ['ciphertext', 'iv', 'scopeIndex', 'tag'])
+      await lookup.docs[0].ref.delete()
+    }
     assert.equal(await store.findCheckoutReceipt(scope, pair), undefined)
     assert.equal((await sender().deliver(paymentReceipt)).deliveryReference, delivered.deliveryReference)
     assert.equal(await store.findCheckoutReceipt(scope, pair), contentId(original))

@@ -24,6 +24,7 @@ export type FirestoreInvoiceIntakeConfiguration = Readonly<{
   firestore: Pick<Firestore, 'collection' | 'runTransaction'>
   prefix: string
   keys: ProtectedDocumentIndexKeys
+  receiptRepository?: AddressedInvoiceIntakeSource['repository']
   invoiceIndexRepository?: NonNullable<DocumentServiceSource['invoiceIndexRepository']>
   trust: Pick<Authentication, 'source' | 'recipient' | 'workload' | 'now'> & Readonly<{invoiceSender: SenderTrust}>
   authority: Readonly<{
@@ -37,7 +38,7 @@ export type FirestoreInvoiceIntakeConfiguration = Readonly<{
 
 /** Assemble the managed invoice delivery configuration and the trusted enrollment writers using the same protected store. */
 export function createFirestoreInvoiceIntakeProfile({
-  firestore, prefix, keys, trust, authority, invoiceIndexRepository,
+  firestore, prefix, keys, trust, authority, invoiceIndexRepository, receiptRepository,
 }: FirestoreInvoiceIntakeConfiguration) {
   const services = createFirestoreInvoiceDeliveryServices(firestore, prefix, keys, authority.services)
   const destinations = createFirestoreInvoiceDestinations(firestore, prefix, keys, authority.destinations)
@@ -65,7 +66,7 @@ export function createFirestoreInvoiceIntakeProfile({
       resolveWorkload: admissions.resolveWorkload,
     },
     addressableInvoiceIntake: {
-      repository: createFirestoreAddressedInvoiceReceiptRepository(firestore, prefix, keys),
+      repository: receiptRepository ?? createFirestoreAddressedInvoiceReceiptRepository(firestore, prefix, keys),
       directory: {resolveVerifiedRecipient: destinations.resolveVerifiedRecipient},
       resolveProviderLink: authority.resolveProviderLink?.bind(authority),
     },

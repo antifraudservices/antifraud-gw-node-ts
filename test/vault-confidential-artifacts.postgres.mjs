@@ -8,6 +8,7 @@
 // A receipt reference independently reported for two exact invoice versions can settle only one of them. Two repository
 // connections race their receipt binding and the losing transaction leaves its invoice balance untouched.
 // Accounting grants page across reopened Vault clients and a withdrawn grant stays withdrawn after retry.
+// A checkout receipt attaches once to the exact PDF and UBL. A conflicting completion leaves its delivery pending.
 // Standing grants reserve their final slot across competing writers, replace expired rules and create both invoice grants together.
 import assert from 'node:assert/strict'
 import {createHash, generateKeyPairSync, randomBytes, randomUUID, sign, verify} from 'node:crypto'
@@ -17,7 +18,7 @@ import test from 'node:test'
 import {encodeInvoiceDocumentManifest, decodeInvoiceDocumentManifest} from 'antifraud-data-utils-ts'
 import {NodeManagedWallet} from 'antifraud-sdk-node-ts'
 import {buildSha3_384EvidenceContentIdFromDigest} from 'antifraud-data-utils-ts'
-import {createVaultDocumentDisclosureRepository, createVaultConfidentialArtifactStore, createVaultInvoiceDocumentIndexRepository, createVaultInvoiceIssuanceApprovals, createVaultInvoiceProofRepository, createVaultInvoiceSettlements, InvoiceIssuingManager, InvoiceSettlementConflictError, invoiceClassification} from '../dist/index.js'
+import {createVaultAddressedInvoiceReceiptRepository, createVaultDocumentDisclosureRepository, createVaultConfidentialArtifactStore, createVaultInvoiceDocumentIndexRepository, createVaultInvoiceIssuanceApprovals, createVaultInvoiceProofRepository, createVaultInvoiceSettlements, InvoiceIssuingManager, InvoiceSettlementConflictError, invoiceClassification} from '../dist/index.js'
 
 test('persists exact originals and a protected, paginated invoice index through the SOS PostgreSQL Vault', async t => {
   const fixturePath = process.env.ANTIFRAUD_TEST_SOS_POSTGRES_MODULE ?? ''
@@ -256,5 +257,26 @@ test('persists exact originals and a protected, paginated invoice index through 
   assert.deepEqual(await reopenedGrants.getMany(children.map(child => child.entry.id)), children)
   assert.equal(await reopenedGrants.revoke(parent.entry.id, owner), true)
   assert.equal(await grants.createStandingInvoicePair(parent, children), false)
+
+  const [deliveries, repeatedDelivery] = [peer, independent].map(vault =>
+    createVaultAddressedInvoiceReceiptRepository(vault, host, keys))
+  const delivery = {...owner, senderReference: clinicReference, recipientReference: 'did:web:buyer.example:index'}
+  const pair = {pdfArtifactId: artifactId, ublArtifactId: ublId}
+  const documentReference = 'receipt-verified-checkout'
+  const checkout = {messageId: randomUUID(), artifactId: more[1].artifactId,
+    documentReference, fingerprint: 'original-payment', invoiceOriginals: pair}
+  const completedBy = {kind: 'inline', filingAccountReference: 'filing-account', filingAssignmentReference: 'filing-assignment'}
+  await deliveries.reserve(delivery, checkout)
+  assert.equal(await repeatedDelivery.findCheckoutReceipt(owner, pair), undefined)
+  const [issuedReceipt, replayedReceipt] = await Promise.all([deliveries, repeatedDelivery].map(repository =>
+    repository.finish(delivery, checkout, completedBy)))
+  assert.deepEqual(issuedReceipt, replayedReceipt)
+  assert.deepEqual(await repeatedDelivery.readReceipt(delivery, checkout, completedBy), issuedReceipt)
+  assert.equal(await repeatedDelivery.findCheckoutReceipt(owner, pair), checkout.artifactId)
+  assert.equal(await repeatedDelivery.findCheckoutReceipt(differentScope, pair), undefined)
+  const replacement = {...checkout, messageId: randomUUID(), artifactId: more[2].artifactId, fingerprint: 'other-payment'}
+  await repeatedDelivery.reserve(delivery, replacement)
+  await assert.rejects(deliveries.finish(delivery, replacement, completedBy), {code: 'conflict'})
+  assert.equal(await repeatedDelivery.readCompleted(delivery, replacement.messageId), undefined)
 
 })
