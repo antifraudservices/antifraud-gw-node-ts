@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Pin the published Antifraud Node SDK 0.14.0 and record the local Fabric role-licence and invoice commitment probes.
+
 - Add a pinned non-root scanner image recipe that refreshes its signatures with FreshClam at build time.
 
 - Reject stale ClamAV signature databases when starting either OVH document profile.

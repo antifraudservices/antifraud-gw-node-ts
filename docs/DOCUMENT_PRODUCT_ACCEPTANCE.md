@@ -4493,6 +4493,36 @@ and historical key status or trusted time evidence would be needed for a
 claim that a key was valid when the document was signed. A server receipt
 time and a current key status alone do not establish that claim.
 
+#### Commercial chaincode probes on local Fabric
+
+On 30 December 2026 an isolated local peer committed a synthetic regional
+role licence through `rolelicense-sc` on `identity-na`, using the shared
+SOS role-licence identifier. The exact readback matched the approved policy.
+Replaying the request returned the same active licence without adding a
+second write to its history.
+
+In the same isolated network, a synthetic ML-DSA-65 issuer signed a byte
+manifest containing separate PDF and XML fixture hashes. The probe verified
+the detached proof and rejected verification against changed manifest bytes.
+`artifact-sc` accepted the resulting commitment on a local-only
+`invoice-services-na` channel. The peer returned the two fixture hashes,
+manifest version, proof hash and a synthetic key reference without the
+originals or signature bytes. The duplicate create was denied, the history
+matched the exact write, and an identity from outside the channel was
+denied access.
+
+| Chaincode | Local channel | Block | Validated transaction |
+| --- | --- | ---: | --- |
+| `rolelicense-sc` | `identity-na` | 6 | `681b2d2e1fc7416651414c00228149705551c201694da5225b41db85426df7ae` |
+| `artifact-sc` | `invoice-services-na` | 3 | `533eca9cb220bf08c3d9994272238781ee003b3f5775b744c8428d8a10a88f54` |
+
+The probe submitted directly using a synthetic Fabric client. A release
+profile must bind the valid proof to the current organization and key,
+restrict which actors can create or change commitments, and connect that
+operation to idempotent Gateway issuance and readback. The isolated channel
+and XML fixture supply chaincode and proof-binding evidence. UBL and the
+real purchase flow have their own acceptance evidence.
+
 ### Where the acceptance writes land
 
 | Boundary | Committed or persisted in the local evidence |
@@ -4525,6 +4555,12 @@ Run `261228-utc-150351` repeated this gate in clean archived checkouts
 with the exact data and SDK package candidates. Authoritative readback
 matched the three qualification transactions and one global identity
 transaction against the orderer blocks.
+
+The repeat on 30 December 2026 used the exact registry package
+`antifraud-sdk-node-ts@0.14.0`. All 174 Gateway tests passed before the
+local-network run. The peer and orderer confirmed the qualification create,
+confirmation and revocation in blocks 3, 4 and 5, and the identity evidence
+anchor in block 3 on `identity-global`. All four had validation code 0.
 Two independent Firestore emulator clients also submitted a concurrent
 revocation against the Demo adapter. One committed, and a new adapter
 read the revoked state and rejected reconfirmation.
