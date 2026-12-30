@@ -3835,6 +3835,14 @@ browser session and the original session after withdrawal both receive a
 denial. The test uses a synthetic session authority and traces invoice reads
 through encrypted POST to the same configured Gateway.
 
+The December 30 UTC recheck ran Personal `d183bc4` with the retained
+emergency Task handoff, synthetic payer and the registered settlement
+profile. Chromium downloaded the exact original PDF and the two linked
+FHIR views. During the payer outage the balance became unavailable and
+the PDF remained downloadable. A separate session and the original
+session after withdrawal were both denied. The registered Gateway trace
+used only the encrypted submission and result POSTs.
+
 Set `ANTIFRAUD_TEST_HEALTH_PROFESSIONAL_BROWSER=true` to run the
 Professional browser case against the same committed invoice. Chromium
 opens the Professional invoice review page and uses its original PDF and
@@ -4084,8 +4092,11 @@ deployed billing authority and the browser entry are separate gates.
 The paid-order readiness regression checked the exact Offer, current issuer
 and buyer enrollment before filing. A different buyer, another Offer or a
 withdrawn buyer or issuer could not pass the check. The readiness request sent
-no invoice or filing operation. The Professional worker then signed and
-delivered the unchanged 2.50 CAD paid collection over registered HTTPS.
+no invoice or filing operation. It returned the registered buyer index
+and exact HTTPS intake service for the protected checkout reference. A
+changed intake service withheld approval and filing. With the original
+destination restored, the Professional worker signed and delivered the
+unchanged 2.50 CAD paid collection over registered HTTPS.
 ERPNext recovered the three original files and returned the same draft on
 retry. The configured CH Personal handler recovered the PDF and the unsigned
 R4 and R5 views. This run used a previously paid Sandbox collection and

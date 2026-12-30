@@ -1285,6 +1285,9 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
         const {GatewayResponseEntryTypes} = load('sos-data-utils-ts/gateway-response-contract')
         const offerId = issued.meta.claims['org.schema.Order.acceptedOffer.identifier']
         let allowIssuanceApproval = false
+        const invoiceDeliveryTarget = {recipientIndexReference: buyerReference,
+          serviceReference: restarted.baseUrl + '/v1/didcomm/invoice-intake'}
+        let deliveryService = invoiceDeliveryTarget.serviceReference
         const order = {offerId, receipt: {claims: issued.meta.claims}, result: {poll: {body: {data: [{
           type: GatewayResponseEntryTypes.OrganizationOrder, resource: issued, response: {status: '201'},
         }]}}}}
@@ -1325,7 +1328,7 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
           assert.deepEqual(identity, {invoiceIdentifier: invoiceReference, issuerReference, recipientReference: buyerReference})
           return {...identity, recipientIndexReference: buyerReference,
             destination: {senderReference: issuerReference, recipientReference: buyerReference,
-              serviceReference: restarted.baseUrl + '/v1/didcomm/invoice-intake'},
+              serviceReference: deliveryService},
             sellerGatewayOrigin: restarted.baseUrl,
             sellerInvoiceCommunication: registeredCustody, buyerInvoiceCommunication: registeredCustody,
             isCurrent: buyerAndIssuerAreCurrent,
@@ -1348,7 +1351,9 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
           async resolveLicenseInvoiceDeliveryReadiness(identity) {
             if (identity.issuerReference !== issuerReference || identity.recipientReference !== buyerReference
               || identity.offerId !== offerId) return undefined
-            return {issuerReference, recipientReference: buyerReference, isCurrent: buyerAndIssuerAreCurrent}
+            return {issuerReference, recipientReference: buyerReference, recipientIndexReference: buyerReference,
+              destination: {recipientReference: buyerReference, serviceReference: deliveryService},
+              isCurrent: buyerAndIssuerAreCurrent}
           },
         }
         await writeFile(authorityModule, 'module.exports = globalThis[Symbol.for(' + JSON.stringify(symbol) + ')]',
@@ -1359,9 +1364,10 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
           const worker = load(deployedWorker)
           worker.validateInvoiceDeliveryConfiguration()
           gatewayRequests.length = 0
-          const input = {gatewayBaseUrl, tenantId: paidTenantId, checkoutSessionId: paidCheckoutSessionId, order}
-          const checkoutScope = {gatewayBaseUrl: input.gatewayBaseUrl, tenantId: input.tenantId, offerId}
-          assert.equal(await worker.checkInvoiceDeliveryReadiness(checkoutScope), true)
+          const checkoutScope = {gatewayBaseUrl, tenantId: paidTenantId, offerId}
+          const checkedTarget = await worker.checkInvoiceDeliveryReadiness(checkoutScope)
+          assert.deepEqual(checkedTarget, invoiceDeliveryTarget)
+          const input = {...checkoutScope, checkoutSessionId: paidCheckoutSessionId, order, invoiceDeliveryTarget: checkedTarget}
           assert.equal(await worker.checkInvoiceDeliveryReadiness({...checkoutScope, tenantId: 'different-organization'}), false)
           assert.equal(await worker.checkInvoiceDeliveryReadiness({...checkoutScope, offerId: 'another-offer'}), false)
           current = {...buyer, active: false}
@@ -1372,6 +1378,11 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
           await assert.rejects(worker.deliverConfirmedLicenseInvoice(input), /issuance approval/u)
           assert.equal(gatewayRequests.length, 0, 'A payment without issuance approval must not start filing.')
           allowIssuanceApproval = true
+          deliveryService = 'https://127.0.0.1:1/v1/didcomm/invoice-intake'
+          await assert.rejects(worker.deliverConfirmedLicenseInvoice(input), /unauthorized/u)
+          assert.equal(gatewayRequests.length, 0, 'A retargeted invoice must not prepare a proof or file originals.')
+          assert.equal(await issuanceApproval.requests.resolveInvoice(participant, invoiceReference), undefined)
+          deliveryService = invoiceDeliveryTarget.serviceReference
           const result = {status: 'registered', invoiceReference, manifestVersion: version}
           assert.deepEqual(await worker.deliverConfirmedLicenseInvoice(input), result)
           assert.deepEqual(await worker.deliverConfirmedLicenseInvoice(input), result)
