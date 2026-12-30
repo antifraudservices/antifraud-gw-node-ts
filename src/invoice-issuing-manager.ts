@@ -123,11 +123,24 @@ export class InvoiceIssuingManager {
     const request = await this.#resolve(actor, id)
     const originals = await this.#readOriginals(request)
     await this.#requireCurrent(request, id, refresh)
-    return {
-      manifestVersion: request.version, issuerReference: request.issuerReference,
-      invoiceReference: request.manifest.invoiceReference, keyId: request.key.kid!, payload: request.manifestBytes,
-      originals,
-    }
+    return {...reviewManifest(request), originals}
+  }
+
+  async prepareManifest(actor: WorkforceActor, id: string, refresh: Reauthenticate) {
+    const request = await this.#resolve(actor, id)
+    await this.#requireCurrent(request, id, refresh)
+    return reviewManifest(request)
+  }
+
+  async readReviewOriginal(actor: WorkforceActor, id: string, selection: Readonly<{
+    manifestVersion: string; artifactId: string
+  }>, refresh: Reauthenticate) {
+    const request = await this.#resolve(actor, id)
+    const reference = request.originals.find(original => original.artifactId === selection.artifactId)
+    if (request.version !== selection.manifestVersion || !reference) throw new InvoiceIssuingError('unavailable')
+    const document = await this.#readOriginal(request, reference, maximumOriginalBytes)
+    await this.#requireCurrent(request, id, refresh)
+    return document
   }
 
   async submit(actor: WorkforceActor, id: string, manifestVersion: string, proof: string, refresh: Reauthenticate) {
@@ -244,17 +257,23 @@ export class InvoiceIssuingManager {
   }
 
   async #readOriginals(request: IssuingContext) {
+    let remaining = maximumOriginalBytes
+    const documents = []
+    for (const reference of request.originals) {
+      const document = await this.#readOriginal(request, reference, remaining)
+      remaining -= document.bytes.byteLength
+      documents.push(document)
+    }
+    return documents
+  }
+
+  async #readOriginal(request: IssuingContext, reference: InvoiceEvidence['originals'][number], limit: number) {
     try {
-      let total = 0
-      const documents = []
-      for (const reference of request.originals) {
-        const bytes = await this.deps.readOriginal(request.recipient, reference)
-        if (!(bytes instanceof Uint8Array) || !bytes.length || (total += bytes.length) > maximumOriginalBytes
-          || contentId(bytes) !== reference.artifactId) throw new Error('Unavailable invoice original.')
-        const document = request.manifest.documents.find(entry => entry.contentId === reference.artifactId)!
-        documents.push({...document, bytes: new Uint8Array(bytes)})
-      }
-      return documents
+      const bytes = await this.deps.readOriginal(request.recipient, reference)
+      if (!(bytes instanceof Uint8Array) || !bytes.length || bytes.byteLength > limit
+        || contentId(bytes) !== reference.artifactId) throw new InvoiceIssuingError('unavailable')
+      const document = request.manifest.documents.find(entry => entry.contentId === reference.artifactId)!
+      return {...document, bytes: new Uint8Array(bytes)}
     } catch {
       throw new InvoiceIssuingError('unavailable')
     }
@@ -274,6 +293,13 @@ export class InvoiceIssuingManager {
 
   #now() {
     return this.deps.now?.() ?? Date.now()
+  }
+}
+
+function reviewManifest(request: IssuingContext) {
+  return {
+    manifestVersion: request.version, issuerReference: request.issuerReference,
+    invoiceReference: request.manifest.invoiceReference, keyId: request.key.kid!, payload: request.manifestBytes,
   }
 }
 

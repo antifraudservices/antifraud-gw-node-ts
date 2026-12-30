@@ -1,4 +1,4 @@
-// Flow contract: only the addressed supplier assignment may review canonical invoice bytes or submit the enrolled organization's detached proof. Stale originals or revoked authority prevent either representation from binding. Success requires exact readback for both the PDF and accounting XML and a current issuer through standing access synchronization.
+// Flow contract: the review manifest and one version-pinned original are independently authorized. Only the addressed supplier assignment may review canonical invoice bytes or submit the enrolled organization's detached proof. Stale originals or revoked authority prevent either representation from binding. Success requires exact readback for both the PDF and accounting XML and a current issuer through standing access synchronization.
 import assert from 'node:assert/strict'
 import {createHash, generateKeyPairSync, sign, verify} from 'node:crypto'
 import {once} from 'node:events'
@@ -85,6 +85,30 @@ test('supplier proof issuance checks scoped review, detached proof, revocation a
     }
     synchronized++
   })
+  const review = await invoiceIssuing.prepareManifest(issuer, 'bill-129', async () => issuer)
+  assert.equal(review.manifestVersion, version)
+  assert.deepEqual(Buffer.from(review.payload), manifestBytes)
+  assert.equal(reads, 0)
+  const attachment = originals[1]
+  const selection = {manifestVersion: version, artifactId: attachment.artifactId}
+  const document = await invoiceIssuing.readReviewOriginal(issuer, 'bill-129', selection, async () => issuer)
+  assert.deepEqual(Buffer.from(document.bytes), attachment.bytes)
+  assert.equal(document.contentId, attachment.artifactId)
+  assert.equal(reads, 1)
+  await assert.rejects(invoiceIssuing.readReviewOriginal(issuer, 'bill-129',
+    {...selection, manifestVersion: hash(Buffer.from('another manifest'))}, async () => issuer), {code: 'unavailable'})
+  await assert.rejects(invoiceIssuing.readReviewOriginal(issuer, 'bill-129',
+    {...selection, artifactId: hash(Buffer.from('an unlisted original'))}, async () => issuer), {code: 'unavailable'})
+  assert.equal(reads, 1)
+  state = 'changed'
+  await assert.rejects(invoiceIssuing.readReviewOriginal(issuer, 'bill-129', selection, async () => issuer), {code: 'unavailable'})
+  state = 'valid'
+  await assert.rejects(invoiceIssuing.readReviewOriginal(issuer, 'bill-129', selection, async () => {
+    state = 'request-revoked'
+    return issuer
+  }), {code: 'unavailable'})
+  state = 'valid'
+  reads = 0
   const server = createServer(gw.createAntifraudGatewayHttpHandler({invoiceIssuing,
     resolveActor: async token => ({supplier: issuer,
       wrong: {...issuer, assignmentReference: 'assignment:despatch'},

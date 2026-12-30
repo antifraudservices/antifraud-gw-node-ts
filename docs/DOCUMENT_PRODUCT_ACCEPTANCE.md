@@ -1985,6 +1985,22 @@ reopen the authoritative approval and recheck enrollment. Deployments with
 their own governed request workflow can still use the exact-reference
 review path.
 
+The current Professional delivery worker calls the SDK's direct Gateway
+issuance routes for staging, review and submission. Registered encrypted
+POST is already proven for buyer readback. The issuance manager now has
+separate reads for the approved review manifest and for one original
+bound to its version and content ID. Each original read verifies the
+bytes and reopens the assignment, buyer, issuer key and approval before
+returning. Unit tests reject a changed version, an unlisted original,
+changed bytes and revocation during an original read.
+
+The next transport gate is to expose these reads as bounded
+Communications, carry the detached proof in the same encrypted exchange,
+and switch the Professional worker's seller connection to registered
+custody. The OVH portal also requires the deployment-owned
+`PROFESSIONAL_STRIPE_INVOICE_AUTHORITY_MODULE` to resolve the enrolled
+seller, signing authority and buyer before a paid Checkout can proceed.
+
 For a trusted issuer integration, `createFirestoreInvoiceIssuanceApprovals`
 provides the addressed `requests` dependency. Its host-side writer records
 a decision for the exact invoice, seller assignment, enrolled buyer, originals
