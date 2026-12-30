@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Exchange a recent verified Firebase login for a host-only document session after checking the current document assignment.
+
 - Verify Firebase document portal cookies with account revocation and bind them to the enrolled portal client, project and tenant.
 
 - Persist exact document portal source sessions in the protected profile and recheck current session authority through token issuance and download.
