@@ -1,4 +1,4 @@
-// Flow contract: render both document gateways for the two existing test namespaces. Each target has independent runtime mounts and an internal Service. Require immutable runtime and scanner images before rendering. Require immutable Gateway and private document source layers for the release image, and bind the installed entry point to both manifests by default. Rendering has no cluster side effects.
+// Flow contract: render both document gateways for the two existing test namespaces. Each target has independent runtime mounts and an internal Service. Require immutable runtime and scanner images before rendering. Require immutable Gateway and private document source layers for the release image, and bind the installed entry point to both manifests by default. Both document profiles reject stale official scanner databases. Rendering has no cluster side effects.
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
@@ -37,6 +37,7 @@ test('renders isolated Personal and Professional runtimes with scanner-backed re
     assert.ok(configuration.data['clamd.conf'].includes('LocalSocket ' + env.ANTIFRAUD_DOCUMENT_SCAN_SOCKET))
     assert.doesNotMatch(configuration.data['clamd.conf'], /TCPSocket/u)
     assert.match(configuration.data['clamd.conf'], /^AlertExceedsMax yes$/mu)
+    assert.match(configuration.data['clamd.conf'], /^FailIfCvdOlderThan 7$/mu)
     const enrollment = pod.volumes.find(volume => volume.name === 'enrollment')
     assert.equal(enrollment.secret.optional, false)
     assert.ok(gateway.volumeMounts.some(mount => mount.name === 'enrollment' && mount.readOnly))

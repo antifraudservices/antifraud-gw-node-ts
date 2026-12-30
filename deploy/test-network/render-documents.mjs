@@ -43,6 +43,7 @@ export function renderDocumentTestNetwork(profile, {gatewayImage, scannerImage, 
       'clamd.conf': [
         'Foreground yes', 'LocalSocket ' + socketPath, 'LocalSocketMode 660',
         'FixStaleSocket yes', 'DatabaseDirectory /var/lib/clamav',
+        'FailIfCvdOlderThan 7',
         'StreamMaxLength 8M', 'MaxFileSize 8M', 'AlertExceedsMax yes', 'TemporaryDirectory /tmp',
         '',
       ].join('\n'),
