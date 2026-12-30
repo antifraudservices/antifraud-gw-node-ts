@@ -1,4 +1,5 @@
 // Flow contract: tenant-scoped invoice metadata remains encrypted and discoverable after reopening the Firestore index. Concurrent registration is idempotent, a same-named organization in another tenant stays isolated, and pagination neither loses nor repeats references. Personal and Professional preserve independent protected records even with the same tenant, organization and original. The hosted source assigns the same governed profile to metadata, originals, quotas and token admissions and preserves them across independent clients. The named runtime binds a protected approval to the exact clinic assignment and recipient. The clinic reviews canonical invoice bytes and registers its detached proof through encrypted POST. Withdrawal blocks any further issuance while the issued proof stays verifiable. Readiness queries the selected Firestore profile even before any invoice exists. An enrolled accounting workload reads the exact originals through encrypted grants. Another installation is denied, and revoking one grant stops access to its original while the other remains available. Exact originals verify after reopening, fail under another profile, and are withheld when the enrolled key is withdrawn. The named settlement runtime records a provider-verified patient payment and reimbursement over registered encrypted POST, reopens the resulting balance with a new Firestore client, and never exposes it through a direct Gateway route.
+// The Professional licence authority requires the protected recipient enrollment in its own named database and denies an in-flight destination withdrawal.
 // The named runtime opens the exact Firestore database for each profile, shares that client throughout its authority and reads the protected state back after a restart.
 import assert from 'node:assert/strict'
 import {once} from 'node:events'
@@ -68,11 +69,13 @@ test('the two Test Network profiles retain separate exact invoice records across
   const writer = connect('personal')
   const reader = connect('personal')
   const professionalClient = connect('professional')
-  t.after(async () => {await Promise.all([writer.client.terminate(), reader.client.terminate(), professionalClient.client.terminate()])})
+  const professionalAuthorityClient = connect('professional')
+  t.after(() => Promise.all([writer, reader, professionalClient, professionalAuthorityClient].map(storage => storage.client.terminate())))
   const keys = {encryptionKey: randomBytes(32), indexKey: randomBytes(32)}
   const scope = {tenantId: 'synthetic-tenant', organizationReference: 'synthetic-org'}
+  const licenceDestination = 'did:web:synthetic.example:buyer-index'
   const actor = {...scope, employeeReference: 'employee:synthetic', assignmentReference: 'assignment:synthetic',
-    active: true, groupReferences: ['group:billing'], capabilities: ['invoice:settlement:read', 'invoice:settlement:record', 'confidential-artifact:read', 'document-disclosure:manage']}
+    active: true, groupReferences: ['group:billing'], capabilities: ['invoice:settlement:read', 'invoice:settlement:record', 'confidential-artifact:read', 'document-disclosure:manage', 'confidential-artifact:write']}
   const bytes = Buffer.from('%PDF-1.4\nSame synthetic original\n%%EOF')
   const artifactId = buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update(bytes).digest())
   const environment = {STORAGE_LAYOUT: 'scoped-v2', DEPLOYMENT_ENV: 'dev', NETWORK_MODE: 'test-network', HOST_STORAGE_SCOPE: 'document-fixture', ANTIFRAUD_RUNTIME: 'documents', ANTIFRAUD_NETWORK_KIND: 'test-network',
@@ -168,7 +171,13 @@ test('the two Test Network profiles retain separate exact invoice records across
       tokenAdmissions: {async resolveSourceAssignment(identity) {return identity.organizationReference === issuerReference ? issuerActor : actor}, async resolveDisclosureRecipient(reference) {return connections.get(reference)}},
       services: {async authorizeApproval() {return false}, async authorizeWithdrawal() {return false},
         async resolveVerifiedOrganization() {}, async resolveAssignment() {}},
-      destinations: {async authorizeChange() {return false}, async resolveVerifiedOrganization() {}, async resolveFilingAssignment() {}},
+      destinations: {
+        async authorizeChange(decision) {return decision.recipientReference === licenceDestination},
+        async resolveVerifiedOrganization(reference) {if (reference === licenceDestination) return scope},
+        async resolveFilingAssignment(identity) {
+          if (identity.tenantId === scope.tenantId && identity.assignmentReference === actor.assignmentReference) return actor
+        },
+      },
     },
     async limitsFor() {return {files: 1, bytes: 1024}},
     async openLinkedReader() {},
@@ -205,6 +214,74 @@ test('the two Test Network profiles retain separate exact invoice records across
   const first = compose(writer, personal)
   const second = compose(professionalClient, professional)
   const reopened = compose(reader, personal)
+  const buyerGatewayOrigin = 'https://professional.example'
+  const licenceRecipient = 'urn:tenant:' + scope.tenantId
+  const licenceOffer = {issuerReference, recipientReference: licenceRecipient, offerId: 'synthetic-licence-' + randomUUID()}
+  const stripe = process.env.ANTIFRAUD_TEST_LICENCE_STRIPE_SANDBOX === 'true'
+    ? await openRealSandboxCheckout(t, scope.tenantId, licenceOffer.offerId) : undefined
+  const checkoutSessionId = stripe?.id ?? 'cs_test_synthetic_licence'
+  const checkoutUrl = stripe?.url ?? 'https://checkout.stripe.com/c/pay/' + checkoutSessionId + '#synthetic'
+  const readiness = {...licenceOffer, checkout: {checkoutSessionId, checkoutUrl, quantity: 2, amountTotalMinor: 250, currency: 'CAD'}}
+  const licenceEnrollment = {revision: 'synthetic-licence-enrollment', participant: issuerParticipant, recipient: {...scope},
+    purchaseRecipientReference: licenceRecipient, indexRecipientReference: licenceDestination,
+    destination: {senderReference: issuerReference, recipientReference: licenceDestination,
+      serviceReference: buyerGatewayOrigin + '/v1/didcomm/invoice-intake'},
+    sellerGatewayOrigin: 'https://seller.example',
+    deliveryInvoiceCommunication: issuerCustody.transport, sellerInvoiceCommunication: issuerCustody.transport,
+    buyerInvoiceCommunication: transport,
+    async readSellerCredential() {assert.fail('Readiness must not request delivery credentials.')},
+    async readBuyerCredential() {assert.fail('Readiness must not request delivery credentials.')},
+    async readDeliveryCredential() {assert.fail('Readiness must not request delivery credentials.')},
+    async getOrSignInvoiceProof() {assert.fail('Readiness must not sign invoices.')},
+  }
+  const licenceOptions = {buyerGatewayOrigin,
+    async readActiveEnrollment() {return licenceEnrollment},
+    async authorizeOffer(offer) {return offer.offerId === licenceOffer.offerId},
+    async readCurrentApproval() {assert.fail('Readiness must not request issuance approval.')},
+    async readStripeCredential(issuer) {
+      assert.equal(issuer, issuerReference)
+      return stripe?.credential ?? 'rk_test_synthetic_issuer'
+    },
+    async fetch(url, init) {
+      if (duringStripeRead) await duringStripeRead()
+      stripeReads++
+      if (stripe) return fetch(url, init)
+      return Response.json({id: checkoutSessionId, livemode: false, mode: 'payment', status: 'open', payment_status: 'unpaid',
+        client_reference_id: scope.tenantId, metadata: {offerId: licenceOffer.offerId, quantity: '2'}, amount_total: 250,
+        currency: 'cad', url: checkoutUrl})
+    },
+  }
+  let stripeReads = 0
+  let duringStripeRead
+  assert.throws(() => first.enrollment.openProfessionalLicenceInvoiceAuthority(licenceOptions), /professional/u)
+  const licenceAuthority = compose(professionalAuthorityClient, professional)
+    .enrollment.openProfessionalLicenceInvoiceAuthority(licenceOptions)
+  const recipientDecision = {recipientReference: licenceDestination, owner: scope,
+    filing: {employeeReference: actor.employeeReference, assignmentReference: actor.assignmentReference,
+      capabilities: ['confidential-artifact:write']}, decisionReference: 'allow-licence-destination', expectedRevision: null}
+  assert.ok(await first.enrollment.destinations.change(recipientDecision))
+  assert.equal(await licenceAuthority.resolveLicenseInvoiceDeliveryReadiness(readiness), undefined)
+  assert.equal(stripeReads, 0)
+  const destinationRevision = await second.enrollment.destinations.change(recipientDecision)
+  assert.ok(destinationRevision)
+  const ready = await licenceAuthority.resolveLicenseInvoiceDeliveryReadiness(readiness)
+  assert.equal(ready?.destination.serviceReference, licenceEnrollment.destination.serviceReference)
+  assert.equal(stripeReads, 1)
+  licenceEnrollment.recipient.tenantId = 'another-tenant'
+  assert.equal(await licenceAuthority.resolveLicenseInvoiceDeliveryReadiness(readiness), undefined)
+  licenceEnrollment.recipient.tenantId = scope.tenantId
+  assert.equal(stripeReads, 1)
+  licenceEnrollment.destination.serviceReference = 'https://different.example/v1/didcomm/invoice-intake'
+  assert.equal(await licenceAuthority.resolveLicenseInvoiceDeliveryReadiness(readiness), undefined)
+  licenceEnrollment.destination.serviceReference = buyerGatewayOrigin + '/v1/didcomm/invoice-intake'
+  assert.equal(stripeReads, 1)
+  duringStripeRead = async () => assert.ok(await second.enrollment.destinations.change({
+    ...recipientDecision, expectedRevision: destinationRevision, filing: null, decisionReference: 'withdraw-licence-destination',
+  }))
+  assert.equal(await licenceAuthority.resolveLicenseInvoiceDeliveryReadiness(readiness), undefined)
+  assert.equal(await ready.isCurrent(), false)
+  assert.equal(stripeReads, 2)
+
   assert.equal(first.source.invoiceCommunications.indexReads, true)
   assert.equal(first.source.invoiceCommunications.prefix, personal.collectionPrefix)
   for (const profile of ['personal', 'professional']) {
@@ -490,3 +567,33 @@ test('the two Test Network profiles retain separate exact invoice records across
     await assert.rejects(source.reserveDocumentUpload(actor, extra), {code: 'limit'})
   }
 })
+
+// Use a real, unpaid session only for the explicit issuer readiness gate.
+async function openRealSandboxCheckout(t, tenantId, offerId) {
+  const credential = process.env.STRIPE_SECRET_KEY
+  if (!/^(rk|sk)_test_[A-Za-z0-9_]+$/u.test(credential ?? '')) throw new Error('The live test requires an authorized Stripe Sandbox key.')
+  async function post(path, body) {
+    const response = await fetch('https://api.stripe.com/v1/checkout/sessions' + path, {method: 'POST', body, redirect: 'error',
+      signal: AbortSignal.timeout(12_000), headers: {authorization: 'Bearer ' + credential}})
+    if (!response.ok) {
+      await response.body?.cancel()
+      throw new Error('Stripe Sandbox returned HTTP ' + response.status + '.')
+    }
+    return response.json()
+  }
+  const checkout = await post('', new URLSearchParams({
+    mode: 'payment', client_reference_id: tenantId, 'metadata[offerId]': offerId, 'metadata[quantity]': '2',
+    'line_items[0][price_data][currency]': 'cad', 'line_items[0][price_data][unit_amount]': '125',
+    'line_items[0][price_data][product_data][name]': 'Synthetic licence destination test',
+    'line_items[0][quantity]': '2', success_url: 'https://example.invalid/success', cancel_url: 'https://example.invalid/cancel',
+  }))
+  if (checkout.livemode !== false || !/^cs_test_[A-Za-z0-9_]+$/u.test(checkout.id ?? '')) {
+    throw new Error('The provider did not return a Stripe Sandbox session.')
+  }
+  t.after(async () => {
+    const expired = await post('/' + checkout.id + '/expire')
+    assert.equal(expired.status, 'expired')
+    assert.equal(expired.payment_status, 'unpaid')
+  })
+  return {id: checkout.id, url: checkout.url, credential}
+}

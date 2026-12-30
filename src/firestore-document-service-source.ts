@@ -24,11 +24,15 @@ import {createAdmittedLinkedProviderResolver, createFirestoreLinkedProviderAdmis
 import type {InvoiceIssuingDependencies} from './invoice-issuing-manager.js'
 import type {InvoiceProofAuthority} from './invoice-proof-verification.js'
 import {LinkedDocumentManager} from './linked-document-manager.js'
+import {createStripeSandboxProfessionalLicenceInvoiceAuthority} from './professional-licence-invoice-authority.js'
 
 type InvoiceProofOptions = Pick<NonNullable<DocumentServiceSource['invoiceProofs']>,
   'fulfillmentAcceptance' | 'accountingSupplierIdentity' | 'readOfflineStatus' | 'readOfflineFulfillmentStatus'>
 type InvoiceIssuanceAuthority = Pick<Parameters<typeof createFirestoreInvoiceIssuanceApprovals>[3],
   'authorizeApproval' | 'authorizeWithdrawal'> & Pick<InvoiceIssuingDependencies, 'resolveSignerKey'>
+
+type ProfessionalLicenceAuthorityOptions = Omit<Parameters<typeof createStripeSandboxProfessionalLicenceInvoiceAuthority>[0],
+  'approve' | 'readApprovedInvoice'> & Readonly<{buyerGatewayOrigin: string}>
 
 type FirestoreDocumentStorage = Readonly<{client: Firestore; target: NonNullable<GatewayPersistenceProfile['documentFirestore']>}>
 
@@ -155,5 +159,32 @@ export function createFirestoreDocumentServiceSource({
     },
     close: () => firestore.terminate(),
   } satisfies DocumentServiceSource
-  return {source, enrollment: {...intake.enrollment, providers, invoiceIssuers, invoiceIssuanceApprovals, communications}, proofRepository}
+  function openProfessionalLicenceInvoiceAuthority({
+    buyerGatewayOrigin, readActiveEnrollment, ...paymentAuthority
+  }: ProfessionalLicenceAuthorityOptions) {
+    const origin = URL.parse(buyerGatewayOrigin)
+    if (profile !== 'professional' || !invoiceIssuanceApprovals
+      || !origin || origin.protocol !== 'https:' || origin.origin !== buyerGatewayOrigin) {
+      throw new Error('Licence invoice authority requires the professional issuance profile and its HTTPS buyer Gateway origin.')
+    }
+    const intakeEndpoint = origin.origin + '/v1/didcomm/invoice-intake'
+    return createStripeSandboxProfessionalLicenceInvoiceAuthority({
+      ...paymentAuthority,
+      approve: invoiceIssuanceApprovals.approve,
+      readApprovedInvoice: invoiceIssuanceApprovals.requests.resolveInvoice,
+      async readActiveEnrollment(parties) {
+        const registered = await readActiveEnrollment(parties)
+        if (!registered || registered.destination?.serviceReference !== intakeEndpoint) return
+        const indexReference = registered.indexRecipientReference
+        const filed = await intake.enrollment.destinations.resolveVerifiedRecipient(indexReference)
+        if (registered.indexRecipientReference === indexReference && registered.destination?.serviceReference === intakeEndpoint
+          && filed?.actor.tenantId === registered.recipient.tenantId
+          && filed.actor.organizationReference === registered.recipient.organizationReference
+          && filed.actor.capabilities.includes('confidential-artifact:write')) return registered
+      },
+    })
+  }
+
+  return {source, enrollment: {...intake.enrollment, providers, invoiceIssuers, invoiceIssuanceApprovals, communications,
+    openProfessionalLicenceInvoiceAuthority}, proofRepository}
 }
