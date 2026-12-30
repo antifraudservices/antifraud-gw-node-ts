@@ -1,0 +1,48 @@
+# Antifraud document gateways on OVH Test Network
+
+Render one deployment for each existing namespace. The Personal and
+Professional services have independent Kubernetes service accounts and
+credential mounts. Apply these manifests only after the local release
+gates pass and the operator approves the enrolled Test Network identities.
+
+| Profile | Existing namespace | Enrollment Secret | Registry pull Secret |
+| --- | --- | --- | --- |
+| Personal | `gw-antifraud-personal-staging` | `antifraud-personal-test-enrollment` | `antifraud-personal-registry` |
+| Professional | `gw-antifraud-professional-staging` | `antifraud-professional-test-enrollment` | `antifraud-professional-registry` |
+
+The gateway image must include the trusted document source module at the
+specified absolute path. That module supplies authoritative organization
+and installation admission, tenant-scoped storage, upload quotas,
+registered Communications, protected custody and the current issuer
+services. It can read its issuer and storage enrollment from
+`ANTIFRAUD_ENROLLMENT_DIR`. Give the two profiles distinct enrolled
+signers, storage scopes and credentials according to the environment
+governance. The Kubernetes account names and mounted files alone
+provide no evidence of Fabric membership or transaction authority.
+
+The approved scanner image must contain `clamd` and a current verified
+signature database accessible to UID 1000 at `/var/lib/clamav`. The
+scanner receives original bytes over a pod-local Unix socket. The readiness
+probe exercises the Gateway's scanner boundary. The internal Service is
+ClusterIP. Use the approved Test Network ingress and TLS configuration when
+connecting a portal. [ClamAV local socket configuration](https://docs.clamav.net/manual/Usage/Configuration.html)
+
+Render output using the actual immutable digests from the release pipeline
+and the deployment-owned module path.
+
+```sh
+node deploy/test-network/render-documents.mjs personal \
+  "$GATEWAY_IMAGE_BY_DIGEST" "$SCANNER_IMAGE_BY_DIGEST" "$DOCUMENT_SOURCE_MODULE" > antifraud-personal-test-network.json
+
+node deploy/test-network/render-documents.mjs professional \
+  "$GATEWAY_IMAGE_BY_DIGEST" "$SCANNER_IMAGE_BY_DIGEST" "$DOCUMENT_SOURCE_MODULE" > antifraud-professional-test-network.json
+```
+
+Rendering creates no cloud resources and writes no credentials. The operator
+can submit the rendered files to a server dry run on the approved OVH context
+with `kubectl --context "$OVH_TEST_CONTEXT" apply --dry-run=server -f FILE`.
+After deployment, confirm readiness and run a fresh authorized write through
+each actual Gateway identity. Retain its transaction ID, creator attribution
+and authoritative record readback. Invoice authorization, Stripe Sandbox,
+ERPNext and the synthetic emergency have their own end-to-end acceptance
+evidence. [Document release gates](../../docs/DOCUMENT_PRODUCT_ACCEPTANCE.md)

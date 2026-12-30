@@ -1876,6 +1876,8 @@ uploads. Automated accounting workloads must configure registered disclosure
 custody. Each source is validated at startup before listening and closed
 on a configuration failure. These transport checks supplement the hosted
 requirements for tenant-scoped storage, scanning and upload quota.
+The independent Personal and Professional Test Network deployments use the
+[OVH document Gateway manifests](../deploy/test-network/README.md).
 
 A local
 acceptance run loaded the fixture deployment module through the configured
