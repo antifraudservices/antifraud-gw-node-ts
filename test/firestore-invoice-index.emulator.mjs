@@ -1,5 +1,6 @@
-// Flow contract: tenant-scoped invoice metadata remains encrypted and discoverable after reopening the Firestore index. Concurrent registration is idempotent, a same-named organization in another tenant stays isolated, and pagination neither loses nor repeats references. Personal and Professional preserve independent protected records even with the same tenant, organization and original. The hosted source assigns the same governed profile to metadata, originals, quotas and token admissions and preserves them across independent clients. The named runtime uses canonical detached proof verification and buyer-scoped issuer enrollment. Exact originals verify after reopening, fail under another profile, and are withheld when the enrolled key is withdrawn.
+// Flow contract: tenant-scoped invoice metadata remains encrypted and discoverable after reopening the Firestore index. Concurrent registration is idempotent, a same-named organization in another tenant stays isolated, and pagination neither loses nor repeats references. Personal and Professional preserve independent protected records even with the same tenant, organization and original. The hosted source assigns the same governed profile to metadata, originals, quotas and token admissions and preserves them across independent clients. The named runtime uses canonical detached proof verification and buyer-scoped issuer enrollment. Readiness queries the selected Firestore profile even before any invoice exists. Exact originals verify after reopening, fail under another profile, and are withheld when the enrolled key is withdrawn.
 import assert from 'node:assert/strict'
+import {once} from 'node:events'
 import {createHash, generateKeyPairSync, randomBytes, randomUUID} from 'node:crypto'
 import test from 'node:test'
 import {Firestore} from '@google-cloud/firestore'
@@ -141,8 +142,15 @@ test('the two Test Network profiles retain separate exact invoice records across
     }, {async openDocuments(_path, _network, persistence) {
       return compose(new Firestore({projectId}), persistence).source
     }})
-    assert.equal(runtime.runtime, 'documents')
-    await runtime.close()
+    try {
+      assert.equal(runtime.runtime, 'documents')
+      runtime.server.listen(0, '127.0.0.1')
+      await once(runtime.server, 'listening')
+      const origin = 'http://127.0.0.1:' + runtime.server.address().port
+      assert.equal((await fetch(origin + '/readyz')).status, 200)
+    } finally {
+      await runtime.close()
+    }
   }
 
   const binding = {issuer: tokenIssuer, subject: 'synthetic', clientId: 'synthetic-client', tokenId: 'synthetic-session'}

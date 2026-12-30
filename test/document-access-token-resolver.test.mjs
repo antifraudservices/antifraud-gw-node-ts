@@ -1,4 +1,4 @@
-// Flow contract: the normal Gateway HTTP entry points accept short-lived, correctly purposed OAuth access tokens for an individual controller, a workforce member and an ERP connection. Registered live assignments supply all authority. Stale assignments, wrong audiences, clients, keys and scopes fail before reading a provider. Agreement export requires its own scope and a live grant. An automated invoice workload uses its own audience, exact operation scopes and live service admission. Unapproved provider originals are denied by the configured runtime. Uploaded originals and disclosures bind the exact tenant even if two tenants have the same organization reference. Invalid configured verification keys prevent the document Gateway from opening. An indexed agreement source requires the runtime section index and closes its resources if startup fails. Hosted document intake requires a configured scanner and quota reservation. An education original from a trusted source adapter is scanned before a private download can leave the Gateway. An invoice supplier uses a distinct access token audience and a current supplier admission, scoped to inline or linked delivery. The readiness route performs a bounded clean scan and reports failures without including scanner diagnostics. Configured invoice Communications bind the authenticated client and current assignment before calling registered custody. Hosted invoice indices require the encrypted index read operation as well as registered custody before enabling document routes. A successful invoice upload returns evidence of an exact storage reread before publishing the index entry.
+// Flow contract: the normal Gateway HTTP entry points accept short-lived, correctly purposed OAuth access tokens for an individual controller, a workforce member and an ERP connection. Registered live assignments supply all authority. Stale assignments, wrong audiences, clients, keys and scopes fail before reading a provider. Agreement export requires its own scope and a live grant. An automated invoice workload uses its own audience, exact operation scopes and live service admission. Unapproved provider originals are denied by the configured runtime. Uploaded originals and disclosures bind the exact tenant even if two tenants have the same organization reference. Invalid configured verification keys prevent the document Gateway from opening. An indexed agreement source requires the runtime section index and closes its resources if startup fails. Hosted document intake requires a configured scanner and quota reservation. An education original from a trusted source adapter is scanned before a private download can leave the Gateway. An invoice supplier uses a distinct access token audience and a current supplier admission, scoped to inline or linked delivery. The readiness route performs a bounded clean scan and fails if the named storage probe fails and withholds both scanner and storage diagnostics. Configured invoice Communications bind the authenticated client and current assignment before calling registered custody. Hosted invoice indices require the encrypted index read operation as well as registered custody before enabling document routes. A successful invoice upload returns evidence of an exact storage reread before publishing the index entry.
 import assert from 'node:assert/strict'
 import {createHash, generateKeyPairSync, sign} from 'node:crypto'
 import {NodeManagedWallet} from 'antifraud-sdk-node-ts'
@@ -709,6 +709,7 @@ test('scans exact education originals supplied by the configured source before e
   const path = join(work, 'scan.sock')
   let reply = 'stream: Synthetic.QA FOUND\0'
   let verified = 0
+  let storageUnavailable = false
   const received = []
   const service = createSocketServer(socket => {
     let data = Buffer.alloc(0)
@@ -733,6 +734,9 @@ test('scans exact education originals supplied by the configured source before e
     async openDocuments() {
       return {
         authentication: {...config, async resolveSource() {return {...person, capabilities: ['education:export-booklet']}}},
+        async checkStorageReadiness() {
+          if (storageUnavailable) throw new Error('Sensitive Firestore diagnostic')
+        },
         disclosureRepository: new InMemoryDocumentDisclosureRepository(),
         artifacts: {async get() {}, async put() {}}, async resolveDisclosureRecipient() {}, async close() {},
         linkedDocuments: new LinkedDocumentManager({repository: new InMemoryLinkedDocumentRepository(),
@@ -781,6 +785,15 @@ test('scans exact education originals supplied by the configured source before e
   assert.deepEqual(await ready.json(), {status: 'ok'})
   assert.equal(received.length, beforeProbe + 1)
   assert.equal(received.at(-1).includes(original), false)
+
+  storageUnavailable = true
+  const unavailableStorage = await fetch(origin + '/readyz')
+  assert.equal(unavailableStorage.status, 503)
+  assert.equal(unavailableStorage.headers.get('cache-control'), 'no-store')
+  assert.deepEqual(await unavailableStorage.json(), {status: 'unavailable'})
+  assert.equal((await fetch(origin + '/healthz')).status, 200)
+  storageUnavailable = false
+  assert.equal((await fetch(origin + '/readyz')).status, 200)
 
   reply = 'stream: Sensitive scanner diagnostic ERROR\0'
   const unavailable = await fetch(origin + '/readyz')

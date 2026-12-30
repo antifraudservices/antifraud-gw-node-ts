@@ -10,6 +10,7 @@ import {createFirestoreDocumentUploadQuota} from './document-upload-quota.js'
 import {GatewayDocumentObjectBackend} from './durable-demo-adapters.js'
 import {createFirestoreDocumentDisclosureRepository} from './firestore-document-disclosure-repository.js'
 import {createFirestoreInvoiceCommunicationAdmissions, type InvoiceCommunicationAdmissionAuthority} from './firestore-invoice-communication-admissions.js'
+import {firestoreInvoiceDocumentIndexCollection} from './firestore-invoice-document-index.js'
 import {createFirestoreInvoiceIntakeProfile, type FirestoreInvoiceIntakeConfiguration} from './firestore-invoice-intake-profile.js'
 import {createFirestoreInvoiceIssuerTrust, type InvoiceIssuerEnrollmentAuthority} from './firestore-invoice-issuer-trust.js'
 import {createFirestoreInvoiceProofRepository} from './firestore-invoice-proof-repository.js'
@@ -88,6 +89,9 @@ export function createFirestoreDocumentServiceSource({
       ...invoiceCommunications, firestore, prefix, indexReads: true,
       resolveEnrollment: communications.resolveEnrollment,
       resolveDisclosureEnrollment: communications.resolveDisclosureEnrollment,
+    },
+    async checkStorageReadiness() {
+      await firestore.collection(prefix + firestoreInvoiceDocumentIndexCollection).select().limit(1).get()
     },
     close: () => firestore.terminate(),
   } satisfies DocumentServiceSource
