@@ -7,7 +7,7 @@ import {
   type ConfidentialArtifactWallet, type GatewayPersistenceProfile,
 } from './demo-persistence.js'
 import {createFirestoreDocumentUploadQuota} from './document-upload-quota.js'
-import {createFirestoreDocumentDisclosureRepository} from './firestore-document-disclosure-repository.js'
+import {createVaultDocumentDisclosureRepository} from './vault-document-disclosure-repository.js'
 import {createFirestoreInvoiceCommunicationAdmissions, type InvoiceCommunicationAdmissionAuthority} from './firestore-invoice-communication-admissions.js'
 import {FirestoreInvoiceCommunicationJobs} from './firestore-invoice-communication-jobs.js'
 import {createInvoiceOfflineExports} from './invoice-offline-exports.js'
@@ -134,7 +134,7 @@ export function createFirestoreDocumentServiceSource({
     documentStorageTarget: storage?.target,
     resolveInvoiceIntakeCustody,
     artifacts,
-    disclosureRepository: createFirestoreDocumentDisclosureRepository(firestore, prefix, keys),
+    disclosureRepository: createVaultDocumentDisclosureRepository(invoiceVault, vaultScope, keys),
     reserveDocumentUpload: createFirestoreDocumentUploadQuota(firestore, prefix, keys, limitsFor),
     recordWorkloadAccess: createFirestoreInvoiceWorkloadAudit(firestore, prefix, keys),
     resolveDisclosureRecipient: authority.tokenAdmissions.resolveDisclosureRecipient.bind(authority.tokenAdmissions),

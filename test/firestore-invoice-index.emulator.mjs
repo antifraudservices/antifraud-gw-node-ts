@@ -1,6 +1,6 @@
 // Flow contract: tenant-scoped invoice metadata remains encrypted and discoverable after reopening the Firestore index. Concurrent registration is idempotent, a same-named organization in another tenant stays isolated, and pagination neither loses nor repeats references. Personal and Professional preserve independent protected records even with the same tenant, organization and original. The hosted source assigns the same governed profile to metadata, originals, quotas and token admissions and preserves them across independent clients. The named runtime binds a protected approval to the exact clinic assignment and recipient. The clinic reviews canonical invoice bytes and registers its detached proof through encrypted POST. Withdrawal blocks any further issuance while the issued proof stays verifiable. Readiness queries the selected Firestore profile even before any invoice exists. An enrolled accounting workload reads the exact originals through encrypted grants. Another installation is denied, and revoking one grant stops access to its original while the other remains available. Exact originals verify after reopening, fail under another profile, and are withheld when the enrolled key is withdrawn. The named settlement runtime records a provider-verified patient payment and reimbursement over registered encrypted POST, reopens the resulting balance with a new PostgreSQL Vault client, and never exposes it through a direct Gateway route.
 // The Professional licence authority requires the protected recipient enrollment in its own named database and denies an in-flight destination withdrawal.
-// The named runtime opens the SOS PostgreSQL Vault repository for each profile and retains the named Firestore client for admissions. Originals, protected invoice metadata, issuance approvals and signature evidence use that Vault on every restart. The superseded invoice metadata collections stay empty.
+// The named runtime opens the SOS PostgreSQL Vault repository for each profile and retains the named Firestore client for admissions. Originals, protected invoice metadata, issuance approvals and signature evidence use that Vault on every restart. Document grants and revocations are recoverable through the same Vault. The superseded direct collections stay empty.
 import assert from 'node:assert/strict'
 import {once} from 'node:events'
 import {createHash, generateKeyPairSync, randomBytes, randomUUID, sign} from 'node:crypto'
@@ -574,6 +574,12 @@ test('the two Test Network profiles retain separate exact invoice records across
     assert.deepEqual(await readAccountingOriginal(origin, pdfGrant, 'invoice-pdf'), {status: 404})
     assert.equal((await readAccountingOriginal(origin, ublGrant, 'invoice-ubl')).status, 200)
   })
+  const grantRows = await vaultFor(reader).listContainersInSection(
+    personal.collectionPrefix + 'documents', 'document_disclosures')
+  assert.equal(grantRows.length, 2)
+  assert.equal((await reader.client.collection(personal.collectionPrefix + 'document_disclosures').get()).empty, true)
+  assert.equal((await reopened.source.disclosureRepository.get(pdfGrant.id)).revoked, true)
+  assert.equal((await reopened.source.disclosureRepository.get(ublGrant.id)).revoked, false)
   const accountingAudit = await reader.client.collection(personal.collectionPrefix + 'invoice_workload_audit').get()
   assert.ok(accountingAudit.size > 0)
   const rotated = await first.enrollment.invoiceIssuers.change({...admission, keyId: replacementKey.kid,
