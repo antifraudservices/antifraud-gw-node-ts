@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add a pinned non-root scanner image recipe that refreshes its signatures with FreshClam at build time.
+
 - Reject stale ClamAV signature databases when starting either OVH document profile.
 
 - Record regional local Fabric confirmation and peer readback for organization signing-key thumbprints and their organization bindings.

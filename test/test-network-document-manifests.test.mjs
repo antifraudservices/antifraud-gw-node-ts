@@ -1,5 +1,6 @@
-// Flow contract: render both document gateways for the two existing test namespaces. Each target has independent runtime mounts and an internal Service. Require immutable runtime and scanner images before rendering. Require immutable Gateway and private document source layers for the release image, and bind the installed entry point to both manifests by default. Both document profiles reject stale official scanner databases. Rendering has no cluster side effects.
+// Flow contract: render both document gateways for the two existing test namespaces. Each target has independent runtime mounts and an internal Service. Require immutable runtime and scanner images before rendering. Require immutable Gateway and private document source layers for the release image, and bind the installed entry point to both manifests by default. Both document profiles reject stale official scanner databases. The scanner release pins the upstream image and refreshes the signatures at build time. Rendering has no cluster side effects.
 import assert from 'node:assert/strict'
+import {readFile} from 'node:fs/promises'
 import test from 'node:test'
 
 const gatewayImage = 'registry.example/antifraud/documents@sha256:' + 'a'.repeat(64)
@@ -79,4 +80,12 @@ test('pins the Gateway and private authority images and selects the installed so
     assert.throws(() => renderDocumentImage({gatewayImage, privateAuthorityImage,
       [key]: 'registry.example/image:latest'}), /digest/u)
   }
+})
+
+test('pins the scanner base and uses the refreshed signature database in the non-root image', async () => {
+  const recipe = await readFile(new URL('../deploy/test-network/DocumentScanner.Dockerfile', import.meta.url), 'utf8')
+  assert.match(recipe, /^FROM docker\.io\/clamav\/clamav@sha256:[a-f0-9]{64}$/mu)
+  assert.match(recipe, /freshclam --stdout --datadir=\/var\/lib\/clamav/u)
+  assert.match(recipe, /^USER 1000:1000$/mu)
+  assert.doesNotMatch(recipe, /^ADD /mu)
 })
