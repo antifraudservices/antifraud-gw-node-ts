@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Verify exact invoice grant management through both real portals and the registered HTTPS Gateway, including original download before withdrawal and private denial afterward.
+
 - Manage exact invoice disclosures through registered encrypted Communications and preserve one grant across an interrupted creation and replay.
 
 - Recheck the paid Stripe Sandbox invoice through the current portals and real ERPNext, and require independent registered receiver readback in the emergency invoice composition.

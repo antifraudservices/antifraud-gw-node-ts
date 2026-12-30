@@ -691,6 +691,17 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
           const chunks = []
           for await (const chunk of request) chunks.push(chunk)
           const value = JSON.parse(Buffer.concat(chunks).toString())
+          if (registeredInvoiceGrants && request.url === '/check-grant') {
+            const recipient = new AntifraudGatewayClient({baseUrl: restarted.baseUrl, fetch,
+              bearerCredential: async () => erpCredential, invoiceCommunication})
+            const read = () => recipient.readVerifiedDisclosedInvoiceOriginal({
+              grant: {id: value.id, artifactId: documents[0].contentId}, manifestVersion: version, representation: 'invoice-pdf',
+            })
+            if (value.withdrawn) await assert.rejects(read, {status: 404})
+            else assert.deepEqual(Buffer.from((await read()).bytes), pdfBytes)
+            response.writeHead(204).end()
+            return
+          }
           const result = request.url === '/seal' ? await invoiceCommunication.seal(value) : await invoiceCommunication.openVerifiedReply(value)
           response.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify(result))
         } catch {
@@ -717,8 +728,9 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
           browser.stdin.end(JSON.stringify({gatewayOrigin: restarted.baseUrl,
             artifactId: documents[0].contentId, ublArtifactId: documents[1].contentId,
             pdfBytes: pdfBytes.toString('base64'), ublBytes: files[1].bytes.toString('base64'), expectedBytes: checkoutReceipt.toString('base64'),
-            manualUploads, providerInvoice,
-            buyerToken: registeredInvoiceUpload || registeredInvoiceLinks ? issueToken('buyer', tokenAudience, 'document:read-own document:register') : buyerCredential,
+            manualUploads, providerInvoice, accountingRecipient: registeredInvoiceGrants ? 'erp' : undefined,
+            buyerToken: registeredInvoiceUpload || registeredInvoiceLinks
+              ? issueToken('buyer', tokenAudience, 'document:read-own document:register document:disclose') : buyerCredential,
             foreignToken: foreignCredential,
             custodyOrigin: 'http://127.0.0.1:' + custody.address().port, custodyKey: bridgeKey}))
           const [code, signal] = await once(browser, 'exit')
@@ -747,6 +759,8 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
 
     const grantPath = '/v1/document-index/invoices/'
     async function addGrant(artifactId, recipientReference) {
+      if (registeredInvoiceGrants) return sdk.manageRegisteredInvoiceGrant({action: 'share', artifactId,
+        recipientReference, expiresAt: Date.now() + 3_600_000})
       const {status, bytes} = await restarted.wire(grantPath + artifactId + '/disclosures', {method: 'POST',
         headers: {authorization: 'Bearer ' + buyerCredential, 'content-type': 'application/json'},
         body: JSON.stringify({recipientReference, expiresAt: Date.now() + 3_600_000})})
@@ -754,6 +768,10 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
       return JSON.parse(bytes.toString())
     }
     async function revokeGrant(grant) {
+      if (registeredInvoiceGrants) {
+        await sdk.manageRegisteredInvoiceGrant({action: 'revoke', artifactId: grant.artifactId, disclosureId: grant.id})
+        return
+      }
       const {status} = await restarted.wire(grantPath + grant.artifactId + '/disclosures/' + grant.id,
         {method: 'DELETE', headers: {authorization: 'Bearer ' + buyerCredential}})
       assert.equal(status, 204)
@@ -945,12 +963,17 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
       }
     })
   })
+  function freshMessage() {
+    const issuedAt = Math.floor(Date.now() / 1000)
+    return {...structuredClone(payload), iat: issuedAt, exp: issuedAt + 90}
+  }
+
   if (registeredInvoiceIndex) await t.test('reads the private invoice list through registered encrypted Communications', async () => {
     current = buyer
     const directory = '/v1/document-index/invoices'
     const compatibility = await restarted.wire(directory, {method:'GET',headers:{authorization:'Bearer '+buyerCredential}})
     assert.equal(compatibility.status,404)
-    const message = structuredClone(payload)
+    const message = freshMessage()
     message.id = message.jti = 'invoice-page-1'
     message.attachments[0].data.json.data = [{type:'InvoiceIndex',id:'invoices',
       meta:{request:{operation:'list-indexed-invoices',method:'GET'}}}]
@@ -987,7 +1010,7 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
           contentUrl:'/v1/confidential-artifacts/' + artifactId, digestAlgorithm:'sha3-384',
           digest:digest.toString('base64'), contentId:artifactId}}],
     }
-    const message = structuredClone(payload)
+    const message = freshMessage()
     message.id = message.jti = 'registered-invoice-upload'
     message.body.data[0].relationships.attachments = {data: [{type: 'Attachment', id: attachmentId}]}
     message.attachments[0].data.json.data = [{type: 'InvoiceIndex', id: 'invoices', meta: {
@@ -1016,7 +1039,7 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
       authorization:'Bearer ' + uploadCredential, 'content-type':'application/json',
     }, body:JSON.stringify({document, fileName, attachment})})
     assert.equal(direct.status, 404)
-    const download = structuredClone(payload)
+    const download = freshMessage()
     download.id = download.jti = 'read-manual-invoice-original'
     download.attachments[0].data.json.data = [{type: 'InvoiceIndex', id: artifactId, meta: {
       request: {operation: 'read-indexed-invoice-original', method: 'GET'}, offset: 0,
@@ -1046,7 +1069,7 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
     current = buyer
     providerBytes = Buffer.from('%PDF-1.4\nExternal invoice for the provider replacement check\n%%EOF')
     const prepare = async (id, artifactId) => {
-      const message = structuredClone(payload)
+      const message = freshMessage()
       message.id = message.jti = id
       message.attachments[0].data.json.data = [{type: 'InvoiceIndex', id: 'invoices',
         meta: {providerReference, documentReference, ...(artifactId ? {artifactId} : {}),
@@ -1097,7 +1120,7 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
     const artifactId = documents[0].contentId
     const foreignOwner = issueToken('foreign', tokenAudience, 'document:read-own document:disclose')
     const command = async (id, operation, method, fields = {}, type = 'InvoiceIndex') => {
-      const message = structuredClone(payload)
+      const message = freshMessage()
       message.id = message.jti = id
       message.attachments[0].data.json.data = [{type, id:artifactId, meta:{...fields, request:{operation, method}}}]
       return encrypt(await signRequest(message), sender, receiver)
@@ -1122,7 +1145,7 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
     assert.deepEqual((await open(issued)).entry, entry)
     const list = await command('grant-list-1', 'list-indexed-invoice-grants', 'GET')
     assert.equal((await restarted.post(submit, list, buyerCredential)).status, 202)
-    assert.deepEqual((await open(list)).page.entries, [{...entry, recipientReference: 'professional'}])
+    assert.deepEqual((await open(list)).page.entries.filter(item => item.id === entry.id), [{...entry, recipientReference: 'professional'}])
     const uri = '/v1/document-index/invoices/' + artifactId + '/disclosures'
     const headers = {authorization: 'Bearer ' + buyerCredential, 'content-type':'application/json'}
     assert.equal((await restarted.wire(uri, {method:'GET', headers})).status, 404)
