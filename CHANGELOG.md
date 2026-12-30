@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Compose the hosted invoice and protected document adapters from one named Firestore profile, with deployment-owned enrollment, wallet and issuer trust.
+
 - Reject hosted invoice-index configurations that omit reads through registered encrypted Communications.
 
 - Render a digest-pinned image recipe for the private document authority and use its installed module path by default in both Test Network manifests.

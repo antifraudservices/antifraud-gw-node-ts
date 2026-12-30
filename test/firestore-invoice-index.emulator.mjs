@@ -1,10 +1,12 @@
-// Flow contract: tenant-scoped invoice metadata remains encrypted and discoverable after reopening the Firestore index. Concurrent registration is idempotent, a same-named organization in another tenant stays isolated, and pagination neither loses nor repeats references. Personal and Professional preserve independent protected records even with the same tenant, organization and original.
+// Flow contract: tenant-scoped invoice metadata remains encrypted and discoverable after reopening the Firestore index. Concurrent registration is idempotent, a same-named organization in another tenant stays isolated, and pagination neither loses nor repeats references. Personal and Professional preserve independent protected records even with the same tenant, organization and original. The hosted source assigns the same governed profile to metadata, originals, quotas and token admissions and preserves them across independent clients.
 import assert from 'node:assert/strict'
-import {createHash, randomBytes, randomUUID} from 'node:crypto'
+import {createHash, generateKeyPairSync, randomBytes, randomUUID} from 'node:crypto'
 import test from 'node:test'
 import {Firestore} from '@google-cloud/firestore'
+import {NodeManagedWallet} from 'antifraud-sdk-node-ts'
 import {buildSha3_384EvidenceContentIdFromDigest} from 'antifraud-data-utils-ts'
-import {createFirestoreInvoiceDocumentIndexRepository, invoiceClassification, resolveGatewayPersistenceProfile} from '../dist/index.js'
+import * as gateway from '../dist/index.js'
+const {createFirestoreInvoiceDocumentIndexRepository, invoiceClassification, resolveGatewayPersistenceProfile} = gateway
 
 test('retains protected tenant invoice metadata and paginates after a new client connects', async t => {
   assert.match(process.env.FIRESTORE_EMULATOR_HOST || '', /^127\.0\.0\.1:[0-9]+$/u)
@@ -62,27 +64,97 @@ test('the two Test Network profiles retain separate exact invoice records across
   t.after(async () => {await Promise.all([writer.terminate(), reader.terminate()])})
   const keys = {encryptionKey: randomBytes(32), indexKey: randomBytes(32)}
   const scope = {tenantId: 'synthetic-tenant', organizationReference: 'synthetic-org'}
-  const artifactId = buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update('same-original').digest())
+  const actor = {...scope, employeeReference: 'employee:synthetic', assignmentReference: 'assignment:synthetic',
+    active: true, groupReferences: [], capabilities: []}
+  const bytes = Buffer.from('%PDF-1.4\nSame synthetic original\n%%EOF')
+  const artifactId = buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update(bytes).digest())
   const environment = {ANTIFRAUD_RUNTIME: 'documents', ANTIFRAUD_NETWORK_KIND: 'test-network',
     ANTIFRAUD_TEST_NETWORK_ENABLED: 'true'}
-  const [personalPrefix, professionalPrefix] = ['personal', 'professional'].map(profile =>
-    resolveGatewayPersistenceProfile({...environment, ANTIFRAUD_DOCUMENT_INDEX_PROFILE: profile}).collectionPrefix)
+  const [personal, professional] = ['personal', 'professional'].map(profile =>
+    resolveGatewayPersistenceProfile({...environment, ANTIFRAUD_DOCUMENT_INDEX_PROFILE: profile}))
+  const wallet = new NodeManagedWallet()
+  await wallet.provision(scope.organizationReference)
+  const tokenIssuer = 'https://issuer.example.invalid/'
+  const {publicKey} = generateKeyPairSync('rsa', {modulusLength: 2048})
+  const jwks = {keys: [{...publicKey.export({format: 'jwk'}), alg: 'RS256', kid: 'synthetic-key'}]}
+  const tokenTrust = audience => ({issuer: tokenIssuer, audience, clients: ['synthetic-client'], jwks})
+  const options = {
+    keys, trust: {source: tokenTrust('urn:synthetic:source'), recipient: tokenTrust('urn:synthetic:recipient'),
+      invoiceSender: tokenTrust('urn:synthetic:supplier')},
+    wallet: {
+      protectArtifact: (owner, value) => wallet.protectArtifactBytes(owner, value),
+      unprotectArtifact: (owner, value) => wallet.unprotectArtifactBytes(owner, value),
+    },
+    authority: {
+      tokenAdmissions: {async resolveSourceAssignment() {return actor}, async resolveDisclosureRecipient() {}},
+      services: {async authorizeApproval() {return false}, async authorizeWithdrawal() {return false},
+        async resolveVerifiedOrganization() {}, async resolveAssignment() {}},
+      destinations: {async authorizeChange() {return false}, async resolveVerifiedOrganization() {}, async resolveFilingAssignment() {}},
+    },
+    async limitsFor() {return {files: 1, bytes: 1024}},
+    async openLinkedReader() {},
+    invoiceProofs: {async resolveTrustedIssuer() {}, async readOriginal() {}, async verify() {}},
+    invoiceCommunications: {async resolveEnrollment() {}},
+  }
+  const compose = (firestore, persistence) => gateway.createFirestoreDocumentServiceSource({...options, firestore, persistence})
+  assert.throws(() => compose(writer, resolveGatewayPersistenceProfile({})), /named.*profile/u)
+  assert.throws(() => compose(writer, {...personal, collectionPrefix: professional.collectionPrefix}), /named.*profile/u)
+  const first = compose(writer, personal)
+  const second = compose(writer, professional)
+  const reopened = compose(reader, personal)
+  assert.equal(first.source.invoiceCommunications.indexReads, true)
+  assert.equal(first.source.invoiceCommunications.prefix, personal.collectionPrefix)
+  for (const profile of ['personal', 'professional']) {
+    const runtime = await gateway.createConfiguredAntifraudServer({
+      ...environment, ANTIFRAUD_NETWORK_KIND: 'local-network', ANTIFRAUD_DOCUMENT_INDEX_PROFILE: profile,
+      ANTIFRAUD_DOCUMENT_SOURCE_MODULE: '/trusted/document-authority.mjs',
+    }, {async openDocuments(_path, _network, persistence) {
+      return compose(new Firestore({projectId}), persistence).source
+    }})
+    assert.equal(runtime.runtime, 'documents')
+    await runtime.close()
+  }
+
+  const binding = {issuer: tokenIssuer, subject: 'synthetic', clientId: 'synthetic-client', tokenId: 'synthetic-session'}
+  assert.equal(await first.enrollment.admissions.admitSource({
+    binding, identity: actor, expiresAt: Math.floor(Date.now() / 1000) + 120,
+  }), true)
+  assert.deepEqual(await reopened.source.authentication.resolveSource(binding), actor)
+  assert.equal(await second.source.authentication.resolveSource(binding), undefined)
+
+  const reservation = {placement: 'organization', artifactId, byteCount: bytes.length}
+  const original = {artifactId, organizationReference: scope.organizationReference,
+    mediaType: 'application/pdf', fileName: 'original.pdf', bytes}
   const personalEntry = {artifactId, classification: invoiceClassification, origin: 'uploaded',
     mediaType: 'application/pdf', indexedAt: '2026-12-29T12:00:00.000Z'}
   const professionalEntry = {...personalEntry, indexedAt: '2026-12-29T12:01:00.000Z'}
-  const personal = createFirestoreInvoiceDocumentIndexRepository(writer, personalPrefix, keys)
-  const professional = createFirestoreInvoiceDocumentIndexRepository(writer, professionalPrefix, keys)
-  await personal.record(scope, personalEntry)
-  assert.equal(await professional.get(scope, artifactId), undefined)
-  await professional.record(scope, professionalEntry)
-  const reopened = prefix => createFirestoreInvoiceDocumentIndexRepository(reader, prefix, keys)
-  assert.deepEqual(await reopened(personalPrefix).get(scope, artifactId), personalEntry)
-  assert.deepEqual(await reopened(professionalPrefix).get(scope, artifactId), professionalEntry)
-  assert.deepEqual(await reopened(professionalPrefix).list({...scope, tenantId: 'different-tenant'}), {entries: []})
+  await first.source.reserveDocumentUpload(actor, reservation)
+  await first.source.artifacts.forTenant(scope.tenantId).put(original)
+  await first.source.invoiceIndexRepository.record(scope, personalEntry)
+  assert.equal(await second.source.invoiceIndexRepository.get(scope, artifactId), undefined)
+  await assert.rejects(second.source.artifacts.forTenant(scope.tenantId).get(artifactId, scope.organizationReference),
+    gateway.ConfidentialArtifactMissingError)
+  await second.source.reserveDocumentUpload(actor, reservation)
+  await second.source.artifacts.forTenant(scope.tenantId).put(original)
+  await second.source.invoiceIndexRepository.record(scope, professionalEntry)
+  assert.deepEqual(await reopened.source.invoiceIndexRepository.get(scope, artifactId), personalEntry)
+  assert.deepEqual(await compose(reader, professional).source.invoiceIndexRepository.get(scope, artifactId), professionalEntry)
+  const recovered = await reopened.source.artifacts.forTenant(scope.tenantId).get(artifactId, scope.organizationReference)
+  assert.deepEqual(Buffer.from(recovered.bytes), bytes)
+  assert.deepEqual(await reopened.source.invoiceIndexRepository.list({...scope, tenantId: 'different-tenant'}), {entries: []})
+  await assert.rejects(reopened.source.artifacts.forTenant('different-tenant').get(artifactId, scope.organizationReference),
+    gateway.ConfidentialArtifactMissingError)
   const [personalRows, professionalRows] = await Promise.all(
-    [personalPrefix, professionalPrefix].map(prefix => reader.collection(prefix + 'invoice_document_index').get()),
+    [personal, professional].map(profile => reader.collection(profile.collectionPrefix + 'invoice_document_index').get()),
   )
   assert.equal(personalRows.size, 1)
   assert.equal(professionalRows.size, 1)
   assert.notEqual(personalRows.docs[0].id, professionalRows.docs[0].id)
+  const extra = {...reservation,
+    artifactId: buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update('extra original').digest())}
+  for (const profile of [personal, professional]) {
+    const {source} = compose(reader, profile)
+    await source.reserveDocumentUpload(actor, reservation)
+    await assert.rejects(source.reserveDocumentUpload(actor, extra), {code: 'limit'})
+  }
 })
