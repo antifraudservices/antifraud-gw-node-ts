@@ -464,9 +464,13 @@ metadata at rest and host and tenant isolation.
 addressed signing requests using the same review and withdrawal policy as
 Firestore. The PostgreSQL trial reopens the signing request from another
 client and withholds the signing material when the approval is withdrawn
-during review. The production authority still needs its remaining
-repositories, including jobs, proofs, grants and settlement, composed
-against the selected backend.
+during review. The Vault proof repository commits the same verified issuer
+proof for both exact representations in one transaction. The PostgreSQL
+trial registers an ML-DSA-65 signature, checks retries and refuses a partial
+rebinding of the pair. Removing an issuance approval withholds new signing
+while the committed proof remains available. The production authority
+still needs its remaining repositories, including jobs, grants and
+settlement, composed against the selected backend.
 
 The commercial document runtime enables scoped exact-version access. An authenticated application reads
 through the gateway that serves the exact source index. Personal and

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Bind the exact PDF and UBL invoice proof in one SOS Vault transaction and preserve the committed pair after issuance approval withdrawal.
+
 - Store invoice signing approvals and addressed signing requests in the SOS Vault with the existing approval and withdrawal policy.
 
 - Reuse the protected invoice metadata codec and add exact lookup and paginated invoice discovery through the SOS PostgreSQL Vault.

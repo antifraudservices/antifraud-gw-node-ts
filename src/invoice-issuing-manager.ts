@@ -3,7 +3,7 @@ import {assertSha3_384EvidenceContentId, buildSha3_384EvidenceContentIdFromDiges
 import type {PinnedVerificationKey} from 'antifraud-data-utils-ts/clearing-house'
 import {computeRfc7638JwkThumbprint} from 'antifraud-data-utils-ts/jwk-thumbprints'
 import type {AgreementParticipant} from './agreement-proof-manager.js'
-import type {InvoiceProofRepository} from './firestore-invoice-proof-repository.js'
+import type {InvoiceProofRepository} from './invoice-proof-repository.js'
 import {sameFulfillmentParticipant} from './fulfillment-signing-manager.js'
 import {participantKey} from './fulfillment-request-manager.js'
 import type {WorkforceActor} from './index.js'

@@ -484,8 +484,10 @@ document classification. Backend selection and migration of existing
 production records remain deployment checks.
 The same trial reopens the issuer's staged signing request and checks both
 assignment isolation and withdrawal during approval verification. A retry
-cannot reactivate the withdrawn approval.
-[PostgreSQL original, index and approval acceptance](../../test/vault-confidential-artifacts.postgres.mjs)
+cannot reactivate the withdrawn approval. A separate client reopens the
+same ML-DSA-65 proof for the PDF and UBL. A conflicting write leaves the
+existing pair intact and creates no proof row for the proposed replacement.
+[PostgreSQL original, index, signing and approval acceptance](../../test/vault-confidential-artifacts.postgres.mjs)
 
 ## Next release checks
 
