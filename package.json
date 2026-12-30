@@ -29,7 +29,7 @@
     "@grpc/grpc-js": "^1.14.6",
     "@hyperledger/fabric-gateway": "^1.13.0",
     "antifraud-data-utils-ts": "0.9.0",
-    "antifraud-sdk-node-ts": "0.11.0",
+    "antifraud-sdk-node-ts": "0.12.0",
     "google-auth-library": "10.5.0",
     "jose": "4.15.9",
     "pdf-lib": "1.17.1",

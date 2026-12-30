@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Pin the published Antifraud Node SDK 0.12.0 for the Gateway runtime and integration clients.
+
 - Record the parallel synthetic emergency acceptance through both Connect Health browsers, including payer outage, independent settlement access and withdrawal.
 
 - Verify the paid Sandbox invoice across both Antifraud portals, ERPNext and both Connect Health document handlers in one local run. Check R4 and R5 currency, gross total, original PDF linkage and delegated withdrawal.
