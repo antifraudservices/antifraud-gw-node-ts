@@ -2,7 +2,7 @@ import {createHash} from 'node:crypto'
 import {decodeProtectedHeader} from 'jose'
 import {assertSha3_384EvidenceContentId, buildSha3_384EvidenceContentIdFromDigest} from 'antifraud-data-utils-ts'
 import {canonicalRequestDigest} from 'antifraud-data-utils-ts/clearing-house'
-import {type createFirestoreInvoiceOfflineExports, maximumOfflineExportBytes, offlineExportChunkSize} from './firestore-invoice-offline-exports.js'
+import {type createInvoiceOfflineExports, maximumOfflineExportBytes, offlineExportChunkSize} from './invoice-offline-exports.js'
 import type {InvoiceCommunicationJobScope} from './firestore-invoice-communication-jobs.js'
 import {encodeCommunicationSlice, type AdmittedInvoiceCommunicationBatch} from './invoice-communication-attachment.js'
 import {InvoiceIndexError, type InvoiceDocumentIndex} from './invoice-document-index.js'
@@ -15,7 +15,7 @@ export const readOfflinePackageOperation = 'read-indexed-invoice-offline-package
 export type RegisteredOfflinePackages = Readonly<{
   index: Pick<InvoiceDocumentIndex, 'exactEntry'>
   proofs: Pick<InvoiceProofVerification, 'exportOffline'>
-  store: ReturnType<typeof createFirestoreInvoiceOfflineExports>
+  store: ReturnType<typeof createInvoiceOfflineExports>
 }>
 
 export async function executeInvoiceOfflinePackage(

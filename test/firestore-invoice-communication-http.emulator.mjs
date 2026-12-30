@@ -23,7 +23,8 @@
 // 21. Prepare one trusted offline file, recover all its exact encrypted chunks and deny an old authority revision or revoked holder.
 // 22. Stage, preview, read exact originals and submit the enrolled issuer proof through registered encrypted POST jobs. After approval withdrawal, withhold sealed reviews and receipts while retaining the committed buyer proof.
 // 23. Check current issuer and buyer enrollment for the exact paid Offer before filing. Refuse another buyer and withdrawn enrollment without sending any invoice. With the Professional worker and its installed candidate, stage the issuance approval from the confirmed paid Order, then sign and read back all three exact originals with separate issuer and buyer authorization before ERPNext import. Independently read the exact paid Stripe Sandbox session and match the SOS Offer, buyer and totals before forwarding that session. Deny further filing after issuer enrollment withdrawal.
-import {createFirestoreInvoiceOfflineExports} from '../dist/firestore-invoice-offline-exports.js'
+import {FirestoreGatewayDocumentBackend, NamespacedGatewayDocumentStore} from '../dist/demo-persistence.js'
+import {createInvoiceOfflineExports} from '../dist/invoice-offline-exports.js'
 import assert from 'node:assert/strict'
 import {execFileSync, spawn} from 'node:child_process'
 import {createServer as createHttpServer} from 'node:http'
@@ -117,7 +118,7 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
   const db = new Firestore({projectId: 'gudi-invoice-communications'})
   const restartedDb = new Firestore({projectId: 'gudi-invoice-communications'})
   t.after(async () => {await Promise.all([db.terminate(), restartedDb.terminate()])})
-  const prefix = 'invoice_https_' + randomUUID().replaceAll('-', '') + '_'
+  const prefix = 'dev_test_invoice-https-' + randomUUID().replaceAll('-', '') + '__'
   const cryptography = new CryptographyService({
     async getRandomBytes(length) {return randomBytes(length)},
     async digestString(data, algorithm) {return createHash(algorithm.replace('-', '').toLowerCase()).update(data).digest('hex')}, randomUUID,
@@ -403,7 +404,7 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
             ...(registeredInvoiceGrants ? {invoiceGrants: true} : {}),
             ...(registeredInvoiceIssuance ? {invoiceIssuance: true} : {}),
             ...(registeredInvoiceAnnex ? {invoiceAnnex: true} : {}),
-            ...(registeredOfflinePackage ? {invoiceOfflinePackages: createFirestoreInvoiceOfflineExports(database, prefix, packageKeys)} : {}),
+            ...(registeredOfflinePackage ? {invoiceOfflinePackages: createInvoiceOfflineExports(new NamespacedGatewayDocumentStore(new FirestoreGatewayDocumentBackend(database), prefix), packageKeys)} : {}),
             async resolveEnrollment(binding, actor) {
               const enrollment = await authenticate(binding.subject)
               assert.equal(actor.tenantId, enrollment.actor.tenantId)

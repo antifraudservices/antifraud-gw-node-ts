@@ -429,6 +429,12 @@ The Firestore adapter opens the selected database and supplies the protected
 stores and the repository operations for encrypted Communication jobs,
 settlement receipts and offline exports. All three use the configured host
 scope. The document runtime receives the operations from the adapter.
+SOS Gateway's Vault transaction is the reference for atomic publication. The
+offline export uses an equivalent single-document conditional commit through
+the Antifraud document store. The storage address remains bound to the
+configured host and the encrypted publication to the tenant, assignment and
+invoice version. The temporary exports and their expiration policy are
+specific to the document service.
 The remaining provider-specific invoice repositories require a shared Vault
 transaction and query contract before the same document flows can use the
 PostgreSQL adapter.
