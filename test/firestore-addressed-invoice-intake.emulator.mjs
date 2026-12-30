@@ -12,6 +12,7 @@
 // 12. With the Professional portal candidate, download the committed checkout receipt from a verified invoice in Chromium. A different organization and a withdrawn browser session cannot reuse the URL.
 // 13. When supplied, bind the exact SOS Gateway collection from a paid Stripe session to the enrolled test supplier and repeat the same delivery, proof and revocation checks.
 // 14. Deliver an addressed invoice through a registered encrypted Communication, recover the sealed receipt after restart, and deny plaintext, a changed document and withdrawn custody. When the packed Node candidate is supplied, deliver and replay its exact PDF, UBL and checkout receipt.
+// 15. Open portal-side invoice custody only for a token admitted by the same current browser session. Reject a different session of the same user and a withdrawal while the custody provider opens.
 // Persistence: confidential originals and encrypted delivery continuity are durable and distinct from issuer signature verification.
 import assert from 'node:assert/strict'
 import {execFileSync, spawn} from 'node:child_process'
@@ -457,6 +458,7 @@ test('receives one exact supplier invoice through the SDK transport and recovers
     const portalAuthority = {
       async verifyBrowserSession(cookie) {
         if (cookie === 'session=buyer') return {sessionReference: sourceSession.sessionReference, subject: sourceSession.subject}
+        if (cookie === 'session=buyer-other-device') return {sessionReference: 'session:buyer-other-device', subject: sourceSession.subject}
         if (cookie === 'session=foreign') return {sessionReference: sourceSession.sessionReference, subject: 'foreign'}
       },
       async authorizeSession(session) {
@@ -533,6 +535,45 @@ test('receives one exact supplier invoice through the SDK transport and recovers
     assert.ok(issued.expiresAt <= sourceSession.expiresAt)
     assert.equal(signatureRequests, 1)
     const ownerToken = issued.gatewayAccessToken
+    assert.equal(await sessionStore.admit({...sourceSession, sessionReference: 'session:buyer-other-device'}), true)
+    let custodyOpens = 0
+    let duringCustodyOpen
+    const cryptography = new CryptographyService({
+      async getRandomBytes(length) {return randomBytes(length)},
+      async digestString(value, algorithm) {
+        return createHash(algorithm.replaceAll('-', '').toLowerCase()).update(value).digest('hex')
+      },
+      randomUUID,
+    })
+    const custodyFixture = await createHealthInvoiceCustody(cryptography)
+    const {transport: custody, enrollment: gatewayCustody} = await custodyFixture(sourceSession)
+    const resolvePortalCustody = profile.enrollment.openPortalInvoiceCustodyResolver({
+      clientId: sourceSession.clientId,
+      async openCustody(binding, actor) {
+        assert.equal(binding.subject, sourceSession.subject)
+        assert.equal(binding.clientId, sourceSession.clientId)
+        assert.equal(actor.assignmentReference, sourceSession.identity.assignmentReference)
+        custodyOpens++
+        await duringCustodyOpen?.()
+        return custody
+      },
+    })
+    assert.equal(await resolvePortalCustody('session=foreign', ownerToken), undefined)
+    assert.equal(await resolvePortalCustody('session=buyer-other-device', ownerToken), undefined)
+    assert.equal(await resolvePortalCustody('session=buyer', loginProfile.token(sourceSession.subject)), undefined)
+    assert.equal(custodyOpens, 0)
+    const openedCustody = await resolvePortalCustody('session=buyer', ownerToken)
+    assert.equal(openedCustody, custody)
+    const gatewayReply = {inReplyTo: 'portal-custody-probe', threadId: 'portal-custody-probe'}
+    assert.deepEqual(await openedCustody.openVerifiedReply(await gatewayCustody.seal(gatewayReply)), gatewayReply)
+    assert.equal(custodyOpens, 1)
+    const otherToken = (await issue('session=buyer-other-device')).gatewayAccessToken
+    duringCustodyOpen = async () => {
+      assert.equal(await sessionStore.revoke(sourceSession.clientId, 'session:buyer-other-device', 'decision:withdraw-session'), true)
+    }
+    assert.equal(await resolvePortalCustody('session=buyer-other-device', otherToken), undefined)
+    assert.equal(await resolvePortalCustody('session=buyer-other-device', otherToken), undefined)
+    assert.equal(custodyOpens, 2)
     const supplierToken = loginProfile.token(supplierBinding.subject, {aud: supplierAudience, client_id: supplierBinding.clientId,
       jti: supplierBinding.tokenId, scope: 'invoice:deliver-inline'})
     assert.equal(await profile.enrollment.services.approve({decisionReference: 'controller:supplier-approval', service: senderService}), true)
@@ -562,14 +603,7 @@ test('receives one exact supplier invoice through the SDK transport and recovers
     assert.equal(receipt.senderServiceReference, undefined)
     await profileTest.test('uses encrypted submission and receipt readback for a registered supplier', async () => {
       const raw = lastWire
-      const cryptography = new CryptographyService({
-        async getRandomBytes(length) {return randomBytes(length)},
-        async digestString(value, algorithm) {
-          return createHash(algorithm.replaceAll('-', '').toLowerCase()).update(value).digest('hex')
-        },
-        randomUUID,
-      })
-      const {enrollment, transport} = await (await createHealthInvoiceCustody(cryptography))(supplierBinding)
+      const {enrollment, transport} = await custodyFixture(supplierBinding)
       let custodyActive = true
       let sealReceipt = enrollment.seal
       const registeredSource = {...profile.source, async resolveInvoiceIntakeCustody(binding, sender) {

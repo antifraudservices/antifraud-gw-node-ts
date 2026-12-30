@@ -1,6 +1,7 @@
 import type {Firestore} from '@google-cloud/firestore'
 import {toJwkThumbprintSha256Urn} from 'antifraud-data-utils-ts/jwk-thumbprints'
-import {createDocumentPortalSourceIssuer} from './document-access-token-resolver.js'
+import {createDocumentAccessTokenResolvers, createDocumentPortalSourceIssuer, type DocumentAccessTokenBinding} from './document-access-token-resolver.js'
+import type {RegisteredInvoiceCommunication} from 'antifraud-sdk-node-ts'
 import {createFirestoreAddressedInvoiceReceiptRepository, type AddressedInvoiceIntakeSource} from './addressed-invoice-intake.js'
 import type {DocumentServiceSource} from './configured-server.js'
 import {createFirestoreDocumentAccessAdmissions} from './firestore-document-access-admissions.js'
@@ -10,6 +11,7 @@ import {createFirestoreInvoiceDestinations, type InvoiceDestinationAuthority} fr
 import {createFirestoreInvoiceDocumentIndexRepository} from './firestore-invoice-document-index.js'
 import {createKmsDocumentAccessTokenSigner} from './kms-reviewed-wallet-receipt.js'
 import type {ProtectedDocumentIndexKeys} from './firestore-protected-document-index.js'
+import type {WorkforceActor} from './index.js'
 
 type Authentication = DocumentServiceSource['authentication']
 type SenderTrust = Omit<NonNullable<Authentication['invoiceSender']>, 'resolveAdmission'>
@@ -85,5 +87,28 @@ export function createFirestoreInvoiceIntakeProfile({
     return createDocumentPortalSourceIssuer({source: profile, clientId, resolveSession: resolveCurrentSession, now: trust.now,
       signAccessToken: signer.signAccessToken, admitPortalSource: admissions.admitPortalSource})
   }
-  return {source, enrollment: {services, destinations, admissions, portalSourceSessions, openPortalSourceIssuer}}
+
+  function openPortalInvoiceCustodyResolver({clientId, openCustody}: Readonly<{
+    clientId: string
+    openCustody(binding: DocumentAccessTokenBinding, actor: WorkforceActor): Promise<RegisteredInvoiceCommunication | undefined>
+  }>): (cookie: string, token: string) => Promise<RegisteredInvoiceCommunication | undefined> {
+    if (!portalSourceSessions || !trust.source.clients.includes(clientId) || typeof openCustody !== 'function') {
+      throw new Error('Portal invoice custody requires an admitted client and live browser sessions.')
+    }
+    const sessions = portalSourceSessions
+    const {resolveSourceAuthorization} = createDocumentAccessTokenResolvers(source.authentication)
+    return async (cookie: string, token: string) => {
+      const session = await sessions.resolveSession(cookie, clientId)
+      if (!session) return undefined
+      const authorization = await resolveSourceAuthorization(token)
+      if (!authorization || authorization.binding.clientId !== clientId || authorization.binding.subject !== session.subject
+        || !await admissions.confirmPortalSourceBinding(authorization.binding, session.sessionReference)) return undefined
+      const custody = await openCustody(authorization.binding, authorization.actor)
+      if (!custody || typeof custody.seal !== 'function' || typeof custody.openVerifiedReply !== 'function'
+        || !await admissions.confirmPortalSourceBinding(authorization.binding, session.sessionReference)) return undefined
+      return custody
+    }
+  }
+  return {source, enrollment: {services, destinations, admissions, portalSourceSessions,
+    openPortalSourceIssuer, openPortalInvoiceCustodyResolver}}
 }
