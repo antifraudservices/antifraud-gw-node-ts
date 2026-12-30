@@ -4357,6 +4357,15 @@ boundary of the composed authority. The browser start, deployed issuer
 enrollment and end-to-end accounting import retain their own acceptance
 gates.
 
+The named Professional document source reopened the buyer's protected
+filing assignment through an independent Firestore emulator client. The
+same authority prepared the exact destination for a live Stripe Sandbox
+Checkout. An enrollment recorded only in Personal, a different tenant
+or an alternate intake origin could not open Stripe readiness. Revoking
+the Professional filing assignment during provider readback withheld the
+result and invalidated the previous readiness. The Sandbox Checkout was
+expired unpaid.
+
 In a later fresh run on 30 December 2026 UTC, published dependencies and a
 clean SOS Gateway source archive at `b261d16e` built successfully on
 Node.js 26.15.1. All 38 focused checkout, payment confirmation, Offer and

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Bind the mounted Professional Stripe invoice authority to the named index's live recipient enrollment, exact intake origin and protected issuance approvals.
+
 - Compose the professional licence invoice authority with exact open and paid Stripe Sandbox checks using the same enrolled issuer credential resolver.
 
 - Run encrypted invoice offline exports through the host-scoped document store in memory and Firestore, retaining the exact storage addresses and expiration policy.

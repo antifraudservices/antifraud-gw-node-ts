@@ -253,10 +253,13 @@ registration use registered encrypted Communications. Paid licence approvals
 use the canonical invoice manifest for the PDF and UBL. The payment receipt
 remains separate evidence linked to that invoice.
 
-For Professional Stripe Sandbox purchases, the mounted issuer module can
-compose `createStripeSandboxProfessionalLicenceInvoiceAuthority` with the
-current issuer and buyer enrollments, approved Offer and payment decision
-readers, and the trusted invoice approval writer. Export its
+For Professional Stripe Sandbox purchases with buyer intake on this
+Gateway, use `enrollment.openProfessionalLicenceInvoiceAuthority` from the
+named document source. Supply its exact HTTPS `buyerGatewayOrigin`, the
+current issuer and buyer custody, and the approved Offer and payment decision
+readers. The authority checks the recipient's live filing assignment in
+that named Professional index before contacting Stripe. It uses the
+source's protected issuance approvals. Export its
 `resolveLicenseInvoiceDeliveryReadiness` and `resolveLicenseInvoiceDelivery`
 functions to the CH Professional worker. The supplied
 `readStripeCredential(issuerReference)` resolves the authorized test
@@ -264,6 +267,17 @@ credential for the same enrolled issuer at both boundaries. The open check
 requires the exact hosted Checkout URL. The filing check requires a paid
 provider read and a current independent decision for the exact Order. Keep
 the credential in the issuer runtime. [Stripe Checkout session readback](https://docs.stripe.com/api/checkout/sessions/retrieve)
+
+The local readiness gate uses two independent clients on the named
+Professional database. Start the loopback Firestore emulator and run
+`test/firestore-invoice-index.emulator.mjs` with
+`ANTIFRAUD_TEST_LICENCE_STRIPE_SANDBOX=true` and a private test-only
+`STRIPE_SECRET_KEY` to exercise a real Stripe Sandbox Checkout. The probe
+requires an admitted buyer, denies a different host or tenant, withdraws
+the recipient during provider readback and expires the session unpaid.
+It covers pre-payment readiness, with synthetic issuer and buyer
+enrollments. The complete browser payment and accounting journey has
+separate acceptance.
 
 For hosted supplier intake, supply `resolveInvoiceIntakeCustody` from the
 private module. It binds the authenticated sender service and OAuth client
