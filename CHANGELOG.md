@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Document the verified regional identity, global evidence, qualification and confidential invoice write boundaries.
+
 - Record the browser-to-settlement emergency run using the exact clinical handoff generated while the payer was still pending.
 
 - Verify both invoice browsers with issued portal credentials and deny the same credentials at the Gateway after revoking the portal sessions.
