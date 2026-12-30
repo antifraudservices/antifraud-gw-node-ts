@@ -10,8 +10,8 @@ gates pass and the operator approves the enrolled Test Network identities.
 | Personal | `gw-antifraud-personal-staging` | `antifraud-personal-test-enrollment` | `antifraud-personal-registry` |
 | Professional | `gw-antifraud-professional-staging` | `antifraud-professional-test-enrollment` | `antifraud-professional-registry` |
 
-The gateway image must include the trusted document source module at the
-specified absolute path. That module supplies authoritative organization
+The gateway image must include the trusted document source module.
+That module supplies authoritative organization
 and installation admission, tenant-scoped storage, upload quotas,
 registered Communications, protected custody and the current issuer
 services. It can read its issuer and storage enrollment from
@@ -19,6 +19,31 @@ services. It can read its issuer and storage enrollment from
 signers, storage scopes and credentials according to the environment
 governance. The Kubernetes account names and mounted files alone
 provide no evidence of Fabric membership or transaction authority.
+
+### Compose the release image
+
+The public Gateway image supplies the executable and its runtime dependencies.
+The separately approved private authority image supplies a code-only bundle
+at `/bundle/`, with readable `index.mjs` exporting
+`createDocumentServiceSource` and any private dependencies it needs. Supply
+credentials through the runtime enrollment mounts and approved secret
+providers. Keep them outside both image layers and the build context.
+
+After the local release gates pass, render the Dockerfile from the immutable
+Gateway and authority digests and build it in the approved image pipeline.
+
+```sh
+node deploy/test-network/render-document-image.mjs \
+  "$BASE_GATEWAY_IMAGE_BY_DIGEST" "$PRIVATE_AUTHORITY_IMAGE_BY_DIGEST" > DocumentGateway.Dockerfile
+```
+
+The recipe copies the private bundle into `/app/document-authority/`, checks
+the syntax of its entry point and inherits the Gateway's runtime user and
+command. The manifest uses that entry point by default. Runtime startup
+checks the authority export and adapters. Render one manifest per profile
+with the applicable digest of the **composed** Gateway image. The same image
+can serve both profiles when the approved authority bundle supports both and
+their runtime enrollment remains separate.
 
 The deployment fixes `ANTIFRAUD_DOCUMENT_INDEX_PROFILE` to `personal` or
 `professional`. Use the `collectionPrefix` supplied to the trusted document
@@ -37,15 +62,16 @@ probe exercises the Gateway's scanner boundary. The internal Service is
 ClusterIP. Use the approved Test Network ingress and TLS configuration when
 connecting a portal. [ClamAV local socket configuration](https://docs.clamav.net/manual/Usage/Configuration.html)
 
-Render output using the actual immutable digests from the release pipeline
-and the deployment-owned module path.
+Render output using the actual immutable digests from the release pipeline.
+Append an absolute authority module path only if it differs from the
+installed default.
 
 ```sh
 node deploy/test-network/render-documents.mjs personal \
-  "$GATEWAY_IMAGE_BY_DIGEST" "$SCANNER_IMAGE_BY_DIGEST" "$DOCUMENT_SOURCE_MODULE" > antifraud-personal-test-network.json
+  "$GATEWAY_IMAGE_BY_DIGEST" "$SCANNER_IMAGE_BY_DIGEST" > antifraud-personal-test-network.json
 
 node deploy/test-network/render-documents.mjs professional \
-  "$GATEWAY_IMAGE_BY_DIGEST" "$SCANNER_IMAGE_BY_DIGEST" "$DOCUMENT_SOURCE_MODULE" > antifraud-professional-test-network.json
+  "$GATEWAY_IMAGE_BY_DIGEST" "$SCANNER_IMAGE_BY_DIGEST" > antifraud-professional-test-network.json
 ```
 
 Rendering creates no cloud resources and writes no credentials. The operator
