@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Bind the paid Professional acceptance run to the exact completed Stripe Sandbox session, buyer, Offer and total before passing its Checkout identifier to the registered invoice worker. Prove a fresh hosted payment, exact signed originals and a single ERPNext draft on retry in the local service journey.
+
 - Exercise Professional paid-Offer enrollment checks before signed invoice delivery, including a withdrawn buyer or issuer, then verify exact originals and one draft through local ERPNext.
 
 - Exercise the Professional worker with a paid SOS invoice, installed SDK candidate, authorized issuer and buyer, registered proof, exact receipt readback and subsequent real ERPNext import.
