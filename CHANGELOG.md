@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Record fresh Stripe Sandbox licence acceptance through encrypted filing, ERPNext replay and grant withdrawal.
+
 - Require registered supplier custody before approving a professional licence Checkout or authorizing invoice delivery.
 
 - Require registered encrypted submission and separate encrypted receipt readback for hosted supplier invoice intake.
