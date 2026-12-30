@@ -22,7 +22,7 @@
 
 // 21. Prepare one trusted offline file, recover all its exact encrypted chunks and deny an old authority revision or revoked holder.
 // 22. Stage, preview, read exact originals and submit the enrolled issuer proof through registered encrypted POST jobs. After approval withdrawal, withhold sealed reviews and receipts while retaining the committed buyer proof.
-// 23. Check current issuer and buyer enrollment for the exact paid Offer before filing. Refuse another buyer and withdrawn enrollment without sending any invoice. With the Professional worker and its installed candidate, file the confirmed paid Order, sign and read back all three exact originals with separate issuer and buyer authorization, then import into ERPNext. Independently read the exact paid Stripe Sandbox session and match the SOS Offer, buyer and totals before forwarding that session. Deny further filing after issuer enrollment withdrawal.
+// 23. Check current issuer and buyer enrollment for the exact paid Offer before filing. Refuse another buyer and withdrawn enrollment without sending any invoice. With the Professional worker and its installed candidate, stage the issuance approval from the confirmed paid Order, then sign and read back all three exact originals with separate issuer and buyer authorization before ERPNext import. Independently read the exact paid Stripe Sandbox session and match the SOS Offer, buyer and totals before forwarding that session. Deny further filing after issuer enrollment withdrawal.
 import assert from 'node:assert/strict'
 import {execFileSync, spawn} from 'node:child_process'
 import {createServer as createHttpServer} from 'node:http'
@@ -729,6 +729,8 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
         destination: {recipientReference: buyerReference, serviceReference: restarted.baseUrl + '/v1/didcomm/invoice-intake'},
         enrolledIssuerReference: issuerReference, signingGatewayOrigin: restarted.baseUrl,
         async isCurrent() {return current.active},
+        async readSigningCredential() {assert.fail('This test starts after issuer signing.')},
+        signingInvoiceCommunication: invoiceCommunication,
         readRecipientCredential: async () => buyerCredential, recipientInvoiceCommunication: invoiceCommunication,
       }
       const worker = createProfessionalClinicInvoiceWorker({
@@ -1268,11 +1270,12 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
       const participant = {tenantId: seller.tenantId, organizationReference: seller.organizationReference,
         employeeReference: seller.employeeReference, assignmentReference: seller.assignmentReference}
       const scope = {tenantId: buyer.tenantId, organizationReference: buyer.organizationReference}
-      assert.equal(await issuanceApproval.approve({decisionReference: 'decision:approved', request: {
+      const approval = {decisionReference: 'decision:approved', request: {
         participant, recipient: scope, invoiceReference, issuerReference, manifestBytes,
         originals: documents.map(document => ({artifactId: document.contentId, origin: 'uploaded'})),
-        expiresAt: Date.now() + 60_000,
-      }}), true)
+        expiresAt: Date.now() + 90_000,
+      }}
+      if (!deployedWorker) assert.equal(await issuanceApproval.approve(approval), true)
       const credential = issueToken('licence-issuer', tokenAudience, 'invoice:issue-proof')
       if (deployedWorker) {
         const symbol = 'registered-licence-fixture-' + randomUUID()
@@ -1281,6 +1284,7 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
         const load = createRequire(join(workerPackages, 'package.json'))
         const {GatewayResponseEntryTypes} = load('sos-data-utils-ts/gateway-response-contract')
         const offerId = issued.meta.claims['org.schema.Order.acceptedOffer.identifier']
+        let allowIssuanceApproval = false
         const order = {offerId, receipt: {claims: issued.meta.claims}, result: {poll: {body: {data: [{
           type: GatewayResponseEntryTypes.OrganizationOrder, resource: issued, response: {status: '201'},
         }]}}}}
@@ -1314,6 +1318,15 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
             async readSellerCredential() {return credential},
             async readDeliveryCredential() {return 'licence-delivery-fixture'},
             async readBuyerCredential() {return buyerCredential},
+            async prepareInvoiceIssuance(input) {
+              assert.ok(input.offerId === offerId && input.checkoutSessionId === paidCheckoutSessionId,
+                'The approval must match the independently verified Sandbox session and Offer.')
+              assert.ok(input.issuerReference === issuerReference && input.recipientReference === buyerReference
+                && input.invoiceIdentifier === invoiceReference, 'The approval must name the exact issuer, buyer and invoice.')
+              assert.deepEqual(input.binding, {invoiceReference, pdfContentId: documents[0].contentId,
+                ublContentId: documents[1].contentId, checkoutReceiptContentId: checkoutId})
+              return allowIssuanceApproval && await issuanceApproval.approve(approval)
+            },
             async getOrSignInvoiceProof(intent) {
               assert.equal(intent.keyId, issuer.publicJWKey.kid)
               assert.deepEqual(Buffer.from(intent.payload), manifestBytes)
@@ -1346,9 +1359,14 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
           assert.equal(await worker.checkInvoiceDeliveryReadiness(checkoutScope), false)
           current = buyer
           assert.equal(gatewayRequests.length, 0, 'Enrollment readiness must not file any invoice.')
+          assert.equal(await issuanceApproval.requests.resolveInvoice(participant, invoiceReference), undefined)
+          await assert.rejects(worker.deliverConfirmedLicenseInvoice(input), /issuance approval/u)
+          assert.equal(gatewayRequests.length, 0, 'A payment without issuance approval must not start filing.')
+          allowIssuanceApproval = true
           const result = {status: 'registered', invoiceReference, manifestVersion: version}
           assert.deepEqual(await worker.deliverConfirmedLicenseInvoice(input), result)
           assert.deepEqual(await worker.deliverConfirmedLicenseInvoice(input), result)
+          assert.equal((await db.collection(prefix + 'invoice_issuance_approvals').get()).size, 1)
           assert.ok(gatewayRequests.some(([, path]) => path === '/v1/didcomm/invoice-intake'))
           assert.ok(gatewayRequests.every(([method, path]) => method === 'POST' && [submit, retrieve, '/v1/didcomm/invoice-intake'].includes(path)))
           const receipts = await db.collection(prefix + 'addressed_invoice_receipts').get()
