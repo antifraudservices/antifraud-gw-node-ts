@@ -35,7 +35,7 @@ export function createFirestoreDocumentUploadQuota(
   firestore: Pick<Firestore, 'collection' | 'runTransaction'>, prefix: string, keys: ProtectedDocumentIndexKeys,
   limitsFor: (actor: UploadQuotaActor) => Promise<UploadQuotaLimits | undefined>,
 ): ReserveDocumentUpload {
-  if (!/^[a-z][a-z0-9_]{0,127}$/u.test(prefix) || keys.encryptionKey.byteLength !== 32 || keys.indexKey.byteLength !== 32
+  if (!/^[a-z][a-z0-9_-]{0,127}$/u.test(prefix) || keys.encryptionKey.byteLength !== 32 || keys.indexKey.byteLength !== 32
     || Buffer.from(keys.encryptionKey).equals(Buffer.from(keys.indexKey))) {
     throw new TypeError('Document upload quota requires a governed collection and separate protection keys.')
   }

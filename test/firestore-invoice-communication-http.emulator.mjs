@@ -371,7 +371,7 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
         ? gateway.createFirestoreAddressedInvoiceReceiptRepository(database, prefix, disclosureKeys) : undefined
       const durableProofs = gateway.createFirestoreInvoiceProofRepository(database, prefix, disclosureKeys)
       runtime = await gateway.createConfiguredAntifraudServer({
-        ANTIFRAUD_RUNTIME: 'documents', ANTIFRAUD_NETWORK_KIND: 'local-network',
+        STORAGE_LAYOUT: 'scoped-v2', DEPLOYMENT_ENV: 'dev', NETWORK_MODE: 'test', HOST_STORAGE_SCOPE: 'document-fixture', ANTIFRAUD_RUNTIME: 'documents', ANTIFRAUD_NETWORK_KIND: 'local-network',
         ANTIFRAUD_TEST_NETWORK_ENABLED: 'true', ANTIFRAUD_DOCUMENT_SOURCE_MODULE: '/trusted/invoice-communications.mjs',
       }, {async openDocuments() {
         return {

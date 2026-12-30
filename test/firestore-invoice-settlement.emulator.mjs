@@ -349,7 +349,7 @@ test('reconciles direct payment and reimbursement independently across Gateway c
     issuerKey: key, proofAuthority: invoiceProofs, registration: proofs, cryptography, now: epoch,
   })
   const environment = {
-    ANTIFRAUD_RUNTIME: 'documents', ANTIFRAUD_NETWORK_KIND: 'local-network', ANTIFRAUD_TEST_NETWORK_ENABLED: 'true',
+    STORAGE_LAYOUT: 'scoped-v2', DEPLOYMENT_ENV: 'dev', NETWORK_MODE: 'test', HOST_STORAGE_SCOPE: 'document-fixture', ANTIFRAUD_RUNTIME: 'documents', ANTIFRAUD_NETWORK_KIND: 'local-network', ANTIFRAUD_TEST_NETWORK_ENABLED: 'true',
     ANTIFRAUD_DOCUMENT_SOURCE_MODULE: '/run/invoice-settlement-fixture.mjs',
   }
   const source = {

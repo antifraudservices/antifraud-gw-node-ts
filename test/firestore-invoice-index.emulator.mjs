@@ -64,21 +64,21 @@ test('the two Test Network profiles retain separate exact invoice records across
   assert.match(process.env.FIRESTORE_EMULATOR_HOST || '', /^127\.0\.0\.1:[0-9]+$/u)
   const projectId = 'gudi-isolation-' + randomUUID().slice(0, 8)
   const databaseIds = {personal:'personal-documents-test', professional:'professional-documents-test'}
-  const connect = profile => new Firestore({projectId,databaseId:databaseIds[profile]})
+  const connect = profile => gateway.openFirestoreDocumentStorage({projectId,databaseId:databaseIds[profile]})
   const writer = connect('personal')
   const reader = connect('personal')
   const professionalClient = connect('professional')
-  t.after(async () => {await Promise.all([writer.terminate(), reader.terminate(), professionalClient.terminate()])})
+  t.after(async () => {await Promise.all([writer.client.terminate(), reader.client.terminate(), professionalClient.client.terminate()])})
   const keys = {encryptionKey: randomBytes(32), indexKey: randomBytes(32)}
   const scope = {tenantId: 'synthetic-tenant', organizationReference: 'synthetic-org'}
   const actor = {...scope, employeeReference: 'employee:synthetic', assignmentReference: 'assignment:synthetic',
     active: true, groupReferences: ['group:billing'], capabilities: ['invoice:settlement:read', 'invoice:settlement:record', 'confidential-artifact:read', 'document-disclosure:manage']}
   const bytes = Buffer.from('%PDF-1.4\nSame synthetic original\n%%EOF')
   const artifactId = buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update(bytes).digest())
-  const environment = {ANTIFRAUD_RUNTIME: 'documents', ANTIFRAUD_NETWORK_KIND: 'test-network',
+  const environment = {STORAGE_LAYOUT: 'scoped-v2', DEPLOYMENT_ENV: 'dev', NETWORK_MODE: 'test-network', HOST_STORAGE_SCOPE: 'document-fixture', ANTIFRAUD_RUNTIME: 'documents', ANTIFRAUD_NETWORK_KIND: 'test-network',
     ANTIFRAUD_TEST_NETWORK_ENABLED: 'true'}
   const [personal, professional] = ['personal', 'professional'].map(profile =>
-    resolveGatewayPersistenceProfile({...environment, ANTIFRAUD_DOCUMENT_INDEX_PROFILE: profile,
+    resolveGatewayPersistenceProfile({...environment, HOST_STORAGE_SCOPE: 'document-' + profile, ANTIFRAUD_DOCUMENT_INDEX_PROFILE: profile,
       ANTIFRAUD_DOCUMENT_FIRESTORE_PROJECT_ID: projectId, ANTIFRAUD_DOCUMENT_FIRESTORE_DATABASE_ID: databaseIds[profile]}))
   const wallet = new NodeManagedWallet()
   await wallet.provision(scope.organizationReference)
@@ -196,9 +196,9 @@ test('the two Test Network profiles retain separate exact invoice records across
       },
     },
   }
-  const compose = (firestore, persistence) => gateway.createFirestoreDocumentServiceSource({...options, firestore, persistence})
+  const compose = (storage, persistence) => gateway.createFirestoreDocumentServiceSource({...options, storage, persistence})
   assert.throws(() => gateway.createFirestoreDocumentServiceSource({
-    ...options, firestore: writer, persistence: personal, invoiceProofs: undefined,
+    ...options, storage: writer, persistence: personal, invoiceProofs: undefined,
   }), /accounting.*fulfillment/u)
   assert.throws(() => compose(writer, resolveGatewayPersistenceProfile({})), /named.*profile/u)
   assert.throws(() => compose(writer, {...personal, collectionPrefix: professional.collectionPrefix}), /named.*profile/u)
@@ -285,12 +285,14 @@ test('the two Test Network profiles retain separate exact invoice records across
   const issuerToken = accessToken(issuerBinding, issuerActor.capabilities)
   async function withRuntime(profile, run) {
     const runtime = await gateway.createConfiguredAntifraudServer({
-      ...environment, ANTIFRAUD_NETWORK_KIND: 'local-network', ANTIFRAUD_DOCUMENT_INDEX_PROFILE: profile,
+      ...environment, ANTIFRAUD_NETWORK_KIND: 'local-network', HOST_STORAGE_SCOPE: 'document-' + profile,
+      ANTIFRAUD_DOCUMENT_INDEX_PROFILE: profile,
       ANTIFRAUD_DOCUMENT_SOURCE_MODULE: '/trusted/document-authority.mjs',
       ANTIFRAUD_DOCUMENT_FIRESTORE_PROJECT_ID: projectId, ANTIFRAUD_DOCUMENT_FIRESTORE_DATABASE_ID: databaseIds[profile],
-    }, {async openDocuments(_path, _network, persistence, firestore) {
-      assert.equal(firestore.databaseId, databaseIds[profile])
-      return compose(firestore, persistence).source
+    }, {async openDocuments(_path, _network, persistence) {
+      const storage = gateway.openFirestoreDocumentStorage(persistence.documentFirestore)
+      assert.equal(storage.client.databaseId, databaseIds[profile])
+      return compose(storage, persistence).source
     }})
     try {
       runtime.server.listen(0, '127.0.0.1')
@@ -462,7 +464,7 @@ test('the two Test Network profiles retain separate exact invoice records across
     assert.deepEqual(await readAccountingOriginal(origin, pdfGrant, 'invoice-pdf'), {status: 404})
     assert.equal((await readAccountingOriginal(origin, ublGrant, 'invoice-ubl')).status, 200)
   })
-  const accountingAudit = await reader.collection(personal.collectionPrefix + 'invoice_workload_audit').get()
+  const accountingAudit = await reader.client.collection(personal.collectionPrefix + 'invoice_workload_audit').get()
   assert.ok(accountingAudit.size > 0)
   const rotated = await first.enrollment.invoiceIssuers.change({...admission, keyId: replacementKey.kid,
     expectedRevision: revision})
@@ -474,8 +476,8 @@ test('the two Test Network profiles retain separate exact invoice records across
   assert.equal((await verifier.checkForGrant(scope, artifactId, 'uploaded')).status, 'unavailable')
 
   const [personalRows, professionalRows] = await Promise.all(
-    [reader.collection(personal.collectionPrefix + 'invoice_document_index').get(),
-      professionalClient.collection(professional.collectionPrefix + 'invoice_document_index').get()],
+    [reader.client.collection(personal.collectionPrefix + 'invoice_document_index').get(),
+      professionalClient.client.collection(professional.collectionPrefix + 'invoice_document_index').get()],
   )
   assert.equal(personalRows.size, 2)
   assert.equal(professionalRows.size, 1)

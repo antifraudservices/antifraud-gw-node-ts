@@ -96,7 +96,7 @@ test('proves document scan, readiness and restart against real ClamAV', {timeout
 
   await startDaemon()
   runtime = await gateway.createConfiguredAntifraudServer({
-    ANTIFRAUD_RUNTIME: 'documents', ANTIFRAUD_NETWORK_KIND: 'local-network',
+    STORAGE_LAYOUT: 'scoped-v2', DEPLOYMENT_ENV: 'dev', NETWORK_MODE: 'test', HOST_STORAGE_SCOPE: 'document-fixture', ANTIFRAUD_RUNTIME: 'documents', ANTIFRAUD_NETWORK_KIND: 'local-network',
     ANTIFRAUD_TEST_NETWORK_ENABLED: 'true', ANTIFRAUD_DOCUMENT_SOURCE_MODULE: '/trusted/scanner-lab.mjs',
     ANTIFRAUD_DOCUMENT_SCAN_SOCKET: socketPath,
   }, {

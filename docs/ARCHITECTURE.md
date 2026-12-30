@@ -417,6 +417,20 @@ planned integration boundary; it does not add a new public invoice route.
 
 ### Delegated document access for external applications
 
+The document runtime uses the SOS Gateway `scoped-v2` naming contract. The
+stable host scope, deployment environment and network mode qualify storage
+before the verified tenant and organization delimit access to records.
+The scope comes from server configuration. The document profile selects the
+product surface and the database adapter selects the physical backend.
+
+Confidential Storage owns the protected originals and indexed metadata.
+The Gateway opens its document authority under the configured host scope.
+The Firestore adapter opens the selected database and supplies the protected
+stores. The document startup path does not create a Firestore client.
+The remaining provider-specific invoice repositories require a shared Vault
+transaction and query contract before the same document flows can use the
+PostgreSQL adapter.
+
 The commercial document runtime enables scoped exact-version access. An authenticated application reads
 through the gateway that serves the exact source index. Personal and
 Professional provide the corresponding owner or delegate with document intake,

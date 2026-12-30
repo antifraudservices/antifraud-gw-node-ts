@@ -16,7 +16,7 @@ export function createFirestoreAgreementInvitationRepository(
   addressIf(version: string, participants: readonly AgreementParticipant[],
     guard: (transaction: Pick<Transaction, 'get'>) => Promise<boolean>): Promise<boolean>
 }> {
-  if (!/^[a-z][a-z0-9_]{0,127}$/u.test(prefix)
+  if (!/^[a-z][a-z0-9_-]{0,127}$/u.test(prefix)
     || keys.encryptionKey.byteLength !== 32 || keys.indexKey.byteLength !== 32
     || Buffer.from(keys.encryptionKey).equals(Buffer.from(keys.indexKey))) {
     throw new TypeError('Agreement invitation storage requires a governed collection and separate protection keys.')

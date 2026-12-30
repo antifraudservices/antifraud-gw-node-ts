@@ -101,7 +101,7 @@ test('configured Gateway reopens scoped uploaded and hosted originals', async t 
     })
     const sectionRepository = createFirestoreSectionDocumentIndexRepository(firestore, prefix, keys)
     const runtime = await createConfiguredAntifraudServer({
-      ANTIFRAUD_RUNTIME: 'documents', ANTIFRAUD_NETWORK_KIND: 'local-network',
+      STORAGE_LAYOUT: 'scoped-v2', DEPLOYMENT_ENV: 'dev', NETWORK_MODE: 'test', HOST_STORAGE_SCOPE: 'document-fixture', ANTIFRAUD_RUNTIME: 'documents', ANTIFRAUD_NETWORK_KIND: 'local-network',
       ANTIFRAUD_TEST_NETWORK_ENABLED: 'true', ANTIFRAUD_DOCUMENT_SOURCE_MODULE: '/trusted/synthetic-sections.mjs',
     }, {
       async openDocuments() {

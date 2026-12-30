@@ -13,7 +13,7 @@ export function createFirestoreLinkedDocumentRepository(
   collectionPrefix: string,
   keys: LinkedDocumentProtectionKeys,
 ): LinkedDocumentRepository {
-  if (!/^[a-z][a-z0-9_]{0,127}$/u.test(collectionPrefix)) {
+  if (!/^[a-z][a-z0-9_-]{0,127}$/u.test(collectionPrefix)) {
     throw new TypeError('Linked document storage requires a server-owned collection prefix.')
   }
   if (keys.encryptionKey.byteLength !== 32 || keys.indexKey.byteLength !== 32

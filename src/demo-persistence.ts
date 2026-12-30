@@ -3,10 +3,17 @@ import type {ConfidentialArtifactRepository} from './index.js'
 
 export type GatewayPersistenceEnvironment = 'demo' | 'test-network' | 'production'
 export type DocumentIndexProfile = 'personal' | 'professional'
+const hostScopePattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u
+const scopedVaultPrefix = /^(?:dev|staging|prod)_(?:test|test-network|network)_[a-z0-9]+(?:-[a-z0-9]+)*__$/u
+
+export function isScopedVaultPrefix(value: string): boolean {
+  return scopedVaultPrefix.test(value)
+}
 
 export type GatewayPersistenceProfile = Readonly<{
   environment: GatewayPersistenceEnvironment
   collectionPrefix: string
+  vaultScope?: string
   documentIndexProfile?: DocumentIndexProfile
   documentFirestore?: Readonly<{projectId: string; databaseId: string}>
   enabled: boolean
@@ -49,7 +56,25 @@ export function resolveGatewayPersistenceProfile(
     ...(documentIndexProfile ? {documentIndexProfile} : {}),
     ...(documentFirestore ? {documentFirestore} : {}),
   }
-  const suffix = documentIndexProfile ? documentIndexProfile + '_' : ''
+  if (environment.ANTIFRAUD_RUNTIME === 'documents') {
+    const deployment = environment.DEPLOYMENT_ENV?.trim().toLowerCase() ?? ''
+    const network = environment.NETWORK_MODE?.trim().toLowerCase() ?? ''
+    const host = environment.HOST_STORAGE_SCOPE?.trim().toLowerCase() ?? ''
+    const collectionPrefix = `${deployment}_${network}_${host}__`
+    if (environment.STORAGE_LAYOUT?.trim().toLowerCase() !== 'scoped-v2'
+      || !hostScopePattern.test(host) || !isScopedVaultPrefix(collectionPrefix)) {
+      throw new Error('Document vault storage requires scoped-v2, DEPLOYMENT_ENV, NETWORK_MODE and HOST_STORAGE_SCOPE.')
+    }
+    const production = networkKind === 'production' || networkKind === 'network'
+    if (!(networkKind === 'local-network' ? network === 'test' || network === 'test-network'
+      : production ? network === 'network' : networkKind === 'test-network' && network === 'test-network')) {
+      throw new Error('The document vault storage network must match the Gateway network.')
+    }
+    return {environment: production ? 'production' : 'test-network', collectionPrefix,
+      vaultScope: `${deployment}_${network}_${host}`, ...scope,
+      enabled: production ? environment.ANTIFRAUD_PRODUCTION_ENABLED === 'true' : environment.ANTIFRAUD_TEST_NETWORK_ENABLED === 'true',
+      disposable: false, retentionDays: null}
+  }
   if (networkKind === 'demo' || networkKind === 'test') {
     return {
       environment: 'demo', collectionPrefix: 'antifraud_demo_', enabled: true,
@@ -59,7 +84,7 @@ export function resolveGatewayPersistenceProfile(
   if (networkKind === 'test-network' || networkKind === 'local-network') {
     return {
       environment: 'test-network',
-      collectionPrefix: 'antifraud_test_network_' + suffix,
+      collectionPrefix: 'antifraud_test_network_',
       ...scope,
       enabled: environment.ANTIFRAUD_TEST_NETWORK_ENABLED === 'true',
       disposable: false,
@@ -69,7 +94,7 @@ export function resolveGatewayPersistenceProfile(
   if (networkKind === 'network' || networkKind === 'production') {
     return {
       environment: 'production',
-      collectionPrefix: 'antifraud_production_' + suffix,
+      collectionPrefix: 'antifraud_production_',
       ...scope,
       enabled: environment.ANTIFRAUD_PRODUCTION_ENABLED === 'true',
       disposable: false,
@@ -269,7 +294,7 @@ export class NamespacedGatewayDocumentStore {
     readonly backend: GatewayDocumentBackend,
     readonly collectionPrefix: string,
   ) {
-    if (!/^antifraud_(?:demo|(?:test_network|production)(?:_personal|_professional)?)_$/u.test(collectionPrefix)) {
+    if (!/^antifraud_(?:demo|test_network|production)_$/u.test(collectionPrefix) && !isScopedVaultPrefix(collectionPrefix)) {
       throw new Error('A governed Antifraud collection prefix is required.')
     }
   }
