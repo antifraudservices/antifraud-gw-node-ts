@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Map reusable security evidence for shared portal and Gateway components and the verification required for each deployed Antifraud boundary.
+
 - Document the proposed missed-appointment invoice and travel reimbursement. Verify that the Claim and invoice keep the separately assigned clinical Encounter from the local browser run.
 
 - Reread the protected licence invoice approval around issuer signing. Require the exact approved manifest and withhold the proof if approval or enrollment is withdrawn during signing.

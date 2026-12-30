@@ -31,6 +31,30 @@ the tested revision and environment, the observer, acceptance criteria,
 the observed outcome and a durable reference to supporting evidence.
 Record the reason and reviewer for any later inapplicability decision.
 
+## Evidence from shared components
+
+Use an existing test result when the same shared component, revision and
+security contract apply. Record the dependency version, the relevant
+configuration and the authority boundary exercised by the original test.
+A separate portal, provider registration or deployment needs its own
+acceptance of the surrounding controls. Apply exclusions against the enabled
+features of this release and retain the justification for each affected ID.
+
+| Area | What can be reused | Antifraud acceptance |
+| --- | --- | --- |
+| Browser and files | Shared input validators, response rendering and file size, type and download checks where the portals use the same code. | Verify response headers and browser behavior at both deployed portal origins. Exercise the actual upload and linked-original paths with their scanner and provider authorization. |
+| Authentication and recovery | Shared session and profile guards with the same operation and policy. | Verify the actual provider, factor policy, device enrollment, revocation and recovery for both portals. An organizational contact challenge is evidence for organization admission. Verify that it cannot start or recover an authenticated session. Keep ASVS 6.3.3 and 6.6.1 open until the deployed authentication routes are assessed. |
+| Gateway and document access | Local evidence for shared Communication validation, token audience and claims, exact-version retrieval and bounded scope. | Exercise the encrypted POST path through each deployed portal, Gateway and registered accounting installation. Prove denial of another tenant and withdrawal during access. |
+| External integrations | Shared client checks for endpoint policy, token scope, expiry and response correlation. | Review each active payment and accounting registration, its credential source and revocation, and its permitted operations. Clinical payer and health record integrations retain their own scope. |
+| Signing and transport | Reusable proof verification and transport adapter tests for the same configured binding. | Verify the hosted TLS endpoints, signer identity and key protection, permissions, rotation and recovery for the exact signing service. Keep any hardware custody claim scoped to the independently verified key operations. |
+| Data protection and operations | Shared storage, replay, dependency and log-redaction tests where the same adapters are enabled. | Check the deployed configuration for retention, backup and restore, actual production lockfiles and images, and whether logs or telemetry contain confidential data. |
+
+Record the reused source and the Antifraud acceptance result separately in
+the release evidence. A component result supports only the control and
+boundary it exercised. The register retains its current verification statuses.
+[OWASP ASVS 5.0.0 authentication](https://github.com/OWASP/ASVS/blob/v5.0.0/5.0/en/0x15-V6-Authentication.md)
+[OWASP ASVS 5.0.0 configuration](https://github.com/OWASP/ASVS/blob/v5.0.0/5.0/en/0x22-V13-Configuration.md)
+
 ## Local evidence and its limits
 
 | Register key | Observed behavior and limits | Evidence |
