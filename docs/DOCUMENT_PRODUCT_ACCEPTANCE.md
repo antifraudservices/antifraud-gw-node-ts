@@ -193,6 +193,13 @@ encrypted Communications to obtain the invoice evidence. The settlement
 summary uses its separately authorized route. This run uses synthetic payer
 and payment evidence. [Gateway and payer composition](../test/firestore-invoice-settlement.emulator.mjs)
 
+The receipt-binding regression repeated the four human allocations with
+published SOS Node SDK 0.11.2, Antifraud Node SDK 0.14.0 and FHIR Data Utils
+0.8.8. It recovered the signed original and unsigned projections through the
+two actual portal handlers and refused the reused receipt through registered
+encrypted POST. This repeat used synthetic encounter references in the
+local EHR and payer harness.
+
 ### Registered settlement reads
 
 Set `invoiceCommunications.settlements: true` in the trusted document
@@ -241,6 +248,16 @@ participants and final status from the authorized provider, then binds them
 to the signed invoice version and current adjudication. It records the
 receipt and verifies durable readback. A repeated request cannot add the
 transfer again.
+
+Use provider-qualified receipt references. Within the owner's index, the
+first verified use fixes the receipt to one signed invoice version,
+adjudication and transfer. The settlement update and receipt binding commit
+in the same protected transaction. A second invoice using that receipt
+receives a conflict even if a provider responds with the second invoice's
+details. The first write for an existing owner indexes their recorded
+transfers before accepting new ones. When upgrading an existing settlement
+source, move its writers to the receipt-binding version together so that every
+new transfer participates in the same transaction.
 
 The result operation reads the already committed receipt and verifies the
 provider and current assignment again. It performs no recording. The

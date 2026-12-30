@@ -1,6 +1,6 @@
 // Flow contract: reuse shared test fixtures and canonical types; do not introduce duplicated literals.
 // Flow contract: 1. Reopen the exact signed PDF in the owner index and finalized synthetic adjudication under current owner/clinic authority.
-// 2. Record independently verified receipts for insurer-to-clinic and owner-to-clinic payments, using one protected row across retries and concurrent workers.
+// 2. Record independently verified receipts for insurer-to-clinic and owner-to-clinic payments across retries and concurrent workers. Refuse a provider receipt offered against a second invoice for the same owner.
 // 3. In reimbursement mode, settle the clinic invoice with the owner's payment, then record the insurer-to-owner transfer without reducing the invoice balance again.
 // 4. Read the same signed PDF using independently persisted holder and professional token admissions. Both paths recover identical bytes.
 // 5. Across independent clients, deny another tenant, changed evidence, excess amounts, withdrawn disclosure and revoked token. Preserve exact amount, participants and receipt identities.
@@ -570,6 +570,32 @@ test('reconciles direct payment and reimbursement independently across Gateway c
   assert.equal(directResult.invoiceBalanceMinor, 0)
   assert.equal(directResult.ownerReimbursementBalanceMinor, 0)
   assert.deepEqual(directResult.receipts.map(row => row.receiptReference).sort(), ['direct-insurer', 'direct-owner'])
+  const originalReceipt = receipts.get('direct-owner')
+  register(deductible, 'direct-owner', owner.organizationReference, clinic.organizationReference, 2000)
+  assert.equal((await send(deductible, 'clinic', {receiptReference: 'direct-owner'})).status, 409)
+  await db.recursiveDelete(db.collection(prefix + 'invoice_settlement_receipt_bindings'))
+  assert.equal((await send(deductible, 'clinic', {receiptReference: 'direct-owner'})).status, 409)
+  assert.deepEqual((await readSettlement(deductible)).receipts, [])
+  receipts.set('direct-owner', originalReceipt)
+
+  const racePrefix = prefix + 'replay_race_'
+  const raceAuthority = {...authority, async readVerifiedReceipt(invoice, receiptReference) {
+    return {...invoice, receiptReference, payerReference: owner.organizationReference,
+      payeeReference: clinic.organizationReference, amountMinor: 2000, status: 'settled'}
+  }}
+  const raceA = gw.createFirestoreInvoiceSettlements(db, racePrefix, keys, raceAuthority, invoiceEvidence)
+  const raceB = gw.createFirestoreInvoiceSettlements(other, racePrefix, keys, raceAuthority, invoiceEvidence)
+  const raced = await Promise.allSettled([
+    raceA.record(clinic, direct, 'provider-receipt-race'),
+    raceB.record(clinic, deductible, 'provider-receipt-race'),
+  ])
+  assert.equal(raced.filter(result => result.status === 'fulfilled').length, 1)
+  const rejected = raced.find(result => result.status === 'rejected')
+  assert.ok(rejected?.reason instanceof gw.InvoiceSettlementConflictError)
+  const balances = await Promise.all([raceA.read(owner, direct), raceB.read(owner, deductible)])
+  assert.equal(balances.flatMap(result => result.receipts).length, 1)
+  await Promise.all(['invoice_settlements', 'invoice_settlement_receipt_bindings']
+    .map(name => db.recursiveDelete(db.collection(racePrefix + name))))
   assert.deepEqual(await ledger.record(clinic, direct, 'direct-insurer'), directResult)
   register(direct, 'direct-insurer', insurer, clinic.organizationReference, 7999)
   await assert.rejects(() => ledger.record(clinic, direct, 'direct-insurer'), /changed/i)
@@ -624,6 +650,12 @@ test('reconciles direct payment and reimbursement independently across Gateway c
       method: 'POST', headers: headers('recorder'), body: JSON.stringify({receiptReference: 'insurer-reimbursed'}),
     })
     assert.equal(legacyRecord.status, 404)
+    register(reimbursement, 'direct-owner', owner.organizationReference, clinic.organizationReference, 2000)
+    const replayedReceipt = await prepare('recorder', invoiceVersion, 'direct-owner')
+    assert.equal((await exchange(path, replayedReceipt.subject, replayedReceipt.envelope)).status, 409)
+    assert.equal((await exchange(path + '/_result', replayedReceipt.subject, replayedReceipt.envelope)).status, 404)
+    assert.deepEqual((await reopened.read(owner, reimbursement)).receipts, [])
+    receipts.set('direct-owner', originalReceipt)
     let ownerPaid
     if (receiptWorker) {
       const {verifyHealthSettlementReceiptWorker} = await import('./helpers/health-settlement-receipt-worker.mjs')
@@ -828,6 +860,9 @@ test('reconciles direct payment and reimbursement independently across Gateway c
   const rows = await db.collection(prefix + 'invoice_settlements').get()
   assert.equal(rows.size, 4)
   for (const row of rows.docs) assertProtectedSettlementEnvelope(row.data())
+  const receiptBindingRows = await db.collection(prefix + 'invoice_settlement_receipt_bindings').get()
+  assert.equal(receiptBindingRows.size, 7, 'Six settled transfers and one compatibility marker are protected.')
+  for (const row of receiptBindingRows.docs) assertProtectedSettlementEnvelope(row.data())
   const admitted = await db.collection(prefix + 'document_token_admissions').get()
   assert.doesNotMatch(JSON.stringify(admitted.docs.map(row => row.data())), /session:holder-fixture|session:professional-fixture/u)
 })

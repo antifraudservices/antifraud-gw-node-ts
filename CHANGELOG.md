@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Bind a verified settlement receipt to one exact invoice and adjudication for its owner, including across concurrent writers and existing settlement history.
+
 - Compare the paid licence redirect address with the hosted URL independently returned by the open Stripe Sandbox session.
 
 - Compose Firebase cookie enrollment, document assignment verification and session revocation with shared protected Firestore state across portal and Gateway processes.

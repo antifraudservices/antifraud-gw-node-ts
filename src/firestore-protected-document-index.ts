@@ -86,6 +86,11 @@ export function createFirestoreProtectedDocumentIndex<Scope, Entry>(
       const doc = collection.doc(entryIndex(scope, artifactId))
       return open(await (transaction ? transaction.get(doc) : doc.get()), scope)
     },
+    async setInTransaction(transaction: Pick<Transaction, 'set'>, source: Scope, entry: Entry) {
+      const scope = scopeIndex(source)
+      const doc = collection.doc(entryIndex(scope, policy.entryId(entry)))
+      transaction.set(doc, await seal(entry, scope, doc.id))
+    },
     async list(source: Scope, after?: string) {
       if (after !== undefined && !/^[0-9a-f]{64}$/u.test(after)) throw policy.invalidCursor()
       const scope = scopeIndex(source)
