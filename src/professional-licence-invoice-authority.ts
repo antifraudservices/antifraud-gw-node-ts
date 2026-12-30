@@ -78,19 +78,21 @@ export function createProfessionalLicenceInvoiceAuthority({
       const {issuerReference, recipientReference, offerId, checkout} = structuredClone(input)
       if (!matches(filingReference, offerId)) return
       const current = await openEnrollment({issuerReference, recipientReference})
-      if (!current || await authorizeOffer({issuerReference, recipientReference, offerId}) !== true
-        || !await current.isCurrent()) return
+      if (!current) return
+      const isCurrent = async () => await authorizeOffer({issuerReference, recipientReference, offerId}) === true
+        && await current.isCurrent()
+      if (!await isCurrent()) return
       if (verifyOpenCheckout) {
         const tenantPrefix = 'urn:tenant:'
         if (!checkout || !recipientReference.startsWith(tenantPrefix)) return
         const {checkoutSessionId, amountTotalMinor, currency, quantity} = checkout
         const binding = {checkoutSessionId, amountTotalMinor, currency, quantity, offerId,
           tenantId: recipientReference.slice(tenantPrefix.length)}
-        if (await verifyOpenCheckout(issuerReference, binding) !== true || !await current.isCurrent()) return
+        if (await verifyOpenCheckout(issuerReference, binding) !== true || !await isCurrent()) return
       }
       return {
         issuerReference, recipientReference, recipientIndexReference: current.policy.indexRecipientReference,
-        destination: structuredClone(current.policy.destination), isCurrent: current.isCurrent,
+        destination: structuredClone(current.policy.destination), isCurrent,
       }
     },
 

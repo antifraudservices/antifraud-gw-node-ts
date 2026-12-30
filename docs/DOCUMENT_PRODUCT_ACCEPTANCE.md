@@ -4203,6 +4203,14 @@ retry. The configured CH Personal handler recovered the PDF and the unsigned
 R4 and R5 views. This run used a previously paid Sandbox collection and
 synthetic enrollments over local Firestore.
 
+On 30 December 2026, a live Stripe Sandbox probe opened an unpaid CAD 2.50
+Checkout for a synthetic buyer and exact Offer. Readiness accepted the
+authorized Offer. Withdrawing its authorization during a second live
+provider read withheld the Checkout handoff and invalidated the prior
+readiness result. The probe expired the session unpaid. It exercised the
+issuer-side readiness check before portal entry or invoice filing.
+[Readiness regression](../test/professional-licence-invoice-authority.test.mjs)
+
 A later local run used the registered-request dispatcher with a synthetic
 confirmed FHIR collection and the actual invoice intake and signing routes.
 The ERPNext sandbox returned the same CAD 2.50 draft on retry and each of
