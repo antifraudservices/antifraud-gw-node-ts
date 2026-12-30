@@ -25,7 +25,7 @@ below come from Antifraud.
   accepted Test Network result for this release register.
 
 The baseline recorded 46 requirements with partial evidence. The register
-now records 56 with partial evidence and 289 open requirements. Level 3
+now records 57 with partial evidence and 288 open requirements. Level 3
 conformance remains unestablished. Each result needs
 the tested revision and environment, the observer, acceptance criteria,
 the observed outcome and a durable reference to supporting evidence.
@@ -35,6 +35,8 @@ Record the reason and reviewer for any later inapplicability decision.
 
 | Register key | Observed behavior and limits | Evidence |
 | --- | --- | --- |
+| `paid-license-sequence` | The local SOS Gateway service started a CAD 2.50 purchase of two seats for a synthetically enrolled controller. It verified the completed provider session before seat allocation. The worker independently checked the exact buyer, Offer, currency and amount against Stripe, then registered the invoice. Replay preserved the seat count and invoice collection. The real local ERPNext installation returned the same draft and three exact private originals. The browser opened the hosted Stripe Checkout. Entry through CH Professional and recovery on deployed authorities still require verification. | [Buyer and Order authorization](https://github.com/soschain/sos-gw-node-ts/blob/e98bb95d834024ba38ea010edf79ba271283fd5d/src/__tests__/integration/professional-license-purchase.api.test.ts), [Provider binding](../../test/paid-checkout-provider-binding.test.mjs), [Fresh Sandbox and ERPNext evidence](../DOCUMENT_PRODUCT_ACCEPTANCE.md#professional-licence-purchase-and-accounting-retrieval) |
+| `emergency-claim-sequence` | The Professional worker withheld an open Encounter's Claim and created a local receipt only after obtaining the versioned payer acknowledgement. In the reimbursement test the payer accepted the Claim, the response was lost, and the worker recovered the same Claim through conditional creation. The later adjudication and reimbursement used the same Claim and exact signed invoice. The clinical authority and payer were synthetic. Repeat against the enrolled Test Network fixtures and preserve care initiation during payer outage. | [Scoped Claim and lost acknowledgement fixture](../../test/helpers/health-portal-payer.mjs), [Registered emergency settlement](../../test/firestore-invoice-settlement.emulator.mjs) |
 | `communication-envelope` | The shared Communication reader opened a valid compact envelope with synthetic enrolled ML-KEM and ML-DSA keys. It rejected the same envelope after a ciphertext change, a different signing key and a signed message bound to another client or route. Invalid envelopes produced one generic error. This is local component evidence. The Gateway entry point, durable replay and deployed custody retain separate acceptance. | [Authenticated Communication test](https://github.com/antifraudservices/antifraud-data-utils-ts/blob/aef13cbf77e526ffa6eae71a327675bae69eabdb/test/authenticated-didcomm-communication.test.mjs) |
 | `access-policy` | The release guide defines document scopes and rules for exact originals, permitted invoice operations, withdrawal and data returned to accounting clients. Both portals denied interactive invoice uploads and links when the assignment was withdrawn before filing, and retried the exact originals after restoration. Review the full deployed role and field inventory. | [Document release guide](../DOCUMENT_PRODUCT_ACCEPTANCE.md), `Invoice filing authorization browser evidence - 261228-utc-030651.json` in the local evidence archive |
 | `identity` | Tests enforce signed access tokens, configured verification keys, correct purpose, expiry, audience, client, registered assignment and operation scopes. The Firestore test reconstructs the exact token admission. The managed supplier profile checks its separate audience and operation scope, current supplier admission and independent destination. The Firestore emulator withheld a delivery when the supplier lost its admission during filing. The protected admission registry persisted a supplier token withdrawal across clients, rejected readmission and enforced the stored operation ceiling. The live callback checked the exact issuer service. A protected service approval adds a separate controller decision, verified supplier and live assignment check. Withdrawing a service during an admission lookup stopped the same valid token without changing its expiry. Deployed login, recovery, issuer enrollment and token lifecycle require environment evidence. | [Token and runtime tests](../../test/document-access-token-resolver.test.mjs), [durable admission test](../../test/firestore-document-admissions.emulator.mjs) |
@@ -74,6 +76,13 @@ portals, SDK and components. Earlier section, agreement and education
 results remain independent evidence for the versions that ran them.
 
 ## Applying the new local evidence
+
+The fresh paid licence composition at Antifraud Gateway `7ac571e` and the
+emergency recovery composition at `60fa4b3` provide partial evidence for
+V2.2.3 and V2.3.1. Each exercises context validation and the order of the
+steps across authorities. Replay demonstrates recovery from interruption.
+The tests do not establish a global atomic transaction across the payment,
+clinical, ledger and storage services. [OWASP ASVS 5.0.0 V2](https://github.com/OWASP/ASVS/blob/v5.0.0/5.0/en/0x11-V2-Validation-and-Business-Logic.md)
 
 The admitted Communication invoice worker also exercises current assignment
 and exact-version checks for `v5.0.0-8.3.2`. With the packed encrypted-message
