@@ -75,7 +75,7 @@ export function createStripeSandboxLicencePaymentResolver({
   readCurrentApproval, readStripeCredential, fetch: request = globalThis.fetch, now = Date.now,
 }: Readonly<{
   readCurrentApproval(input: LicenceInvoicePayment): Promise<PaymentDecision | undefined>
-  readStripeCredential(): Promise<string>
+  readStripeCredential(issuerReference: string): Promise<string>
   fetch?: typeof globalThis.fetch
   now?: () => number
 }>) {
@@ -98,7 +98,7 @@ export function createStripeSandboxLicencePaymentResolver({
     }
     const approval = await readApproval()
     if (!approval) return
-    await verifyPaidStripeCheckout(expected, await readStripeCredential(), request)
+    await verifyPaidStripeCheckout(expected, await readStripeCredential(exact.issuerReference), request)
     const current = await readApproval()
     if (current?.decisionReference === approval.decisionReference && current.expiresAt === approval.expiresAt) return current
   }

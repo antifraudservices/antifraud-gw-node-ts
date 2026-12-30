@@ -7,7 +7,7 @@ import {
   type LicenceInvoiceEnrollment, type LicenceInvoicePayment,
 } from './firestore-invoice-issuance-approvals.js'
 import {filingReference, matches} from './governed-section-original.js'
-import type {StripeOpenCheckoutBinding} from './stripe-sandbox-licence-payment.js'
+import {createStripeSandboxLicencePaymentResolver, verifyOpenStripeCheckout, type StripeOpenCheckoutBinding} from './stripe-sandbox-licence-payment.js'
 
 type LicenceParties = Pick<LicenceInvoicePayment, 'issuerReference' | 'recipientReference'>
 type LicenceOffer = LicenceParties & Pick<LicenceInvoicePayment, 'offerId'>
@@ -54,6 +54,30 @@ export type ProfessionalLicenceInvoiceAuthority = Readonly<{
   resolveLicenseInvoiceDeliveryReadiness(offer: LicenceOfferReadiness): Promise<LicenceInvoiceReady | undefined>
   resolveLicenseInvoiceDelivery(invoice: LicenceInvoice): Promise<LicenceInvoiceDelivery | undefined>
 }>
+
+type StripeSandboxAuthorityDependencies = Omit<AuthorityDependencies, 'verifyOpenCheckout' | 'resolvePaymentDecision'>
+  & Parameters<typeof createStripeSandboxLicencePaymentResolver>[0]
+
+/** Apply both independent Stripe checks using the same enrolled issuer credential resolver. */
+export function createStripeSandboxProfessionalLicenceInvoiceAuthority({
+  readStripeCredential, readCurrentApproval, fetch, now, ...authority
+}: StripeSandboxAuthorityDependencies): ProfessionalLicenceInvoiceAuthority {
+  return createProfessionalLicenceInvoiceAuthority({
+    ...authority,
+    async verifyOpenCheckout(issuerReference, checkout) {
+      if (!checkout.checkoutUrl) return false
+      return await verifyOpenStripeCheckout(checkout, await readStripeCredential(issuerReference), fetch) === checkout.checkoutSessionId
+    },
+    resolvePaymentDecision: createStripeSandboxLicencePaymentResolver({
+      readStripeCredential, fetch, now,
+      async readCurrentApproval(input) {
+        const approval = await readCurrentApproval(input)
+        const {issuerReference, recipientReference, offerId} = input
+        if (approval && await authority.authorizeOffer({issuerReference, recipientReference, offerId}) === true) return approval
+      },
+    }),
+  })
+}
 
 /** Compose a mounted issuer authority from the current cross-space enrollment and trusted payment approval. */
 export function createProfessionalLicenceInvoiceAuthority({

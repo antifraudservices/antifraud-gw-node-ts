@@ -4347,6 +4347,16 @@ readiness result. The probe expired the session unpaid. It exercised the
 issuer-side readiness check before portal entry or invoice filing.
 [Readiness regression](../test/professional-licence-invoice-authority.test.mjs)
 
+The composed Professional authority independently read a fresh CAD 2.50
+Stripe Sandbox Checkout with its issuer's test credential. It returned the
+synthetic enrolled buyer index for the exact open URL, rejected a changed
+URL, and refused invoice approval while the same Checkout was unpaid.
+Withdrawing the synthetic enrollment invalidated the readiness result.
+The temporary Checkout was expired unpaid. This verifies the Stripe
+boundary of the composed authority. The browser start, deployed issuer
+enrollment and end-to-end accounting import retain their own acceptance
+gates.
+
 In a later fresh run on 30 December 2026 UTC, published dependencies and a
 clean SOS Gateway source archive at `b261d16e` built successfully on
 Node.js 26.15.1. All 38 focused checkout, payment confirmation, Offer and
