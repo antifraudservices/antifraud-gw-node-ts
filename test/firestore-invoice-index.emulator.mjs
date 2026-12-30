@@ -1,4 +1,4 @@
-// Flow contract: tenant-scoped invoice metadata remains encrypted and discoverable after reopening the Firestore index. Concurrent registration is idempotent, a same-named organization in another tenant stays isolated, and pagination neither loses nor repeats references. Personal and Professional preserve independent protected records even with the same tenant, organization and original. The hosted source assigns the same governed profile to metadata, originals, quotas and token admissions and preserves them across independent clients. The named runtime uses canonical detached proof verification and buyer-scoped issuer enrollment. Readiness queries the selected Firestore profile even before any invoice exists. Exact originals verify after reopening, fail under another profile, and are withheld when the enrolled key is withdrawn. The named settlement runtime records a provider-verified patient payment and reimbursement over registered encrypted POST, reopens the resulting balance with a new Firestore client, and never exposes it through a direct Gateway route.
+// Flow contract: tenant-scoped invoice metadata remains encrypted and discoverable after reopening the Firestore index. Concurrent registration is idempotent, a same-named organization in another tenant stays isolated, and pagination neither loses nor repeats references. Personal and Professional preserve independent protected records even with the same tenant, organization and original. The hosted source assigns the same governed profile to metadata, originals, quotas and token admissions and preserves them across independent clients. The named runtime binds a protected approval to the exact clinic assignment and recipient. The clinic reviews canonical invoice bytes and registers its detached proof through encrypted POST. Withdrawal blocks any further issuance while the issued proof stays verifiable. Readiness queries the selected Firestore profile even before any invoice exists. Exact originals verify after reopening, fail under another profile, and are withheld when the enrolled key is withdrawn. The named settlement runtime records a provider-verified patient payment and reimbursement over registered encrypted POST, reopens the resulting balance with a new Firestore client, and never exposes it through a direct Gateway route.
 import assert from 'node:assert/strict'
 import {once} from 'node:events'
 import {createHash, generateKeyPairSync, randomBytes, randomUUID, sign} from 'node:crypto'
@@ -95,6 +95,11 @@ test('the two Test Network profiles retain separate exact invoice records across
   const binding = {issuer: tokenIssuer, subject: 'synthetic', clientId: 'synthetic-client', tokenId: 'synthetic-session'}
   const {enrollment, transport} = await (await createHealthInvoiceCustody(cryptography))(binding)
   const invoiceReference = 'synthetic-invoice-proof'
+  const issuerParticipant = {tenantId: 'tenant:clinic', organizationReference: 'did:web:synthetic.example',
+    employeeReference: 'employee:issuer', assignmentReference: 'assignment:issuer'}
+  const issuerActor = {...issuerParticipant, active: true, groupReferences: ['group:billing'], capabilities: ['invoice:issue-proof']}
+  const issuerBinding = {...binding, subject: 'synthetic-issuer', tokenId: 'synthetic-issuer-session'}
+  const issuerCustody = await (await createHealthInvoiceCustody(cryptography))(issuerBinding)
   let manifestVersion
   let payerAvailable = true
   const insurerReference = 'insurer:synthetic'
@@ -116,6 +121,13 @@ test('the two Test Network profiles retain separate exact invoice records across
   }
   const options = {
     invoiceSettlementAuthority,
+    invoiceIssuanceAuthority: {
+      async authorizeApproval(decision) {return decision === 'approved:issue'},
+      async authorizeWithdrawal(decision) {return decision === 'approved:withdraw'},
+      async resolveSignerKey(_id, participant) {
+        if (participant.assignmentReference === issuerParticipant.assignmentReference) return signing.publicJWKey
+      },
+    },
     keys, trust: {source: tokenTrust('urn:synthetic:source'), recipient: tokenTrust('urn:synthetic:recipient'),
       invoiceSender: tokenTrust('urn:synthetic:supplier')},
     wallet: {
@@ -123,7 +135,7 @@ test('the two Test Network profiles retain separate exact invoice records across
       unprotectArtifact: (owner, value) => wallet.unprotectArtifactBytes(owner, value),
     },
     authority: {
-      tokenAdmissions: {async resolveSourceAssignment() {return actor}, async resolveDisclosureRecipient() {}},
+      tokenAdmissions: {async resolveSourceAssignment(identity) {return identity.organizationReference === issuerReference ? issuerActor : actor}, async resolveDisclosureRecipient() {}},
       services: {async authorizeApproval() {return false}, async authorizeWithdrawal() {return false},
         async resolveVerifiedOrganization() {}, async resolveAssignment() {}},
       destinations: {async authorizeChange() {return false}, async resolveVerifiedOrganization() {}, async resolveFilingAssignment() {}},
@@ -146,7 +158,7 @@ test('the two Test Network profiles retain separate exact invoice records across
       async openCustody(selection, reference) {
         if (selection.principal.kind === 'source' && selection.binding.clientId === 'synthetic-client'
           && reference === 'registered-source-custody') {
-          return enrollment
+          return selection.binding.subject === issuerBinding.subject ? issuerCustody.enrollment : enrollment
         }
       },
     },
@@ -223,22 +235,17 @@ test('the two Test Network profiles retain separate exact invoice records across
     signing.secretKeyBytes, 'ML-DSA-65')
   const proof = header + '..' + Buffer.from(signed).toString('base64url')
   const evidence = {issuerReference, manifestBytes, proof, originals: [artifactId, ublId].map(artifactId => ({artifactId, origin: 'uploaded'}))}
-  const verification = {...reopened.source.invoiceProofs, repository: reopened.proofRepository}
-  assert.deepEqual(await gateway.registerInvoiceProof(verification, scope, evidence),
-    {status: 'registered', manifestVersion: hash(manifestBytes)})
   manifestVersion = hash(manifestBytes)
-  const persisted = await reopened.source.invoiceProofs.resolveEvidence(scope, artifactId)
-  assert.equal(persisted.proof, proof)
-  const verifier = new gateway.InvoiceProofVerification({...reopened.source.invoiceProofs, index: {
-    exactEntry: reopened.source.invoiceIndexRepository.get,
-  }})
-  assert.equal((await verifier.checkForGrant(scope, artifactId, 'uploaded')).status, 'verified')
-  const epoch = Math.floor(Date.now() / 1000)
-  const signedTokenPayload = [{typ: 'at+jwt', alg: 'RS256', kid: 'synthetic-key'},
-    {iss: tokenIssuer, aud: 'urn:synthetic:source', sub: binding.subject, client_id: binding.clientId,
-      jti: binding.tokenId, iat: epoch - 1, exp: epoch + 60, scope: actor.capabilities.join(' ')}]
-    .map(value => Buffer.from(JSON.stringify(value)).toString('base64url')).join('.')
-  const token = signedTokenPayload + '.' + sign('sha256', Buffer.from(signedTokenPayload), privateKey).toString('base64url')
+  function accessToken(selected, capabilities) {
+    const epoch = Math.floor(Date.now() / 1000)
+    const payload = [{typ: 'at+jwt', alg: 'RS256', kid: 'synthetic-key'},
+      {iss: tokenIssuer, aud: 'urn:synthetic:source', sub: selected.subject, client_id: selected.clientId,
+        jti: selected.tokenId, iat: epoch - 1, exp: epoch + 60, scope: capabilities.join(' ')}]
+      .map(value => Buffer.from(JSON.stringify(value)).toString('base64url')).join('.')
+    return payload + '.' + sign('sha256', Buffer.from(payload), privateKey).toString('base64url')
+  }
+  const token = accessToken(binding, actor.capabilities)
+  const issuerToken = accessToken(issuerBinding, issuerActor.capabilities)
   async function withRuntime(profile, run) {
     const runtime = await gateway.createConfiguredAntifraudServer({
       ...environment, ANTIFRAUD_NETWORK_KIND: 'local-network', ANTIFRAUD_DOCUMENT_INDEX_PROFILE: profile,
@@ -255,32 +262,73 @@ test('the two Test Network profiles retain separate exact invoice records across
       await runtime.close()
     }
   }
-  async function exchangeSettlement(origin, receiptReference, invoiceVersion = manifestVersion) {
+  async function exchangeCommand(origin, command, {token: selectedToken = token, custody = transport} = {}) {
     const id = randomUUID()
-    const request = receiptReference
-      ? {method: 'POST', operation: 'record-invoice-settlement-receipt'}
-      : {method: 'GET', operation: 'read-invoice-settlement'}
-    const envelope = await transport.seal({id, thid: id, body: {
-      data: [{id: 'balance', type: 'Communication', relationships: {
+    const envelope = await custody.seal({id, thid: id, body: {
+      data: [{id: 'invoice-command', type: 'Communication', relationships: {
         operationDocument: {data: {type: 'Attachment', id: 'work'}},
       }}],
-    }, attachments: [{id: 'work', media_type: 'application/vnd.api+json', data: {json: {data: [{
-      type: 'Invoice', id: invoiceReference, meta: {request, manifestVersion: invoiceVersion,
-        ...(receiptReference && {receiptReference})},
-    }]}}}]})
+    }, attachments: [{id: 'work', media_type: 'application/vnd.api+json', data: {json: {data: [command]}}}]})
     const exchange = (suffix = '') => fetch(origin + '/v1/didcomm/communications' + suffix, {
-      method: 'POST', headers: {authorization: 'Bearer ' + token, 'content-type': 'application/json'},
+      method: 'POST', headers: {authorization: 'Bearer ' + selectedToken, 'content-type': 'application/json'},
       body: JSON.stringify({request: envelope}),
     })
     const submitted = await exchange()
     if (submitted.status !== 202) return {status: submitted.status}
     const result = await exchange('/_result')
     assert.equal(result.status, 200)
-    const reply = await transport.openVerifiedReply((await result.json()).response)
+    const reply = await custody.openVerifiedReply((await result.json()).response)
     assert.equal(reply.inReplyTo, id)
     assert.equal(reply.threadId, id)
-    return {status: result.status, ...reply.results[0]}
+    return {status: result.status, ...reply.results[0], ...(reply.attachments && {attachments: reply.attachments})}
   }
+  function exchangeSettlement(origin, receiptReference, invoiceVersion = manifestVersion) {
+    const request = receiptReference
+      ? {method: 'POST', operation: 'record-invoice-settlement-receipt'}
+      : {method: 'GET', operation: 'read-invoice-settlement'}
+    return exchangeCommand(origin, {type: 'Invoice', id: invoiceReference, meta: {request, manifestVersion: invoiceVersion,
+      ...(receiptReference && {receiptReference})}})
+  }
+
+  assert.equal(await first.enrollment.admissions.admitSource({
+    binding: issuerBinding, identity: issuerActor, expiresAt: Math.floor(Date.now() / 1000) + 120,
+  }), true)
+  assert.ok(await first.enrollment.communications.change({
+    selection: {binding: issuerBinding, principal: {kind: 'source', actor: issuerActor}},
+    custodyReference: 'registered-source-custody', expectedRevision: null, decisionReference: 'approved:communication',
+  }))
+  const request = {invoiceReference, participant: issuerParticipant, recipient: scope, issuerReference,
+    manifestBytes, originals: evidence.originals, expiresAt: Date.now() + 120000}
+  const approvals = first.enrollment.invoiceIssuanceApprovals
+  assert.equal(await approvals.approve({decisionReference: 'denied', request}), false)
+  assert.equal(await approvals.approve({decisionReference: 'approved:issue', request}), true)
+  await withRuntime('personal', async origin => {
+    const issue = (method, operation, id, fields) => exchangeCommand(origin,
+      {type: 'InvoiceIndex', id, meta: {request: {method, operation}, ...fields}},
+      {token: issuerToken, custody: issuerCustody.transport})
+    const legacy = await fetch(origin + '/v1/document-index/invoice-issuance/requests', {
+      headers: {authorization: 'Bearer ' + issuerToken},
+    })
+    assert.equal(legacy.status, 404)
+    const {status, entry} = await issue('POST', 'stage-invoice-issuance', invoiceReference)
+    assert.equal(status, 200)
+    assert.equal(entry.manifestVersion, manifestVersion)
+    const {attachments} = await issue('GET', 'read-invoice-issuance-manifest', entry.requestId, {manifestVersion, offset: 0})
+    assert.deepEqual(Buffer.from(attachments[0].data.base64, 'base64url'), Buffer.from(manifestBytes))
+    const commit = () => issue('POST', 'commit-invoice-issuance', entry.requestId, {manifestVersion, proof})
+    for (let attempt = 0; attempt < 2; attempt++) {
+      assert.deepEqual((await commit()).receipt, {status: 'registered', manifestVersion})
+    }
+    assert.equal(await approvals.withdraw({decisionReference: 'approved:withdraw', participant: issuerParticipant, invoiceReference}), true)
+    assert.deepEqual(await commit(), {status: 404})
+  })
+  const persisted = await reopened.source.invoiceProofs.resolveEvidence(scope, artifactId)
+  assert.equal(persisted.proof, proof)
+  assert.equal((await reopened.source.invoiceProofs.resolveEvidence(scope, ublId)).proof, proof)
+  const verifier = new gateway.InvoiceProofVerification({...reopened.source.invoiceProofs, index: {
+    exactEntry: reopened.source.invoiceIndexRepository.get,
+  }})
+  assert.equal((await verifier.checkForGrant(scope, artifactId, 'uploaded')).status, 'verified')
   await withRuntime('personal', async origin => {
     const legacy = await fetch(origin + '/v1/document-index/invoice-settlements/' + invoiceReference,
       {headers: {authorization: 'Bearer ' + token}})
