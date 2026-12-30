@@ -38,6 +38,7 @@ import {buildDidCommInlineBinaryAttachment, buildSha3_384EvidenceContentIdFromDi
 import {verifyPinnedDetachedJws} from 'antifraud-data-utils-ts/clearing-house'
 import {CryptographyService} from 'antifraud-data-utils-ts/cryptography'
 import * as gateway from '../dist/index.js'
+import {renderInvoiceProofAnnex} from '../dist/document-proof-annex.js'
 
 test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS and Firestore', {timeout: 240_000}, async t => {
   assert.match(process.env.FIRESTORE_EMULATOR_HOST || '', /^127\.0\.0\.1:[0-9]+$/u)
@@ -687,6 +688,11 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
     if (portals.length) await sdkTest.test('both real Antifraud portals use registered uploads, indexed originals and issuer proof', async () => {
       current = buyer
       const bridgeKey = randomUUID()
+      const downloadableAnnexes = registeredInvoiceAnnex ? {
+        a4: Buffer.from(await renderInvoiceProofAnnex({manifest: manifestBytes.toString('base64'), proof}, 'a4')).toString('base64'),
+        letter: Buffer.from(await renderInvoiceProofAnnex({manifest: manifestBytes.toString('base64'), proof}, 'letter')).toString('base64'),
+        version, wrongVersion: hash(Buffer.from('unrelated invoice version')),
+      } : undefined
       const custody = createHttpServer(async (request, response) => {
         if (request.method !== 'POST' || request.headers.authorization !== 'Bearer ' + bridgeKey) {
           response.writeHead(404).end()
@@ -733,9 +739,10 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
           browser.stdin.end(JSON.stringify({gatewayOrigin: restarted.baseUrl,
             artifactId: documents[0].contentId, ublArtifactId: documents[1].contentId,
             pdfBytes: pdfBytes.toString('base64'), ublBytes: files[1].bytes.toString('base64'), expectedBytes: checkoutReceipt.toString('base64'),
-            manualUploads, providerInvoice, accountingRecipient: registeredInvoiceGrants ? 'erp' : undefined,
-            buyerToken: registeredInvoiceUpload || registeredInvoiceLinks
-              ? issueToken('buyer', tokenAudience, 'document:read-own document:register document:disclose') : buyerCredential,
+            manualUploads, providerInvoice, downloadableAnnexes, accountingRecipient: registeredInvoiceGrants ? 'erp' : undefined,
+            buyerToken: registeredInvoiceUpload || registeredInvoiceLinks || registeredInvoiceAnnex
+              ? issueToken('buyer', tokenAudience, 'document:read-own document:register document:disclose' +
+                (registeredInvoiceAnnex ? ' document:export-offline' : '')) : buyerCredential,
             foreignToken: foreignCredential,
             custodyOrigin: 'http://127.0.0.1:' + custody.address().port, custodyKey: bridgeKey}))
           const [code, signal] = await once(browser, 'exit')
