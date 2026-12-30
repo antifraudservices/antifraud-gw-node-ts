@@ -1,4 +1,4 @@
-// Flow contract: render both document gateways for the two existing test namespaces. Each target has independent runtime mounts and an internal Service. Require immutable runtime and scanner images before rendering. Require immutable Gateway and private document source layers for the release image, and bind the installed entry point to both manifests by default. Both document profiles reject stale official scanner databases. The scanner release pins the upstream image and refreshes the signatures at build time. Rendering has no cluster side effects.
+// Flow contract: render the two isolated document gateways with immutable inputs. Verify the prerequisites in their exact namespaces and submit only a server dry run. A successful dry run with missing enrollment stays incomplete. Rendering and preflight persist no cluster resources.
 import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
 import test from 'node:test'
@@ -6,6 +6,50 @@ import test from 'node:test'
 const gatewayImage = 'registry.example/antifraud/documents@sha256:' + 'a'.repeat(64)
 const scannerImage = 'registry.example/security/clamd@sha256:' + 'b'.repeat(64)
 const sourceModule = '/app/deployment/documents.mjs'
+
+test('requires the exact target and both named secrets independently of the server dry run', async () => {
+  const {preflightDocumentTestNetwork} = await import('../deploy/test-network/render-documents.mjs')
+  const namespace = 'gw-antifraud-personal-staging'
+  const calls = []
+  let enrollmentPresent = false
+  const runKubectl = async (args, input) => {
+    calls.push(args)
+    if (args[0] === 'get' && args[1] === 'namespace') return 'namespace/' + namespace
+    if (args.includes('antifraud-personal-registry')) return 'secret/antifraud-personal-registry'
+    if (args.includes('antifraud-personal-test-enrollment')) return enrollmentPresent ? 'secret/antifraud-personal-test-enrollment' : ''
+    assert.deepEqual(args, ['--namespace', namespace, 'apply', '--dry-run=server', '--validate=strict', '-f', '-', '-o', 'name'])
+    assert.ok(JSON.parse(input).items.every(item => item.metadata.namespace === namespace))
+    return ''
+  }
+  const inspect = () => preflightDocumentTestNetwork('personal', {gatewayImage, scannerImage, sourceModule}, runKubectl)
+  assert.deepEqual(await inspect(), {
+    namespace, missingSecrets: ['antifraud-personal-test-enrollment'], serverDryRun: 'accepted', checksPassed: false,
+  })
+  assert.deepEqual(calls[0], ['get', 'namespace', namespace, '--ignore-not-found', '-o', 'name'])
+  enrollmentPresent = true
+  assert.deepEqual(await inspect(), {namespace, missingSecrets: [], serverDryRun: 'accepted', checksPassed: true})
+  const denied = await preflightDocumentTestNetwork('personal', {gatewayImage, scannerImage}, (args, input) => {
+    if (args.includes('--dry-run=server')) throw new Error('API admission refused.')
+    return runKubectl(args, input)
+  })
+  assert.deepEqual(denied, {namespace, missingSecrets: [], serverDryRun: 'rejected', checksPassed: false})
+})
+
+test('does not inspect another namespace and keeps denied API access distinct from missing resources', async () => {
+  const {preflightDocumentTestNetwork} = await import('../deploy/test-network/render-documents.mjs')
+  const options = {gatewayImage, scannerImage}
+  const notFoundCalls = []
+  const missing = await preflightDocumentTestNetwork('professional', options, async args => {
+    notFoundCalls.push(args)
+    return ''
+  })
+  assert.deepEqual(missing, {namespace: 'gw-antifraud-professional-staging', missingSecrets: [],
+    serverDryRun: 'namespace-missing', checksPassed: false})
+  assert.equal(notFoundCalls.length, 1)
+  await assert.rejects(preflightDocumentTestNetwork('professional', options, async () => {
+    throw new Error('Kubernetes API query refused.')
+  }), /query refused/u)
+})
 
 test('renders isolated Personal and Professional runtimes with scanner-backed readiness', async () => {
   const {renderDocumentTestNetwork} = await import('../deploy/test-network/render-documents.mjs')

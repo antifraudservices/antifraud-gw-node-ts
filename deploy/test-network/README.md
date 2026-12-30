@@ -255,8 +255,21 @@ node deploy/test-network/render-documents.mjs professional \
 ```
 
 Rendering creates no cloud resources and writes no credentials. The operator
-can submit the rendered files to a server dry run on the approved OVH context
-with `kubectl --context "$OVH_TEST_CONTEXT" apply --dry-run=server -f FILE`.
+can check the named registry and enrollment secrets and submit the rendered
+resources to Kubernetes admission on the approved OVH context.
+
+```sh
+node deploy/test-network/render-documents.mjs --preflight "$OVH_TEST_CONTEXT" \
+  personal "$GATEWAY_IMAGE_BY_DIGEST" "$SCANNER_IMAGE_BY_DIGEST"
+```
+
+Repeat for `professional`. The command reports missing Secret references by
+name and submits only a server dry run. A successful admission check does
+not confirm that the images can be pulled, that the enrolled credentials are
+valid or that the application can write to Fabric. A missing prerequisite
+or a rejected dry run returns a nonzero status.
+[Kubernetes dry-run behavior](https://kubernetes.io/docs/reference/using-api/api-concepts/#dry-run)
+
 After deployment, confirm readiness and run a fresh authorized write through
 each actual Gateway identity. Retain its transaction ID, creator attribution
 and authoritative record readback. Invoice authorization, Stripe Sandbox,

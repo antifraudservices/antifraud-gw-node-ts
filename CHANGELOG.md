@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Check named registry and enrollment prerequisites in the selected Test Network namespace and run Kubernetes admission without persisting resources.
+
 - Bind a verified settlement receipt to one exact invoice and adjudication for its owner, including across concurrent writers and existing settlement history.
 
 - Compare the paid licence redirect address with the hosted URL independently returned by the open Stripe Sandbox session.

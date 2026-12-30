@@ -1,3 +1,4 @@
+import {spawnSync} from 'node:child_process'
 import {isAbsolute} from 'node:path'
 import {documentSourceEntry, immutableImageReference} from './render-document-image.mjs'
 
@@ -85,8 +86,53 @@ export function renderDocumentTestNetwork(profile, {gatewayImage, scannerImage, 
   ]}
 }
 
+/** Check only named prerequisites and Kubernetes admission. Image contents and runtime authority have separate gates. */
+export async function preflightDocumentTestNetwork(profile, images, runKubectl) {
+  const manifest = renderDocumentTestNetwork(profile, images)
+  const deployment = manifest.items.find(item => item.kind === 'Deployment')
+  const {namespace} = deployment.metadata
+  const selected = (await runKubectl(['get', 'namespace', namespace, '--ignore-not-found', '-o', 'name'])).trim()
+  if (!selected) return {namespace, missingSecrets: [], serverDryRun: 'namespace-missing', checksPassed: false}
+  if (selected !== 'namespace/' + namespace) throw new Error('Kubernetes returned a different namespace.')
+
+  const pod = deployment.spec.template.spec
+  const names = [...pod.imagePullSecrets.map(reference => reference.name),
+    ...pod.volumes.flatMap(volume => volume.secret ? [volume.secret.secretName] : [])]
+  const missingSecrets = []
+  for (const name of names) {
+    const selectedSecret = (await runKubectl([
+      '--namespace', namespace, 'get', 'secret', name, '--ignore-not-found', '-o', 'name',
+    ])).trim()
+    if (!selectedSecret) missingSecrets.push(name)
+    else if (selectedSecret !== 'secret/' + name) throw new Error('Kubernetes returned a different Secret reference.')
+  }
+  let serverDryRun = 'accepted'
+  try {
+    await runKubectl(['--namespace', namespace, 'apply', '--dry-run=server', '--validate=strict', '-f', '-', '-o', 'name'],
+      JSON.stringify(manifest))
+  } catch {
+    serverDryRun = 'rejected'
+  }
+  return {namespace, missingSecrets, serverDryRun, checksPassed: serverDryRun === 'accepted' && missingSecrets.length === 0}
+}
+
 if (import.meta.main) {
-  const [profile, gatewayImage, scannerImage, sourceModule, ...extra] = process.argv.slice(2)
-  if (extra.length) throw new TypeError('Use: render-documents.mjs PROFILE GATEWAY_IMAGE SCANNER_IMAGE [SOURCE_MODULE]')
-  process.stdout.write(JSON.stringify(renderDocumentTestNetwork(profile, {gatewayImage, scannerImage, sourceModule}), null, 2) + '\n')
+  const args = process.argv.slice(2)
+  const preflight = args[0] === '--preflight'
+  const context = preflight ? args[1] : undefined
+  const [profile, gatewayImage, scannerImage, sourceModule, ...extra] = preflight ? args.slice(2) : args
+  if (extra.length || (preflight && (!context || context.startsWith('-')))) {
+    throw new TypeError('Use: render-documents.mjs [--preflight CONTEXT] PROFILE GATEWAY_IMAGE SCANNER_IMAGE [SOURCE_MODULE]')
+  }
+  const images = {gatewayImage, scannerImage, sourceModule}
+  const output = preflight
+    ? await preflightDocumentTestNetwork(profile, images, (command, input) => {
+      const result = spawnSync('kubectl', ['--context=' + context, '--request-timeout=15s', ...command],
+        {input, encoding: 'utf8', timeout: 20_000})
+      if (result.status !== 0) throw new Error('Kubernetes command failed for the selected context.')
+      return result.stdout
+    })
+    : renderDocumentTestNetwork(profile, images)
+  process.stdout.write(JSON.stringify(output, null, 2) + '\n')
+  if (preflight && !output.checksPassed) process.exitCode = 1
 }
