@@ -49,6 +49,46 @@ const request = (requestOrigin=origin, method='POST', token=idToken) => new Requ
   method,headers:{origin:requestOrigin,...(token ? {Authorization:'Bearer '+token} : {})},
 })
 
+test('ends only the enrolled browser session before clearing its cookie', async () => {
+  let revoked = []
+  let storageAvailable = true
+  const end = gateway.createFirebaseDocumentPortalSessionEnd({
+    projectId, tenantId:firebase.tenant, clientId, portalOrigin:origin, cookieName, now:() => now,
+    auth:{
+      async verifySessionCookie(value, checkAccountWideRevocation) {
+        assert.equal(value,cookie)
+        assert.equal(checkAccountWideRevocation,false)
+        return {...account,iss:'https://session.firebase.google.com/'+projectId}
+      },
+      async getUser() {throw new Error('Logout never changes the Firebase account')},
+    },
+    async resolveEnrolledLogin(lookup) {
+      assert.equal(lookup.cookieFingerprint,createHash('sha256').update(cookie).digest('base64url'))
+      if (!storageAvailable) throw new Error('private storage failure')
+      return assignment
+    },
+    async endSession(client, session) {revoked.push([client,session]); return true},
+  })
+  const call = (value=cookieName+'='+cookie, requestOrigin=origin) => end(new Request(origin+'/api/documents/session/end',{
+    method:'POST',headers:{origin:requestOrigin,cookie:value},
+  }))
+  assert.equal((await call(undefined,'https://foreign.example.invalid')).status,403)
+  assert.equal((await call(cookieName+'='+cookie+'; '+cookieName+'='+cookie)).status,403)
+  assert.deepEqual(revoked,[])
+  storageAvailable = false
+  const failed = await call()
+  assert.equal(failed.status,503)
+  assert.equal(failed.headers.has('set-cookie'),false)
+  storageAvailable = true
+  const response = await call()
+  assert.equal(response.status,204)
+  assert.equal(response.headers.get('set-cookie'),cookieName+'=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0')
+  assert.deepEqual(revoked,[[clientId,assignment]])
+  revoked = []
+  assert.equal((await call('')).status,204)
+  assert.deepEqual(revoked,[])
+})
+
 test('only the exact verified and enrolled browser session receives a host-only cookie', async () => {
   const {handler,calls} = setup()
   assert.equal((await handler(request('https://foreign.example.invalid'))).status,403)

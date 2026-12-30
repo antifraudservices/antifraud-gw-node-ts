@@ -12,7 +12,7 @@ type FirebaseSessionClaims = Readonly<{
   firebase: Readonly<{tenant?: string; sign_in_provider?: string}>
 }>
 type FirebaseDocumentAuth = Readonly<{
-  verifySessionCookie(cookie: string, checkRevoked: true): Promise<FirebaseSessionClaims>
+  verifySessionCookie(cookie: string, checkRevoked: boolean): Promise<FirebaseSessionClaims>
   getUser(uid: string): Promise<Readonly<{uid: string; disabled: boolean; tokensValidAfterTime?: string}>>
 }>
 type FirebaseDocumentLogin = Readonly<{
@@ -52,6 +52,9 @@ function matchesFirebaseClaims(claims: FirebaseSessionClaims, issuer: string, pr
 
 const fingerprint = (cookie: string) => createHash('sha256').update(cookie).digest('base64url')
 
+const cookieValues = (header: string, name: string) => header.split(';').map(item => item.trim())
+  .filter(item => item.startsWith(name + '=')).map(item => item.slice(name.length + 1))
+
 /** Use the same Firebase Admin account and revocation boundary as the portal. The Firebase UID alone grants no document access. */
 export function createFirebaseDocumentPortalLogin({
   projectId, tenantId, clientId, cookieName, auth, resolveEnrolledLogin, allowLocalEmulator = false,
@@ -68,10 +71,9 @@ export function createFirebaseDocumentPortalLogin({
   return {
     async verifyBrowserSession(header: string, expectedClient: string) {
       if (expectedClient !== clientId || typeof header !== 'string' || header.length > 16_384) return undefined
-      const prefix = cookieName + '='
-      const cookies = header.split(';').map(item => item.trim()).filter(item => item.startsWith(prefix))
+      const cookies = cookieValues(header, cookieName)
       if (cookies.length !== 1) return undefined
-      const cookie = cookies[0].slice(prefix.length)
+      const cookie = cookies[0]
       if (!jwtShape.test(cookie) || (!emulator && cookie.endsWith('.'))) return undefined
       try {
         const claims = await auth.verifySessionCookie(cookie, true)
@@ -99,6 +101,58 @@ export function createFirebaseDocumentPortalLogin({
         return false
       }
     },
+  }
+}
+
+/** Close the exact enrolled document session without signing out the entire Firebase account. */
+export function createFirebaseDocumentPortalSessionEnd(configuration: FirebasePortalLoginConfiguration & Readonly<{
+  portalOrigin: string
+  endSession(clientId: string, session: EnrolledLogin): Promise<boolean>
+}>) {
+  const {auth, clientId, projectId, tenantId, cookieName, portalOrigin, resolveEnrolledLogin, endSession,
+    now = () => Math.floor(Date.now() / 1000)} = configuration
+  createFirebaseDocumentPortalLogin(configuration)
+  const origin = new URL(portalOrigin)
+  const local = configuration.allowLocalEmulator === true && !!process.env.FIREBASE_AUTH_EMULATOR_HOST
+    && origin.hostname === '127.0.0.1' && origin.protocol === 'http:'
+  if (origin.origin !== portalOrigin || (origin.protocol !== 'https:' && !local) || !cookieName.startsWith('__Host-')) {
+    throw new TypeError('Invalid Firebase document portal session end configuration.')
+  }
+  const clear = {'set-cookie': `${cookieName}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`}
+
+  return async function endDocumentPortalSession(request: Request): Promise<Response> {
+    const respond = (status: number, headers: Record<string, string> = {}) =>
+      new Response(null, {status, headers: {'cache-control': 'no-store', ...headers}})
+    if (request.method !== 'POST') return respond(405, {allow: 'POST'})
+    if (new URL(request.url).origin !== portalOrigin || request.headers.get('origin') !== portalOrigin) return respond(403)
+    const header = request.headers.get('cookie') ?? ''
+    if (header.length > 16_384) return respond(403)
+    const cookies = cookieValues(header, cookieName)
+    if (cookies.length > 1) return respond(403)
+    const [cookie] = cookies
+    if (!cookie || !jwtShape.test(cookie) || (!local && cookie.endsWith('.'))) return respond(204, clear)
+
+    let claims: FirebaseSessionClaims
+    try {
+      // The signed cookie identifies the session even if the account was disabled afterward.
+      claims = await auth.verifySessionCookie(cookie, false)
+    } catch (error) {
+      if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'auth/session-cookie-expired') {
+        return respond(204, clear)
+      }
+      return respond(503)
+    }
+    if (!matchesFirebaseClaims(claims, 'https://session.firebase.google.com/' + projectId, projectId, tenantId, now())) {
+      return respond(204, clear)
+    }
+    try {
+      const session = await resolveEnrolledLogin({projectId, tenantId, clientId, uid: claims.uid,
+        authenticatedAt: claims.auth_time, expiresAt: claims.exp, cookieFingerprint: fingerprint(cookie)})
+      if (session && !await endSession(clientId, session)) return respond(503)
+      return respond(204, clear)
+    } catch {
+      return respond(503)
+    }
   }
 }
 

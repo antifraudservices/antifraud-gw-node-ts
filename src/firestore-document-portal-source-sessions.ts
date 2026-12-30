@@ -69,6 +69,17 @@ export function createFirestoreDocumentPortalSourceSessions(
       if (entry.revoked) return true
       return !!await sessions.replaceIf(clientId, {...entry, revoked: true}, latest => isDeepStrictEqual(latest, entry))
     },
+    /** Only call with a binding resolved from the verified exact browser cookie. */
+    async endSession(clientId: string, {subject, sessionReference}: Pick<PortalSourceSession, 'subject' | 'sessionReference'>) {
+      if (![clientId, subject, sessionReference].every(isReference)) return false
+      const entry = await sessions.get(clientId, sessionReference)
+      if (!entry) return true
+      if (entry.subject !== subject) return false
+      if (entry.revoked) return true
+      if (await sessions.replaceIf(clientId, {...entry, revoked: true}, latest => isDeepStrictEqual(latest, entry))) return true
+      const latest = await sessions.get(clientId, sessionReference)
+      return latest?.subject === subject && latest.revoked
+    },
     async resolveSession(cookie: string, clientId: string): Promise<PortalSourceSession | undefined> {
       if (!cookie || !isReference(clientId)) return undefined
       const login = await authority.verifyBrowserSession(cookie, clientId)

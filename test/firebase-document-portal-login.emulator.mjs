@@ -1,10 +1,10 @@
-// Flow contract: sign in a synthetic Firebase account and exchange its verified ID token for a host-only session cookie bound to an independently enrolled portal subject. Reject unapproved login, an ID token supplied as a cookie and a different portal client. The protected Firestore session caps its expiry at the Firebase cookie's expiry. Disabling the account stops both new session resolution and admission readback without relying on expiry.
+// Flow contract: sign in a synthetic Firebase account and exchange its verified ID token for a host-only portal cookie. Reject unapproved login, an ID token supplied as a cookie and a different portal client. Persist two independently scoped document sessions. End the browser's exact session and verify authoritative denial of its old cookie and admission while the other session remains active. Disable the Firebase account and verify that the other admission also stops.
 import assert from 'node:assert/strict'
 import {createHash, randomBytes, randomUUID} from 'node:crypto'
 import {createRequire} from 'node:module'
 import test from 'node:test'
 import {Firestore} from '@google-cloud/firestore'
-import {createFirebaseDocumentPortalLogin, createFirebaseDocumentPortalSessionExchange,
+import {createFirebaseDocumentPortalLogin, createFirebaseDocumentPortalSessionEnd, createFirebaseDocumentPortalSessionExchange,
   createFirestoreDocumentPortalSourceSessions} from '../dist/index.js'
 
 test('verifies a Firebase Admin session cookie and withholds it after account disablement', {timeout:30_000}, async t => {
@@ -31,6 +31,7 @@ test('verifies a Firebase Admin session cookie and withholds it after account di
   assert.equal(created.status,200)
   const {idToken, localId:uid} = await created.json()
   const approval = {subject:'approved-employee', sessionReference:'protected-session'}
+  const otherApproval = {...approval, sessionReference:'other-document-session'}
   let approvalInput
   assert.throws(() => createFirebaseDocumentPortalLogin({
     projectId, clientId, cookieName, auth, resolveEnrolledLogin:async () => approval,
@@ -51,7 +52,8 @@ test('verifies a Firebase Admin session cookie and withholds it after account di
       verifyBrowserSession:adapter.verifyBrowserSession, authorizeWithdrawal:async () => false,
       async authorizeSession(session) {
         return session.clientId === clientId && session.subject === approval.subject
-          && session.sessionReference === approval.sessionReference && await adapter.isCurrentLogin(approvalInput)
+          && [approval.sessionReference, otherApproval.sessionReference].includes(session.sessionReference)
+          && await adapter.isCurrentLogin(approvalInput)
       },
     })
   const portalOrigin = 'http://127.0.0.1:48980'
@@ -85,9 +87,28 @@ test('verifies a Firebase Admin session cookie and withholds it after account di
   const admission = {binding:{issuer:'https://document-issuer.example.invalid', subject:approval.subject, clientId, tokenId:'protected-token'},
     identity, expiresAt:resolved.expiresAt, sessionReference:approval.sessionReference}
   assert.equal(await registry.confirmAdmission(admission),true)
+  assert.equal(await registry.admit({...otherApproval, clientId, identity, scopes:['document:read-own'],
+    expiresAt:resolved.expiresAt}),true)
+  const otherAdmission = {...admission, sessionReference:otherApproval.sessionReference}
+  assert.equal(await registry.confirmAdmission(otherAdmission),true)
+
+  const end = createFirebaseDocumentPortalSessionEnd({...configuration, portalOrigin, endSession:registry.endSession})
+  const endRequest = () => new Request(portalOrigin+'/api/documents/session/end',{
+    method:'POST',headers:{origin:portalOrigin,cookie:cookiePair},
+  })
+  const ended = await end(endRequest())
+  assert.equal(ended.status,204)
+  assert.match(ended.headers.get('set-cookie'),/Max-Age=0$/u)
+  assert.equal((await end(endRequest())).status,204)
+  assert.equal(await adapter.isCurrentLogin(approvalInput),true)
+  assert.equal(await registry.resolveSession(cookiePair,clientId),undefined)
+  assert.equal(await registry.confirmAdmission(admission),false)
+  assert.equal(await registry.confirmAdmission(otherAdmission),true)
+
   await auth.updateUser(uid,{disabled:true})
   assert.equal(await adapter.verifyBrowserSession(cookieName+'='+cookie,clientId),undefined)
   assert.equal(await adapter.isCurrentLogin(approvalInput),false)
   assert.equal(await registry.resolveSession(cookieName+'='+cookie,clientId),undefined)
   assert.equal(await registry.confirmAdmission(admission),false)
+  assert.equal(await registry.confirmAdmission(otherAdmission),false)
 })
