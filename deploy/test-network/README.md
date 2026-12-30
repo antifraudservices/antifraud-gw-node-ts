@@ -20,6 +20,18 @@ signers, storage scopes and credentials according to the environment
 governance. The Kubernetes account names and mounted files alone
 provide no evidence of Fabric membership or transaction authority.
 
+The private module can return the `source` from
+`createFirestoreDocumentServiceSource`. Pass through the Gateway's
+`persistence` argument. The helper binds invoice metadata, originals,
+proofs, admissions, grants, quotas, linked provider admissions, workload
+audit and encrypted Communication jobs to that profile. Supply the
+deployment Firestore client, tenant wallet, protected storage keys, current
+enrollment and issuer trust, provider reader and quota policy from the
+private module. The returned `enrollment` and `proofRepository` are for the
+trusted registration and issuance processes. Additional section and
+settlement adapters can be supplied by the private module using the same
+profile. [Local Firestore profile test](../../test/firestore-invoice-index.emulator.mjs)
+
 ### Compose the release image
 
 The public Gateway image supplies the executable and its runtime dependencies.
