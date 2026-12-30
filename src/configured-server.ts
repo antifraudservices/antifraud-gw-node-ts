@@ -76,6 +76,7 @@ export type DocumentServiceSource = Readonly<{
     receiptRecording?: true
     indexReads?: true
     invoiceUploads?: true
+    invoiceLinks?: true
     sectionReads?: true
     sectionUploads?: true
     resolveEnrollment(binding: DocumentAccessTokenBinding, actor: WorkforceActor): Promise<RegisteredInvoiceCommunicationEnrollment | undefined>
@@ -348,6 +349,7 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
       jobs: new FirestoreInvoiceCommunicationJobs(communicationSource.firestore, communicationSource.prefix),
       verification: invoiceProofVerification,
       invoiceIndex: communicationSource.indexReads ? invoiceIndex : undefined,
+      invoiceLinks: communicationSource.invoiceLinks && invoiceIndex ? {index: invoiceIndex, linkedDocuments} : undefined,
       invoiceUploads: communicationSource.invoiceUploads && invoiceIndex && artifactsForTenant
         ? {index: invoiceIndex, artifactsForTenant, admitDocumentUpload} : undefined,
       settlements: communicationSource.settlements ? invoiceSettlements : undefined,
@@ -358,7 +360,8 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
         const authorization = await auth.resolveSourceAuthorization(credential)
         if (!authorization || !canUseRegisteredInvoiceSource(authorization.actor,
           communicationSource.settlements === true, communicationSource.receiptRecording === true,
-          communicationSource.sectionReads === true, communicationSource.sectionUploads === true, communicationSource.invoiceUploads === true)) {
+          communicationSource.sectionReads === true, communicationSource.sectionUploads === true, communicationSource.invoiceUploads === true,
+          communicationSource.invoiceLinks === true)) {
           return undefined
         }
         const {actor, binding} = authorization

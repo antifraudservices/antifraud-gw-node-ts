@@ -3324,6 +3324,29 @@ chunk from a 2 MiB invoice and denied a writer-only token and a foreign or
 withdrawn reader. SDK tests rejected a changed final fragment and a
 withdrawn read without delivering partial bytes.
 
+**Registered provider links.** Enable `invoiceCommunications.invoiceLinks: true`
+for provider references admitted by the trusted connection directory. The
+holder's registered token needs `document:register` and the current
+assignment needs `linked-document:register`. The SDK first asks the Gateway
+to inspect the original with `preview-indexed-invoice-link` and then files
+that content identifier with `register-indexed-invoice-link`. Both operations
+use an `InvoiceIndex` resource with ID `invoices` inside a registered
+Communication. The Gateway obtains the bytes through its configured provider
+connection and checks the same identifier before binding. For a registered
+link, the Gateway reopens the provider original to confirm the saved reply
+and on later download. The index retains the binding and version. The
+provider retains the file. If the original changes or the connection is
+withdrawn, the exact version becomes unavailable through that link.
+
+The local Chromium composition used Node SDK candidate `e2cd5fd`, Personal
+`2df5958` and Professional `adef0f1`. Both portals filed a fresh reference
+from the test provider using their normal form, displayed the linked invoice,
+and downloaded its exact bytes. The protected original store had no copy of
+the linked file. The Gateway trace used registered encrypted POSTs. A
+separate test replaced the provider bytes between preview and registration,
+confirmed that the stale version was absent from the index and link store, and
+denied a foreign tenant or withdrawn provider access to the saved reply.
+
 **Legacy compatibility path.** On a Gateway configured for registered
 invoice Communications, direct GET on
 `/v1/document-index/invoices/{artifactId}/verification` returns the same
@@ -3988,6 +4011,18 @@ transactions and validation codes in the peer and orderer blocks.
 | `qualification-education-na` | 4 | `8c1476c4219e6fa4297dbe20be4ac8ad94feb6ba7b8c31b1aaf237e2ae7575ff` |
 | `qualification-education-na` | 5 | `29759beec971ed238ad0292cdcfca5e8cf47eb594734001fc1d1a3d5e307f7b8` |
 | `identity-global` | 3 | `1770919b079a6ce152775619f739275c47c1ef263cb83fd2cc0ed7239524aaac` |
+
+Run `261230-utc-003529` replayed the local qualification and identity
+journeys with the packed SDK candidate `e2cd5fd` used for provider linking.
+The enrolled Gateway read back four writes. The verifier matched all four
+transactions against the peer and orderer blocks with validation code 0.
+
+| Channel | Block | Committed transaction ID |
+| --- | ---: | --- |
+| `qualification-education-na` | 3 | `e871343bf3c168970fa9018d0a7b2ba6736c5422fc9e23fd5f75cdd18435c102` |
+| `qualification-education-na` | 4 | `6edb689a2a17eacdba384f2130ebb1b9191a4c55ba80a193989343893f8d0fef` |
+| `qualification-education-na` | 5 | `15ca98513e3d44091cd35a5484d2528db61f2fd91a7348fe532e5850ef456d28` |
+| `identity-global` | 3 | `fa7395e145572d3db2ccc0a9b2b6d3bcae3510c4e398111e54263bbe019f1b8e` |
 
 This evidence covers the local qualification and global identity adapters.
 Deployed Gateway identities, independent regional peer membership, and

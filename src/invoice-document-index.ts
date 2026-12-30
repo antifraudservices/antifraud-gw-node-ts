@@ -116,6 +116,14 @@ export class InvoiceDocumentIndex {
     return this.#record(source, artifactId, 'linked', mediaType)
   }
 
+  async confirmLinked(actor: WorkforceActor, artifactId: string, mediaType: string): Promise<IndexedInvoice> {
+    const source = requireScope(actor, 'linked-document:register')
+    requireInvoiceId(artifactId)
+    const entry = await this.deps.repository.get(source, artifactId)
+    if (entry?.origin !== 'linked' || entry.mediaType !== mediaType) throw new InvoiceIndexError('unavailable')
+    return publicInvoice(entry)
+  }
+
   async list(actor: WorkforceActor, after?: string, refreshActor: () => Promise<WorkforceActor> = async () => actor): Promise<IndexedInvoicePage> {
     const source = requireScope(actor, 'confidential-artifact:read')
     if (after !== undefined && !cursorReference.test(after)) throw new InvoiceIndexError('invalid')

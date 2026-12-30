@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Bind exact provider invoice versions through registered encrypted preview and registration, and refuse direct linking on that profile.
+
 - Read exact indexed invoice originals through registered encrypted Communications, including manually uploaded invoices without issuer proof.
 
 - Verify registered manual PDF and XML upload through both real portals, including exact protected bytes, holder indexing and foreign index isolation.
