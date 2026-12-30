@@ -1,3 +1,4 @@
+import {createFirestoreInvoiceOfflineExports} from './firestore-invoice-offline-exports.js'
 import {AddressedInvoiceIntake, type AddressedInvoiceIntakeSource, type InvoiceDeliveryDirectory} from './addressed-invoice-intake.js'
 import type {AdmitDocumentUpload, ReserveDocumentUpload} from './document-upload-quota.js'
 import {createClamdDocumentScanner, requireCleanDocument, withDocumentFileScan} from './document-file-scanner.js'
@@ -79,6 +80,10 @@ export type DocumentServiceSource = Readonly<{
     invoiceLinks?: true
     invoiceGrants?: true
     invoiceAnnex?: true
+    invoiceOfflinePackages?: Readonly<{
+      firestore: Parameters<typeof createFirestoreInvoiceOfflineExports>[0]
+      keys: Parameters<typeof createFirestoreInvoiceOfflineExports>[2]
+    }>
     sectionReads?: true
     sectionUploads?: true
     resolveEnrollment(binding: DocumentAccessTokenBinding, actor: WorkforceActor): Promise<RegisteredInvoiceCommunicationEnrollment | undefined>
@@ -351,6 +356,11 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
       jobs: new FirestoreInvoiceCommunicationJobs(communicationSource.firestore, communicationSource.prefix),
       verification: invoiceProofVerification,
       invoiceIndex: communicationSource.indexReads ? invoiceIndex : undefined,
+      invoiceOfflinePackages: communicationSource.invoiceOfflinePackages && invoiceIndex ? {
+        index: invoiceIndex, proofs: invoiceProofVerification,
+        store: createFirestoreInvoiceOfflineExports(communicationSource.invoiceOfflinePackages.firestore, communicationSource.prefix,
+          communicationSource.invoiceOfflinePackages.keys),
+      } : undefined,
       invoiceAnnex: communicationSource.invoiceAnnex && invoiceIndex ? {index: invoiceIndex, proofs: invoiceProofVerification} : undefined,
       invoiceGrants: communicationSource.invoiceGrants && invoiceIndex ? {index: invoiceIndex, manager} : undefined,
       invoiceLinks: communicationSource.invoiceLinks && invoiceIndex ? {index: invoiceIndex, linkedDocuments} : undefined,

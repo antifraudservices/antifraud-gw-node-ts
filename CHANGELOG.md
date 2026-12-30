@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Prepare a version-pinned offline invoice package and serve scoped encrypted chunks with authority revalidation and protected temporary storage.
+
 - Verify encrypted holder grants and withdrawal in the synthetic emergency browser journey while preserving the clinic’s separate settlement permission.
 
 - Add opt-in registered encrypted retrieval of version-pinned A4 and US Letter signature annexes. Recheck issuer and holder authority before releasing each sealed result.
