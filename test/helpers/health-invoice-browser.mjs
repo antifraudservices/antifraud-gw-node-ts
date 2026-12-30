@@ -3,7 +3,7 @@
 // 2. Read the committed reimbursement through the Personal BFF and download the original PDF plus both linked FHIR projections.
 // 3. During a synthetic payer outage the payment status becomes unavailable and the original PDF still downloads unchanged.
 // 4. A second browser session and the original session after withdrawal cannot download the PDF or obtain payment data.
-// 5. In the real Professional portal, use same-origin browser requests to its invoice API with a separately delegated installation.
+// 5. Open the Professional invoice review page and download the exact PDF and both FHIR views with a separately delegated installation.
 // 6. Withdraw the indexed holder's grant. The live Professional session loses access to each document and retains its independently authorized settlement summary.
 // 7. Withdraw the Professional session and withhold both the documents and settlement from that browser.
 // Authorization: the browser holds only a fixture session cookie. The server-side authority resolves the version and holds the Gateway token.
@@ -105,7 +105,7 @@ export async function verifyHealthInvoiceBrowser({
     })
     setPayerAvailable(true)
     const query = new URLSearchParams({invoice: invoiceReference, version: manifestVersion})
-    const pagePath = kind === 'indexed' ? '/en/home/invoice?' + query : '/en'
+    const pagePath = (kind === 'indexed' ? '/en/home/invoice?' : '/en/invoices/review?') + query
     await awaitPortal(port, next)
     browser = await chromium.launch()
     const open = async cookie => {
@@ -125,7 +125,7 @@ export async function verifyHealthInvoiceBrowser({
     const owner = await open('synthetic-active')
     const session = {owner, open, origin, query, pdf, selection, withdrawal}
     if (kind === 'indexed') await verifyPersonalBrowser({...session, expect, setPayerAvailable})
-    else await verifyProfessionalBrowser({...session, withdrawDisclosure})
+    else await verifyProfessionalBrowser({...session, expect, withdrawDisclosure})
     const invoiceRequests = settlementTransport ? requests
       : requests.filter(([, url]) => !url.startsWith('/v1/document-index/invoice-settlements/'))
     assert.ok(invoiceRequests.length >= 8)
@@ -172,7 +172,7 @@ async function verifyPersonalBrowser({owner, open, origin, query, pdf, selection
   await deny(owner, pdfPath, query)
 }
 
-async function verifyProfessionalBrowser({owner, open, origin, query, pdf, selection, withdrawal, withdrawDisclosure}) {
+async function verifyProfessionalBrowser({owner, open, origin, query, pdf, selection, withdrawal, expect, withdrawDisclosure}) {
   const pdfPath = '/api/invoices/pdf?' + query
   const settlementPath = '/api/invoices/settlement?' + query
   const fhirPath = version => '/api/invoices/fhir?' + query + '&fhirVersion=' + version + '.0'
@@ -182,16 +182,24 @@ async function verifyProfessionalBrowser({owner, open, origin, query, pdf, selec
       private: response.headers.get('cache-control'), bytes: Array.from(new Uint8Array(await response.arrayBuffer()))}
   }, path)
 
+  await expect(owner.getByRole('heading', {name: 'Clinic invoice documents'})).toBeVisible()
+  const pdfLink = owner.getByRole('link', {name: 'Download original PDF'})
+  assert.equal(await pdfLink.getAttribute('href'), pdfPath)
+  assert.deepEqual(await download(owner, pdfLink, 'invoice.pdf'), pdf)
   const original = await read(owner, pdfPath)
   assert.equal(original.status, 200)
   assert.equal(original.type, 'application/pdf')
   assert.equal(original.private, 'private, no-store')
-  assert.deepEqual(Buffer.from(original.bytes), pdf)
+  await owner.getByText('Downloads for health software', {exact: true}).click()
   for (const version of ['4', '5']) {
+    const link = owner.getByRole('link', {name: 'Download FHIR R' + version})
+    assert.equal(await link.getAttribute('href'), fhirPath(version))
     const projected = await read(owner, fhirPath(version))
     assert.equal(projected.status, 200)
     assert.equal(projected.type, 'application/fhir+json; fhirVersion=' + version + '.0')
-    checkProjection(JSON.parse(Buffer.from(projected.bytes).toString()), version, selection, origin + pdfPath)
+    const bytes = await download(owner, link)
+    assert.deepEqual(bytes, Buffer.from(projected.bytes))
+    checkProjection(JSON.parse(bytes.toString()), version, selection, origin + pdfPath)
   }
   const checkBalance = async () => {
     const settlement = await read(owner, settlementPath)

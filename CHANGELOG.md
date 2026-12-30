@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Exercise the Professional invoice review downloads in Chromium through the registered Gateway and verify that withdrawing the copy grant preserves separate settlement access.
+
 - Prepare the exact addressed Professional licence invoice approval through the existing protected repository after an independent payment decision for the enrolled buyer. Record the exercised boundary in the ASVS evidence register.
 
 - Exercise preparation of a registered licence invoice approval from an exact confirmed Stripe Sandbox Order and prove denial before delivery when the approval is absent.
