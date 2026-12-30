@@ -1356,8 +1356,26 @@ Browser run `261228-utc-022215` used a local QuickBooks API fixture
 and separate test companies. Personal and Professional filed a linked
 invoice, retrieved its exact PDF, rejected changed bytes and stopped
 fetching after the admission was withdrawn. The test also denied access
-from the other tenant. The Intuit sandbox still requires authorization
-for the selected company.
+from the other tenant.
+
+On December 30 UTC, the actual authorized QuickBooks Sandbox returned
+different PDF bytes on consecutive reads of the same invoice. The encrypted
+link kept its original content identifier and refused the replacement. An
+explicitly filed copy in the private invoice index preserved the first
+download byte for byte across separate Firestore emulator clients. A foreign
+tenant got neither the link nor that copy. Withdrawing provider admission
+stopped further QuickBooks requests. The copy remained available under its
+own invoice permissions. Use an authorized upload when the business needs
+to preserve the precise PDF received from a renderer. The linked-document
+manager never takes that copy on its own.
+
+The [live Sandbox test](../test/quickbooks-linked-invoice.live.mjs) accepts
+an already authorized Sandbox access token, company ID and existing invoice
+ID in `ANTIFRAUD_TEST_QBO_ACCESS_TOKEN`, `ANTIFRAUD_TEST_QBO_REALM_ID` and
+`ANTIFRAUD_TEST_QBO_INVOICE_ID`, respectively. Run it against a loopback
+Firestore emulator after building the Gateway. This exercises the provider,
+invoice index and encrypted store in the local lab. It does not submit a
+bill to QuickBooks or exercise its live source from a deployed portal.
 
 ## Private document sections
 

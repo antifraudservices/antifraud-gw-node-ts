@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Verify a live QuickBooks Sandbox invoice through the governed provider and encrypted storage. Confirm that a regenerated PDF cannot replace a linked version and that an explicitly filed copy retains the exact received bytes.
+
 - Trace the fresh Stripe paid invoice and emergency Claim recovery tests to the applicable ASVS input and workflow-order requirements. Keep deployed acceptance pending.
 
 - Measure both printed proof faces at 203 and 300 dpi during offline acceptance, checking the fixed QR footprint and quiet margins on A4 and US Letter as well as successful verification.
