@@ -1418,6 +1418,7 @@ async function handleGatewayRequest(
     }
 
     if (url.pathname === '/v1/document-index/invoice-issuance/requests' && input.invoiceIssuing?.hasAddressedRequests) {
+      if (input.invoiceCommunications?.servesInvoiceIssuance) throw new InvoiceIssuingError('unavailable')
       response.setHeader('cache-control', 'no-store')
       const reauthenticate = () => bearerCredential ? input.resolveActor(bearerCredential) : Promise.resolve(undefined)
       if (request.method === 'GET') {
@@ -1437,6 +1438,7 @@ async function handleGatewayRequest(
 
     const issuance = url.pathname.match(/^\/v1\/document-index\/invoice-issuance\/([A-Za-z0-9][A-Za-z0-9_.:-]{0,127})\/(signing-request|proofs)$/u)
     if (issuance && input.invoiceIssuing) {
+      if (input.invoiceCommunications?.servesInvoiceIssuance) throw new InvoiceIssuingError('unavailable')
       const [, requestId, action] = issuance
       response.setHeader('cache-control', 'no-store')
       if (url.search) throw new InvoiceIssuingError('invalid')

@@ -1985,19 +1985,24 @@ reopen the authoritative approval and recheck enrollment. Deployments with
 their own governed request workflow can still use the exact-reference
 review path.
 
-The current Professional delivery worker calls the SDK's direct Gateway
-issuance routes for staging, review and submission. Registered encrypted
-POST is already proven for buyer readback. The issuance manager now has
-separate reads for the approved review manifest and for one original
-bound to its version and content ID. Each original read verifies the
-bytes and reopens the assignment, buyer, issuer key and approval before
-returning. Unit tests reject a changed version, an unlisted original,
-changed bytes and revocation during an original read.
+With `invoiceCommunications.invoiceIssuance` enabled, the Gateway stages
+and lists approved requests, prepares the review, serves its manifest and
+originals in 32 KiB chunks, and registers the detached proof through the
+registered `POST /v1/didcomm/communications` and result exchange. Each job
+contains one JSON:API operation within a signed encrypted Communication.
+The manifest version and original content ID bind every chunk. Result
+polling reopens authorization and reads the authoritative committed state
+without registering the proof again. This profile denies the direct
+issuance routes.
 
-The next transport gate is to expose these reads as bounded
-Communications, carry the detached proof in the same encrypted exchange,
-and switch the Professional worker's seller connection to registered
-custody. The OVH portal also requires the deployment-owned
+The local HTTPS and Firestore emulator test exercised staging, directory
+read, exact review, proof registration and replay. Withdrawing the seller
+approval denied retrieval of the stored review, original and registration
+reply while preserving the committed buyer proof. The Node SDK candidate
+selected this transport when supplied with registered custody, rebuilt
+the manifest and multi-chunk originals, and recovered the same proof.
+The Professional worker still needs to use the encrypted seller connection. The OVH portal also
+requires the deployment-owned
 `PROFESSIONAL_STRIPE_INVOICE_AUTHORITY_MODULE` to resolve the enrolled
 seller, signing authority and buyer before a paid Checkout can proceed.
 
