@@ -1,9 +1,9 @@
 import type {RecordBase} from 'antifraud-data-utils-ts/vault-repository'
 import {isScopedVaultPrefix} from './demo-persistence.js'
 import {createProtectedDocumentIndexCodec, type ProtectedDocumentIndexKeys, type ProtectedDocumentIndexPolicy, type ProtectedIndexEntry} from './protected-document-index-codec.js'
-import type {SectionalDocumentVault} from './sectional-document-vault.js'
+import type {SectionalDocumentVault, VaultDocumentTransaction} from './sectional-document-vault.js'
 
-type IndexRow = RecordBase & Readonly<{
+export type ProtectedIndexVaultRow = RecordBase & Readonly<{
   content: ProtectedIndexEntry
   indexed: Readonly<{attributes: ReadonlyArray<{name: string; value: string}>}>
 }>
@@ -26,24 +26,37 @@ export function createVaultProtectedDocumentIndex<Scope, Entry extends object>(
     prefix, vaultName + '/' + sectionId, keys, policy,
   )
 
-  async function update<Result extends Entry | undefined>(source: Scope, entry: Entry,
-    apply: (current: Entry | undefined) => Result): Promise<Result> {
+  function prepare(source: Scope, entryId: string) {
     const scope = scopeIndex(source)
-    const documentId = entryIndex(scope, policy.entryId(entry))
+    const documentId = entryIndex(scope, entryId)
     const address = {sectionId, documentId}
-    return vault.transactVaultDocuments<IndexRow, Result>(vaultName, [address], async transaction => {
-      const existing = transaction.read(address)
-      const current = existing && await open(existing.content, scope, documentId)
-      const next = apply(current)
-      if (next !== undefined && next !== current) {
-        transaction.write(address, {id: documentId, content: await seal(next, scope, documentId),
+    return {
+      address,
+      async read(transaction: VaultDocumentTransaction<ProtectedIndexVaultRow>) {
+        const row = transaction.read(address)
+        return row && open(row.content, scope, documentId)
+      },
+      async write(transaction: VaultDocumentTransaction<ProtectedIndexVaultRow>, entry: Entry) {
+        if (policy.entryId(entry) !== entryId) throw new Error('The protected index entry does not match the declared address.')
+        transaction.write(address, {id: documentId, content: await seal(entry, scope, documentId),
           indexed: {attributes: [{name: scopeAttribute, value: scope}]}})
-      }
+      },
+    }
+  }
+
+  function update<Result extends Entry | undefined>(source: Scope, entry: Entry,
+    apply: (current: Entry | undefined) => Result): Promise<Result> {
+    const document = prepare(source, policy.entryId(entry))
+    return vault.transactVaultDocuments<ProtectedIndexVaultRow, Result>(vaultName, [document.address], async transaction => {
+      const current = await document.read(transaction)
+      const next = apply(current)
+      if (next !== undefined && next !== current) await document.write(transaction, next)
       return next
     })
   }
 
   return {
+    prepare,
     record(source: Scope, entry: Entry) {
       return update(source, entry, current => current ?? entry)
     },
@@ -53,13 +66,13 @@ export function createVaultProtectedDocumentIndex<Scope, Entry extends object>(
     async get(source: Scope, artifactId: string) {
       const scope = scopeIndex(source)
       const documentId = entryIndex(scope, artifactId)
-      const row = await vault.get<IndexRow>(vaultName, documentId, sectionId)
+      const row = await vault.get<ProtectedIndexVaultRow>(vaultName, documentId, sectionId)
       return row && open(row.content, scope, documentId)
     },
     async list(source: Scope, after?: string) {
       if (after !== undefined && !/^[a-f0-9]{64}$/u.test(after)) throw policy.invalidCursor()
       const scope = scopeIndex(source)
-      const rows = await vault.query<IndexRow>(vaultName, {sectionId, where: [{name: scopeAttribute, value: scope}]},
+      const rows = await vault.query<ProtectedIndexVaultRow>(vaultName, {sectionId, where: [{name: scopeAttribute, value: scope}]},
         {hydrate: false, page: {limit: policy.pageSize + 1, after}})
       const page = rows.slice(0, policy.pageSize)
       const entries = await Promise.all(page.map(row => open(row.content, scope, row.id)))

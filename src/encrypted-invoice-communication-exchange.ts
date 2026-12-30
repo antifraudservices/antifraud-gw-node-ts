@@ -15,7 +15,7 @@ import {
   executeInvoiceSettlementBatch, executeInvoiceSettlementReceipt, invoiceSettlementReadOperation,
   invoiceSettlementRecordOperation, type SettlementRecording,
 } from './invoice-settlement-communication.js'
-import {invoiceSettlementReadCapability, invoiceSettlementRecordCapability} from './firestore-invoice-settlement.js'
+import {invoiceSettlementReadCapability, invoiceSettlementRecordCapability} from './invoice-settlement.js'
 import {executeSectionUpload, isSingleSectionUpload, sectionUploadOperation, executeSectionLink, executeSectionOriginalRead, executeSectionReadBatch, sectionCatalogOperation, sectionListOperation,
   sectionLinkPreviewOperation, sectionLinkRegistrationOperation, sectionOriginalOperation, sectionReadCapability,
   sectionWriteCapability} from './document-section-communication.js'

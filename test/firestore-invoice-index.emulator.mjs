@@ -1,4 +1,4 @@
-// Flow contract: tenant-scoped invoice metadata remains encrypted and discoverable after reopening the Firestore index. Concurrent registration is idempotent, a same-named organization in another tenant stays isolated, and pagination neither loses nor repeats references. Personal and Professional preserve independent protected records even with the same tenant, organization and original. The hosted source assigns the same governed profile to metadata, originals, quotas and token admissions and preserves them across independent clients. The named runtime binds a protected approval to the exact clinic assignment and recipient. The clinic reviews canonical invoice bytes and registers its detached proof through encrypted POST. Withdrawal blocks any further issuance while the issued proof stays verifiable. Readiness queries the selected Firestore profile even before any invoice exists. An enrolled accounting workload reads the exact originals through encrypted grants. Another installation is denied, and revoking one grant stops access to its original while the other remains available. Exact originals verify after reopening, fail under another profile, and are withheld when the enrolled key is withdrawn. The named settlement runtime records a provider-verified patient payment and reimbursement over registered encrypted POST, reopens the resulting balance with a new Firestore client, and never exposes it through a direct Gateway route.
+// Flow contract: tenant-scoped invoice metadata remains encrypted and discoverable after reopening the Firestore index. Concurrent registration is idempotent, a same-named organization in another tenant stays isolated, and pagination neither loses nor repeats references. Personal and Professional preserve independent protected records even with the same tenant, organization and original. The hosted source assigns the same governed profile to metadata, originals, quotas and token admissions and preserves them across independent clients. The named runtime binds a protected approval to the exact clinic assignment and recipient. The clinic reviews canonical invoice bytes and registers its detached proof through encrypted POST. Withdrawal blocks any further issuance while the issued proof stays verifiable. Readiness queries the selected Firestore profile even before any invoice exists. An enrolled accounting workload reads the exact originals through encrypted grants. Another installation is denied, and revoking one grant stops access to its original while the other remains available. Exact originals verify after reopening, fail under another profile, and are withheld when the enrolled key is withdrawn. The named settlement runtime records a provider-verified patient payment and reimbursement over registered encrypted POST, reopens the resulting balance with a new PostgreSQL Vault client, and never exposes it through a direct Gateway route.
 // The Professional licence authority requires the protected recipient enrollment in its own named database and denies an in-flight destination withdrawal.
 // The named runtime opens the SOS PostgreSQL Vault repository for each profile and retains the named Firestore client for admissions. Originals, protected invoice metadata, issuance approvals and signature evidence use that Vault on every restart. The superseded invoice metadata collections stay empty.
 import assert from 'node:assert/strict'
@@ -488,7 +488,10 @@ test('the two Test Network profiles retain separate exact invoice records across
     })
     assert.equal(directRecord.status, 404)
     assert.deepEqual(await exchangeSettlement(origin, undefined, hash('wrong invoice version')), {status: 404})
-    const paid = await exchangeSettlement(origin, 'synthetic-payment')
+    const [paid, replay] = await Promise.all([
+      exchangeSettlement(origin, 'synthetic-payment'), exchangeSettlement(origin, 'synthetic-payment'),
+    ])
+    assert.deepEqual(replay, paid)
     assert.equal(paid.receiptRecorded, true)
     assert.equal(paid.settlement.invoiceBalanceMinor, 0)
     assert.equal(paid.settlement.ownerReimbursementBalanceMinor, 8000)
@@ -582,6 +585,18 @@ test('the two Test Network profiles retain separate exact invoice records across
     operation: 'revoke', decisionReference: 'approved:revoke'}))
   assert.equal((await verifier.checkForGrant(scope, artifactId, 'uploaded')).status, 'unavailable')
 
+  const settlementVault = personal.collectionPrefix + 'documents'
+  const settled = await vaultFor(reader).listContainersInSection(settlementVault, 'invoice_settlements')
+  const boundReceipts = await vaultFor(reader).listContainersInSection(settlementVault, 'invoice_settlement_receipt_bindings')
+  assert.equal(settled.length, 1)
+  assert.equal(boundReceipts.length, 3)
+  assert.equal((await vaultFor(professionalClient).listContainersInSection(
+    professional.collectionPrefix + 'documents', 'invoice_settlements')).length, 0)
+  for (const row of [...settled, ...boundReceipts]) {
+    for (const secret of [scope.organizationReference, invoiceReference, 'synthetic-payment', 'synthetic-reimbursement']) {
+      assert.equal(JSON.stringify(row).includes(secret), false)
+    }
+  }
   const [personalRows, professionalRows] = await Promise.all(
     [[reader, personal], [professionalClient, professional]].map(([storage, persistence]) =>
       vaultFor(storage).listContainersInSection(persistence.collectionPrefix + 'documents', 'invoice_document_index')),
@@ -590,7 +605,8 @@ test('the two Test Network profiles retain separate exact invoice records across
   assert.equal(professionalRows.length, 1)
   assert.ok(personalRows.every(row => row.id !== professionalRows[0].id))
   for (const [storage, persistence] of [[reader, personal], [professionalClient, professional]]) {
-    for (const section of ['invoice_document_index', 'invoice_proofs', 'invoice_issuance_approvals', 'invoice_issuance_requests']) {
+    for (const section of ['invoice_document_index', 'invoice_proofs', 'invoice_issuance_approvals',
+      'invoice_issuance_requests', 'invoice_settlements', 'invoice_settlement_receipt_bindings']) {
       assert.equal((await storage.client.collection(persistence.collectionPrefix + section).limit(1).get()).empty, true)
     }
   }

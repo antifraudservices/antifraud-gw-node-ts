@@ -5,6 +5,8 @@
 // Issue and reopen a scoped signing request. Withdraw its protected approval from an independent client during review,
 // so an already staged request and subsequent retries cannot recover the signing material.
 // A committed organization signature binds both originals atomically and remains available after approval withdrawal.
+// A receipt reference independently reported for two exact invoice versions can settle only one of them. Two repository
+// connections race their receipt binding and the losing transaction leaves its invoice balance untouched.
 import assert from 'node:assert/strict'
 import {createHash, generateKeyPairSync, randomBytes, randomUUID, sign, verify} from 'node:crypto'
 import {isAbsolute} from 'node:path'
@@ -13,7 +15,7 @@ import test from 'node:test'
 import {encodeInvoiceDocumentManifest, decodeInvoiceDocumentManifest} from 'antifraud-data-utils-ts'
 import {NodeManagedWallet} from 'antifraud-sdk-node-ts'
 import {buildSha3_384EvidenceContentIdFromDigest} from 'antifraud-data-utils-ts'
-import {createVaultConfidentialArtifactStore, createVaultInvoiceDocumentIndexRepository, createVaultInvoiceIssuanceApprovals, createVaultInvoiceProofRepository, InvoiceIssuingManager, invoiceClassification} from '../dist/index.js'
+import {createVaultConfidentialArtifactStore, createVaultInvoiceDocumentIndexRepository, createVaultInvoiceIssuanceApprovals, createVaultInvoiceProofRepository, createVaultInvoiceSettlements, InvoiceIssuingManager, InvoiceSettlementConflictError, invoiceClassification} from '../dist/index.js'
 
 test('persists exact originals and a protected, paginated invoice index through the SOS PostgreSQL Vault', async t => {
   const fixturePath = process.env.ANTIFRAUD_TEST_SOS_POSTGRES_MODULE ?? ''
@@ -163,5 +165,48 @@ test('persists exact originals and a protected, paginated invoice index through 
   assert.equal(await independentApprovals.requests.resolveInvoice(participant, invoiceReference), undefined)
   assert.deepEqual(await proofs.get(owner, artifactId), proofInAnotherClient)
   assert.deepEqual(await proofs.get(owner, ublId), proofInAnotherClient)
+
+  const alternateInvoice = 'other-clinic-invoice'
+  const alternatePdf = more[0]
+  const claimVersions = new Map([[invoiceReference, {pdfArtifactId: artifactId, invoiceVersion: review.manifestVersion}],
+    [alternateInvoice, {pdfArtifactId: alternatePdf.artifactId, invoiceVersion: alternatePdf.artifactId}]])
+  const billing = {...owner, active: true, capabilities: ['invoice:settlement:read', 'invoice:settlement:record']}
+  const clinicReference = participant.organizationReference
+  const settlementAuthority = {
+    async resolveAuthorizedInvoice(actor, reference) {
+      const version = claimVersions.get(reference)
+      if (!version || actor.tenantId !== owner.tenantId || actor.organizationReference !== owner.organizationReference) return
+      return {...version, owner, invoiceReference: reference, adjudicationReference: 'adjudication:' + reference,
+        currency: 'USD', clinicReference, insurerReference: 'did:web:insurer.example', mode: 'direct-payment',
+        invoiceTotalMinor: 1000, ownerResponsibilityMinor: 200, insurerResponsibilityMinor: 800}
+    },
+    async readVerifiedReceipt(invoice, receiptReference) {
+      return {...invoice, receiptReference, payerReference: organizationReference, payeeReference: clinicReference,
+        amountMinor: 200, status: 'settled'}
+    },
+  }
+  const settlementEvidence = {invoiceIndexRepository: restoredIndex, verification: {
+    async checkForSettlement(_owner, pdfArtifactId) {
+      const [reference, version] = [...claimVersions].find(([, record]) => record.pdfArtifactId === pdfArtifactId)
+      return {status: 'verified', representation: 'invoice-pdf', invoiceReference: reference,
+        issuerReference: clinicReference, manifestVersion: version.invoiceVersion}
+    },
+  }}
+  const payers = [peer, independent].map(vault =>
+    createVaultInvoiceSettlements(vault, host, keys, settlementAuthority, settlementEvidence))
+  const receiptReference = 'provider-unique-payment'
+  const invoiceReferences = [...claimVersions.keys()]
+  const raced = await Promise.allSettled(invoiceReferences.map((reference, i) => payers[i].record(billing, reference, receiptReference)))
+  const winner = raced.findIndex(result => result.status === 'fulfilled')
+  assert.notEqual(winner, -1)
+  const loser = 1 - winner
+  assert.equal(raced[loser].status, 'rejected')
+  assert.ok(raced[loser].reason instanceof InvoiceSettlementConflictError)
+  const recoveredBalance = await payers[loser].read(billing, invoiceReferences[winner])
+  assert.equal(recoveredBalance.invoiceBalanceMinor, 800)
+  assert.equal(recoveredBalance.receipts.length, 1)
+  assert.equal((await payers[winner].read(billing, invoiceReferences[loser])).invoiceBalanceMinor, 1000)
+  const exactReplay = await payers[loser].record(billing, invoiceReferences[winner], receiptReference)
+  assert.deepEqual(exactReplay, recoveredBalance)
 
 })

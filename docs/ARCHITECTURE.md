@@ -426,10 +426,10 @@ product surface and the database adapter selects the physical backend.
 Confidential Storage owns the protected originals and indexed metadata.
 The Gateway opens its document authority under the configured host scope.
 The deployment source opens the named Firestore database for enrollment,
-grants, jobs, settlement receipts and offline exports. The same source
+grants, jobs and offline exports. The same source
 must supply an invoice Vault repository for the configured host. The
 Gateway passes its own derived host scope to the Vault-backed originals,
-invoice index, issuance approvals, signing requests and issuer proofs.
+invoice index, issuance approvals, signing requests, issuer proofs and settlements.
 The repository must support transactional writes across declared documents
 and ordered cursor reads over protected search attributes. The readiness
 probe checks both the Vault and the named Firestore connection.
@@ -482,8 +482,14 @@ Deployment still requires the approved Vault connection and authority for
 each host. The current SOS Firestore Vault does not implement the ordered
 cursor contract needed by the invoice index. Use the tested PostgreSQL Vault
 for this composition until another implementation passes the same contract.
-Jobs, grants and settlement storage still use their existing protected
-Firestore repositories.
+Jobs and grants still use protected Firestore repositories. The settlement
+manager uses the same allocation policy independently of the backend. On the
+configured Gateway, the Vault commits the updated invoice balance and the
+provider receipt binding in a single transaction. The binding is scoped to
+the owner tenant and organization and points to one invoice version and
+adjudication. PostgreSQL tests race two invoices for one receipt, recover the
+winning balance from a separate connection and verify the losing balance
+remains unchanged.
 
 The commercial document runtime enables scoped exact-version access. An authenticated application reads
 through the gateway that serves the exact source index. Personal and

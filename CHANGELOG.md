@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Commit configured Gateway invoice settlements and unique provider receipt bindings together through the host-scoped SOS Vault. Preserve replay, current authorization and exact balance readback over encrypted POST.
+
 - Require the host-scoped SOS Vault for configured invoice originals, protected metadata, issuance approvals, signing requests and signature evidence. Check Vault and authority storage readiness and close both connections on shutdown.
 
 - Bind the exact PDF and UBL invoice proof in one SOS Vault transaction and preserve the committed pair after issuance approval withdrawal.

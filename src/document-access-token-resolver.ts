@@ -1,4 +1,4 @@
-import {invoiceSettlementReadCapability, invoiceSettlementRecordCapability} from './firestore-invoice-settlement.js'
+import {invoiceSettlementReadCapability, invoiceSettlementRecordCapability} from './invoice-settlement.js'
 import type {VerifiedInvoiceSender} from './addressed-invoice-intake.js'
 import {createPublicKey, randomUUID, type JsonWebKey} from 'node:crypto'
 import type {createFirestoreDocumentAccessAdmissions} from './firestore-document-access-admissions.js'

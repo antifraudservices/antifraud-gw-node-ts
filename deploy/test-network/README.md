@@ -61,9 +61,9 @@ The private module can return the `source` from
 `persistence` argument. Open the deployment's SOS PostgreSQL Vault under
 `persistence.vaultScope` and pass its repository as `invoiceVault` and its
 pool cleanup as `closeInvoiceVault`. The Vault holds invoice metadata,
-originals, issuance approvals, signing requests and proofs. The named
+originals, issuance approvals, signing requests, proofs and settlement receipts. The named
 Firestore client still provides admissions, grants, quotas, linked provider
-admissions, workload audit, settlement and encrypted Communication jobs.
+admissions, workload audit and encrypted Communication jobs.
 Supply the tenant wallet, protected storage keys, current
 enrollment, approved issuer decision and key resolvers, registered
 cryptography, provider reader and quota policy from the private module.
@@ -73,8 +73,8 @@ while its enrollment remains trusted. Withdrawal stops verification in that
 index. The returned `enrollment` and `proofRepository` are for the trusted
 registration and issuance processes. Before switching an existing host,
 verify whether its former stores contain data. If they do, reconcile
-originals, invoice metadata, approvals, requests and proof pairs into the
-approved Vault and verify exact readback before cutover.
+originals, invoice metadata, approvals, requests, proof pairs, settlements
+and their receipt bindings into the approved Vault and verify exact readback before cutover.
 [Local configured profile test](../../test/firestore-invoice-index.emulator.mjs)
 
 The renderer's paired `--firestore-project` and `--firestore-database`
