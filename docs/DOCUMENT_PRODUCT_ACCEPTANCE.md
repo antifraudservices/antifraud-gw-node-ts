@@ -4221,6 +4221,27 @@ A separate fresh synthetic invoice completed the real ERPNext import.
 Replay returned the same draft and grant withdrawal blocked retrieval of
 its protected originals.
 
+The fresh paid licence run on 30 December 2026 used the SOS Gateway Order
+manager at `b261d16e`, the Antifraud Gateway at `d5509de` and the CH
+Professional billing worker at `9b7ed830` on Node.js 26.15.1. It used
+the packed Antifraud Node candidate from `f0890f2` and the SOS Node
+candidate from `a298a1f`. The synthetic controller started a new CAD 2.50
+Checkout from the Order manager and completed it in Chromium on Stripe
+Sandbox. The manager withheld fulfilment before payment and denied a
+different controller. After Stripe confirmed payment, replay returned the
+same Order and the in-memory vault contained exactly two seats.
+
+The mounted CH Professional worker reconfirmed the new paid session with
+Stripe and filed the exact PDF, UBL and checkout receipt over encrypted
+HTTPS. ERPNext imported a new draft, returned the same draft on retry,
+and could no longer retrieve the complete invoice after a grant was
+withdrawn. An independent installation was denied. The configured CH
+Personal handler read the exact PDF and linked unsigned FHIR R4 and R5
+views. All eight tests in the integration run passed. Order creation used
+the local manager with synthetic controller registration and in-memory
+persistence. The CH Professional browser entry, deployed custody and
+Test Network ledger acceptance remain separate gates.
+
 On 30 December 2026, a live Stripe Sandbox probe opened an unpaid CAD 2.50
 Checkout for a synthetic buyer and exact Offer. Readiness accepted the
 authorized Offer. Withdrawing its authorization during a second live
