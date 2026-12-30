@@ -287,6 +287,14 @@ index contained its originals, and the foreign index contained none of them.
 This adds local evidence for ASVS 5.0.0 V8.2.2 and V8.3.1.
 [Registered invoice HTTPS composition](../../test/firestore-invoice-communication-http.emulator.mjs)
 
+The indexed-original download requires the current source read authority.
+In Chromium, both holder sessions downloaded the exact newly filed PDF and
+XML through registered POSTs. Foreign sessions were denied on known document
+references and session withdrawal denied existing download links. The SDK
+withheld the whole response after a corrupted or denied later chunk. This
+adds local evidence for ASVS 5.0.0 V8.2.2 and V8.3.1.
+[Registered invoice HTTPS composition](../../test/firestore-invoice-communication-http.emulator.mjs)
+
 The registered Chromium runs exercised the real Antifraud Personal and
 Professional BFFs, then matched the downloaded PDF, UBL and receipt to the
 stored bytes. A foreign tenant and a withdrawn BFF session could not reuse
