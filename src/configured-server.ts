@@ -198,8 +198,8 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
     }
     const communicationSource = source.invoiceCommunications
     if (network.networkKind !== 'local-network') {
-      if (source.invoiceIndexRepository && !communicationSource) {
-        throw new Error('Hosted invoice indices require registered Communications.')
+      if (source.invoiceIndexRepository && communicationSource?.indexReads !== true) {
+        throw new Error('Hosted invoice indices require registered Communications with invoice index reads.')
       }
       if (source.sectionDocuments && (communicationSource?.sectionReads !== true || communicationSource.sectionUploads !== true)) {
         throw new Error('Hosted document sections require registered reads and uploads.')

@@ -53,6 +53,14 @@ Record the reused source and the Antifraud acceptance result separately in
 the release evidence. A component result supports only the control and
 boundary it exercised. The register retains its current verification statuses.
 [OWASP ASVS 5.0.0 authentication](https://github.com/OWASP/ASVS/blob/v5.0.0/5.0/en/0x15-V6-Authentication.md)
+
+The hosted Gateway startup test rejects an invoice index with registered
+custody but without encrypted index reads. It also verifies that startup
+succeeds when the read operation is configured and closes the authority on
+rejection. This is local evidence for configuration enforcement. Test Network
+must still exercise authorized reads and revocation through each deployment.
+[Configured Gateway test](../../test/document-access-token-resolver.test.mjs)
+
 [OWASP ASVS 5.0.0 configuration](https://github.com/OWASP/ASVS/blob/v5.0.0/5.0/en/0x22-V13-Configuration.md)
 
 ## Local evidence and its limits

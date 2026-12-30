@@ -40,7 +40,9 @@ node deploy/test-network/render-document-image.mjs \
 The recipe copies the private bundle into `/app/document-authority/`, checks
 the syntax of its entry point and inherits the Gateway's runtime user and
 command. The manifest uses that entry point by default. Runtime startup
-checks the authority export and adapters. Render one manifest per profile
+checks the authority export and adapters, including registered encrypted
+Communications with `invoiceCommunications.indexReads` enabled for a hosted
+invoice index. Render one manifest per profile
 with the applicable digest of the **composed** Gateway image. The same image
 can serve both profiles when the approved authority bundle supports both and
 their runtime enrollment remains separate.
