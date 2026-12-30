@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Compose licence Checkout readiness and paid invoice issuance through one mountable issuer authority that resolves the same live seller and buyer enrollment.
+
 - Provide a runtime Stripe Sandbox payment verifier for the trusted professional licence issuer. Require the same current approval before and after checking the exact paid Checkout.
 
 - Exercise the exact approved buyer intake service in the real Stripe Sandbox and ERPNext composition, including denial before staging an invoice at a changed destination.

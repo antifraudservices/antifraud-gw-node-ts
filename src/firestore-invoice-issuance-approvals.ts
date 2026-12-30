@@ -128,7 +128,7 @@ export type LicenceInvoicePayment = Readonly<{
   }>
 }>
 
-type LicenceInvoiceEnrollment = Readonly<{
+export type LicenceInvoiceEnrollment = Readonly<{
   participant: AgreementParticipant
   recipient: ApprovedInvoice['recipient']
   purchaseRecipientReference: string

@@ -1,0 +1,106 @@
+// Flow contract: the same registered seller and buyer enrollment serves quote readiness and addressed invoice approval. Missing custody, a mismatched invoice or Offer, and enrollment changes withhold delivery before consulting the payment provider.
+import assert from 'node:assert/strict'
+import {createHash} from 'node:crypto'
+import test from 'node:test'
+import {buildSha3_384EvidenceContentIdFromDigest} from 'antifraud-data-utils-ts'
+import * as gateway from '../dist/index.js'
+
+const issuerReference = 'did:web:issuer.example'
+const recipientReference = 'urn:tenant:professional-buyer'
+const recipientIndexReference = 'did:web:buyer.example:index'
+const offerId = 'professional-licence-offer'
+const invoiceIdentifier = 'professional-licence-invoice'
+const parties = {issuerReference, recipientReference}
+const offer = {...parties, offerId}
+const invoice = {...parties, invoiceIdentifier}
+const digest = text => buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update(text).digest())
+const payment = {...invoice, offerId, checkoutSessionId: 'cs_test_registered_checkout', recipientIndexReference,
+  binding: {invoiceReference: invoiceIdentifier, pdfContentId: digest('pdf'), ublContentId: digest('ubl'),
+    checkoutReceiptContentId: digest('receipt')},
+  payment: {environment: 'sandbox', invoiceReference: invoiceIdentifier, receiptReference: invoiceIdentifier + '-payment-receipt',
+    paymentStatus: 'paid', amountTotalMinor: 250, currency: 'CAD', verifiedAt: '2026-12-29T22:00:00.000Z'}}
+const communication = {async seal() {return 'sealed-fixture'}, async openVerifiedReply() {return 'reply-fixture'}}
+
+function fixture() {
+  const stages = []
+  const reads = []
+  const enrollment = {
+    revision: 'binding-1',
+    participant: {tenantId: 'issuer-tenant', organizationReference: issuerReference,
+      employeeReference: 'issuer-employee', assignmentReference: 'issuer-assignment'},
+    recipient: {tenantId: 'private-buyer', organizationReference: 'urn:org:buyer-record'},
+    purchaseRecipientReference: recipientReference, indexRecipientReference: recipientIndexReference,
+    destination: {senderReference: issuerReference, recipientReference: recipientIndexReference,
+      serviceReference: 'https://buyer.example/v1/didcomm/invoice-intake'},
+    sellerGatewayOrigin: 'https://seller.example',
+    sellerInvoiceCommunication: communication, buyerInvoiceCommunication: communication,
+    async readSellerCredential() {return 'issuer-credential'},
+    async readDeliveryCredential() {return 'intake-credential'},
+    async readBuyerCredential() {return 'recipient-credential'},
+    async getOrSignInvoiceProof() {return 'detached-proof'},
+  }
+  let present = true
+  let expireDuringOffer = false
+  const authority = gateway.createProfessionalLicenceInvoiceAuthority({
+    async readActiveEnrollment(input) {
+      if (present && input.issuerReference === issuerReference) return enrollment
+    },
+    async authorizeOffer(input) {
+      if (expireDuringOffer) enrollment.revision = 'revoked-during-offer'
+      return input.offerId === offerId
+    },
+    async resolvePaymentDecision(input) {
+      reads.push(input)
+      return {decisionReference: 'approval:paid-invoice', expiresAt: 1924992000000}
+    },
+    async approve(stage) {stages.push(stage); return true},
+  })
+  return {authority, enrollment, reads, stages, withdraw() {present = false}, changeDuringOffer() {expireDuringOffer = true}}
+}
+
+test('resolves a scoped offer and authors one exact paid-invoice approval for its registered destination', async () => {
+  const {authority, enrollment, reads, stages} = fixture()
+  const ready = await authority.resolveLicenseInvoiceDeliveryReadiness(offer)
+  assert.deepEqual(ready.destination, enrollment.destination)
+  assert.notEqual(ready.destination, enrollment.destination)
+  assert.equal(await ready.isCurrent(), true)
+  assert.equal(reads.length, 0)
+  assert.equal(stages.length, 0)
+  const approved = await authority.resolveLicenseInvoiceDelivery(invoice)
+  assert.equal(approved.recipientIndexReference, recipientIndexReference)
+  assert.equal(await approved.readBuyerCredential(), 'recipient-credential')
+  assert.equal(await approved.prepareInvoiceIssuance(payment), true)
+  assert.deepEqual(reads, [payment])
+  assert.deepEqual(stages[0].request.participant, enrollment.participant)
+  assert.deepEqual(stages[0].request.recipient, enrollment.recipient)
+  assert.equal(stages[0].request.invoiceReference, invoiceIdentifier)
+})
+
+test('rejects missing custody, another buyer and unavailable or withdrawn enrollment', async () => {
+  const {authority, enrollment, withdraw} = fixture()
+  const buyerCustody = enrollment.buyerInvoiceCommunication
+  enrollment.buyerInvoiceCommunication = undefined
+  assert.equal(await authority.resolveLicenseInvoiceDeliveryReadiness(offer), undefined)
+  enrollment.buyerInvoiceCommunication = buyerCustody
+  assert.equal(await authority.resolveLicenseInvoiceDelivery({...invoice, recipientReference: 'urn:tenant:another'}), undefined)
+  assert.equal(await authority.resolveLicenseInvoiceDeliveryReadiness({...offer, offerId: 'not-admitted'}), undefined)
+  const approved = await authority.resolveLicenseInvoiceDelivery(invoice)
+  withdraw()
+  assert.equal(await approved.isCurrent(), false)
+  assert.equal(await approved.prepareInvoiceIssuance(payment), false)
+})
+
+test('blocks changed enrollment, invoice selection or payment offer before preparing issuance', async () => {
+  const {authority, enrollment, reads, stages, changeDuringOffer} = fixture()
+  const approved = await authority.resolveLicenseInvoiceDelivery(invoice)
+  const differentInvoice = 'different-invoice'
+  assert.equal(await approved.prepareInvoiceIssuance({...payment, invoiceIdentifier: differentInvoice}), false)
+  assert.equal(await approved.prepareInvoiceIssuance({...payment, offerId: 'another-offer'}), false)
+  enrollment.destination.serviceReference = 'https://new-buyer.example/v1/didcomm/invoice-intake'
+  assert.equal(await approved.isCurrent(), false)
+  assert.equal(await approved.prepareInvoiceIssuance(payment), false)
+  changeDuringOffer()
+  assert.equal(await authority.resolveLicenseInvoiceDeliveryReadiness(offer), undefined)
+  assert.equal(reads.length, 0)
+  assert.equal(stages.length, 0)
+})

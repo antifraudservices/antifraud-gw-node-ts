@@ -1,0 +1,127 @@
+import {isDeepStrictEqual} from 'node:util'
+import type {InvoiceIssuanceReview, RegisteredInvoiceCommunication} from 'antifraud-sdk-node-ts'
+import {
+  createProfessionalLicenceInvoicePreparer, type LicenceInvoiceEnrollment, type LicenceInvoicePayment,
+} from './firestore-invoice-issuance-approvals.js'
+import {filingReference, matches} from './governed-section-original.js'
+
+type LicenceParties = Pick<LicenceInvoicePayment, 'issuerReference' | 'recipientReference'>
+type LicenceOffer = LicenceParties & Pick<LicenceInvoicePayment, 'offerId'>
+type LicenceInvoice = LicenceParties & Pick<LicenceInvoicePayment, 'invoiceIdentifier'>
+
+type DeliveryPolicy = LicenceInvoiceEnrollment & Readonly<{
+  revision: string
+  destination: Readonly<{senderReference: string; recipientReference: string; serviceReference: string}>
+  sellerGatewayOrigin: string
+}>
+
+export type RegisteredProfessionalLicenceDelivery = DeliveryPolicy & Readonly<{
+  sellerInvoiceCommunication: RegisteredInvoiceCommunication
+  buyerInvoiceCommunication: RegisteredInvoiceCommunication
+  readSellerCredential(): Promise<string>
+  readBuyerCredential(): Promise<string>
+  readDeliveryCredential(): Promise<string>
+  getOrSignInvoiceProof(intent: Omit<InvoiceIssuanceReview, 'originals'>): Promise<string>
+}>
+
+type AuthorityDependencies = Parameters<typeof createProfessionalLicenceInvoicePreparer>[0] & Readonly<{
+  readActiveEnrollment(parties: LicenceParties): Promise<RegisteredProfessionalLicenceDelivery | undefined>
+  authorizeOffer(offer: LicenceOffer): Promise<boolean>
+}>
+
+type LicenceInvoiceReady = LicenceParties & Readonly<{
+  recipientIndexReference: string
+  destination: DeliveryPolicy['destination']
+  isCurrent(): Promise<boolean>
+}>
+
+type LicenceInvoiceDelivery = LicenceInvoiceReady & Omit<RegisteredProfessionalLicenceDelivery, keyof LicenceInvoiceEnrollment | 'revision' | 'destination'>
+  & Readonly<{prepareInvoiceIssuance(input: LicenceInvoicePayment): Promise<boolean>}>
+
+export type ProfessionalLicenceInvoiceAuthority = Readonly<{
+  resolveLicenseInvoiceDeliveryReadiness(offer: LicenceOffer): Promise<LicenceInvoiceReady | undefined>
+  resolveLicenseInvoiceDelivery(invoice: LicenceInvoice): Promise<LicenceInvoiceDelivery | undefined>
+}>
+
+/** Compose a mounted issuer authority from the current cross-space enrollment and trusted payment approval. */
+export function createProfessionalLicenceInvoiceAuthority({
+  readActiveEnrollment, authorizeOffer, resolvePaymentDecision, approve,
+}: AuthorityDependencies): ProfessionalLicenceInvoiceAuthority {
+  const prepare = createProfessionalLicenceInvoicePreparer({resolvePaymentDecision, approve})
+
+  async function openEnrollment({issuerReference, recipientReference}: LicenceParties) {
+    if (!matches(filingReference, issuerReference) || !matches(filingReference, recipientReference)) return
+    const parties = Object.freeze({issuerReference, recipientReference})
+    const read = async () => {
+      const enrollment = await readActiveEnrollment(parties)
+      const policy = enrollment && readPolicy(enrollment, parties)
+      if (enrollment && policy) return {enrollment, policy}
+    }
+    const initial = await read()
+    if (!initial) return
+    return {...initial, async isCurrent() {
+      return isDeepStrictEqual((await read())?.policy, initial.policy)
+    }}
+  }
+
+  return {
+    async resolveLicenseInvoiceDeliveryReadiness({issuerReference, recipientReference, offerId}: LicenceOffer) {
+      if (!matches(filingReference, offerId)) return
+      const current = await openEnrollment({issuerReference, recipientReference})
+      if (!current || await authorizeOffer({issuerReference, recipientReference, offerId}) !== true
+        || !await current.isCurrent()) return
+      return {
+        issuerReference, recipientReference, recipientIndexReference: current.policy.indexRecipientReference,
+        destination: structuredClone(current.policy.destination), isCurrent: current.isCurrent,
+      }
+    },
+
+    async resolveLicenseInvoiceDelivery({issuerReference, recipientReference, invoiceIdentifier}: LicenceInvoice) {
+      if (!matches(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/u, invoiceIdentifier)) return
+      const current = await openEnrollment({issuerReference, recipientReference})
+      if (!current) return
+      const {enrollment, policy, isCurrent} = current
+      return {
+        issuerReference, recipientReference, recipientIndexReference: policy.indexRecipientReference,
+        destination: structuredClone(policy.destination), sellerGatewayOrigin: policy.sellerGatewayOrigin, isCurrent,
+        sellerInvoiceCommunication: enrollment.sellerInvoiceCommunication,
+        buyerInvoiceCommunication: enrollment.buyerInvoiceCommunication,
+        readSellerCredential: enrollment.readSellerCredential.bind(enrollment),
+        readBuyerCredential: enrollment.readBuyerCredential.bind(enrollment),
+        readDeliveryCredential: enrollment.readDeliveryCredential.bind(enrollment),
+        getOrSignInvoiceProof: enrollment.getOrSignInvoiceProof.bind(enrollment),
+        async prepareInvoiceIssuance(input: LicenceInvoicePayment) {
+          const {offerId} = input
+          if (input.issuerReference !== issuerReference || input.recipientReference !== recipientReference
+            || input.recipientIndexReference !== policy.indexRecipientReference || input.invoiceIdentifier !== invoiceIdentifier
+            || !matches(filingReference, offerId) || !await isCurrent()
+            || await authorizeOffer({issuerReference, recipientReference, offerId}) !== true
+            || !await isCurrent()) return false
+          return await prepare(input, policy) && await isCurrent()
+        },
+      }
+    },
+  }
+}
+
+function readPolicy(enrollment: RegisteredProfessionalLicenceDelivery, parties: LicenceParties): DeliveryPolicy | undefined {
+  const {participant, recipient, purchaseRecipientReference, indexRecipientReference, destination, revision, sellerGatewayOrigin} = enrollment
+  if (participant?.organizationReference !== parties.issuerReference || purchaseRecipientReference !== parties.recipientReference
+    || !matches(filingReference, recipient?.organizationReference) || recipient.organizationReference === parties.issuerReference
+    || ![participant.tenantId, participant.employeeReference, participant.assignmentReference, recipient.tenantId,
+      indexRecipientReference, revision, destination?.senderReference].every(value => matches(filingReference, value))
+    || indexRecipientReference === parties.issuerReference || destination.recipientReference !== indexRecipientReference
+    || !validServiceUrl(sellerGatewayOrigin, '/') || !validServiceUrl(destination.serviceReference, '/v1/didcomm/invoice-intake')
+    || ![enrollment.readSellerCredential, enrollment.readBuyerCredential, enrollment.readDeliveryCredential,
+      enrollment.getOrSignInvoiceProof, enrollment.sellerInvoiceCommunication?.seal,
+      enrollment.sellerInvoiceCommunication?.openVerifiedReply, enrollment.buyerInvoiceCommunication?.seal,
+      enrollment.buyerInvoiceCommunication?.openVerifiedReply].every(action => typeof action === 'function')) return
+  return structuredClone({participant, recipient, purchaseRecipientReference, indexRecipientReference,
+    destination, revision, sellerGatewayOrigin})
+}
+
+function validServiceUrl(value: string, path: string): boolean {
+  const url = typeof value === 'string' && URL.parse(value)
+  return !!url && url.protocol === 'https:' && url.pathname === path &&
+    !url.username && !url.password && !url.search && !url.hash
+}

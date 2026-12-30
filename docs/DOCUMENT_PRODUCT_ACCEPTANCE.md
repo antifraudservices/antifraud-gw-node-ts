@@ -2032,6 +2032,25 @@ deployment-owned
 `PROFESSIONAL_STRIPE_INVOICE_AUTHORITY_MODULE` to resolve the enrolled
 seller, signing authority and buyer before a paid Checkout can proceed.
 
+The trusted deployment module can export the two handlers returned by
+`createProfessionalLicenceInvoiceAuthority`. Its active enrollment reader
+supplies the enrolled issuer assignment, the purchase organization, the
+recipient index and intake address, the registered custody callbacks and
+the current enrollment revision. The Offer authority approves the exact
+issuer and buyer at Checkout readiness and before issuance. The payment
+resolver and protected approval writer complete the authority. Readiness
+requires registered custody and returns only the enrolled destination to
+the portal worker. Delivery reopens that enrollment, checks the selected
+invoice and Offer, and withholds approval if the enrollment changes.
+Provider credentials and signing custody remain in their trusted callbacks.
+The same module served readiness and issuance in the local Gateway
+acceptance with the recorded paid Sandbox Order. Withdrawal of the buyer
+or issuer withheld further delivery, and retargeting the intake withheld
+filing before payment verification. With the original enrollment restored,
+ERPNext read the same three invoice originals and recovered the same draft
+on replay. Hosted enrollment and credential provisioning are deployment
+requirements.
+
 For a trusted issuer integration, `createFirestoreInvoiceIssuanceApprovals`
 provides the addressed `requests` dependency. Its host-side writer records
 a decision for the exact invoice, seller assignment, enrolled buyer, originals

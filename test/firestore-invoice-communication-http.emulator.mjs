@@ -1326,41 +1326,32 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
             return fetch(...args)
           },
         })
-        const prepareApproval = gateway.createProfessionalLicenceInvoicePreparer({
+        globalThis[Symbol.for(symbol)] = gateway.createProfessionalLicenceInvoiceAuthority({
           resolvePaymentDecision, approve: issuanceApproval.approve,
-        })
-        const resolveDelivery = async identity => {
-          assert.deepEqual(identity, {invoiceIdentifier: invoiceReference, issuerReference, recipientReference: buyerReference})
-          return {...identity, recipientIndexReference: buyerReference,
-            destination: {senderReference: issuerReference, recipientReference: buyerReference,
-              serviceReference: deliveryService},
-            sellerGatewayOrigin: restarted.baseUrl,
-            sellerInvoiceCommunication: registeredCustody, buyerInvoiceCommunication: registeredCustody,
-            isCurrent: buyerAndIssuerAreCurrent,
-            async readSellerCredential() {return credential},
-            async readDeliveryCredential() {return 'licence-delivery-fixture'},
-            async readBuyerCredential() {return buyerCredential},
-            prepareInvoiceIssuance(input) {
-              return prepareApproval(input, {participant, recipient: scope, purchaseRecipientReference: buyerReference,
-                indexRecipientReference: buyerReference})
-            },
-            async getOrSignInvoiceProof(intent) {
-              assert.equal(intent.keyId, issuer.publicJWKey.kid)
-              assert.deepEqual(Buffer.from(intent.payload), manifestBytes)
-              return proof
-            },
-          }
-        }
-        globalThis[Symbol.for(symbol)] = {
-          resolveLicenseInvoiceDelivery: resolveDelivery,
-          async resolveLicenseInvoiceDeliveryReadiness(identity) {
-            if (identity.issuerReference !== issuerReference || identity.recipientReference !== buyerReference
-              || identity.offerId !== offerId) return undefined
-            return {issuerReference, recipientReference: buyerReference, recipientIndexReference: buyerReference,
-              destination: {recipientReference: buyerReference, serviceReference: deliveryService},
-              isCurrent: buyerAndIssuerAreCurrent}
+          async authorizeOffer(identity) {
+            return identity.issuerReference === issuerReference && identity.recipientReference === buyerReference
+              && identity.offerId === offerId
           },
-        }
+          async readActiveEnrollment(identity) {
+            if (identity.issuerReference !== issuerReference || identity.recipientReference !== buyerReference
+              || !await buyerAndIssuerAreCurrent()) return undefined
+            return {revision: 'registered-licence-enrollment-v1', participant, recipient: scope,
+              purchaseRecipientReference: buyerReference, indexRecipientReference: buyerReference,
+              destination: {senderReference: issuerReference, recipientReference: buyerReference,
+                serviceReference: deliveryService},
+              sellerGatewayOrigin: restarted.baseUrl,
+              sellerInvoiceCommunication: registeredCustody, buyerInvoiceCommunication: registeredCustody,
+              async readSellerCredential() {return credential},
+              async readDeliveryCredential() {return 'licence-delivery-fixture'},
+              async readBuyerCredential() {return buyerCredential},
+              async getOrSignInvoiceProof(intent) {
+                assert.equal(intent.keyId, issuer.publicJWKey.kid)
+                assert.deepEqual(Buffer.from(intent.payload), manifestBytes)
+                return proof
+              },
+            }
+          },
+        })
         await writeFile(authorityModule, 'module.exports = globalThis[Symbol.for(' + JSON.stringify(symbol) + ')]',
           {mode: 0o600, flag: 'wx'})
         process.env.PROFESSIONAL_STRIPE_INVOICE_AUTHORITY_MODULE = authorityModule
