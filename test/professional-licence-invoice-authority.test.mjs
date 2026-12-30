@@ -24,6 +24,9 @@ const communication = {async seal() {return 'sealed-fixture'}, async openVerifie
 function fixture() {
   const stages = []
   const reads = []
+  const signed = []
+  let approvalActive = true
+  let withdrawDuringSigning = false
   const enrollment = {
     revision: 'binding-1',
     participant: {tenantId: 'issuer-tenant', organizationReference: issuerReference,
@@ -37,7 +40,11 @@ function fixture() {
     async readSellerCredential() {return 'issuer-credential'},
     async readDeliveryCredential() {return 'intake-credential'},
     async readBuyerCredential() {return 'recipient-credential'},
-    async getOrSignInvoiceProof() {return 'detached-proof'},
+    async getOrSignInvoiceProof(intent) {
+      signed.push(intent)
+      if (withdrawDuringSigning) approvalActive = false
+      return 'detached-proof'
+    },
   }
   let present = true
   let expireDuringOffer = false
@@ -54,8 +61,10 @@ function fixture() {
       return {decisionReference: 'approval:paid-invoice', expiresAt: 1924992000000}
     },
     async approve(stage) {stages.push(stage); return true},
+    async readApprovedInvoice() {return approvalActive ? stages.at(-1)?.request : undefined},
   })
-  return {authority, enrollment, reads, stages, withdraw() {present = false}, changeDuringOffer() {expireDuringOffer = true}}
+  return {authority, enrollment, reads, stages, signed, withdraw() {present = false},
+    changeDuringOffer() {expireDuringOffer = true}, withdrawInSigner() {withdrawDuringSigning = true}}
 }
 
 test('resolves a scoped offer and authors one exact paid-invoice approval for its registered destination', async () => {
@@ -103,4 +112,25 @@ test('blocks changed enrollment, invoice selection or payment offer before prepa
   assert.equal(await authority.resolveLicenseInvoiceDeliveryReadiness(offer), undefined)
   assert.equal(reads.length, 0)
   assert.equal(stages.length, 0)
+})
+
+test('withholds issuer signing without the exact current approval and after withdrawal during signing', async () => {
+  const {authority, stages, signed, withdrawInSigner} = fixture()
+  const lease = await authority.resolveLicenseInvoiceDelivery(invoice)
+  const unapproved = new TextEncoder().encode('{}')
+  const intent = payload => ({issuerReference, invoiceReference: invoiceIdentifier, requestId: 'review-1',
+    keyId: 'issuer-signing-key', manifestVersion: digest(payload), payload})
+  await assert.rejects(lease.getOrSignInvoiceProof(intent(unapproved)), /approval/u)
+  assert.equal(signed.length, 0)
+  assert.equal(await lease.prepareInvoiceIssuance(payment), true)
+  const approved = stages[0].request.manifestBytes
+  await assert.rejects(lease.getOrSignInvoiceProof(intent(unapproved)), /approval/u)
+  await assert.rejects(lease.getOrSignInvoiceProof({...intent(approved), manifestVersion: digest(unapproved)}), /approval/u)
+  assert.equal(signed.length, 0)
+  assert.equal(await lease.getOrSignInvoiceProof(intent(approved)), 'detached-proof')
+  withdrawInSigner()
+  await assert.rejects(lease.getOrSignInvoiceProof(intent(approved)), /approval/u)
+  assert.equal(signed.length, 2)
+  await assert.rejects(lease.getOrSignInvoiceProof(intent(approved)), /approval/u)
+  assert.equal(signed.length, 2)
 })

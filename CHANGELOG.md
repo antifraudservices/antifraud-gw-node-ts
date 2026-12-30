@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Reread the protected licence invoice approval around issuer signing. Require the exact approved manifest and withhold the proof if approval or enrollment is withdrawn during signing.
+
 - Exercise the mounted licence billing authority from an independent Node worker process with private local IPC for enrolled operations. Keep Stripe verification with the issuer.
 
 - Compose licence Checkout readiness and paid invoice issuance through one mountable issuer authority that resolves the same live seller and buyer enrollment.
