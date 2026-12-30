@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Measure both printed proof faces at 203 and 300 dpi during offline acceptance, checking the fixed QR footprint and quiet margins on A4 and US Letter as well as successful verification.
+
 - Verify that the emergency reimbursement journey recovers the payer's existing Claim after a lost submission response, then delivers and settles the exact signed invoice using that Claim's committed reference.
 
 - Bind the paid Professional acceptance run to the exact completed Stripe Sandbox session, buyer, Offer and total before passing its Checkout identifier to the registered invoice worker. Prove a fresh hosted payment, exact signed originals and a single ERPNext draft on retry in the local service journey.
