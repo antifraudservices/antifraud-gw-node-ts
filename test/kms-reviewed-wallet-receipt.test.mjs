@@ -1,6 +1,7 @@
 // Flow contract: reuse shared test fixtures and canonical types; do not introduce duplicated literals.
 // Pin the dedicated KMS key version and public key before signing. Send a digest only and withhold
-// compact receipts whenever the signed bytes, returned key version or expected issuer disagree.
+// compact tokens whenever the signed bytes, returned key version or expected issuer disagree.
+// Managed document access tokens are typed for the source-token verifier and carry the exact approved claims.
 import assert from 'node:assert/strict'
 import {createHash, generateKeyPairSync, randomUUID, sign, verify} from 'node:crypto'
 import test from 'node:test'
@@ -16,7 +17,7 @@ test('signs and verifies an exact RS256 receipt through the managed KMS transpor
   const scope = {issuer, kid, keyVersion, publicKeyThumbprint}
   const payload = {iss: issuer, sub: 'did:web:example.invalid:employee', aud: 'did:web:example.invalid:tenant', jti: randomUUID()}
   const part = value => Buffer.from(JSON.stringify(value)).toString('base64url')
-  const transcript = Buffer.from(part({alg: 'RS256', kid, typ: 'JWT'}) + '.' + part(payload))
+  let transcript = Buffer.from(part({alg: 'RS256', kid, typ: 'JWT'}) + '.' + part(payload))
   let behavior = 'valid'
   const transport = {
     getAccessToken: async () => 'synthetic-workload-token',
@@ -46,6 +47,19 @@ test('signs and verifies an exact RS256 receipt through the managed KMS transpor
   await assert.rejects(() => signer.signReceipt(payload), /key version/i)
   behavior = 'bad-signature'
   await assert.rejects(() => signer.signReceipt(payload), /signature/i)
+  behavior = 'valid'
+  const tokenSigner = await runtime.createKmsDocumentAccessTokenSigner(scope, transport)
+  transcript = Buffer.from(part({alg: 'RS256', kid, typ: 'at+jwt'}) + '.' + part(payload))
+  const accessToken = await tokenSigner.signAccessToken(payload)
+  const [accessHeader, accessClaims, accessSignature] = accessToken.split('.')
+  assert.equal(JSON.parse(Buffer.from(accessHeader, 'base64url')).typ, 'at+jwt')
+  assert.deepEqual(JSON.parse(Buffer.from(accessClaims, 'base64url')), payload)
+  assert.ok(verify('sha256', transcript, keys.publicKey, Buffer.from(accessSignature, 'base64url')))
+  await assert.rejects(() => tokenSigner.signAccessToken({...payload, iss: payload.aud}), /issuer/i)
+  behavior = 'another-version'
+  await assert.rejects(() => tokenSigner.signAccessToken(payload), /key version/i)
+  behavior = 'bad-signature'
+  await assert.rejects(() => tokenSigner.signAccessToken(payload), /signature/i)
   const untrustedKey = generateKeyPairSync('rsa', {modulusLength: 2048}).publicKey.export({format: 'jwk'})
   await assert.rejects(() => runtime.createKmsReviewedWalletReceiptSigner({...scope,
     publicKeyThumbprint: toJwkThumbprintSha256Urn(untrustedKey)}, transport), /public key/i)
