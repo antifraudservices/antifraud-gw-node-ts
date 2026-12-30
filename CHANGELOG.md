@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Read exact indexed invoice originals through registered encrypted Communications, including manually uploaded invoices without issuer proof.
+
 - Verify registered manual PDF and XML upload through both real portals, including exact protected bytes, holder indexing and foreign index isolation.
 
 - Accept manual invoice originals through registered encrypted Communications, confirm the exact tenant-scoped original and index entry, and disable direct invoice upload on that profile.

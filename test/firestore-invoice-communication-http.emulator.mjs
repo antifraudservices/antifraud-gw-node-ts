@@ -13,8 +13,9 @@
 // 11. The clinic emergency worker reads the filed PDF and UBL through registered recipient custody and withholds confirmation on revocation.
 // 12. With the SDK candidate, confirm a manual invoice upload on its POST and deny a subsequent direct GET.
 // 13. An enrolled owner reads a bounded invoice page by encrypted POST. The same source cannot use direct GET and a withdrawn or foreign session cannot recover the reply.
-// 14. Start both real Antifraud portals. In Chromium, read the signed PDF, UBL and receipt, then file fresh PDF and XML originals and confirm the exact protected bytes. With registered invoice paging enabled, the BFF uses only encrypted POST for the index, proof and original bytes. A foreign tenant and a withdrawn session cannot reuse the download.
+// 14. Start both real Antifraud portals. In Chromium, read the signed PDF, UBL and receipt, file and download fresh PDF and XML originals, and confirm the exact protected bytes. With registered invoice paging enabled, the BFF uses only encrypted POST for the index, proof and original bytes. A foreign tenant and a withdrawn session cannot reuse the download.
 // 15. An enrolled invoice writer submits the maximum-size PDF as a DIDComm attachment. The protected vault and index retain the exact bytes once, a foreign source or withdrawn writer cannot recover the receipt, and the direct upload route refuses the invoice.
+// 16. Recover a version-pinned original through encrypted chunks with source read scope. A foreign or withdrawn source cannot recover the same sealed response.
 
 import assert from 'node:assert/strict'
 import {execFileSync, spawn} from 'node:child_process'
@@ -657,7 +658,7 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
       await assert.rejects(worker(workReference), /unavailable/u)
     })
 
-    if (portals.length) await sdkTest.test('both real Antifraud portals use registered manual uploads, proof and downloads', async () => {
+    if (portals.length) await sdkTest.test('both real Antifraud portals use registered uploads, indexed originals and issuer proof', async () => {
       current = buyer
       const bridgeKey = randomUUID()
       const custody = createHttpServer(async (request, response) => {
@@ -987,7 +988,28 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
       authorization:'Bearer ' + uploadCredential, 'content-type':'application/json',
     }, body:JSON.stringify({document, fileName, attachment})})
     assert.equal(direct.status, 404)
+    const download = structuredClone(payload)
+    download.id = download.jti = 'read-manual-invoice-original'
+    download.attachments[0].data.json.data = [{type: 'InvoiceIndex', id: artifactId, meta: {
+      request: {operation: 'read-indexed-invoice-original', method: 'GET'}, offset: 0,
+    }}]
+    const sealedDownload = await encrypt(await signRequest(download), sender, receiver)
+    assert.equal((await restarted.post(submit, sealedDownload, uploadCredential)).status, 404)
+    assert.equal((await restarted.post(submit, sealedDownload, buyerCredential)).status, 202)
+    const savedDownload = await restarted.post(retrieve, sealedDownload, buyerCredential)
+    assert.equal(savedDownload.status, 200)
+    const partReply = await cryptography.decryptJwe(JSON.parse(savedDownload.body).response,
+      {...sender.publicJWKey, dBytes:sender.secretKeyBytes})
+    const part = Buffer.from(partReply.decryptedBytes).toString()
+    assert.equal(await cryptography.verifyJws(part, gatewaySigning.publicJWKey), true)
+    const {payload: savedPart} = cryptography.parseCompactJws(part)
+    assert.equal(savedPart.inReplyTo, download.id)
+    assert.deepEqual(savedPart.results[0].original, {artifactId, mediaType: 'application/pdf'})
+    assert.equal(savedPart.body.data[0].meta.totalBytes, original.length)
+    assert.deepEqual(Buffer.from(savedPart.attachments[0].data.base64, 'base64url'), original.subarray(0, 32768))
+    assert.equal((await restarted.post(retrieve, sealedDownload, foreignCredential)).status, 404)
     current = {...buyer, active:false}
+    assert.equal((await restarted.post(retrieve, sealedDownload, buyerCredential)).status, 404)
     assert.equal((await restarted.post(retrieve, encrypted, uploadCredential)).status, 404)
     assert.equal(putCount, priorWrites + 1)
   })

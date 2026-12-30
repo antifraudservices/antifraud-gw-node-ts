@@ -3302,6 +3302,28 @@ two encrypted POSTs used for submissions and results. The same run verified the
 2 MiB PDF limit through the configured Gateway and independently recovered the
 previously signed invoice, UBL and payment receipt.
 
+**Registered download of an indexed original.** The registered paging profile
+also serves the index holder's exact original over the same encrypted POST
+pair. Use a single `InvoiceIndex` operation of
+`read-indexed-invoice-original` with logical method `GET`, the indexed content
+identifier and a 32 KiB aligned offset. The Gateway checks the live reader
+assignment and index scope, reopens the exact bytes, and returns the
+correlated binary chunk as a DIDComm attachment. The SDK assembles all chunks
+and checks the full content identifier before delivering any bytes to the
+portal. The download verifies the exact indexed bytes. Issuer proofs,
+version-pinned verified originals and delegated grants use dedicated operations.
+
+The browser composition used Node SDK candidate `e17ff15`, Personal
+`bf183f2` and Professional `56f3c14`. Each portal filed a fresh PDF and XML,
+then downloaded the exact bytes using the links in its saved invoice list.
+A foreign session received 404 when it opened either copied link. A withdrawn
+session received 401 from the portal before it reached the Gateway. The
+browser-to-portal download stayed at the portal origin. The Gateway trace
+contained only registered POSTs. The transport test also checked an exact
+chunk from a 2 MiB invoice and denied a writer-only token and a foreign or
+withdrawn reader. SDK tests rejected a changed final fragment and a
+withdrawn read without delivering partial bytes.
+
 **Legacy compatibility path.** On a Gateway configured for registered
 invoice Communications, direct GET on
 `/v1/document-index/invoices/{artifactId}/verification` returns the same
@@ -3954,6 +3976,18 @@ transaction matched the peer and orderer blocks with validation code 0.
 | `qualification-education-na` | 4 | `ccd853ca778652b8e45205a736bc7354ba7148519510d86fe575ecbbdf9544a3` |
 | `qualification-education-na` | 5 | `1d08e44aa3cbea060153ef3da4a18ae0cf98f7489b67531d7b8fb7fc5ac8ac68` |
 | `identity-global` | 3 | `9e708d4eeeb3a75aa550014337613d01a2ec35e2f658437a4da515bee54c1c6d` |
+
+Run `261230-utc-002350` used packed SDK candidate `e17ff15` from the
+registered indexed-original browser test. The local Gateway used an enrolled
+Fabric identity and read back all four writes. The verifier matched the
+transactions and validation codes in the peer and orderer blocks.
+
+| Channel | Block | Committed transaction ID |
+| --- | ---: | --- |
+| `qualification-education-na` | 3 | `32180f554e0702e65ff4e9ecf9d08f661879122ea125930283878b68440f2a86` |
+| `qualification-education-na` | 4 | `8c1476c4219e6fa4297dbe20be4ac8ad94feb6ba7b8c31b1aaf237e2ae7575ff` |
+| `qualification-education-na` | 5 | `29759beec971ed238ad0292cdcfca5e8cf47eb594734001fc1d1a3d5e307f7b8` |
+| `identity-global` | 3 | `1770919b079a6ce152775619f739275c47c1ef263cb83fd2cc0ed7239524aaac` |
 
 This evidence covers the local qualification and global identity adapters.
 Deployed Gateway identities, independent regional peer membership, and
