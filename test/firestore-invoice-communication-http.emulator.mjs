@@ -23,6 +23,7 @@
 // 21. Prepare one trusted offline file, recover all its exact encrypted chunks and deny an old authority revision or revoked holder.
 // 22. Stage, preview, read exact originals and submit the enrolled issuer proof through registered encrypted POST jobs. After approval withdrawal, withhold sealed reviews and receipts while retaining the committed buyer proof.
 // 23. Check current issuer and buyer enrollment for the exact paid Offer before filing. Refuse another buyer and withdrawn enrollment without sending any invoice. With the Professional worker and its installed candidate, stage the issuance approval from the confirmed paid Order, then sign and read back all three exact originals with separate issuer and buyer authorization before ERPNext import. Independently read the exact paid Stripe Sandbox session and match the SOS Offer, buyer and totals before forwarding that session. Deny further filing after issuer enrollment withdrawal.
+// 24. With the SOS PostgreSQL Vault, reopen the signed PDF, UBL and receipt, import through real ERPNext and read back withdrawal from an independent Vault client.
 import {FirestoreGatewayDocumentBackend, NamespacedGatewayDocumentStore} from '../dist/demo-persistence.js'
 import {createInvoiceOfflineExports} from '../dist/invoice-offline-exports.js'
 import assert from 'node:assert/strict'
@@ -37,6 +38,7 @@ import {tmpdir} from 'node:os'
 import {isAbsolute, join} from 'node:path'
 import test from 'node:test'
 import {pathToFileURL} from 'node:url'
+import {NodeManagedWallet} from 'antifraud-sdk-node-ts'
 import {Firestore} from '@google-cloud/firestore'
 import {PDFDocument, PageSizes} from 'pdf-lib'
 import {buildDidCommInlineBinaryAttachment, buildSha3_384EvidenceContentIdFromDigest, encodeInvoiceDocumentManifest} from 'antifraud-data-utils-ts'
@@ -77,6 +79,11 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
 
   const registeredInvoiceGrants = process.env.ANTIFRAUD_TEST_REGISTERED_INVOICE_GRANTS === 'true'
   const runAccounting = process.env.ANTIFRAUD_TEST_REAL_ERPNEXT === 'true'
+  const runVaultAccounting = process.env.ANTIFRAUD_TEST_VAULT_ERPNEXT === 'true'
+  if (runVaultAccounting) {
+    assert.ok(runAccounting && registeredInvoiceGrants && !deployedWorker &&
+      isAbsolute(process.env.ANTIFRAUD_TEST_SOS_POSTGRES_MODULE ?? ''))
+  }
   const zeroCheckout = process.env.ANTIFRAUD_TEST_ZERO_SANDBOX_CHECKOUT === 'true'
   const checkoutBundlePath = process.env.ANTIFRAUD_TEST_ZERO_CHECKOUT_INVOICE_BUNDLE
   const paidCheckoutBundlePath = process.env.ANTIFRAUD_TEST_PAID_CHECKOUT_INVOICE_BUNDLE
@@ -101,7 +108,8 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
   }
   const amount = (amountTotalMinor / 100).toFixed(2)
   const paymentStatus = zeroCheckout ? 'no-payment-required' : 'paid'
-  if (professionalRoot || runAccounting) assert.ok(chRoot)
+  if (professionalRoot || (runAccounting && !runVaultAccounting)) assert.ok(chRoot)
+  if (runAccounting) assert.ok(isAbsolute(process.env.ANTIFRAUD_TEST_NODE_SDK_CANDIDATE ?? ''))
   assert.ok(fixture && isAbsolute(fixture))
   const load = createRequire(join(fixture, 'package.json'))
   const {openVerifiedDidCommCommunicationBatch} = load('antifraud-data-utils-ts/didcomm-contracts')
@@ -118,7 +126,20 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
   const db = new Firestore({projectId: 'gudi-invoice-communications'})
   const restartedDb = new Firestore({projectId: 'gudi-invoice-communications'})
   t.after(async () => {await Promise.all([db.terminate(), restartedDb.terminate()])})
-  const prefix = 'dev_test_invoice-https-' + randomUUID().replaceAll('-', '') + '__'
+  const hostScope = 'invoice-https-' + randomUUID().slice(0, 12)
+  const vaultScope = 'dev_test_' + hostScope
+  const prefix = vaultScope + '__'
+  const vaults = new Map()
+  const wallet = runVaultAccounting ? new NodeManagedWallet() : undefined
+  if (runVaultAccounting) {
+    const {openVault} = await import(pathToFileURL(process.env.ANTIFRAUD_TEST_SOS_POSTGRES_MODULE).href)
+    const databaseUrl = new URL(process.env.ANTIFRAUD_TEST_POSTGRES_URL ?? '')
+    assert.equal(databaseUrl.protocol, 'postgresql:')
+    assert.equal(databaseUrl.hostname, '127.0.0.1')
+    const schema = 'erpnext_vault_' + randomUUID().replaceAll('-', '')
+    t.after(() => Promise.all([...vaults.values()].map(connection => connection.close())))
+    for (const client of [db, restartedDb]) vaults.set(client, await openVault(databaseUrl.href, vaultScope, schema))
+  }
   const cryptography = new CryptographyService({
     async getRandomBytes(length) {return randomBytes(length)},
     async digestString(data, algorithm) {return createHash(algorithm.replace('-', '').toLowerCase()).update(data).digest('hex')}, randomUUID,
@@ -302,6 +323,32 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
   const recipientAudience = 'urn:example:professional-disclosure'
   const workloadAudience = 'urn:example:accounting-disclosure'
   const disclosureKeys = {encryptionKey: randomBytes(32), indexKey: randomBytes(32)}
+  const openInvoiceVault = client => {
+    const vault = vaults.get(client)?.repository
+    if (!vault) return undefined
+    const artifacts = gateway.createVaultConfidentialArtifactStore({vault, vaultScope, wallet: {
+      protectArtifact: (owner, value) => wallet.protectArtifactBytes(owner, value),
+      unprotectArtifact: (owner, value) => wallet.unprotectArtifactBytes(owner, value),
+    }})
+    return {
+      artifacts,
+      repository: gateway.createVaultInvoiceDocumentIndexRepository(vault, vaultScope, disclosureKeys),
+      proofs: gateway.createVaultInvoiceProofRepository(vault, vaultScope, disclosureKeys),
+      disclosures: gateway.createVaultDocumentDisclosureRepository(vault, vaultScope, disclosureKeys),
+    }
+  }
+  if (runVaultAccounting) {
+    await wallet.provision(buyer.organizationReference)
+    const seeded = openInvoiceVault(db)
+    const originals = [...files, ordinaryFile, {bytes: checkoutReceipt, mediaType: 'application/json', fileName: 'payment.json'}]
+    for (const file of originals) {
+      await seeded.artifacts.forTenant(buyer.tenantId).put({...file, artifactId: hash(file.bytes),
+        organizationReference: buyer.organizationReference})
+    }
+    for (const entry of (await repository.list(buyer)).entries) await seeded.repository.record(buyer, entry)
+    assert.equal(await seeded.proofs.bind(buyer, documents.map(document => document.contentId),
+      await invoiceProofs.resolveEvidence()), true)
+  }
   const seller = {...buyer, tenantId: 'tenant:seller', organizationReference: issuerReference,
     employeeReference: 'actor:seller', assignmentReference: 'assignment:seller', capabilities: ['invoice:issue-proof']}
   const issuanceApproval = registeredInvoiceIssuance && gateway.createFirestoreInvoiceIssuanceApprovals(db, prefix,
@@ -352,7 +399,8 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
     let handler
     if (tokenKeys) {
       const jwks = {keys: [{...tokenKeys.publicKey.export({format: 'jwk'}), kid: 'oauth-source', alg: 'RS256'}]}
-      const artifactsForTenant = tenantId => ({
+      const storage = openInvoiceVault(database)
+      const artifactsForTenant = tenantId => storage?.artifacts.forTenant(tenantId) ?? ({
         async put(file) {
           assert.ok(registeredInvoiceUpload || workerFiling)
           putCount++
@@ -373,7 +421,7 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
         ? gateway.createFirestoreAddressedInvoiceReceiptRepository(database, prefix, disclosureKeys) : undefined
       const durableProofs = gateway.createFirestoreInvoiceProofRepository(database, prefix, disclosureKeys)
       runtime = await gateway.createConfiguredAntifraudServer({
-        STORAGE_LAYOUT: 'scoped-v2', DEPLOYMENT_ENV: 'dev', NETWORK_MODE: 'test', HOST_STORAGE_SCOPE: 'document-fixture', ANTIFRAUD_RUNTIME: 'documents', ANTIFRAUD_NETWORK_KIND: 'local-network',
+        STORAGE_LAYOUT: 'scoped-v2', DEPLOYMENT_ENV: 'dev', NETWORK_MODE: 'test', HOST_STORAGE_SCOPE: runVaultAccounting ? hostScope : 'document-fixture', ANTIFRAUD_RUNTIME: 'documents', ANTIFRAUD_NETWORK_KIND: 'local-network',
         ANTIFRAUD_TEST_NETWORK_ENABLED: 'true', ANTIFRAUD_DOCUMENT_SOURCE_MODULE: '/trusted/invoice-communications.mjs',
       }, {async openDocuments() {
         return {
@@ -391,8 +439,14 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
             async resolveRecipient(binding) {return recipients.get(binding.subject)},
             async resolveWorkload(binding) {return recipients.get(binding.subject)},
           },
-          invoiceIndexRepository: repository, invoiceProofs: {...invoiceProofs,
-            resolveEvidence: (scope, artifact) => workerFiling ? durableProofs.get(scope, artifact) : invoiceProofs.resolveEvidence()},
+          invoiceIndexRepository: storage?.repository ?? repository, invoiceProofs: {...invoiceProofs,
+            async resolveEvidence(scope, artifact) {
+              if (storage) return storage.proofs.get(scope, artifact)
+              return workerFiling ? durableProofs.get(scope, artifact) : invoiceProofs.resolveEvidence()
+            },
+            ...(storage && {async readOriginal(scope, {artifactId}) {
+              return (await artifactsForTenant(scope.tenantId).get(artifactId, scope.organizationReference)).bytes
+            }})},
           ...(issuanceApproval ? {invoiceIssuing: {...invoiceProofs, requests: issuanceApproval.requests,
             repository: durableProofs,
             decodeManifest: bytes => JSON.parse(Buffer.from(bytes).toString()),
@@ -433,7 +487,7 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
             },
           }},
           artifacts, artifactsForTenant,
-          disclosureRepository: gateway.createFirestoreDocumentDisclosureRepository(database, prefix, disclosureKeys),
+          disclosureRepository: storage?.disclosures ?? gateway.createFirestoreDocumentDisclosureRepository(database, prefix, disclosureKeys),
           async recordWorkloadAccess(event) {assert.ok(event.actor.installationReference.startsWith('installation:'))},
           linkedDocuments: new gateway.LinkedDocumentManager({repository: linkRepository,
             async resolveProvider(source, provider, section, reference) {
@@ -1058,8 +1112,14 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
         await assert.rejects(erpClient.readDisclosedCheckoutReceipt(pdfGrant.id, ublGrant.id,
           {pdfArtifactId: pdfGrant.artifactId, manifestVersion: version}), {status: 404})
         await assert.rejects(run(), /No verified invoice matches/)
+        if (runVaultAccounting) {
+          const independent = openInvoiceVault(db).disclosures
+          assert.equal((await independent.get(ublGrant.id)).revoked, true)
+          assert.equal((await independent.get(pdfGrant.id)).revoked, false)
+          assert.equal((await restartedDb.collection(prefix + 'document_disclosures').get()).empty, true)
+        }
         t.diagnostic('ERPNext read back a ' + amount + ' ' + currency + ' draft with private originals and its ' + paymentStatus
-          + ' receipt. A retry returned the same draft.')
+          + (issued ? ' receipt.' : ' fixture receipt.') + ' A retry returned the same draft.')
       }
       if (deployedWorker) postDeliveryAccounting = readback
       else await readback()
