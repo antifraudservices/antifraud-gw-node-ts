@@ -1,4 +1,4 @@
-// Flow contract: render both document gateways for the two existing test namespaces. Each target has independent runtime mounts and an internal Service. Require immutable runtime and scanner images before rendering. Rendering has no cluster side effects.
+// Flow contract: render both document gateways for the two existing test namespaces. Each target has independent runtime mounts and an internal Service. Require immutable runtime and scanner images before rendering. Require immutable Gateway and private document source layers for the release image, and bind the installed entry point to both manifests by default. Rendering has no cluster side effects.
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
@@ -55,4 +55,27 @@ test('requires both image digests and an absolute source module on an approved t
     assert.throws(() => renderDocumentTestNetwork('personal', {...options, [key]: 'registry.example/image:latest'}), /digest/u)
   }
   assert.throws(() => renderDocumentTestNetwork('personal', {...options, sourceModule: 'source.mjs'}), /source module/u)
+})
+
+test('pins the Gateway and private authority images and selects the installed source by default', async () => {
+  const {renderDocumentImage} = await import('../deploy/test-network/render-document-image.mjs')
+  const {renderDocumentTestNetwork} = await import('../deploy/test-network/render-documents.mjs')
+  const privateAuthorityImage = 'registry.example/private/document-authority@sha256:' + 'c'.repeat(64)
+  const dockerfile = renderDocumentImage({gatewayImage, privateAuthorityImage})
+  assert.ok(dockerfile.includes('FROM ' + privateAuthorityImage + ' AS document-authority\n'))
+  assert.ok(dockerfile.includes('FROM ' + gatewayImage + '\n'))
+  assert.match(dockerfile, /^COPY --from=document-authority --chown=0:0 \/bundle\/ \/app\/document-authority\/$/mu)
+  assert.doesNotMatch(dockerfile, /^(ADD|ENV|ARG) /mu)
+  for (const profile of ['personal', 'professional']) {
+    const {items} = renderDocumentTestNetwork(profile, {gatewayImage, scannerImage})
+    const deployment = items.find(item => item.kind === 'Deployment')
+    const entry = deployment.spec.template.spec.containers[0].env
+      .find(({name}) => name === 'ANTIFRAUD_DOCUMENT_SOURCE_MODULE').value
+    assert.equal(entry, '/app/document-authority/index.mjs')
+    assert.ok(dockerfile.includes('RUN node --check ' + entry + '\n'))
+  }
+  for (const key of ['gatewayImage', 'privateAuthorityImage']) {
+    assert.throws(() => renderDocumentImage({gatewayImage, privateAuthorityImage,
+      [key]: 'registry.example/image:latest'}), /digest/u)
+  }
 })

@@ -1,15 +1,15 @@
 import {isAbsolute} from 'node:path'
+import {documentSourceEntry, immutableImageReference} from './render-document-image.mjs'
 
 const profiles = ['personal', 'professional']
-const imageDigest = /^[a-z0-9][a-z0-9.\-:/_]*@sha256:[a-f0-9]{64}$/u
 const socketDirectory = '/run/antifraud-scanner'
 const socketPath = socketDirectory + '/clamd.sock'
 const port = 8080
 
 /** Render only. An operator applies the output after the local and deployment gates pass. */
-export function renderDocumentTestNetwork(profile, {gatewayImage, scannerImage, sourceModule}) {
+export function renderDocumentTestNetwork(profile, {gatewayImage, scannerImage, sourceModule = documentSourceEntry}) {
   if (!profiles.includes(profile)) throw new TypeError('Unsupported Antifraud Test Network profile.')
-  if (![gatewayImage, scannerImage].every(image => typeof image === 'string' && imageDigest.test(image))) {
+  if (![gatewayImage, scannerImage].every(image => typeof image === 'string' && immutableImageReference.test(image))) {
     throw new TypeError('Gateway and scanner images require an immutable SHA-256 digest.')
   }
   if (typeof sourceModule !== 'string' || !isAbsolute(sourceModule)
@@ -86,6 +86,6 @@ export function renderDocumentTestNetwork(profile, {gatewayImage, scannerImage, 
 
 if (import.meta.main) {
   const [profile, gatewayImage, scannerImage, sourceModule, ...extra] = process.argv.slice(2)
-  if (extra.length) throw new TypeError('Use: render-documents.mjs PROFILE GATEWAY_IMAGE SCANNER_IMAGE SOURCE_MODULE')
+  if (extra.length) throw new TypeError('Use: render-documents.mjs PROFILE GATEWAY_IMAGE SCANNER_IMAGE [SOURCE_MODULE]')
   process.stdout.write(JSON.stringify(renderDocumentTestNetwork(profile, {gatewayImage, scannerImage, sourceModule}), null, 2) + '\n')
 }
