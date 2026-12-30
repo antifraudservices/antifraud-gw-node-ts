@@ -21,6 +21,7 @@
 // 20. Export an exact PDF signature annex through registered HTTPS in both paper sizes. Deny direct download, a wrong invoice version, missing export authority and a previously sealed result after issuer or holder withdrawal.
 
 // 21. Prepare one trusted offline file, recover all its exact encrypted chunks and deny an old authority revision or revoked holder.
+// 22. Stage, preview, read exact originals and submit the enrolled issuer proof through registered encrypted POST jobs. After approval withdrawal, withhold sealed reviews and receipts while retaining the committed buyer proof.
 import assert from 'node:assert/strict'
 import {execFileSync, spawn} from 'node:child_process'
 import {createServer as createHttpServer} from 'node:http'
@@ -61,6 +62,7 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
   const largeOfflinePackage = process.env.ANTIFRAUD_TEST_LARGE_OFFLINE_PACKAGE === 'true'
   const registeredOfflinePackage = process.env.ANTIFRAUD_TEST_REGISTERED_OFFLINE_PACKAGE === 'true'
   const registeredInvoiceAnnex = process.env.ANTIFRAUD_TEST_REGISTERED_INVOICE_ANNEX === 'true'
+  const registeredInvoiceIssuance = process.env.ANTIFRAUD_TEST_REGISTERED_INVOICE_ISSUANCE === 'true'
   const registeredInvoiceGrants = process.env.ANTIFRAUD_TEST_REGISTERED_INVOICE_GRANTS === 'true'
   const runAccounting = process.env.ANTIFRAUD_TEST_REAL_ERPNEXT === 'true'
   const zeroCheckout = process.env.ANTIFRAUD_TEST_ZERO_SANDBOX_CHECKOUT === 'true'
@@ -257,7 +259,7 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
   const gatewayRequests = []
   const tokenIssuer = 'https://issuer.example.invalid/'
   const tokenAudience = 'https://gateway.example.invalid/document-source'
-  const tokenKeys = (chRoot || registeredInvoiceUpload || registeredInvoiceLinks || registeredInvoiceGrants || registeredInvoiceAnnex || registeredOfflinePackage) && generateKeyPairSync('rsa', {modulusLength: 2048})
+  const tokenKeys = (registeredInvoiceIssuance || chRoot || registeredInvoiceUpload || registeredInvoiceLinks || registeredInvoiceGrants || registeredInvoiceAnnex || registeredOfflinePackage) && generateKeyPairSync('rsa', {modulusLength: 2048})
   const professionalRecipient = {tenantId: 'tenant:professional', organizationReference: 'org:clinic',
     employeeReference: 'employee:clinic', roleReference: 'role:clinician',
     assignmentReference: 'assignment:clinic', installationReference: 'installation:clinical'};
@@ -270,6 +272,13 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
   const recipientAudience = 'urn:example:professional-disclosure'
   const workloadAudience = 'urn:example:accounting-disclosure'
   const disclosureKeys = {encryptionKey: randomBytes(32), indexKey: randomBytes(32)}
+  const seller = {...buyer, tenantId: 'tenant:seller', organizationReference: issuerReference,
+    employeeReference: 'actor:seller', assignmentReference: 'assignment:seller', capabilities: ['invoice:issue-proof']}
+  const issuanceApproval = registeredInvoiceIssuance && gateway.createFirestoreInvoiceIssuanceApprovals(db, prefix,
+    disclosureKeys, {decodeManifest: bytes => JSON.parse(Buffer.from(bytes).toString()),
+      async authorizeApproval(decision) {return decision === 'decision:approved'},
+      async authorizeWithdrawal(decision) {return decision === 'decision:withdrawn'}})
+
   function issueToken(subject, aud = tokenAudience, scope = 'document:read-own document:disclose') {
     if (!tokenKeys) return subject
     const encoded = [{typ: 'at+jwt', alg: 'RS256', kid: 'oauth-source'},
@@ -332,10 +341,16 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
             async resolveWorkload(binding) {return recipients.get(binding.subject)},
           },
           invoiceIndexRepository: repository, invoiceProofs,
+          ...(issuanceApproval ? {invoiceIssuing: {...invoiceProofs, requests: issuanceApproval.requests,
+            repository: gateway.createFirestoreInvoiceProofRepository(database, prefix, disclosureKeys),
+            decodeManifest: bytes => JSON.parse(Buffer.from(bytes).toString()),
+            async resolveSignerKey() {return issuer.publicJWKey}}} : {}),
+
           invoiceCommunications: {firestore: database, prefix, ...(registeredInvoiceIndex ? {indexReads: true} : {}),
             ...(registeredInvoiceUpload ? {invoiceUploads: true} : {}),
             ...(registeredInvoiceLinks ? {invoiceLinks: true} : {}),
             ...(registeredInvoiceGrants ? {invoiceGrants: true} : {}),
+            ...(registeredInvoiceIssuance ? {invoiceIssuance: true} : {}),
             ...(registeredInvoiceAnnex ? {invoiceAnnex: true} : {}),
             ...(registeredOfflinePackage ? {invoiceOfflinePackages: {firestore: database, keys: packageKeys}} : {}),
             async resolveEnrollment(binding, actor) {
@@ -1196,6 +1211,118 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
     assert.equal((await restarted.post(retrieve, issued, buyerCredential)).status, 404)
     assert.equal((await restarted.post(retrieve, list, buyerCredential)).status, 404)
     assert.equal((await restarted.post(submit, revoke, buyerCredential)).status, 202)
+  })
+
+  if (issuanceApproval) await t.test('registers an exact invoice proof only through registered encrypted issuance jobs', async () => {
+    current = seller
+    try {
+      const participant = {tenantId: seller.tenantId, organizationReference: seller.organizationReference,
+        employeeReference: seller.employeeReference, assignmentReference: seller.assignmentReference}
+      const scope = {tenantId: buyer.tenantId, organizationReference: buyer.organizationReference}
+      assert.equal(await issuanceApproval.approve({decisionReference: 'decision:approved', request: {
+        participant, recipient: scope, invoiceReference, issuerReference, manifestBytes,
+        originals: documents.map(document => ({artifactId: document.contentId, origin: 'uploaded'})),
+        expiresAt: Date.now() + 60_000,
+      }}), true)
+      const credential = issueToken('buyer', tokenAudience, 'invoice:issue-proof')
+      const command = async (id, operation, method, fields = {}) => {
+        const message = freshMessage()
+        message.id = message.jti = randomUUID()
+        message.attachments[0].data.json.data = [{type: 'InvoiceIndex', id, meta: {...fields, request: {operation, method}}}]
+        return encrypt(await signRequest(message), sender, receiver)
+      }
+      const open = async request => {
+        const response = await restarted.post(retrieve, request, credential)
+        assert.equal(response.status, 200)
+        const decrypted = await cryptography.decryptJwe(JSON.parse(response.body).response,
+          {...sender.publicJWKey, dBytes: sender.secretKeyBytes})
+        const signedReply = Buffer.from(decrypted.decryptedBytes).toString()
+        assert.equal(await cryptography.verifyJws(signedReply, gatewaySigning.publicJWKey), true)
+        return cryptography.parseCompactJws(signedReply).payload
+      }
+      const submitJob = async request => assert.equal((await restarted.post(submit, request, credential)).status, 202)
+      const direct = '/v1/document-index/invoice-issuance/requests'
+      const headers = {authorization: 'Bearer ' + credential, 'content-type': 'application/json'}
+      const staged = await command(invoiceReference, 'stage-invoice-issuance', 'POST')
+      await submitJob(staged)
+      const {entry} = (await open(staged)).results[0]
+      assert.equal(entry.manifestVersion, version)
+      const list = await command('issuance-requests', 'list-invoice-issuance', 'GET')
+      await submitJob(list)
+      assert.deepEqual((await open(list)).results[0].page.entries, [entry])
+      assert.equal((await restarted.wire(direct, {method: 'GET', headers})).status, 404)
+      assert.equal((await restarted.wire(direct, {method: 'POST', headers, body: JSON.stringify({invoiceReference})})).status, 404)
+      assert.equal((await restarted.wire(direct.slice(0, -'/requests'.length) + '/' + entry.requestId + '/proofs',
+        {method: 'POST', headers, body: JSON.stringify({manifestVersion: version, proof})})).status, 404)
+      assert.equal((await restarted.wire(direct.slice(0, -'/requests'.length) + '/' + entry.requestId + '/signing-request', {method: 'GET', headers})).status, 404)
+      const review = await command(entry.requestId, 'prepare-invoice-issuance', 'GET')
+      await submitJob(review)
+      assert.equal((await open(review)).results[0].entry.manifestBytes, manifestBytes.length)
+      const reviewManifest = await command(entry.requestId, 'read-invoice-issuance-manifest', 'GET',
+        {manifestVersion: version, offset: 0})
+      await submitJob(reviewManifest)
+      assert.deepEqual(Buffer.from((await open(reviewManifest)).attachments[0].data.base64, 'base64'), manifestBytes)
+      const original = await command(entry.requestId, 'read-invoice-issuance-original', 'GET',
+        {artifactId: documents[0].contentId, manifestVersion: version, offset: 0})
+      await submitJob(original)
+      assert.deepEqual(Buffer.from((await open(original)).attachments[0].data.base64, 'base64'), pdfBytes.subarray(0, 32768))
+      const badOffset = await command(entry.requestId, 'read-invoice-issuance-original', 'GET',
+        {artifactId: documents[0].contentId, manifestVersion: version, offset: 1})
+      assert.equal((await restarted.post(submit, badOffset, credential)).status, 400)
+      const wrongVersion = await command(entry.requestId, 'read-invoice-issuance-original', 'GET',
+        {artifactId: documents[0].contentId, manifestVersion: hash(Buffer.from('other version')), offset: 0})
+      assert.equal((await restarted.post(submit, wrongVersion, credential)).status, 404)
+      const commit = await command(entry.requestId, 'commit-invoice-issuance', 'POST', {manifestVersion: version, proof})
+      await submitJob(commit)
+      assert.deepEqual((await open(commit)).results[0].receipt, {status: 'registered', manifestVersion: version})
+      await submitJob(commit)
+      const issuanceSdkRoot = process.env.ANTIFRAUD_TEST_ISSUANCE_SDK_ROOT
+      let sdk
+      if (issuanceSdkRoot) {
+        assert.ok(isAbsolute(issuanceSdkRoot))
+        const {AntifraudGatewayClient} = await import(pathToFileURL(join(issuanceSdkRoot, 'dist/index.js')).href)
+        const requests = []
+        sdk = new AntifraudGatewayClient({baseUrl: restarted.baseUrl, bearerCredential: async () => credential,
+          async fetch(url, options) {
+            requests.push([options.method, new URL(url).pathname])
+            return restarted.fetch(url, options)
+          },
+          invoiceCommunication: {
+            async seal(message) {
+              const application = {...message, jti: message.id, type: messageType, from, iss: from, to: [to], aud: audience,
+                client_id: client, iat: Math.floor(Date.now() / 1000), exp: Math.floor(Date.now() / 1000) + 90}
+              return encrypt(await signRequest(application), sender, receiver)
+            },
+            async openVerifiedReply(encrypted) {
+              const decrypted = await cryptography.decryptJwe(encrypted, {...sender.publicJWKey, dBytes: sender.secretKeyBytes})
+              const signedReply = Buffer.from(decrypted.decryptedBytes).toString()
+              assert.equal(await cryptography.verifyJws(signedReply, gatewaySigning.publicJWKey), true)
+              return cryptography.parseCompactJws(signedReply).payload
+            },
+          },
+        })
+        assert.deepEqual(await sdk.requestInvoiceIssuance(invoiceReference), entry)
+        assert.deepEqual((await sdk.listInvoiceIssuanceRequests()).entries, [entry])
+        const reviewed = await sdk.prepareInvoiceIssuance(entry.requestId, bytes => JSON.parse(Buffer.from(bytes).toString()))
+        assert.deepEqual(reviewed.payload, manifestBytes)
+        assert.deepEqual(reviewed.originals.map(document => document.original), [pdfBytes, ubl])
+        assert.deepEqual(await sdk.submitInvoiceIssuanceProof(reviewed, proof), {status: 'registered', manifestVersion: version})
+        assert.ok(requests.length >= 16)
+        assert.ok(requests.every(([method, path], index) => method === 'POST' && path === (index % 2 ? retrieve : submit)))
+        t.diagnostic('The SDK reassembled the review and exact multi-chunk originals using only encrypted POST.')
+      }
+      assert.equal(await issuanceApproval.withdraw({participant, invoiceReference, decisionReference: 'decision:withdrawn'}), true)
+      if (sdk) await assert.rejects(sdk.prepareInvoiceIssuance(entry.requestId, JSON.parse), {status: 404})
+
+      assert.equal((await restarted.post(retrieve, review, credential)).status, 404)
+      assert.equal((await restarted.post(retrieve, original, credential)).status, 404)
+      assert.equal((await restarted.post(retrieve, commit, credential)).status, 404)
+      const repository = gateway.createFirestoreInvoiceProofRepository(db, prefix, disclosureKeys)
+      assert.equal((await repository.get(scope, documents[0].contentId)).proof, proof)
+      assert.equal(await repository.get({...scope, tenantId: 'tenant:foreign'}, documents[0].contentId), undefined)
+    } finally {
+      current = buyer
+    }
   })
 
   if (registeredInvoiceAnnex) await t.test('pins the printable annex through the registered two-POST exchange', async () => {

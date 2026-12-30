@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add the opt-in encrypted invoice issuance Gateway profile. Revalidate staging, review and proof receipts on result polling, serve version-pinned chunks and deny direct issuance routes in that profile.
+
 - Add separately authorized issuance review manifest and version-pinned original reads in the Gateway manager, with exact-byte validation and current approval rechecks.
 
 - Verify that restarting the addressed intake Gateway preserves same-receipt replay and byte-exact buyer reads for both invoice representations and the payment receipt.

@@ -101,6 +101,19 @@ export class InvoiceIssuingManager {
     return requestSummary(current.requestId, current.context)
   }
 
+  async confirmStage(actor: WorkforceActor, invoiceReference: string, refresh: Reauthenticate) {
+    const participant = requireParticipant(actor)
+    if (!requestIdentifier.test(invoiceReference)) throw new InvoiceIssuingError('invalid')
+    const {requestId, context} = await this.#approved(participant, invoiceReference)
+    const entry = await this.deps.requests?.repository.get(participant, requestId)
+    if (entry?.requestId !== requestId || entry.invoiceReference !== invoiceReference) {
+      throw new InvoiceIssuingError('unavailable')
+    }
+    await this.#readOriginals(context)
+    await this.#requireCurrent(context, requestId, refresh)
+    return requestSummary(requestId, context)
+  }
+
   async list(actor: WorkforceActor, after: string | undefined, refresh: Reauthenticate) {
     const participant = requireParticipant(actor)
     if (after !== undefined && !cursorShape.test(after)) throw new InvoiceIssuingError('invalid')
@@ -163,11 +176,9 @@ export class InvoiceIssuingManager {
     if (result.status !== 'registered') {
       throw new InvoiceIssuingError(result.status === 'verification-failed' ? 'invalid' : result.status)
     }
-    const lookupIds = request.manifest.documents.filter(entry => entry.role === 'invoice-pdf' || entry.role === 'invoice-ubl')
+    const lookupIds = this.#proofRepresentations(request)
     try {
-      const readback = await Promise.all(lookupIds.map(entry => this.deps.repository.get(recipient, entry.contentId)))
-      if (readback.length === 2 && readback.every(entry => entry?.issuerReference === issuerReference
-        && entry.proof === proof && Buffer.from(entry.manifestBytes).equals(manifestBytes) && sameOriginals(entry.originals, originals))) {
+      if (await this.#hasExactProof(request, lookupIds, proof)) {
         await requireCurrentIssuance()
         if (this.synchronizeStandingAccess) {
           const representations = new Set(lookupIds.map(entry => entry.contentId))
@@ -181,6 +192,29 @@ export class InvoiceIssuingManager {
       // A committed proof survives a withheld receipt and can be recovered by an authorized retry.
     }
     throw new InvoiceIssuingError('unavailable')
+  }
+
+  async confirmSubmission(actor: WorkforceActor, id: string, manifestVersion: string, proof: string, refresh: Reauthenticate) {
+    if (typeof proof !== 'string' || proof.length > 16384 || !detached.test(proof)) throw new InvoiceIssuingError('invalid')
+    const request = await this.#resolve(actor, id)
+    if (request.version !== manifestVersion) throw new InvoiceIssuingError('unavailable')
+    await this.#readOriginals(request)
+    if (!await this.#hasExactProof(request, this.#proofRepresentations(request), proof)) {
+      throw new InvoiceIssuingError('unavailable')
+    }
+    await this.#requireCurrent(request, id, refresh)
+    return {status: 'registered' as const, manifestVersion}
+  }
+
+  #proofRepresentations(request: IssuingContext) {
+    return request.manifest.documents.filter(entry => entry.role === 'invoice-pdf' || entry.role === 'invoice-ubl')
+  }
+
+  async #hasExactProof(request: IssuingContext, representations: VerifiedManifest['manifest']['documents'], proof: string) {
+    const evidence = await Promise.all(representations.map(entry => this.deps.repository.get(request.recipient, entry.contentId)))
+    return evidence.length === 2 && evidence.every(entry => entry?.issuerReference === request.issuerReference
+      && entry.proof === proof && Buffer.from(entry.manifestBytes).equals(request.manifestBytes)
+      && sameOriginals(entry.originals, request.originals))
   }
 
   async #resolve(actor: WorkforceActor, id: string): Promise<IssuingContext> {

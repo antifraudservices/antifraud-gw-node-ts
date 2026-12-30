@@ -79,6 +79,7 @@ export type DocumentServiceSource = Readonly<{
     invoiceUploads?: true
     invoiceLinks?: true
     invoiceGrants?: true
+    invoiceIssuance?: true
     invoiceAnnex?: true
     invoiceOfflinePackages?: Readonly<{
       firestore: Parameters<typeof createFirestoreInvoiceOfflineExports>[0]
@@ -352,6 +353,11 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
         },
       } : {}),
     })
+    const invoiceIssuingManager = invoiceIssuing && new InvoiceIssuingManager(invoiceIssuing,
+      source.standingInvoiceDisclosures ? manager.applyStandingInvoiceRules.bind(manager) : undefined)
+    if (communicationSource?.invoiceIssuance && !invoiceIssuingManager?.hasAddressedRequests) {
+      throw new Error('Registered invoice issuance requires the addressed approval workflow.')
+    }
     const invoiceCommunications = communicationSource && invoiceProofVerification && new EncryptedInvoiceCommunicationExchange({
       jobs: new FirestoreInvoiceCommunicationJobs(communicationSource.firestore, communicationSource.prefix),
       verification: invoiceProofVerification,
@@ -362,6 +368,7 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
           communicationSource.invoiceOfflinePackages.keys),
       } : undefined,
       invoiceAnnex: communicationSource.invoiceAnnex && invoiceIndex ? {index: invoiceIndex, proofs: invoiceProofVerification} : undefined,
+      invoiceIssuance: communicationSource.invoiceIssuance ? invoiceIssuingManager : undefined,
       invoiceGrants: communicationSource.invoiceGrants && invoiceIndex ? {index: invoiceIndex, manager} : undefined,
       invoiceLinks: communicationSource.invoiceLinks && invoiceIndex ? {index: invoiceIndex, linkedDocuments} : undefined,
       invoiceUploads: communicationSource.invoiceUploads && invoiceIndex && artifactsForTenant
@@ -375,7 +382,7 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
         if (!authorization || !canUseRegisteredInvoiceSource(authorization.actor,
           communicationSource.settlements === true, communicationSource.receiptRecording === true,
           communicationSource.sectionReads === true, communicationSource.sectionUploads === true, communicationSource.invoiceUploads === true,
-          communicationSource.invoiceLinks === true, communicationSource.invoiceGrants === true)) {
+          communicationSource.invoiceLinks === true, communicationSource.invoiceGrants === true, communicationSource.invoiceIssuance === true)) {
           return undefined
         }
         const {actor, binding} = authorization
@@ -458,8 +465,7 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
     }
     const server = createServer(createAntifraudGatewayHttpHandler({
       artifacts, artifactsForTenant, linkedDocuments, invoiceIndex, addressedInvoiceIntake, invoiceProofVerification, admitDocumentUpload, sectionIndex,
-      invoiceIssuing: invoiceIssuing && new InvoiceIssuingManager(invoiceIssuing,
-        source.standingInvoiceDisclosures ? manager.applyStandingInvoiceRules.bind(manager) : undefined),
+      invoiceIssuing: invoiceIssuingManager,
       invoiceSettlements, invoiceCommunications,
       fulfillmentRequests: requests,
       fulfillmentSigning: signing && resolveRequest && new FulfillmentSigningManager({...signing, resolveRequest}),
