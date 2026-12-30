@@ -74,15 +74,15 @@ adapters can be supplied by the private module using the same profile.
 
 The renderer's paired `--firestore-project` and `--firestore-database`
 flags configure an explicit named cloud database. Use each profile's
-approved resource from the private deployment inventory. The Gateway opens
-the Firestore client with those settings and passes it as the third argument
-to the authority module's `createDocumentServiceSource(networkKind,
-persistence, firestore)` export. Use that exact client in
-`createFirestoreDocumentServiceSource` and for the module's document,
-session, invoice job and settlement storage. The source returns
-`documentFirestore` and closes the client on shutdown. Startup rejects a
-different client for the source, invoice jobs or settlements. A deployment
-without named database settings retains its existing client ownership.
+approved resource from the private deployment inventory. The document runtime
+passes the settings to the authority module's
+`createDocumentServiceSource(networkKind, persistence)` export. The
+Firestore adapter opens the named client through
+`openFirestoreDocumentStorage(persistence.documentFirestore)`. Use the same
+adapter for the module's document and session storage. Pass the adapter as
+`storage` to `createFirestoreDocumentServiceSource`. The source reports its
+database target and closes the client on shutdown. Startup rejects an adapter
+with a different target.
 
 Supply `communicationAuthority` from the deployment module. It authorizes
 registration changes and opens the approved custody reference for the
@@ -223,9 +223,13 @@ can serve both profiles when the approved authority bundle supports both and
 their runtime enrollment remains separate.
 
 The deployment fixes `ANTIFRAUD_DOCUMENT_INDEX_PROFILE` to `personal` or
-`professional`. Use the `collectionPrefix` supplied to the trusted document
-source for its Firestore adapters. The resulting prefixes are
-`antifraud_test_network_personal_` and `antifraud_test_network_professional_`.
+`professional`. Document storage uses the SOS Gateway `scoped-v2` naming
+contract, combining `DEPLOYMENT_ENV`, `NETWORK_MODE` and the stable
+`HOST_STORAGE_SCOPE`. The Test Network renderer emits the prefixes
+`staging_test-network_antifraud-personal__` and
+`staging_test-network_antifraud-professional__`. Pass the runtime's
+`collectionPrefix` to the authority's storage adapter for every protected
+index and job. The document runtime requires this scope at startup.
 Startup checks that the configured invoice jobs and settlement storage use
 the selected prefix. To enable settlement in a profile, supply
 `invoiceSettlementAuthority` when composing the named Firestore source.

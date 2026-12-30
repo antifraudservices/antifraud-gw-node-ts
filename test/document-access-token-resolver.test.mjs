@@ -200,7 +200,7 @@ test('real Gateway routes use signed tokens and current account bindings for an 
     },
   }
   const environment = {
-    ANTIFRAUD_RUNTIME: 'documents',
+    STORAGE_LAYOUT: 'scoped-v2', DEPLOYMENT_ENV: 'dev', NETWORK_MODE: 'test', HOST_STORAGE_SCOPE: 'document-fixture', ANTIFRAUD_RUNTIME: 'documents',
     ANTIFRAUD_NETWORK_KIND: 'local-network',
     ANTIFRAUD_TEST_NETWORK_ENABLED: 'true',
     ANTIFRAUD_DOCUMENT_SOURCE_MODULE: '/trusted/documents.mjs',
@@ -210,7 +210,7 @@ test('real Gateway routes use signed tokens and current account bindings for an 
     async openDocuments(path, networkKind, persistence) {
       assert.equal(path, '/trusted/documents.mjs')
       assert.equal(networkKind, 'local-network')
-      assert.equal(persistence.collectionPrefix, 'antifraud_test_network_')
+      assert.equal(persistence.collectionPrefix, 'dev_test_document-fixture__')
       return {
         authentication: config, linkedProviderAuthority, disclosureRepository: new InMemoryDocumentDisclosureRepository(),
         artifacts: {async get() { throw new Error('This test uses a provider original.') }, async put() {}},
@@ -271,7 +271,7 @@ test('real Gateway routes use signed tokens and current account bindings for an 
 
 test('a document runtime requires explicitly enabled persistence and a trusted admission module', async () => {
   const environment = {
-    ANTIFRAUD_RUNTIME: 'documents',
+    STORAGE_LAYOUT: 'scoped-v2', DEPLOYMENT_ENV: 'dev', NETWORK_MODE: 'test', HOST_STORAGE_SCOPE: 'document-fixture', ANTIFRAUD_RUNTIME: 'documents',
     ANTIFRAUD_NETWORK_KIND: 'local-network',
     ANTIFRAUD_TEST_NETWORK_ENABLED: 'true',
     ANTIFRAUD_DOCUMENT_SOURCE_MODULE: '/trusted/documents.mjs',
@@ -285,7 +285,7 @@ test('a document runtime requires explicitly enabled persistence and a trusted a
 
 test('rejects missing, incomplete or competing linked provider authority at startup', async () => {
   const {config} = fixture()
-  const environment = {ANTIFRAUD_RUNTIME: 'documents', ANTIFRAUD_NETWORK_KIND: 'local-network',
+  const environment = {STORAGE_LAYOUT: 'scoped-v2', DEPLOYMENT_ENV: 'dev', NETWORK_MODE: 'test', HOST_STORAGE_SCOPE: 'document-fixture', ANTIFRAUD_RUNTIME: 'documents', ANTIFRAUD_NETWORK_KIND: 'local-network',
     ANTIFRAUD_TEST_NETWORK_ENABLED: 'true', ANTIFRAUD_DOCUMENT_SOURCE_MODULE: '/trusted/documents.mjs'}
   const authority = {repository: new InMemoryLinkedDocumentRepository(),
     admissions: {async get() {}}, async openReader() {}}
@@ -308,7 +308,7 @@ test('rejects missing, incomplete or competing linked provider authority at star
 
 test('configured invoice Communications require proof and bind enrolled custody to the live document token', async t => {
   const {config, live} = fixture()
-  const environment = {ANTIFRAUD_RUNTIME: 'documents', ANTIFRAUD_NETWORK_KIND: 'local-network',
+  const environment = {STORAGE_LAYOUT: 'scoped-v2', DEPLOYMENT_ENV: 'dev', NETWORK_MODE: 'test', HOST_STORAGE_SCOPE: 'document-fixture', ANTIFRAUD_RUNTIME: 'documents', ANTIFRAUD_NETWORK_KIND: 'local-network',
     ANTIFRAUD_TEST_NETWORK_ENABLED: 'true', ANTIFRAUD_DOCUMENT_SOURCE_MODULE: '/trusted/documents.mjs'}
   const repository = new InMemoryInvoiceDocumentIndexRepository()
   const linkedDocuments = new LinkedDocumentManager({repository: new InMemoryLinkedDocumentRepository(), async resolveProvider() {}})
@@ -363,7 +363,7 @@ test('configured invoice Communications require proof and bind enrolled custody 
 
 test('refuses to combine managed invoice sender tokens with another sender authority', async () => {
   const {config} = fixture()
-  const environment = {ANTIFRAUD_RUNTIME: 'documents', ANTIFRAUD_NETWORK_KIND: 'local-network',
+  const environment = {STORAGE_LAYOUT: 'scoped-v2', DEPLOYMENT_ENV: 'dev', NETWORK_MODE: 'test', HOST_STORAGE_SCOPE: 'document-fixture', ANTIFRAUD_RUNTIME: 'documents', ANTIFRAUD_NETWORK_KIND: 'local-network',
     ANTIFRAUD_TEST_NETWORK_ENABLED: 'true', ANTIFRAUD_DOCUMENT_SOURCE_MODULE: '/trusted/documents.mjs'}
   const invoiceSender = {issuer, audience: 'urn:example:invoice-delivery', clients: ['supplier'], jwks, async resolveAdmission() {}}
   const linkedDocuments = new LinkedDocumentManager({repository: new InMemoryLinkedDocumentRepository(), async resolveProvider() {}})
@@ -388,7 +388,7 @@ test('rejects malformed, ambiguous and non-public issuer keys during document Ga
   const ec = ecPair.publicKey.export({format: 'jwk'})
   const tooShort = generateKeyPairSync('rsa', {modulusLength: 1024}).publicKey.export({format: 'jwk'})
   const environment = {
-    ANTIFRAUD_RUNTIME: 'documents', ANTIFRAUD_NETWORK_KIND: 'local-network',
+    STORAGE_LAYOUT: 'scoped-v2', DEPLOYMENT_ENV: 'dev', NETWORK_MODE: 'test', HOST_STORAGE_SCOPE: 'document-fixture', ANTIFRAUD_RUNTIME: 'documents', ANTIFRAUD_NETWORK_KIND: 'local-network',
     ANTIFRAUD_TEST_NETWORK_ENABLED: 'true', ANTIFRAUD_DOCUMENT_SOURCE_MODULE: '/trusted/documents.mjs',
   }
   const currentKey = jwks.keys[0]
@@ -475,7 +475,7 @@ test('requires separate trust and scope for an invoice workload token', async ()
 
 test('rejects hosted document storage without tenant selection', async () => {
   const {config} = fixture()
-  const environment = {ANTIFRAUD_RUNTIME: 'documents', ANTIFRAUD_NETWORK_KIND: 'test-network',
+  const environment = {STORAGE_LAYOUT: 'scoped-v2', DEPLOYMENT_ENV: 'dev', NETWORK_MODE: 'test-network', HOST_STORAGE_SCOPE: 'document-fixture', ANTIFRAUD_RUNTIME: 'documents', ANTIFRAUD_NETWORK_KIND: 'test-network',
     ANTIFRAUD_TEST_NETWORK_ENABLED: 'true', ANTIFRAUD_DOCUMENT_SOURCE_MODULE: '/trusted/documents.mjs'}
   await assert.rejects(createConfiguredAntifraudServer(environment, {
     async openDocuments() {
@@ -526,7 +526,7 @@ test('scopes retained invoice bytes and legacy readback to their admitted tenant
   await index.record(first, {artifactId: legacyId, origin: 'uploaded', classification: 'https://schema.org/Invoice',
     indexedAt: new Date().toISOString(), mediaType: 'application/pdf'})
   const runtime = await createConfiguredAntifraudServer({
-    ANTIFRAUD_RUNTIME: 'documents', ANTIFRAUD_NETWORK_KIND: 'local-network',
+    STORAGE_LAYOUT: 'scoped-v2', DEPLOYMENT_ENV: 'dev', NETWORK_MODE: 'test', HOST_STORAGE_SCOPE: 'document-fixture', ANTIFRAUD_RUNTIME: 'documents', ANTIFRAUD_NETWORK_KIND: 'local-network',
     ANTIFRAUD_TEST_NETWORK_ENABLED: 'true', ANTIFRAUD_DOCUMENT_SOURCE_MODULE: '/run/synthetic-documents.mjs',
   }, {
     async openDocuments() {
@@ -613,7 +613,7 @@ test('scopes retained invoice bytes and legacy readback to their admitted tenant
 
 test('refuses an indexed agreement source without the governed section index', async () => {
   const {config} = fixture()
-  const environment = {ANTIFRAUD_RUNTIME: 'documents', ANTIFRAUD_NETWORK_KIND: 'local-network',
+  const environment = {STORAGE_LAYOUT: 'scoped-v2', DEPLOYMENT_ENV: 'dev', NETWORK_MODE: 'test', HOST_STORAGE_SCOPE: 'document-fixture', ANTIFRAUD_RUNTIME: 'documents', ANTIFRAUD_NETWORK_KIND: 'local-network',
     ANTIFRAUD_TEST_NETWORK_ENABLED: 'true', ANTIFRAUD_DOCUMENT_SOURCE_MODULE: '/trusted/documents.mjs'}
   let closed = false
   await assert.rejects(async () => {
@@ -637,7 +637,7 @@ test('refuses an indexed agreement source without the governed section index', a
 
 test('requires explicit scanner configuration for hosted document processing', async () => {
   const {config} = fixture()
-  const environment = {ANTIFRAUD_RUNTIME: 'documents', ANTIFRAUD_NETWORK_KIND: 'test-network',
+  const environment = {STORAGE_LAYOUT: 'scoped-v2', DEPLOYMENT_ENV: 'dev', NETWORK_MODE: 'test-network', HOST_STORAGE_SCOPE: 'document-fixture', ANTIFRAUD_RUNTIME: 'documents', ANTIFRAUD_NETWORK_KIND: 'test-network',
     ANTIFRAUD_TEST_NETWORK_ENABLED: 'true', ANTIFRAUD_DOCUMENT_SOURCE_MODULE: '/trusted/documents.mjs'}
   let closed = false
   await assert.rejects(async () => {
@@ -660,7 +660,7 @@ test('requires explicit scanner configuration for hosted document processing', a
 test('requires a quota reservation before hosted document upload routes can open', async () => {
   const {config} = fixture()
   for (const networkKind of ['test-network', 'network']) {
-    const environment = {ANTIFRAUD_RUNTIME: 'documents', ANTIFRAUD_NETWORK_KIND: networkKind,
+    const environment = {STORAGE_LAYOUT: 'scoped-v2', DEPLOYMENT_ENV: 'dev', NETWORK_MODE: networkKind === 'production' || networkKind === 'network' ? 'network' : 'test-network', HOST_STORAGE_SCOPE: 'document-fixture', ANTIFRAUD_RUNTIME: 'documents', ANTIFRAUD_NETWORK_KIND: networkKind,
       ANTIFRAUD_TEST_NETWORK_ENABLED: 'true', ANTIFRAUD_PRODUCTION_ENABLED: 'true',
       ANTIFRAUD_DOCUMENT_SOURCE_MODULE: '/trusted/documents.mjs',
       ANTIFRAUD_DOCUMENT_SCAN_SOCKET: '/trusted/scanner.sock'}
@@ -694,7 +694,7 @@ test('requires a quota reservation before hosted document upload routes can open
 test('fails closed when a hosted invoice, document section or ERP workload lacks registered custody', async () => {
   const {config} = fixture()
   const artifacts = {async get() {}, async put() {}}
-  const environment = {ANTIFRAUD_RUNTIME: 'documents', ANTIFRAUD_NETWORK_KIND: 'test-network',
+  const environment = {STORAGE_LAYOUT: 'scoped-v2', DEPLOYMENT_ENV: 'dev', NETWORK_MODE: 'test-network', HOST_STORAGE_SCOPE: 'document-fixture', ANTIFRAUD_RUNTIME: 'documents', ANTIFRAUD_NETWORK_KIND: 'test-network',
     ANTIFRAUD_TEST_NETWORK_ENABLED: 'true', ANTIFRAUD_DOCUMENT_SOURCE_MODULE: '/trusted/documents.mjs',
     ANTIFRAUD_DOCUMENT_SCAN_SOCKET: '/trusted/clamd.sock'}
   const invoiceIndexRepository = new InMemoryInvoiceDocumentIndexRepository()
@@ -702,7 +702,7 @@ test('fails closed when a hosted invoice, document section or ERP workload lacks
   const invoiceCommunications = {
     firestore: {collection() {assert.fail('Startup must not touch committed storage.')},
       runTransaction() {assert.fail('Startup must not touch committed storage.')}},
-    prefix: 'antifraud_test_network_',
+    prefix: 'dev_test-network_document-fixture__',
     async resolveEnrollment() {assert.fail('Startup must not resolve a request enrollment.')},
   }
   let closed = 0
@@ -764,7 +764,7 @@ test('scans exact education originals supplied by the configured source before e
     await rm(work, {recursive: true, force: true})
   })
   const runtime = await createConfiguredAntifraudServer({
-    ANTIFRAUD_RUNTIME: 'documents', ANTIFRAUD_NETWORK_KIND: 'local-network',
+    STORAGE_LAYOUT: 'scoped-v2', DEPLOYMENT_ENV: 'dev', NETWORK_MODE: 'test', HOST_STORAGE_SCOPE: 'document-fixture', ANTIFRAUD_RUNTIME: 'documents', ANTIFRAUD_NETWORK_KIND: 'local-network',
     ANTIFRAUD_TEST_NETWORK_ENABLED: 'true', ANTIFRAUD_DOCUMENT_SOURCE_MODULE: '/trusted/documents.mjs',
     ANTIFRAUD_DOCUMENT_SCAN_SOCKET: path,
   }, {
@@ -853,10 +853,10 @@ test('scans exact education originals supplied by the configured source before e
 test('a named Personal deployment refuses jobs or settlement storage from another index profile', async () => {
   const {config} = fixture()
   const artifacts = {async get() {}, async put() {}}
-  const environment = {ANTIFRAUD_RUNTIME: 'documents', ANTIFRAUD_NETWORK_KIND: 'test-network',
+  const environment = {STORAGE_LAYOUT: 'scoped-v2', DEPLOYMENT_ENV: 'dev', NETWORK_MODE: 'test-network', HOST_STORAGE_SCOPE: 'document-fixture', ANTIFRAUD_RUNTIME: 'documents', ANTIFRAUD_NETWORK_KIND: 'test-network',
     ANTIFRAUD_TEST_NETWORK_ENABLED: 'true', ANTIFRAUD_DOCUMENT_INDEX_PROFILE: 'personal',
     ANTIFRAUD_DOCUMENT_SOURCE_MODULE: '/trusted/documents.mjs', ANTIFRAUD_DOCUMENT_SCAN_SOCKET: '/trusted/clamd.sock'}
-  const prefix = 'antifraud_test_network_professional_'
+  const prefix = 'dev_test-network_other-host__'
   let closed = 0
   for (const storage of [
     {invoiceCommunications: {prefix}},
@@ -865,7 +865,7 @@ test('a named Personal deployment refuses jobs or settlement storage from anothe
     await assert.rejects(createConfiguredAntifraudServer(environment, {async openDocuments(path, network, persistence) {
       assert.equal(path, environment.ANTIFRAUD_DOCUMENT_SOURCE_MODULE)
       assert.equal(network, 'test-network')
-      assert.equal(persistence.collectionPrefix, 'antifraud_test_network_personal_')
+      assert.equal(persistence.collectionPrefix, 'dev_test-network_document-fixture__')
       return {
         authentication: config, artifacts, artifactsForTenant: () => artifacts,
         reserveDocumentUpload: async () => assert.fail('Startup must not touch committed storage.'),
@@ -881,16 +881,15 @@ test('a named Personal deployment refuses jobs or settlement storage from anothe
 })
 
 test('a named Firestore document runtime refuses another authority database before serving', async () => {
-  const environment = {ANTIFRAUD_RUNTIME:'documents', ANTIFRAUD_NETWORK_KIND:'test-network',
+  const environment = {STORAGE_LAYOUT: 'scoped-v2', DEPLOYMENT_ENV: 'dev', NETWORK_MODE: 'test-network', HOST_STORAGE_SCOPE: 'document-fixture', ANTIFRAUD_RUNTIME:'documents', ANTIFRAUD_NETWORK_KIND:'test-network',
     ANTIFRAUD_TEST_NETWORK_ENABLED:'true', ANTIFRAUD_DOCUMENT_INDEX_PROFILE:'personal',
     ANTIFRAUD_DOCUMENT_SOURCE_MODULE:'/trusted/documents.mjs',
     ANTIFRAUD_DOCUMENT_FIRESTORE_PROJECT_ID:'test-documents-project',
     ANTIFRAUD_DOCUMENT_FIRESTORE_DATABASE_ID:'personal-documents-test'}
   let closed = 0
-  await assert.rejects(createConfiguredAntifraudServer(environment, {async openDocuments(_path,_network,persistence,firestore) {
-    assert.equal(firestore.databaseId, 'personal-documents-test')
+  await assert.rejects(createConfiguredAntifraudServer(environment, {async openDocuments(_path,_network,persistence) {
     assert.equal(persistence.documentFirestore.projectId, 'test-documents-project')
-    return {documentFirestore:{databaseId:'professional-documents-test'}, async close(){ closed++ }}
-  }}), /configured Firestore client/u)
+    return {documentStorageTarget:{projectId:'test-documents-project',databaseId:'professional-documents-test'}, async close(){ closed++ }}
+  }}), /configured database/u)
   assert.equal(closed, 1)
 })

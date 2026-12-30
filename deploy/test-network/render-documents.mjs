@@ -75,6 +75,10 @@ export function renderDocumentTestNetwork(profile, {
   const env = Object.entries({
     PORT: String(port),
     ANTIFRAUD_RUNTIME: 'documents',
+    STORAGE_LAYOUT: 'scoped-v2',
+    DEPLOYMENT_ENV: 'staging',
+    NETWORK_MODE: 'test-network',
+    HOST_STORAGE_SCOPE: name,
     ANTIFRAUD_NETWORK_KIND: 'test-network',
     ANTIFRAUD_DOCUMENT_INDEX_PROFILE: profile,
     ANTIFRAUD_TEST_NETWORK_ENABLED: 'true',

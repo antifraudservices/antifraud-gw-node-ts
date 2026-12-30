@@ -57,13 +57,14 @@ test('derives disjoint server-owned collection prefixes and disposable Demo rete
 
 test('isolates the two hosted document index profiles even on a shared backend', async () => {
   const hosted = {ANTIFRAUD_RUNTIME: 'documents', ANTIFRAUD_NETWORK_KIND: 'test-network',
-    ANTIFRAUD_TEST_NETWORK_ENABLED: 'true'}
-  const personal = resolveGatewayPersistenceProfile({...hosted, ANTIFRAUD_DOCUMENT_INDEX_PROFILE: 'personal'})
-  const professional = resolveGatewayPersistenceProfile({...hosted, ANTIFRAUD_DOCUMENT_INDEX_PROFILE: 'professional'})
+    ANTIFRAUD_TEST_NETWORK_ENABLED: 'true', STORAGE_LAYOUT:'scoped-v2',
+    DEPLOYMENT_ENV:'staging', NETWORK_MODE:'test-network'}
+  const personal = resolveGatewayPersistenceProfile({...hosted, HOST_STORAGE_SCOPE:'personal-gateway', ANTIFRAUD_DOCUMENT_INDEX_PROFILE: 'personal'})
+  const professional = resolveGatewayPersistenceProfile({...hosted, HOST_STORAGE_SCOPE:'professional-gateway', ANTIFRAUD_DOCUMENT_INDEX_PROFILE: 'professional'})
   assert.equal(personal.documentIndexProfile, 'personal')
   assert.equal(professional.documentIndexProfile, 'professional')
-  assert.equal(personal.collectionPrefix, 'antifraud_test_network_personal_')
-  assert.equal(professional.collectionPrefix, 'antifraud_test_network_professional_')
+  assert.equal(personal.collectionPrefix, 'staging_test-network_personal-gateway__')
+  assert.equal(professional.collectionPrefix, 'staging_test-network_professional-gateway__')
   const backend = new InMemoryGatewayDocumentBackend()
   const personalIndex = new NamespacedGatewayDocumentStore(backend, personal.collectionPrefix)
   const professionalIndex = new NamespacedGatewayDocumentStore(backend, professional.collectionPrefix)
@@ -75,10 +76,13 @@ test('isolates the two hosted document index profiles even on a shared backend',
   assert.throws(() => resolveGatewayPersistenceProfile({...hosted, ANTIFRAUD_DOCUMENT_INDEX_PROFILE: 'arbitrary'}), /document index profile/u)
   assert.throws(() => resolveGatewayPersistenceProfile({...hosted, ANTIFRAUD_NETWORK_KIND: 'demo',
     ANTIFRAUD_DOCUMENT_INDEX_PROFILE: 'personal'}), /document index profile/u)
+  for (const invalid of [{STORAGE_LAYOUT:'legacy-v1'}, {HOST_STORAGE_SCOPE:''}, {NETWORK_MODE:'network'}]) {
+    assert.throws(()=>resolveGatewayPersistenceProfile({...hosted, HOST_STORAGE_SCOPE:'personal-gateway', ...invalid}), /storage|network/u)
+  }
 })
 
 test('binds a managed named Firestore project and database to the selected document runtime', () => {
-  const hosted = {ANTIFRAUD_RUNTIME:'documents', ANTIFRAUD_NETWORK_KIND:'test-network',
+  const hosted = {STORAGE_LAYOUT: 'scoped-v2', DEPLOYMENT_ENV: 'dev', NETWORK_MODE: 'test-network', HOST_STORAGE_SCOPE: 'personal-gateway', ANTIFRAUD_RUNTIME:'documents', ANTIFRAUD_NETWORK_KIND:'test-network',
     ANTIFRAUD_TEST_NETWORK_ENABLED:'true', ANTIFRAUD_DOCUMENT_INDEX_PROFILE:'personal'}
   const project = {ANTIFRAUD_DOCUMENT_FIRESTORE_PROJECT_ID:'test-documents-project'}
   const database = {ANTIFRAUD_DOCUMENT_FIRESTORE_DATABASE_ID:'personal-documents-test'}

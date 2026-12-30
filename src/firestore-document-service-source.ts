@@ -1,9 +1,9 @@
-import type {Firestore} from '@google-cloud/firestore'
+import {Firestore} from '@google-cloud/firestore'
 import {decodeInvoiceDocumentManifest, verifyInvoiceDocumentManifest} from 'antifraud-data-utils-ts'
 import type {ICryptography} from 'antifraud-data-utils-ts/cryptography'
 import type {DocumentServiceSource} from './configured-server.js'
 import {
-  ConfidentialArtifactStore, FirestoreGatewayDocumentBackend, NamespacedGatewayDocumentStore,
+  ConfidentialArtifactStore, FirestoreGatewayDocumentBackend, NamespacedGatewayDocumentStore, isScopedVaultPrefix,
   type ConfidentialArtifactWallet, type GatewayPersistenceProfile,
 } from './demo-persistence.js'
 import {createFirestoreDocumentUploadQuota} from './document-upload-quota.js'
@@ -28,8 +28,16 @@ type InvoiceProofOptions = Pick<NonNullable<DocumentServiceSource['invoiceProofs
 type InvoiceIssuanceAuthority = Pick<Parameters<typeof createFirestoreInvoiceIssuanceApprovals>[3],
   'authorizeApproval' | 'authorizeWithdrawal'> & Pick<InvoiceIssuingDependencies, 'resolveSignerKey'>
 
+type FirestoreDocumentStorage = Readonly<{client: Firestore; target: NonNullable<GatewayPersistenceProfile['documentFirestore']>}>
+
+export function openFirestoreDocumentStorage(target: NonNullable<GatewayPersistenceProfile['documentFirestore']>): FirestoreDocumentStorage {
+  const settings = Object.freeze({...target})
+  return Object.freeze({client: new Firestore(settings), target: settings})
+}
+
 export type FirestoreDocumentServiceConfiguration = Omit<FirestoreInvoiceIntakeConfiguration, 'firestore' | 'prefix'> & Readonly<{
-  firestore: Firestore
+  firestore?: Firestore
+  storage?: FirestoreDocumentStorage
   persistence: GatewayPersistenceProfile
   wallet: ConfidentialArtifactWallet
   limitsFor: Parameters<typeof createFirestoreDocumentUploadQuota>[3]
@@ -47,14 +55,19 @@ export type FirestoreDocumentServiceConfiguration = Omit<FirestoreInvoiceIntakeC
 
 /** Compose the durable document adapters under the Gateway's named deployment profile. */
 export function createFirestoreDocumentServiceSource({
-  firestore, persistence, keys, trust, authority, wallet, limitsFor, openLinkedReader, cryptography, invoiceIssuerEnrollment,
+  firestore: injectedFirestore, storage, persistence, keys, trust, authority, wallet, limitsFor, openLinkedReader, cryptography, invoiceIssuerEnrollment,
   invoiceProofs, resolveInvoiceIntakeCustody, invoiceIssuanceAuthority, invoiceSettlementAuthority, communicationAuthority, invoiceCommunications,
 }: FirestoreDocumentServiceConfiguration) {
-  const {collectionPrefix: prefix, documentIndexProfile: profile, environment} = persistence
-  const namespace = environment === 'test-network' ? 'test_network' : environment
-  if (!persistence.enabled || persistence.disposable || environment === 'demo'
-    || (profile !== 'personal' && profile !== 'professional') || prefix !== `antifraud_${namespace}_${profile}_`) {
+  const {collectionPrefix: prefix, documentIndexProfile: profile, environment, documentFirestore: target} = persistence
+  if (!persistence.enabled || persistence.disposable || environment === 'demo' || prefix !== persistence.vaultScope + '__'
+    || (profile !== 'personal' && profile !== 'professional') || !isScopedVaultPrefix(prefix)) {
     throw new Error('Document service storage requires a named, enabled deployment profile.')
+  }
+  const firestore = storage?.client ?? injectedFirestore
+  if (!firestore || (storage && injectedFirestore)
+    || (target && (storage?.target.projectId !== target.projectId || storage.target.databaseId !== target.databaseId
+      || firestore.databaseId !== target.databaseId))) {
+    throw new Error('The Firestore storage adapter requires the configured database for the document profile.')
   }
   if (typeof cryptography?.verifyDetachedJws !== 'function'
     || typeof invoiceIssuerEnrollment?.resolveVerifiedIssuer !== 'function'
@@ -98,7 +111,7 @@ export function createFirestoreDocumentServiceSource({
   })
   const source = {
     ...intake.source,
-    documentFirestore: firestore,
+    documentStorageTarget: storage?.target,
     resolveInvoiceIntakeCustody,
     artifacts,
     disclosureRepository: createFirestoreDocumentDisclosureRepository(firestore, prefix, keys),

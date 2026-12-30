@@ -23,7 +23,7 @@ type ProtectedRow = ProtectedDataAES & Readonly<{deleteAfter: Date}>
 export function createFirestoreInvoiceOfflineExports(
   firestore: Pick<Firestore, 'collection' | 'batch' | 'runTransaction'>, prefix: string, keys: ProtectionKeys,
 ) {
-  if (!/^[a-z][a-z0-9_]{0,127}$/u.test(prefix)) throw new TypeError('Offline exports require a server-owned storage prefix.')
+  if (!/^[a-z][a-z0-9_-]{0,127}$/u.test(prefix)) throw new TypeError('Offline exports require a server-owned storage prefix.')
   if (keys.encryptionKey.byteLength !== 32 || keys.indexKey.byteLength !== 32
     || Buffer.from(keys.encryptionKey).equals(Buffer.from(keys.indexKey))) {
     throw new TypeError('Offline exports require separate 32-byte protection keys.')

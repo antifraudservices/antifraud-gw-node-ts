@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Require SOS Gateway scoped-v2 host naming for document storage and move named Firestore connection ownership to the Firestore adapter.
+
 - Bind each managed document Gateway to its explicitly configured named Firestore database and reject an authority that opens a different client for its index or jobs.
 
 - Record a fresh Stripe Sandbox professional Offer, unpaid and foreign controller denials, and the hosted Checkout form blocker.

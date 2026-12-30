@@ -19,7 +19,7 @@ export function createFirestoreProtectedDocumentIndex<Scope, Entry>(
     deleteAfter?(entry: Entry): Date
   }>,
 ) {
-  if (!/^[a-z][a-z0-9_]{0,127}$/u.test(collectionPrefix)
+  if (!/^[a-z][a-z0-9_-]{0,127}$/u.test(collectionPrefix)
     || keys.encryptionKey.byteLength !== 32 || keys.indexKey.byteLength !== 32
     || Buffer.from(keys.encryptionKey).equals(Buffer.from(keys.indexKey))) {
     throw new TypeError('Document index requires a governed collection and separate protection keys.')
