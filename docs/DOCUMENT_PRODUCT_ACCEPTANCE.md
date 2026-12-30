@@ -3273,6 +3273,25 @@ registered encrypted Communication exchange. The separately tested
 registered download serves signed originals after verification.
 
 
+**Registered manual upload.** The Gateway supports manual invoice filing
+through the registered Communication pair when
+`invoiceCommunications.invoiceUploads: true` and tenant-scoped original
+storage are configured. The source token needs `document:register` and the
+enrollment must still authorize `confidential-artifact:write`. The operation
+document contains one `InvoiceIndex` resource with ID `invoices` and logical
+method `POST` for operation `upload-indexed-invoice`. Its metadata carries the
+Schema.org document and file name. The original travels in the separate DIDComm
+attachment referenced by the same Communication.
+
+The Gateway enforces the document and attachment digests, limits the PDF to
+2 MiB and the XML to 700 KiB, and applies configured scanning and quota
+admission before writing. The encrypted reply carries the scoped index entry
+and exact original identifier and byte count. An exact retry reuses admission.
+Before releasing the reply, the Gateway rechecks the enrollment, the index
+entry and the exact original bytes. The direct invoice upload endpoint returns
+404 when this profile is enabled. Coordinate activation with an enrolled
+manual upload client.
+
 **Legacy compatibility path.** On a Gateway configured for registered
 invoice Communications, direct GET on
 `/v1/document-index/invoices/{artifactId}/verification` returns the same

@@ -1,3 +1,4 @@
+import {commitManualInvoiceOriginal} from './manual-invoice-upload-communication.js'
 import {renderInvoiceProofAnnex, type ProofAnnexPaper} from './document-proof-annex.js'
 import {AddressedInvoiceIntakeError, addressedInvoiceIntakePath, isSandboxCheckoutReceipt, type AddressedInvoiceIntake} from './addressed-invoice-intake.js'
 import {parseConfidentialArtifactInput} from './confidential-artifact-input.js'
@@ -14,7 +15,7 @@ import {EducationBookletExportError, educationBookletMediaType, type EducationBo
 import {AgreementProofError, agreementOfflineMediaType, type AgreementProofManager} from './agreement-proof-manager.js'
 import {invoiceOfflineCapability, invoiceOfflineMediaType, type InvoiceProofVerification} from './invoice-proof-verification.js'
 import {invoiceCommunicationPath, invoiceCommunicationResultPath, type EncryptedInvoiceCommunicationExchange} from './encrypted-invoice-communication-exchange.js'
-import {InvoiceIndexError, invoiceClassification, invoicePdfLimit, validateInvoiceOriginal, type IndexedInvoice, type InvoiceDocumentIndex} from './invoice-document-index.js'
+import {InvoiceIndexError, invoiceClassification, invoicePdfLimit, validateInvoiceOriginal, type InvoiceDocumentIndex} from './invoice-document-index.js'
 import {LinkedDocumentError, type LinkedDocumentManager} from './linked-document-manager.js'
 import {
   DocumentDisclosureError, type DocumentDisclosureManager, type DocumentDisclosureRecipient, type InvoiceWorkloadOperation,
@@ -1541,6 +1542,10 @@ async function handleGatewayRequest(
       }
       const parsed = parseConfidentialArtifactInput(body)
       const invoiceIndex = parsed.classification === invoiceClassification ? input.invoiceIndex : undefined
+      if (invoiceIndex && input.invoiceCommunications?.servesInvoiceUploads) {
+        response.setHeader('cache-control', 'no-store')
+        throw new InvoiceIndexError('unavailable')
+      }
       if (invoiceIndex && parsed.mediaType === 'application/pdf') {
         if (parsed.bytes.byteLength > invoicePdfLimit) throw new GatewayRequestError('Invoice PDF exceeds the upload limit.')
       } else if (byteLength > defaultJsonLimit) {
@@ -1554,34 +1559,17 @@ async function handleGatewayRequest(
         : undefined
       if (invoiceIndex) await refreshInvoiceActor('confidential-artifact:write')
       const artifacts = input.artifactsForTenant?.(actor.tenantId) ?? input.artifacts
-      const stored = await artifacts.put({
-        artifactId: parsed.artifactId,
-        organizationReference: actor.organizationReference,
-        mediaType: parsed.mediaType,
-        fileName: parsed.fileName,
-        bytes: parsed.bytes,
-        ...(invoiceIndex ? {retryExact: true} : {}),
-      })
-      let indexEntry: IndexedInvoice | undefined
-      let originalReadback: Readonly<{artifactId: string; byteCount: number}> | undefined
-      if (invoiceIndex) {
-        if (stored.artifactId !== parsed.artifactId || stored.byteCount !== parsed.bytes.byteLength) {
-          throw new InvoiceIndexError('unavailable')
-        }
-        const original = await artifacts.get(parsed.artifactId, actor.organizationReference)
-          .catch(() => {throw new InvoiceIndexError('unavailable')})
-        if (!original || original.mediaType !== parsed.mediaType || !Buffer.from(original.bytes).equals(parsed.bytes)) {
-          throw new InvoiceIndexError('unavailable')
-        }
-        originalReadback = {artifactId: parsed.artifactId, byteCount: original.bytes.byteLength}
-        const current = await refreshInvoiceActor('confidential-artifact:write')
-        indexEntry = await invoiceIndex.recordUploaded(current, stored.artifactId, parsed.mediaType)
-        await refreshInvoiceActor('confidential-artifact:write')
-      }
-      writeJson(response, 201, {
-        document: parsed.document, artifact: stored, ...(indexEntry ? {indexEntry, originalReadback} : {}),
-        ...(pdfVerification ? { pdfVerification } : {}),
-      })
+      const filed = invoiceIndex
+        ? await commitManualInvoiceOriginal(parsed, uploadActor, artifacts, invoiceIndex,
+          () => refreshInvoiceActor('confidential-artifact:write'))
+        : {artifact: await artifacts.put({
+          artifactId: parsed.artifactId,
+          organizationReference: actor.organizationReference,
+          mediaType: parsed.mediaType,
+          fileName: parsed.fileName,
+          bytes: parsed.bytes,
+        })}
+      writeJson(response, 201, {document: parsed.document, ...filed, ...(pdfVerification ? {pdfVerification} : {})})
       return
     }
 

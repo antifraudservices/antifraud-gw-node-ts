@@ -95,6 +95,18 @@ export class InvoiceDocumentIndex {
     return this.#record(source, artifactId, 'uploaded', requireInvoiceMediaType(mediaType))
   }
 
+  async confirmUploaded(actor: WorkforceActor, artifactId: string, expected: Original): Promise<IndexedInvoice> {
+    const source = requireScope(actor, 'confidential-artifact:write')
+    requireInvoiceId(artifactId)
+    const entry = await this.deps.repository.get(source, artifactId)
+    if (entry?.origin !== 'uploaded' || entry.mediaType !== expected.mediaType) throw new InvoiceIndexError('unavailable')
+    const original = await this.#original(source, artifactId, 'uploaded')
+    if (original.mediaType !== expected.mediaType || !Buffer.from(original.bytes).equals(expected.bytes)) {
+      throw new InvoiceIndexError('unavailable')
+    }
+    return publicInvoice(entry)
+  }
+
   async recordLinked(actor: WorkforceActor, artifactId: string, beforeRecord?: () => Promise<void>): Promise<IndexedInvoice> {
     const source = requireScope(actor, 'linked-document:register')
     requireInvoiceId(artifactId)

@@ -10,7 +10,7 @@ export type InvoiceCommunicationJobScope = Readonly<{
   recipientContext?: string
 }>
 
-type EncryptedRequest = Readonly<{messageId: string; ciphertext: string; expiresAt: number; enrollmentVersion: string; sectionUpload?: boolean}>
+type EncryptedRequest = Readonly<{messageId: string; ciphertext: string; expiresAt: number; enrollmentVersion: string; sectionUpload?: boolean; invoiceUpload?: boolean}>
 type EncryptedReply = Readonly<{ciphertext: string; resultDigest: string}>
 type Job = Readonly<{
   requestDigest: string
@@ -18,6 +18,7 @@ type Job = Readonly<{
   deleteAfter: Date
   ciphertext?: string
   sectionUpload?: true
+  invoiceUpload?: true
   parts?: Readonly<{count: number; digest: string}>
   lease?: Readonly<{tokenDigest: string; until: number}>
   reply?: EncryptedReply
@@ -25,6 +26,7 @@ type Job = Readonly<{
 
 export const maximumInvoiceCommunicationEnvelopeBytes = 128 * 1024
 export const maximumSectionUploadCommunicationEnvelopeBytes = 2 * 1024 * 1024
+export const maximumManualInvoiceUploadEnvelopeBytes = 6 * 1024 * 1024
 const partSize = 512 * 1024
 const lastFirestoreSecond = 253402300799
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex')
@@ -41,12 +43,18 @@ function validReply(reply: EncryptedReply | undefined): reply is EncryptedReply 
   return !!reply && isEncryptedEnvelope(reply.ciphertext) && typeof reply.resultDigest === 'string' && /^[0-9a-f]{64}$/u.test(reply.resultDigest)
 }
 
+function envelopeLimit(request: Pick<EncryptedRequest, 'sectionUpload' | 'invoiceUpload'>): number {
+  if (request.invoiceUpload === true) return maximumManualInvoiceUploadEnvelopeBytes
+  return request.sectionUpload === true ? maximumSectionUploadCommunicationEnvelopeBytes : maximumInvoiceCommunicationEnvelopeBytes
+}
+
 function requestDigest(request: EncryptedRequest) {
-  const limit = request.sectionUpload === true ? maximumSectionUploadCommunicationEnvelopeBytes : maximumInvoiceCommunicationEnvelopeBytes
+  const limit = envelopeLimit(request)
   if (!isEncryptedEnvelope(request.ciphertext, limit) || typeof request.enrollmentVersion !== 'string'
     || !request.enrollmentVersion || request.enrollmentVersion.length > 256) throw new TypeError('Invalid encrypted invoice Communication request.')
   const fields: Array<string | boolean> = [request.ciphertext, request.enrollmentVersion]
   if (request.sectionUpload === true) fields.push(true)
+  if (request.invoiceUpload === true) fields.push('invoice-upload')
   return sha256(JSON.stringify(fields))
 }
 
@@ -81,6 +89,8 @@ export class FirestoreInvoiceCommunicationJobs {
       }
       const deleteAfter = new Date(request.expiresAt * 1000)
       const job = {requestDigest: digest, expiresAt: request.expiresAt, deleteAfter}
+      const upload = {...(request.sectionUpload === true ? {sectionUpload: true as const} : {}),
+        ...(request.invoiceUpload === true ? {invoiceUpload: true as const} : {})}
       if (request.ciphertext.length > partSize) {
         const count = Math.ceil(request.ciphertext.length / partSize)
         for (let part = 0; part < count; part++) {
@@ -89,11 +99,10 @@ export class FirestoreInvoiceCommunicationJobs {
             part, ciphertext: request.ciphertext.slice(offset, offset + partSize), deleteAfter,
           })
         }
-        transaction.create(reference, { ...job, sectionUpload: true,
+        transaction.create(reference, { ...job, ...upload,
           parts: {count, digest: sha256(request.ciphertext)} } satisfies Job)
       } else {
-        transaction.create(reference, { ...job, ciphertext: request.ciphertext,
-          ...(request.sectionUpload === true ? {sectionUpload: true} : {}) } satisfies Job)
+        transaction.create(reference, { ...job, ...upload, ciphertext: request.ciphertext } satisfies Job)
       }
       return 'accepted'
     })
@@ -109,7 +118,7 @@ export class FirestoreInvoiceCommunicationJobs {
       if (!live(current, now) || current.reply !== undefined
         || (current.lease && (!validTime(current.lease.until) || current.lease.until > now))) return undefined
       let ciphertext = current.ciphertext
-      const limit = current.sectionUpload === true ? maximumSectionUploadCommunicationEnvelopeBytes : maximumInvoiceCommunicationEnvelopeBytes
+      const limit = envelopeLimit(current)
       if (current.parts !== undefined) {
         if (!this.#validParts(current)) return undefined
         const references = Array.from({length: current.parts.count}, (_, part) => this.#partReference(reference.id, part))
@@ -159,9 +168,9 @@ export class FirestoreInvoiceCommunicationJobs {
   }
 
   #validParts(job: Job): job is Job & Required<Pick<Job, 'parts'>> {
-    return job.sectionUpload === true && job.ciphertext === undefined && !!job.parts
+    return (job.sectionUpload === true || job.invoiceUpload === true) && job.ciphertext === undefined && !!job.parts
       && Number.isInteger(job.parts.count) && job.parts.count >= 2
-      && job.parts.count <= maximumSectionUploadCommunicationEnvelopeBytes / partSize
+      && job.parts.count <= envelopeLimit(job) / partSize
       && /^[a-f0-9]{64}$/u.test(job.parts.digest)
   }
 
