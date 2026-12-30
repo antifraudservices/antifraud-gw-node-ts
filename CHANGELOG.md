@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Bind each managed document Gateway to its explicitly configured named Firestore database and reject an authority that opens a different client for its index or jobs.
+
 - Record a fresh Stripe Sandbox professional Offer, unpaid and foreign controller denials, and the hosted Checkout form blocker.
 
 - Bind portal invoice Communication custody to the exact browser session that authorized the Gateway token and recheck it after opening custody.

@@ -1,5 +1,5 @@
 // Flow contract: environment prefixes and organization-bound confidential artifacts preserve independent readback.
-// Each verified organization keeps its own record even when another submits identical content.
+// Each verified organization keeps its own record even when another submits identical content. A managed document profile consumes an explicit named Firestore resource and rejects partial or default configuration.
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
@@ -75,6 +75,19 @@ test('isolates the two hosted document index profiles even on a shared backend',
   assert.throws(() => resolveGatewayPersistenceProfile({...hosted, ANTIFRAUD_DOCUMENT_INDEX_PROFILE: 'arbitrary'}), /document index profile/u)
   assert.throws(() => resolveGatewayPersistenceProfile({...hosted, ANTIFRAUD_NETWORK_KIND: 'demo',
     ANTIFRAUD_DOCUMENT_INDEX_PROFILE: 'personal'}), /document index profile/u)
+})
+
+test('binds a managed named Firestore project and database to the selected document runtime', () => {
+  const hosted = {ANTIFRAUD_RUNTIME:'documents', ANTIFRAUD_NETWORK_KIND:'test-network',
+    ANTIFRAUD_TEST_NETWORK_ENABLED:'true', ANTIFRAUD_DOCUMENT_INDEX_PROFILE:'personal'}
+  const project = {ANTIFRAUD_DOCUMENT_FIRESTORE_PROJECT_ID:'test-documents-project'}
+  const database = {ANTIFRAUD_DOCUMENT_FIRESTORE_DATABASE_ID:'personal-documents-test'}
+  assert.deepEqual(resolveGatewayPersistenceProfile({...hosted,...project,...database}).documentFirestore,
+    {projectId:'test-documents-project',databaseId:'personal-documents-test'})
+  for (const invalid of [{...hosted,...project}, {...hosted,...database}, {...hosted,...project,
+    ANTIFRAUD_DOCUMENT_FIRESTORE_DATABASE_ID:'(default)'}, {...project,...database}]) {
+    assert.throws(()=>resolveGatewayPersistenceProfile(invalid), /named Firestore/u)
+  }
 })
 
 test('stores only wallet-sealed artifact bytes and requires exact organization authorization', async () => {

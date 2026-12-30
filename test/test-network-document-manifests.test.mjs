@@ -1,4 +1,4 @@
-// Flow contract: render the two isolated document gateways with immutable inputs. Project a Google federation token only to the selected Gateway, using its own service account and a matching code-only ADC configuration. Verify the prerequisites in their exact namespaces and submit only a server dry run. A successful dry run with missing enrollment stays incomplete. Rendering and preflight persist no cluster resources.
+// Flow contract: render the two isolated document gateways with immutable inputs. Pass the exact named Firestore project and database to the Gateway alone. Project a Google federation token only to the selected Gateway, using its own service account and a matching code-only ADC configuration. Verify the prerequisites in their exact namespaces and submit only a server dry run. A successful dry run with missing enrollment stays incomplete. Rendering and preflight persist no cluster resources.
 import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
 import test from 'node:test'
@@ -6,6 +6,19 @@ import test from 'node:test'
 const gatewayImage = 'registry.example/antifraud/documents@sha256:' + 'a'.repeat(64)
 const scannerImage = 'registry.example/security/clamd@sha256:' + 'b'.repeat(64)
 const sourceModule = '/app/deployment/documents.mjs'
+
+test('sets the selected named Firestore target only on the document Gateway', async () => {
+  const {renderDocumentTestNetwork} = await import('../deploy/test-network/render-documents.mjs')
+  const {items} = renderDocumentTestNetwork('personal', {gatewayImage, scannerImage,
+    firestore: {projectId:'test-documents-project', databaseId:'personal-documents-test'}})
+  const [gateway, scanner] = items.find(item=>item.kind==='Deployment').spec.template.spec.containers
+  const env = Object.fromEntries(gateway.env.map(({name, value})=>[name,value]))
+  assert.equal(env.ANTIFRAUD_DOCUMENT_FIRESTORE_PROJECT_ID,'test-documents-project')
+  assert.equal(env.ANTIFRAUD_DOCUMENT_FIRESTORE_DATABASE_ID,'personal-documents-test')
+  assert.ok(!scanner.env?.some(entry=>entry.name.startsWith('ANTIFRAUD_DOCUMENT_FIRESTORE_')))
+  assert.throws(()=>renderDocumentTestNetwork('personal',{gatewayImage,scannerImage,
+    firestore: {projectId:'test-documents-project', databaseId:'(default)'}}), /named Firestore/u)
+})
 
 test('uses the existing OVH credential mount contract without exposing the token to the scanner', async () => {
   const {renderDocumentTestNetwork} = await import('../deploy/test-network/render-documents.mjs')

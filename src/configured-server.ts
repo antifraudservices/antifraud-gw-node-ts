@@ -59,6 +59,7 @@ type LinkedDocumentSourceConfiguration =
 
 /** Server-owned adapters for enrollment, disclosure storage, and approved original retrieval. */
 export type DocumentServiceSource = Readonly<{
+  documentFirestore?: Firestore
   authentication: Parameters<typeof createDocumentAccessTokenResolvers>[0]
   artifacts: ConfidentialArtifactRepository
   artifactsForTenant?(tenantId: string): ConfidentialArtifactRepository
@@ -117,17 +118,17 @@ type ManagedInvoiceDeliverySource = Omit<Extract<AddressedInvoiceIntakeSource, {
   }}>
 
 type OpenDocuments = (
-  modulePath: string, networkKind: AuthorityNetwork, persistence: GatewayPersistenceProfile,
+  modulePath: string, networkKind: AuthorityNetwork, persistence: GatewayPersistenceProfile, firestore?: Firestore,
 ) => Promise<DocumentServiceSource>
 
-async function openDocuments(modulePath: string, networkKind: AuthorityNetwork, persistence: GatewayPersistenceProfile) {
+async function openDocuments(modulePath: string, networkKind: AuthorityNetwork, persistence: GatewayPersistenceProfile, firestore?: Firestore) {
   const module: {createDocumentServiceSource?: (
-    networkKind: AuthorityNetwork, persistence: GatewayPersistenceProfile,
+    networkKind: AuthorityNetwork, persistence: GatewayPersistenceProfile, firestore?: Firestore,
   ) => Promise<DocumentServiceSource>} = await import(pathToFileURL(modulePath).href)
   if (typeof module.createDocumentServiceSource !== 'function') {
     throw new Error('Configured document source must export createDocumentServiceSource.')
   }
-  return module.createDocumentServiceSource(networkKind, persistence)
+  return module.createDocumentServiceSource(networkKind, persistence, firestore)
 }
 
 function configureLinkedDocuments(source: LinkedDocumentSourceConfiguration): LinkedDocumentManager {
@@ -158,9 +159,15 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
   if (network.networkKind !== 'local-network' && (environment.FIRESTORE_EMULATOR_HOST || process.env.FIRESTORE_EMULATOR_HOST)) {
     throw new Error('A hosted document Gateway requires managed persistence.')
   }
-  const source = await open(modulePath, network.networkKind, persistence)
+  const firestore = persistence.documentFirestore && new Firestore(persistence.documentFirestore)
+  let pendingSource: DocumentServiceSource | undefined
   try {
+    const source = pendingSource = await open(modulePath, network.networkKind, persistence, firestore)
     const storageScopes = [source?.invoiceCommunications, source?.invoiceSettlements]
+    if (firestore && (source?.documentFirestore !== firestore || firestore.databaseId !== persistence.documentFirestore?.databaseId
+      || storageScopes.some(scope => scope && scope.firestore !== firestore))) {
+      throw new Error('The document authority must use the configured Firestore client for its index and jobs.')
+    }
     if (persistence.documentIndexProfile
       && storageScopes.some(scope => scope && scope.prefix !== persistence.collectionPrefix)) {
       throw new Error('Configured document storage belongs to a different document index profile.')
@@ -518,7 +525,13 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
     }))
     return {server, runtime: 'documents', close: closeRuntime(server, () => source.close(), async () => undefined)}
   } catch (error) {
-    if (typeof source?.close === 'function') await source.close()
+    try {
+      if (typeof pendingSource?.close === 'function') await pendingSource.close()
+    } finally {
+      if (firestore && (pendingSource?.documentFirestore !== firestore || typeof pendingSource.close !== 'function')) {
+        await firestore.terminate()
+      }
+    }
     throw error
   }
 }

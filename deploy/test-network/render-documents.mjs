@@ -46,7 +46,7 @@ function renderGoogleFederation(metadata, {provider, serviceAccount} = {}) {
 
 /** Render only. An operator applies the output after the local and deployment gates pass. */
 export function renderDocumentTestNetwork(profile, {
-  gatewayImage, scannerImage, sourceModule = documentSourceEntry, googleFederation,
+  gatewayImage, scannerImage, sourceModule = documentSourceEntry, googleFederation, firestore,
 }) {
   if (!profiles.includes(profile)) throw new TypeError('Unsupported Antifraud Test Network profile.')
   if (![gatewayImage, scannerImage].every(image => typeof image === 'string' && immutableImageReference.test(image))) {
@@ -55,6 +55,11 @@ export function renderDocumentTestNetwork(profile, {
   if (typeof sourceModule !== 'string' || !isAbsolute(sourceModule)
     || !/\.m?js$/u.test(sourceModule) || /[\p{Cc}\s]/u.test(sourceModule)) {
     throw new TypeError('An absolute document source module from the release image is required.')
+  }
+  if (firestore !== undefined && (typeof firestore?.projectId !== 'string' || typeof firestore.databaseId !== 'string'
+    || !/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/u.test(firestore.projectId)
+    || !/^[a-z][a-z0-9-]{2,61}[a-z0-9]$/u.test(firestore.databaseId))) {
+    throw new TypeError('An explicit project and named Firestore database are required.')
   }
 
   const name = 'antifraud-' + profile
@@ -77,6 +82,10 @@ export function renderDocumentTestNetwork(profile, {
     ANTIFRAUD_DOCUMENT_SCAN_SOCKET: socketPath,
     ANTIFRAUD_ENROLLMENT_DIR: enrollmentPath,
   }).map(([name, value]) => ({name, value}))
+  if (firestore) env.push(
+    {name: 'ANTIFRAUD_DOCUMENT_FIRESTORE_PROJECT_ID', value: firestore.projectId},
+    {name: 'ANTIFRAUD_DOCUMENT_FIRESTORE_DATABASE_ID', value: firestore.databaseId},
+  )
   if (federation) env.push(federation.env)
   const scannerSocket = {name: 'scanner-socket', mountPath: socketDirectory}
   return {apiVersion: 'v1', kind: 'List', items: [
@@ -165,6 +174,8 @@ if (import.meta.main) {
     preflight: {type: 'string'},
     'google-federation': {type: 'string'},
     'google-service-account': {type: 'string'},
+    'firestore-project': {type: 'string'},
+    'firestore-database': {type: 'string'},
   }})
   const context = values.preflight
   const preflight = context !== undefined
@@ -173,10 +184,12 @@ if (import.meta.main) {
   const serviceAccount = values['google-service-account']
   if (extra.length || (preflight && (!context || context.startsWith('-'))) ||
     (serviceAccount !== undefined && provider === undefined)) {
-    throw new TypeError('Use: render-documents.mjs [--preflight CONTEXT] [--google-federation PROVIDER [--google-service-account EMAIL]] PROFILE GATEWAY_IMAGE SCANNER_IMAGE [SOURCE_MODULE]')
+    throw new TypeError('Use: render-documents.mjs [--preflight CONTEXT] [--google-federation PROVIDER [--google-service-account EMAIL]] [--firestore-project PROJECT --firestore-database DATABASE] PROFILE GATEWAY_IMAGE SCANNER_IMAGE [SOURCE_MODULE]')
   }
   const images = {gatewayImage, scannerImage, sourceModule,
-    ...(provider === undefined ? {} : {googleFederation: {provider, serviceAccount}})}
+    ...(provider === undefined ? {} : {googleFederation: {provider, serviceAccount}}),
+    ...(values['firestore-project'] === undefined && values['firestore-database'] === undefined ? {}
+      : {firestore: {projectId: values['firestore-project'], databaseId: values['firestore-database']}})}
   const output = preflight
     ? await preflightDocumentTestNetwork(profile, images, (command, input) => {
       const result = spawnSync('kubectl', ['--context=' + context, '--request-timeout=15s', ...command],
