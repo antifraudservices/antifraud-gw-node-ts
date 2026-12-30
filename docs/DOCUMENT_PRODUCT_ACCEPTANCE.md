@@ -3909,6 +3909,23 @@ issued invoice use that exact encounter. The local test read back the same
 reference from the submitted Claim and recovered the signed original and the
 unsigned FHIR R4 and R5 projections through both portal handlers.
 
+A later run on 30 December 2026 reused the exact browser attachment
+from the pending-payer acceptance in CH Professional `84338807`.
+The payer still held the eligibility request when the start-care operation
+returned. The browser released the simulated outage and then read the
+persisted Task back. The downstream clinical fixture used the same patient,
+clinic, service request and Encounter. It refused billing before that
+Encounter was finished. The actual billing worker and synthetic payer
+committed the Claim and adjudication for that Encounter, and both health
+portals reopened the clinic's signed original and the corresponding
+settlement. The registered Gateway exercised direct payment, reimbursement,
+deductible, coinsurance and maximum out-of-pocket cases. Both portals
+delivered separate unsigned FHIR R4 and R5 views linked to the original.
+The composed run passed four tests using Antifraud Node candidate
+`f0890f2` and SOS Node candidate `a298a1f` with FHIR Data Utils `0.8.8`.
+The payer and clinical system were synthetic. Partner and Test Network
+acceptance remain open.
+
 The 2026-12-30 UTC recheck with Antifraud Node candidate `57a1a95` reused
 the browser's persisted Task handoff with the synthetic clinical system
 and payer. It recovered the signed PDF and unsigned FHIR R4 and R5 views

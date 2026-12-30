@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Record the browser-to-settlement emergency run using the exact clinical handoff generated while the payer was still pending.
+
 - Verify both invoice browsers with issued portal credentials and deny the same credentials at the Gateway after revoking the portal sessions.
 
 - Wire the hosted document profile to a pinned Cloud KMS access-token signer and its own live portal session admissions.
