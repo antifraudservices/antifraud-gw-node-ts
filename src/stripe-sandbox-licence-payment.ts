@@ -13,12 +13,36 @@ type StripeCheckoutBinding = Readonly<{
   currency: string
 }>
 
+export type StripeOpenCheckoutBinding = StripeCheckoutBinding & Readonly<{quantity: number}>
+
 type PaymentDecision = Readonly<{decisionReference: string; expiresAt: number}>
 
 /** Independently verify the exact paid SOS Offer with the authorized Sandbox adapter. */
 export async function verifyPaidStripeCheckout(expected: StripeCheckoutBinding, credential: string, request = globalThis.fetch) {
+  const {checkoutSessionId} = expected
+  const session = await readExactStripeCheckout(expected, credential, request)
+  if (session.status !== 'complete' || session.payment_status !== 'paid') {
+    throw new Error('Stripe Sandbox Checkout does not match the issued professional licence Order.')
+  }
+  return checkoutSessionId
+}
+
+/** Independently verify an open Sandbox quote before releasing its Checkout address. */
+export async function verifyOpenStripeCheckout(expected: StripeOpenCheckoutBinding, credential: string, request = globalThis.fetch) {
+  const {quantity, checkoutSessionId} = expected
+  if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > 100) {
+    throw new TypeError('An exact open Sandbox checkout binding is required.')
+  }
+  const session = await readExactStripeCheckout(expected, credential, request)
+  if (session.status !== 'open' || session.payment_status !== 'unpaid' || session.metadata?.quantity !== String(quantity)) {
+    throw new Error('Stripe Sandbox Checkout does not match the open professional licence Offer.')
+  }
+  return checkoutSessionId
+}
+
+async function readExactStripeCheckout(expected: StripeCheckoutBinding, credential: string, request: typeof globalThis.fetch) {
   if (!matches(testCredential, credential)) throw new TypeError('A Stripe test credential is required.')
-  if (!isValidBinding(expected)) throw new TypeError('An exact paid Sandbox checkout binding is required.')
+  if (!isValidBinding(expected)) throw new TypeError('An exact Sandbox checkout binding is required.')
   const {checkoutSessionId, offerId, tenantId, amountTotalMinor, currency} = expected
   const result = await request('https://api.stripe.com/v1/checkout/sessions/' + checkoutSessionId, {
     method: 'GET', redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(10_000),
@@ -30,12 +54,11 @@ export async function verifyPaidStripeCheckout(expected: StripeCheckoutBinding, 
   }
   const session = await result.json()
   if (session?.id !== checkoutSessionId || session.livemode !== false || session.mode !== 'payment'
-    || session.status !== 'complete' || session.payment_status !== 'paid' || session.client_reference_id !== tenantId
-    || session.metadata?.offerId !== offerId || session.amount_total !== amountTotalMinor
-    || session.currency !== currency.toLowerCase()) {
-    throw new Error('Stripe Sandbox Checkout does not match the issued professional licence Order.')
+    || session.client_reference_id !== tenantId || session.metadata?.offerId !== offerId
+    || session.amount_total !== amountTotalMinor || session.currency !== currency.toLowerCase()) {
+    throw new Error('Stripe Sandbox Checkout does not match the expected professional licence binding.')
   }
-  return checkoutSessionId
+  return session
 }
 
 /** Compose the issuer's independently governed approval with a read of its exact Stripe payment. */

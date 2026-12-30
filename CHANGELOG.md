@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Support an issuer check of a freshly created open Stripe Sandbox offer before releasing Checkout to the enrolled buyer.
+
 - Map reusable security evidence for shared portal and Gateway components and the verification required for each deployed Antifraud boundary.
 
 - Document the proposed missed-appointment invoice and travel reimbursement. Verify that the Claim and invoice keep the separately assigned clinical Encounter from the local browser run.
