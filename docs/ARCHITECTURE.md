@@ -423,6 +423,15 @@ before the verified tenant and organization delimit access to records.
 The scope comes from server configuration. The document profile selects the
 product surface and the database adapter selects the physical backend.
 
+The invoice Vault is opened inside each document Gateway process. Personal
+and Professional each use a configured host scope and their own admitted
+organizations. They reuse the SOS Gateway repository contract and tested
+PostgreSQL adapter. A portal BFF requests an authorized invoice from its
+Gateway through the SDK and encrypted Communication transport. Its own
+session or profile storage is separate from the invoice Vault. Connect
+Health invoice projections also read from the document Gateway while the
+clinical index remains with its health provider's Gateway.
+
 Confidential Storage owns the protected originals and indexed metadata.
 The Gateway opens its document authority under the configured host scope.
 The deployment source opens the named Firestore database for enrollment,

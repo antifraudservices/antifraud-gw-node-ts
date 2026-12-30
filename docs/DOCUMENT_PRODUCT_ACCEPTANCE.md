@@ -4311,6 +4311,22 @@ Vault fixture and the archived-Order options above. Pass the Sandbox
 Checkout ID and credential via the private test environment. The browser
 start and ERPNext import for a newly paid Order remain separate gates.
 
+The mounted licence worker also supports the isolated PostgreSQL Vault
+composition. Its buyer starts with an empty invoice index and proof store.
+The worker reads the current Stripe Sandbox payment and files the three
+exact originals with separate issuer and buyer custody. Independent Vault
+readback verifies the approval, the signed invoice, three delivery receipts
+and the checkout association before the accounting client starts.
+
+For the archived-draft regression, set
+`ANTIFRAUD_TEST_ARCHIVED_ERP_DRAFT_CONFLICT=true` only for a previously paid
+Order with a known ERPNext draft from another signed version. The test
+independently reads that draft, verifies all three exact originals through
+the Gateway, checks that ERPNext refuses the conflicting import and rereads
+the unchanged draft. Revoking the UBL also withholds the checkout receipt
+from the accounting installation. The normal paid profile requires a
+successful and idempotent ERPNext import.
+
 A follow-up reopened the same paid Sandbox session directly from Stripe and
 started with no issuance approval for that invoice. The Professional worker's
 first delivery attempt was blocked before any filing request. Once the
