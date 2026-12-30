@@ -169,6 +169,18 @@ when reusing it. The Gateway checks the live session and assignment again
 when the token is used. Configure the registered Communication custody
 separately for the same subject, portal client and assignment.
 
+Export the result of `enrollment.openPortalInvoiceCustodyResolver` as
+`resolveInvoiceCommunication(cookie, token)` in the private portal module.
+Its per-client opener supplies the registered SDK request sealer and reply
+verifier for the exact verified assignment. The resolver reuses the
+profile's browser session registry and Gateway token verification. It opens
+custody only after matching the token's admission to the exact browser
+session, and checks the admission again after the opener returns. A second
+browser session for the same subject cannot reuse the bearer from the first.
+Export the issuer returned by `enrollment.openPortalSourceIssuer` separately
+as `resolveDocumentSession`. The deployment supplies the assignment
+authority and custody implementation.
+
 ### Compose the release image
 
 The public Gateway image supplies the executable and its runtime dependencies.

@@ -156,6 +156,12 @@ export function createFirestoreDocumentAccessAdmissions(
     admitRecipient: (admission: RecipientAdmission) => admitAccounting(admission, 'recipient'),
     admitPortalSource: (admission: SourceAdmission & PortalSession) =>
       admitSource(admission, portalSessionReference(admission.sessionReference)),
+    async confirmPortalSourceBinding(binding: DocumentAccessTokenBinding, sessionReference: string) {
+      const scope = {kind: 'source' as const, binding: safeBinding(binding)}
+      const entry = await currentAdmission(scope)
+      return entry?.kind === 'source' && 'sessionReference' in entry && entry.sessionReference === sessionReference
+        && await isCurrentPortalSession(entry) && !await isRevoked(scope) && entry.expiresAt > now()
+    },
     admitPortalRecipient: (admission: RecipientAdmission & PortalSession) =>
       admitAccounting(admission, 'recipient', portalSessionReference(admission.sessionReference)),
     admitWorkload: (admission: RecipientAdmission) => admitAccounting(admission, 'workload'),

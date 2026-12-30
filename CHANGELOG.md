@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Bind portal invoice Communication custody to the exact browser session that authorized the Gateway token and recheck it after opening custody.
+
 - Render separate OVH workload federation mounts for document Gateways so Firestore and KMS can use expiring Kubernetes tokens.
 
 - Check named registry and enrollment prerequisites in the selected Test Network namespace and run Kubernetes admission without persisting resources.
