@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Exercise the Professional worker with a paid SOS invoice, installed SDK candidate, authorized issuer and buyer, registered proof, exact receipt readback and subsequent real ERPNext import.
+
 - Add the opt-in encrypted invoice issuance Gateway profile. Revalidate staging, review and proof receipts on result polling, serve version-pinned chunks and deny direct issuance routes in that profile.
 
 - Add separately authorized issuance review manifest and version-pinned original reads in the Gateway manager, with exact-byte validation and current approval rechecks.

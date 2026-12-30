@@ -2001,8 +2001,16 @@ approval denied retrieval of the stored review, original and registration
 reply while preserving the committed buyer proof. The Node SDK candidate
 selected this transport when supplied with registered custody, rebuilt
 the manifest and multi-chunk originals, and recovered the same proof.
-The Professional worker still needs to use the encrypted seller connection. The OVH portal also
-requires the deployment-owned
+The Professional worker connects the seller and buyer through their
+registered custody bindings and checks SDK support before Checkout. It
+filed a previously paid SOS Order from the local Stripe Sandbox run,
+registered the proof through encrypted HTTPS, and read back the exact
+three originals before confirming. The ERPNext worker then imported the
+same PDF, UBL and receipt and returned the same draft on replay. The
+local test used an installed immutable SDK candidate and independently
+scoped synthetic issuer and buyer authorization. It withheld filing
+after the seller enrollment was withdrawn. The OVH portal requires the
+deployment-owned
 `PROFESSIONAL_STRIPE_INVOICE_AUTHORITY_MODULE` to resolve the enrolled
 seller, signing authority and buyer before a paid Checkout can proceed.
 
