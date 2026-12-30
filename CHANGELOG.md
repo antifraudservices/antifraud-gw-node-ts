@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Wire the hosted document profile to a pinned Cloud KMS access-token signer and its own live portal session admissions.
+
 - Issue signed document access tokens from a verified portal session and require its current protected admission before returning the token.
 
 - Record fresh Stripe Sandbox licence acceptance through encrypted filing, ERPNext replay and grant withdrawal.

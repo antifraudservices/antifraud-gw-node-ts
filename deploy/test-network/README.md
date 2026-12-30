@@ -48,15 +48,23 @@ binding for the asynchronous reply.
 
 ### Issue a portal source token
 
-Compose `createDocumentPortalSourceIssuer` with the profile's pinned
-source token trust, the portal's registered client, its authenticated
-session resolver, the deployment-managed access-token signer and
-`enrollment.admissions.admitPortalSource`. The resolver verifies the browser
-session and resolves its exact current assignment, approved scopes and expiry
-from trusted state. The issuer verifies the signed claims against the
-configured key and requires a current protected admission before returning
-the token. The bearer expires no later than the session or the configured
-Gateway token limit.
+Open `enrollment.openPortalSourceIssuer` with the portal's registered
+`clientId`, the source trust key's `kid`, its full Cloud KMS
+`keyVersion` and an authenticated `resolveSession` function. Configure a
+dedicated RS256 source-token key for each profile. Grant the deployment
+identity access to read that public key and sign with that key version.
+The Gateway checks the managed public key against the existing source trust
+pin and sends only a digest for signing. Set the source and receipt-signing
+keys separately.
+[Cloud KMS signing permissions](https://docs.cloud.google.com/kms/docs/create-validate-signatures).
+
+The resolver verifies the browser session and resolves its exact current
+assignment, approved scopes and expiry from trusted state. Configure
+`authority.tokenAdmissions.resolvePortalSession` to check that binding
+again when the admission is written or used. The issuer verifies the signed
+claims and requires a current protected admission before returning the
+token. The bearer expires no later than the session or the Gateway token
+limit.
 
 Issue on initial document access or renewal. Keep the same bearer for the
 duration of an authorized operation and verify the current browser session

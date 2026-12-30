@@ -6,7 +6,7 @@
 // 6. Losing the exact inline or link capability during delivery stops filing even if the sender retains the other capability. Withdrawal of the locator mapping during the first provider read stops the binding.
 // 7. A supplier enrolled with a pinned access token files the same addressed message reference separately for two verified recipients. The directory denies an unknown recipient, a spoofed sender and a replaced recipient assignment during admission.
 // 8. The sender delivers a 2 MiB PDF, but larger PDFs and oversized XML create no receipt or artifact. Reopen the Gateway and retrieve the exact PDF and receipt.
-// 9. Bootstrap the deployment intake profile with controller-approved supplier and destination records. Only the enrolled token delivers to the exact readable recipient. A withdrawn destination remains closed after reboot and a separately approved revision can recover the exact receipt.
+// 9. Bootstrap the deployment intake profile with controller-approved supplier and destination records. Only the enrolled token delivers to the exact readable recipient. A withdrawn destination remains closed after reboot and a separately approved revision can recover the exact receipt. The managed portal token uses the profile pin and a current portal session to recover the original.
 // 10. Read protected evidence for the completed receipt from an independent Firestore client. It binds the actual supplier service and recipient filing assignment without exposing the token, file or approval to the sender. A retry preserves the original evidence.
 // 11. File the exact sandbox checkout receipt only after both bound invoice representations reach the same recipient, and recover it under recipient authorization. A separate protected lookup resolves only the exact invoice pair in that organization. The buyer verifies its signed invoice and resolves the matching receipt, including after replay, while a foreign or revoked buyer cannot.
 // 12. With the Professional portal candidate, download the committed checkout receipt from a verified invoice in Chromium. A different organization and a withdrawn browser session cannot reuse the URL.
@@ -14,11 +14,12 @@
 // 14. Deliver an addressed invoice through a registered encrypted Communication, recover the sealed receipt after restart, and deny plaintext, a changed document and withdrawn custody. When the packed Node candidate is supplied, deliver and replay its exact PDF, UBL and checkout receipt.
 // Persistence: confidential originals and encrypted delivery continuity are durable and distinct from issuer signature verification.
 import assert from 'node:assert/strict'
-import {spawn} from 'node:child_process'
+import {execFileSync, spawn} from 'node:child_process'
 import {isAbsolute, join} from 'node:path'
 import {createHash, generateKeyPairSync, randomBytes, randomUUID, sign} from 'node:crypto'
 import {once} from 'node:events'
-import {readFile} from 'node:fs/promises'
+import {mkdtemp, readFile, rm, writeFile} from 'node:fs/promises'
+import {tmpdir} from 'node:os'
 import {createRequire} from 'node:module'
 import {pathToFileURL} from 'node:url'
 import test from 'node:test'
@@ -445,12 +446,21 @@ test('receives one exact supplier invoice through the SDK transport and recovers
     const recipientOwner = {tenantId: authority.actor.tenantId, organizationReference: authority.actor.organizationReference}
     const filing = {employeeReference: authority.actor.employeeReference, assignmentReference: authority.actor.assignmentReference,
       capabilities: ['confidential-artifact:write']}
+    let ownerSessionActive = true
     const profile = gateway.createFirestoreInvoiceIntakeProfile({
       firestore: db, prefix: prefix + 'profile_', keys,
       trust: {source: loginProfile.source, recipient: loginProfile.recipient,
         invoiceSender: {...loginProfile.source, audience: supplierAudience, clients: [supplierBinding.clientId]}},
       authority: {
-        tokenAdmissions: {async resolveSourceAssignment() {return authority.actor}, async resolveDisclosureRecipient() {}},
+        tokenAdmissions: {
+          async resolveSourceAssignment() {return authority.actor},
+          async resolveDisclosureRecipient() {},
+          async resolvePortalSession(admission) {
+            return ownerSessionActive && admission.sessionReference === 'session:buyer'
+              && admission.binding.subject === 'buyer' && admission.binding.clientId === 'invoice-reader'
+              && admission.identity.assignmentReference === authority.actor.assignmentReference
+          },
+        },
         services: {
           async authorizeApproval(reference) {return reference === 'controller:supplier-approval'},
           async authorizeWithdrawal() {return false},
@@ -464,11 +474,47 @@ test('receives one exact supplier invoice through the SDK transport and recovers
         },
       },
     })
-    const ownerTokenId = 'profile-owner-token'
-    const ownerBinding = {issuer: loginProfile.source.issuer, subject: 'buyer', clientId: 'invoice-reader', tokenId: ownerTokenId}
     const expiresAt = Math.floor(Date.now() / 1000) + 300
-    assert.equal(await profile.enrollment.admissions.admitSource({binding: ownerBinding, identity: authority.actor, expiresAt}), true)
-    const ownerToken = loginProfile.token('buyer', {jti: ownerTokenId})
+    const directory = await mkdtemp(join(tmpdir(), 'invoice-issuer-fixture-'))
+    profileTest.after(() => rm(directory, {recursive: true, force: true}))
+    const signerPath = join(directory, 'signer.pem')
+    await writeFile(signerPath, tokenKeys.privateKey.export({type: 'pkcs8', format: 'pem'}), {mode: 0o600})
+    const keyVersion = 'projects/example-project/locations/global/keyRings/test/cryptoKeys/invoice-token/cryptoKeyVersions/1'
+    let signatureRequests = 0
+    const kms = {
+      async getAccessToken() {return 'synthetic-workload-token'},
+      async fetch(url, request) {
+        const keyUrl = 'https://cloudkms.googleapis.com/v1/' + keyVersion
+        if (request.method === 'GET') {
+          assert.equal(url, keyUrl + '/publicKey')
+          return Response.json({name: keyVersion, algorithm: 'RSA_SIGN_PKCS1_2048_SHA256',
+            pem: tokenKeys.publicKey.export({type: 'spki', format: 'pem'})})
+        }
+        assert.equal(url, keyUrl + ':asymmetricSign')
+        signatureRequests++
+        const payload = JSON.parse(request.body)
+        assert.deepEqual(Object.keys(payload), ['digest'])
+        const digest = Buffer.from(payload.digest.sha256, 'base64')
+        assert.equal(digest.byteLength, 32)
+        const signature = execFileSync('openssl', ['pkeyutl', '-sign', '-inkey', signerPath, '-pkeyopt', 'digest:sha256'], {input: digest})
+        return Response.json({name: keyVersion, signature: signature.toString('base64')})
+      },
+    }
+    const issuerOptions = {keyVersion, kid: 'invoice-reader', clientId: 'invoice-reader',
+      async resolveSession(cookie) {
+        if (cookie === 'session=buyer') return {subject: 'buyer', sessionReference: 'session:buyer',
+          identity: authority.actor, expiresAt, scopes: ['document:read-own']}
+      },
+    }
+    await assert.rejects(profile.enrollment.openPortalSourceIssuer({...issuerOptions, clientId: 'foreign'}, kms), /admitted client/iu)
+    const issue = await profile.enrollment.openPortalSourceIssuer(issuerOptions, kms)
+    assert.equal(await issue('session=foreign'), undefined)
+    assert.equal(signatureRequests, 0)
+    const issued = await issue('session=buyer')
+    assert.ok(issued?.gatewayAccessToken)
+    assert.equal(issued.expiresAt, expiresAt)
+    assert.equal(signatureRequests, 1)
+    const ownerToken = issued.gatewayAccessToken
     const supplierToken = loginProfile.token(supplierBinding.subject, {aud: supplierAudience, client_id: supplierBinding.clientId,
       jti: supplierBinding.tokenId, scope: 'invoice:deliver-inline'})
     assert.equal(await profile.enrollment.services.approve({decisionReference: 'controller:supplier-approval', service: senderService}), true)
@@ -611,6 +657,10 @@ test('receives one exact supplier invoice through the SDK transport and recovers
       {headers: {authorization: 'Bearer ' + ownerToken}})
     assert.equal(response.status, 200)
     assert.deepEqual(Buffer.from(await response.arrayBuffer()), original)
+    ownerSessionActive = false
+    assert.equal(await issue('session=buyer'), undefined)
+    assert.equal((await fetch(baseUrl + '/v1/document-index/invoices/' + contentId(original) + '/file',
+      {headers: {authorization: 'Bearer ' + ownerToken}})).status, 401)
   })
   await t.test('preserves a sandbox checkout receipt only with the invoice originals delivered by the same sender', async () => {
     admitted = true
@@ -781,11 +831,11 @@ test('receives one exact supplier invoice through the SDK transport and recovers
 
 })
 
-const keys = generateKeyPairSync('rsa', {modulusLength: 2048})
+const tokenKeys = generateKeyPairSync('rsa', {modulusLength: 2048})
 function login() {
   const issuer = 'https://issuer.example.invalid'
   const audience = 'urn:example:invoice-reader'
-  const jwks = {keys: [{...keys.publicKey.export({format: 'jwk'}), kid: 'invoice-reader', alg: 'RS256'}]}
+  const jwks = {keys: [{...tokenKeys.publicKey.export({format: 'jwk'}), kid: 'invoice-reader', alg: 'RS256'}]}
   return {
     source: {issuer, audience, clients: ['invoice-reader'], jwks},
     recipient: {issuer, audience: 'urn:example:erp-reader', clients: ['erp-reader'], jwks},
@@ -799,7 +849,7 @@ function login() {
         {iss: issuer, aud: audience, sub: subject, client_id: 'invoice-reader', jti: randomUUID(),
           iat: now, exp: now + 300, scope: 'document:read-own', ...overrides}]
         .map(part => Buffer.from(JSON.stringify(part)).toString('base64url')).join('.')
-      return message + '.' + sign('sha256', Buffer.from(message), keys.privateKey).toString('base64url')
+      return message + '.' + sign('sha256', Buffer.from(message), tokenKeys.privateKey).toString('base64url')
     },
   }
 }

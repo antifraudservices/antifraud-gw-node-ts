@@ -3190,6 +3190,15 @@ one. This evidence covers the source token and Gateway boundaries. Hosted
 login and deployment-owned session and custody still require their own
 acceptance.
 
+The managed-signer integration opens the document profile with its configured
+client and public-key pin. A local fixture provides the Cloud KMS transport
+contract and signs the requested digest with an ephemeral test key. The
+Gateway uses the same signature and Firestore admission checks as the hosted
+composition. The admitted buyer recovers the original bytes. A foreign
+session requests no signature, and ending the buyer session blocks both
+renewal and readback. Cloud KMS connectivity and key IAM remain deployment
+checks.
+
 The independent local Fabric regression `261230-utc-185601` matched
 the Gateway's readbacks against the peer and orderer blocks with valid
 transaction codes for the existing qualification and global identity
