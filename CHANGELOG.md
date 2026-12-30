@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Render separate OVH workload federation mounts for document Gateways so Firestore and KMS can use expiring Kubernetes tokens.
+
 - Check named registry and enrollment prerequisites in the selected Test Network namespace and run Kubernetes admission without persisting resources.
 
 - Bind a verified settlement receipt to one exact invoice and adjudication for its owner, including across concurrent writers and existing settlement history.
