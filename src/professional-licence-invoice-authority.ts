@@ -3,9 +3,9 @@ import {buildSha3_384EvidenceContentIdFromDigest} from 'antifraud-data-utils-ts'
 import {isDeepStrictEqual} from 'node:util'
 import type {InvoiceIssuanceReview, RegisteredInvoiceCommunication} from 'antifraud-sdk-node-ts'
 import {
-  createProfessionalLicenceInvoicePreparer, type createFirestoreInvoiceIssuanceApprovals,
+  createProfessionalLicenceInvoicePreparer, type createInvoiceIssuanceApprovals,
   type LicenceInvoiceEnrollment, type LicenceInvoicePayment,
-} from './firestore-invoice-issuance-approvals.js'
+} from './invoice-issuance-approvals.js'
 import {filingReference, matches} from './governed-section-original.js'
 import {createStripeSandboxLicencePaymentResolver, verifyOpenStripeCheckout, type StripeOpenCheckoutBinding} from './stripe-sandbox-licence-payment.js'
 
@@ -38,7 +38,7 @@ type AuthorityDependencies = Parameters<typeof createProfessionalLicenceInvoiceP
   readActiveEnrollment(parties: LicenceParties): Promise<RegisteredProfessionalLicenceDelivery | undefined>
   authorizeOffer(offer: LicenceOffer): Promise<boolean>
   verifyOpenCheckout?(issuerReference: string, checkout: StripeOpenCheckoutBinding): Promise<boolean>
-  readApprovedInvoice: ReturnType<typeof createFirestoreInvoiceIssuanceApprovals>['requests']['resolveInvoice']
+  readApprovedInvoice: ReturnType<typeof createInvoiceIssuanceApprovals>['requests']['resolveInvoice']
 }>
 
 type LicenceInvoiceReady = LicenceParties & Readonly<{
