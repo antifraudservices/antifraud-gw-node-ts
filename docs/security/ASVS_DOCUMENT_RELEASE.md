@@ -303,6 +303,17 @@ through registered POSTs using a synthetic provider. This adds local
 evidence for ASVS 5.0.0 V8.2.2 and V8.3.1.
 [Registered invoice HTTPS composition](../../test/firestore-invoice-communication-http.emulator.mjs)
 
+The registered invoice-grant composition issued, listed and revoked an
+exact invoice grant over encrypted HTTPS. A foreign tenant with the
+management scopes was denied. A registered recipient recovered proof before
+withdrawal, then lost access to the same sealed result as soon as the owner
+revoked the grant. The owner could repeat the withdrawal safely. The live
+Firestore emulator also converged on one grant when two clients recovered
+the same operation, and retained its revoked state on a later retry. This
+adds local evidence for ASVS 5.0.0 V8.2.2 and V8.3.1.
+[Registered invoice HTTPS composition](../../test/firestore-invoice-communication-http.emulator.mjs)
+[Protected disclosure persistence](../../test/firestore-document-disclosures.emulator.mjs)
+
 The registered Chromium runs exercised the real Antifraud Personal and
 Professional BFFs, then matched the downloaded PDF, UBL and receipt to the
 stored bytes. A foreign tenant and a withdrawn BFF session could not reuse

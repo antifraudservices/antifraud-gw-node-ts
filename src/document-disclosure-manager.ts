@@ -57,6 +57,8 @@ export type InvoiceDisclosurePage = Readonly<{records: readonly DocumentDisclosu
 
 export interface DocumentDisclosureRepository {
   create(record: DocumentDisclosureRecord): Promise<void>
+  /** Atomically store the first record or return the existing record without changing it. */
+  createOnce?(record: DocumentDisclosureRecord): Promise<DocumentDisclosureRecord>
   get(id: string): Promise<DocumentDisclosureRecord | undefined>
   getMany?(ids: readonly string[]): Promise<readonly (DocumentDisclosureRecord | undefined)[]>
   listForInstallation(tenantId: string, installationReference: string): Promise<readonly DocumentDisclosureRecord[]>
@@ -86,6 +88,13 @@ export class InMemoryDocumentDisclosureRepository implements DocumentDisclosureR
   async create(record: DocumentDisclosureRecord): Promise<void> {
     if (this.#records.has(record.entry.id)) throw new Error('Document disclosure already exists.')
     this.#records.set(record.entry.id, record)
+  }
+
+  async createOnce(record: DocumentDisclosureRecord): Promise<DocumentDisclosureRecord> {
+    const existing = this.#records.get(record.entry.id)
+    if (existing) return existing
+    this.#records.set(record.entry.id, record)
+    return record
   }
 
   async get(id: string): Promise<DocumentDisclosureRecord | undefined> {
@@ -226,6 +235,26 @@ export class DocumentDisclosureManager {
     return this.#create(actor, command, origin, reauthenticate)
   }
 
+  async createRegisteredInvoiceGrant(actor: WorkforceActor, id: string, command: CreateDocumentDisclosure,
+    origin: 'uploaded' | 'linked', reauthenticate: ReauthenticateSource): Promise<DocumentDisclosureEntry> {
+    if (!identifier.test(id) || !this.#dependencies.repository.createOnce) throw new DocumentDisclosureError('unavailable')
+    return this.#create(actor, command, origin, reauthenticate, id)
+  }
+
+  async confirmRegisteredInvoiceGrant(actor: WorkforceActor, id: string, command: CreateDocumentDisclosure,
+    reauthenticate: ReauthenticateSource): Promise<DocumentDisclosureEntry> {
+    const record = await this.#requireInvoiceGrant(actor, command.artifactId, id)
+    if (record.revoked || record.entry.expiresAt !== command.expiresAt || record.entry.expiresAt <= this.#now()
+      || record.recipientReference !== command.recipientReference) throw new DocumentDisclosureError('unavailable')
+    await this.#requireCurrentRecipient(record.recipientReference, record.recipient)
+    await this.#requireSourceSession(actor, reauthenticate)
+    return record.entry
+  }
+
+  async confirmInvoiceGrantRevocation(actor: WorkforceActor, artifactId: string, id: string): Promise<void> {
+    if (!(await this.#requireInvoiceGrant(actor, artifactId, id)).revoked) throw new DocumentDisclosureError('unavailable')
+  }
+
   async createStandingInvoiceRule(
     actor: WorkforceActor, command: CreateDocumentDisclosure, reauthenticate?: ReauthenticateSource,
   ) {
@@ -331,6 +360,7 @@ export class DocumentDisclosureManager {
     command: CreateDocumentDisclosure,
     indexedOrigin?: 'uploaded' | 'linked',
     reauthenticate?: ReauthenticateSource,
+    grantId?: string,
   ): Promise<DocumentDisclosureEntry> {
     const source = requireSource(actor)
     const {artifactId, recipientReference, expiresAt} = command
@@ -357,16 +387,22 @@ export class DocumentDisclosureManager {
     await this.#requireCurrentRecipient(recipientReference, recipient)
     if (expiresAt <= this.#now()) throw new DocumentDisclosureError('unavailable')
     const entry = Object.freeze({
-      id: randomUUID(),
+      id: grantId ?? randomUUID(),
       artifactId,
       sourceOrganizationReference: source.organizationReference,
       expiresAt,
     })
-    await this.#dependencies.repository.create(Object.freeze({
+    const record = Object.freeze({
       entry, source, recipientReference, recipient: Object.freeze({...recipient}), revoked: false,
       ...(linkedOriginal ? {origin: 'linked' as const} : {}),
       ...(indexedOrigin ? {indexedInvoice: true as const} : {}),
-    }))
+    })
+    if (grantId) {
+      const stored = await this.#dependencies.repository.createOnce?.(record)
+      if (!isDeepStrictEqual(stored, record)) throw new DocumentDisclosureError('unavailable')
+    } else {
+      await this.#dependencies.repository.create(record)
+    }
     return entry
   }
 
@@ -627,13 +663,19 @@ export class DocumentDisclosureManager {
     }
   }
 
-  async revokeForInvoice(actor: WorkforceActor, artifactId: string, id: string): Promise<void> {
+  async #requireInvoiceGrant(actor: WorkforceActor, artifactId: string, id: string): Promise<DocumentDisclosureRecord> {
     const source = requireSource(actor)
     const record = identifier.test(id) ? await this.#dependencies.repository.get(id) : undefined
-    if (!record?.indexedInvoice || record.entry.artifactId !== artifactId || !sameOrganization(record.source, source)
-      || !await this.#dependencies.repository.revoke(id, source)) {
+    if (!record?.indexedInvoice || record.entry.artifactId !== artifactId || !sameOrganization(record.source, source)) {
       throw new DocumentDisclosureError('unavailable')
     }
+    return record
+  }
+
+  async revokeForInvoice(actor: WorkforceActor, artifactId: string, id: string, reauthenticate?: ReauthenticateSource): Promise<void> {
+    const record = await this.#requireInvoiceGrant(actor, artifactId, id)
+    await this.#requireSourceSession(actor, reauthenticate)
+    if (!await this.#dependencies.repository.revoke(id, record.source)) throw new DocumentDisclosureError('unavailable')
   }
 
   async revoke(actor: WorkforceActor, id: string): Promise<void> {

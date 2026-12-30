@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Manage exact invoice disclosures through registered encrypted Communications and preserve one grant across an interrupted creation and replay.
+
 - Recheck the paid Stripe Sandbox invoice through the current portals and real ERPNext, and require independent registered receiver readback in the emergency invoice composition.
 
 - Bind exact provider invoice versions through registered encrypted preview and registration, and refuse direct linking on that profile.

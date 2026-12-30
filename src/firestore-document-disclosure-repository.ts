@@ -80,6 +80,15 @@ export function createFirestoreDocumentDisclosureRepository(
       const document = records.doc(blindIndex('grant', record.entry.id))
       await document.create(await seal(record, document.id))
     },
+    async createOnce(record) {
+      const document = records.doc(blindIndex('grant', record.entry.id))
+      return firestore.runTransaction(async transaction => {
+        const current = await open(await transaction.get(document))
+        if (current) return current
+        transaction.create(document, await seal(record, document.id))
+        return record
+      })
+    },
     async get(id) {
       return open(await records.doc(blindIndex('grant', id)).get())
     },
