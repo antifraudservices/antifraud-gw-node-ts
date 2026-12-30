@@ -1,7 +1,10 @@
+import {createHash} from 'node:crypto'
+import {buildSha3_384EvidenceContentIdFromDigest} from 'antifraud-data-utils-ts'
 import {isDeepStrictEqual} from 'node:util'
 import type {InvoiceIssuanceReview, RegisteredInvoiceCommunication} from 'antifraud-sdk-node-ts'
 import {
-  createProfessionalLicenceInvoicePreparer, type LicenceInvoiceEnrollment, type LicenceInvoicePayment,
+  createProfessionalLicenceInvoicePreparer, type createFirestoreInvoiceIssuanceApprovals,
+  type LicenceInvoiceEnrollment, type LicenceInvoicePayment,
 } from './firestore-invoice-issuance-approvals.js'
 import {filingReference, matches} from './governed-section-original.js'
 
@@ -27,6 +30,7 @@ export type RegisteredProfessionalLicenceDelivery = DeliveryPolicy & Readonly<{
 type AuthorityDependencies = Parameters<typeof createProfessionalLicenceInvoicePreparer>[0] & Readonly<{
   readActiveEnrollment(parties: LicenceParties): Promise<RegisteredProfessionalLicenceDelivery | undefined>
   authorizeOffer(offer: LicenceOffer): Promise<boolean>
+  readApprovedInvoice: ReturnType<typeof createFirestoreInvoiceIssuanceApprovals>['requests']['resolveInvoice']
 }>
 
 type LicenceInvoiceReady = LicenceParties & Readonly<{
@@ -45,7 +49,7 @@ export type ProfessionalLicenceInvoiceAuthority = Readonly<{
 
 /** Compose a mounted issuer authority from the current cross-space enrollment and trusted payment approval. */
 export function createProfessionalLicenceInvoiceAuthority({
-  readActiveEnrollment, authorizeOffer, resolvePaymentDecision, approve,
+  readActiveEnrollment, authorizeOffer, resolvePaymentDecision, approve, readApprovedInvoice,
 }: AuthorityDependencies): ProfessionalLicenceInvoiceAuthority {
   const prepare = createProfessionalLicenceInvoicePreparer({resolvePaymentDecision, approve})
 
@@ -81,6 +85,7 @@ export function createProfessionalLicenceInvoiceAuthority({
       const current = await openEnrollment({issuerReference, recipientReference})
       if (!current) return
       const {enrollment, policy, isCurrent} = current
+      let prepared = false
       return {
         issuerReference, recipientReference, recipientIndexReference: policy.indexRecipientReference,
         destination: structuredClone(policy.destination), sellerGatewayOrigin: policy.sellerGatewayOrigin, isCurrent,
@@ -89,7 +94,28 @@ export function createProfessionalLicenceInvoiceAuthority({
         readSellerCredential: enrollment.readSellerCredential.bind(enrollment),
         readBuyerCredential: enrollment.readBuyerCredential.bind(enrollment),
         readDeliveryCredential: enrollment.readDeliveryCredential.bind(enrollment),
-        getOrSignInvoiceProof: enrollment.getOrSignInvoiceProof.bind(enrollment),
+        async getOrSignInvoiceProof(input) {
+          const intent = structuredClone(input)
+          const {payload} = intent
+          const approvalUnavailable = () => new Error('The exact licence invoice signing approval is unavailable.')
+          if (!prepared || intent.issuerReference !== issuerReference || intent.invoiceReference !== invoiceIdentifier
+            || !(payload instanceof Uint8Array) || payload.byteLength === 0 || payload.byteLength > 65536
+            || intent.manifestVersion !== buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update(payload).digest())) {
+            throw approvalUnavailable()
+          }
+          const readApproval = async () => {
+            const approval = await readApprovedInvoice(policy.participant, invoiceIdentifier)
+            if (approval?.issuerReference === issuerReference && approval.invoiceReference === invoiceIdentifier
+              && isDeepStrictEqual(approval.participant, policy.participant)
+              && isDeepStrictEqual(approval.recipient, policy.recipient)
+              && Buffer.from(payload).equals(approval.manifestBytes) && await isCurrent()) return approval
+          }
+          const approved = await readApproval()
+          if (!approved) throw approvalUnavailable()
+          const proof = await enrollment.getOrSignInvoiceProof(intent)
+          if (!isDeepStrictEqual(await readApproval(), approved)) throw approvalUnavailable()
+          return proof
+        },
         async prepareInvoiceIssuance(input: LicenceInvoicePayment) {
           const {offerId} = input
           if (input.issuerReference !== issuerReference || input.recipientReference !== recipientReference
@@ -97,7 +123,8 @@ export function createProfessionalLicenceInvoiceAuthority({
             || !matches(filingReference, offerId) || !await isCurrent()
             || await authorizeOffer({issuerReference, recipientReference, offerId}) !== true
             || !await isCurrent()) return false
-          return await prepare(input, policy) && await isCurrent()
+          prepared = await prepare(input, policy) && await isCurrent()
+          return prepared
         },
       }
     },

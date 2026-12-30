@@ -1305,6 +1305,7 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
             && enrolledBuyer.actor.assignmentReference === buyer.assignmentReference
         }
         let stripeReads = 0
+        let signerRequests = 0
         const resolvePaymentDecision = gateway.createStripeSandboxLicencePaymentResolver({
           async readCurrentApproval(input) {
             assert.ok(input.offerId === offerId && input.checkoutSessionId === paidCheckoutSessionId,
@@ -1326,6 +1327,7 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
         })
         const authority = gateway.createProfessionalLicenceInvoiceAuthority({
           resolvePaymentDecision, approve: issuanceApproval.approve,
+          readApprovedInvoice: issuanceApproval.requests.resolveInvoice,
           async authorizeOffer(identity) {
             return identity.issuerReference === issuerReference && identity.recipientReference === buyerReference
               && identity.offerId === offerId
@@ -1343,6 +1345,7 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
               async readDeliveryCredential() {return 'licence-delivery-fixture'},
               async readBuyerCredential() {return buyerCredential},
               async getOrSignInvoiceProof(intent) {
+                signerRequests++
                 assert.equal(intent.keyId, issuer.publicJWKey.kid)
                 assert.deepEqual(Buffer.from(intent.payload), manifestBytes)
                 return proof
@@ -1376,6 +1379,7 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
           deliveryService = 'https://127.0.0.1:1/v1/didcomm/invoice-intake'
           await assert.rejects(deliver(input), /unauthorized/u)
           assert.equal(gatewayRequests.length, 0, 'A retargeted invoice must not prepare a proof or file originals.')
+          assert.equal(signerRequests, 0, 'Denied delivery must not reach the issuer signer.')
           assert.equal(stripeReads, 0, 'Neither an unauthorized nor a retargeted approval may contact Stripe.')
           assert.equal(await issuanceApproval.requests.resolveInvoice(participant, invoiceReference), undefined)
           deliveryService = invoiceDeliveryTarget.serviceReference
@@ -1383,6 +1387,7 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
           assert.deepEqual(await deliver(input), result)
           assert.deepEqual(await deliver(input), result)
           assert.equal(stripeReads, 2, 'Each allowed delivery must verify the exact paid Checkout through the runtime adapter.')
+          assert.equal(signerRequests, 2, 'Both delivery and replay must obtain the same approved proof from custody.')
           assert.equal((await db.collection(prefix + 'invoice_issuance_approvals').get()).size, 1)
           assert.ok(gatewayRequests.some(([, path]) => path === '/v1/didcomm/invoice-intake'))
           assert.ok(gatewayRequests.every(([method, path]) => method === 'POST' && [submit, retrieve, '/v1/didcomm/invoice-intake'].includes(path)))

@@ -2043,6 +2043,12 @@ requires registered custody and returns only the enrolled destination to
 the portal worker. Delivery reopens that enrollment, checks the selected
 invoice and Offer, and withholds approval if the enrollment changes.
 Provider credentials and signing custody remain in their trusted callbacks.
+Connect the mounted issuer's `readApprovedInvoice` to the protected approval
+reader returned by `createFirestoreInvoiceIssuanceApprovals`. The signing
+operation requires issuance to have been prepared for the current delivery.
+It checks the approved seller assignment, buyer, exact manifest bytes and
+version before calling the signer. It releases the resulting proof only if
+the same approval and enrollment remain current after signing.
 The same module served readiness and issuance in the local Gateway
 acceptance with the recorded paid Sandbox Order. Withdrawal of the buyer
 or issuer withheld further delivery, and retargeting the intake withheld
