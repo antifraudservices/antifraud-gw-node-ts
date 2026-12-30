@@ -2057,6 +2057,16 @@ approval and replayed delivery against the same protected approval. ERPNext
 recovered the original PDF, UBL and payment receipt, reused the same draft
 and lost access when the purchase document grant was withdrawn.
 
+For paid Stripe Sandbox licences, the trusted issuer can use
+`createStripeSandboxLicencePaymentResolver` as the preparer's payment
+decision reader. Configure it with the authoritative exact-invoice
+approval reader and a restricted Sandbox credential reader in the issuer
+runtime. It requires an active decision before it reads Stripe, checks
+the paid Session against the Offer, purchase organization, amount and
+currency, and rereads the same decision before permitting issuance.
+It returns only the approved decision reference and expiry.
+[Stripe Checkout Session retrieval](https://docs.stripe.com/api/checkout/sessions/retrieve)
+
 The adapter stores encrypted decision and manifest metadata. The issuer and
 recipient document providers remain responsible for the original files.
 The local Firestore emulator test uses the real signing routes and registered
@@ -4052,9 +4062,11 @@ run the addressed intake and registered HTTPS tests against a loopback
 Firestore emulator. For the registered Professional worker run, supply the
 exact completed Checkout ID in `ANTIFRAUD_TEST_PAID_CHECKOUT_SESSION_ID`
 and the private Stripe test credential in `ANTIFRAUD_TEST_STRIPE_SANDBOX_KEY`.
-The test verifies the completed Sandbox payment against Stripe, checking the
-SOS Offer identifier, buyer tenant, currency and total before invoking the
-invoice worker. The test uses the same Checkout ID for the handoff. Keep the
+The live composition exercises the same payment resolver used by the trusted
+issuer. The worker passes the exact completed Checkout ID inside its protected
+handoff. Before filing, the resolver checks the Offer identifier, buyer tenant,
+currency and total directly with Stripe and reopens the current approval.
+A denied or retargeted job does not query Stripe. Keep the
 provider credential and Checkout ID in local test configuration. If a new
 collection uses a different configured SOS HTTPS issuer, supply its origin in
 `ANTIFRAUD_TEST_PAID_CHECKOUT_ISSUER_ORIGIN`. Both tests validate the invoice issuer, buyer

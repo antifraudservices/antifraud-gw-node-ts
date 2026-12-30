@@ -42,7 +42,6 @@ import {verifyPinnedDetachedJws} from 'antifraud-data-utils-ts/clearing-house'
 import {CryptographyService} from 'antifraud-data-utils-ts/cryptography'
 import * as gateway from '../dist/index.js'
 import {renderInvoiceProofAnnex} from '../dist/document-proof-annex.js'
-import {verifyPaidStripeCheckout} from './support/paid-checkout-provider-binding.mjs'
 
 test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS and Firestore', {timeout: 240_000}, async t => {
   assert.match(process.env.FIRESTORE_EMULATOR_HOST || '', /^127\.0\.0\.1:[0-9]+$/u)
@@ -197,11 +196,8 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
   assert.deepEqual({environment: checkout.environment, invoiceReference: checkout.invoiceReference,
     currency: checkout.currency, amountTotalMinor: checkout.amountTotalMinor, paymentStatus: checkout.paymentStatus},
   {environment: 'sandbox', invoiceReference, currency, amountTotalMinor, paymentStatus})
-  const paidCheckoutSessionId = deployedWorker ? await verifyPaidStripeCheckout({
-    checkoutSessionId: process.env.ANTIFRAUD_TEST_PAID_CHECKOUT_SESSION_ID,
-    offerId: issued.meta.claims['org.schema.Order.acceptedOffer.identifier'],
-    tenantId: paidTenantId, amountTotalMinor, currency,
-  }, process.env.ANTIFRAUD_TEST_STRIPE_SANDBOX_KEY) : undefined
+  const paidCheckoutSessionId = deployedWorker ? process.env.ANTIFRAUD_TEST_PAID_CHECKOUT_SESSION_ID : undefined
+  if (deployedWorker) assert.match(paidCheckoutSessionId ?? '', /^cs_test_[A-Za-z0-9_]{1,200}$/u)
   const checkoutId = hash(checkoutReceipt)
   let checkoutAuthorized = true
   const manifestBytes = Buffer.from(JSON.stringify(manifest))
@@ -1310,19 +1306,28 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
             && enrolledIssuer.actor.tenantId === seller.tenantId && enrolledBuyer.actor.tenantId === buyer.tenantId
             && enrolledBuyer.actor.assignmentReference === buyer.assignmentReference
         }
-        const prepareApproval = gateway.createProfessionalLicenceInvoicePreparer({
-          async resolvePaymentDecision(input) {
-            // The provider binding was independently read from Stripe before starting this acceptance.
+        let stripeReads = 0
+        const resolvePaymentDecision = gateway.createStripeSandboxLicencePaymentResolver({
+          async readCurrentApproval(input) {
             assert.ok(input.offerId === offerId && input.checkoutSessionId === paidCheckoutSessionId,
-              'The approval must match the independently verified Sandbox session and Offer.')
+              'The current approval must name the exact Sandbox session and Offer.')
             assert.ok(input.issuerReference === issuerReference && input.recipientReference === buyerReference
               && input.invoiceIdentifier === invoiceReference, 'The approval must name the exact issuer, buyer and invoice.')
             assert.deepEqual(input.binding, {invoiceReference, pdfContentId: documents[0].contentId,
               ublContentId: documents[1].contentId, checkoutReceiptContentId: checkoutId})
             assert.deepEqual(input.payment, checkout)
-            if (allowIssuanceApproval) return {decisionReference: approval.decisionReference, expiresAt: approval.request.expiresAt}
+            if (allowIssuanceApproval && await buyerAndIssuerAreCurrent()) {
+              return {decisionReference: approval.decisionReference, expiresAt: approval.request.expiresAt}
+            }
           },
-          approve: issuanceApproval.approve,
+          async readStripeCredential() {return process.env.ANTIFRAUD_TEST_STRIPE_SANDBOX_KEY},
+          async fetch(...args) {
+            stripeReads++
+            return fetch(...args)
+          },
+        })
+        const prepareApproval = gateway.createProfessionalLicenceInvoicePreparer({
+          resolvePaymentDecision, approve: issuanceApproval.approve,
         })
         const resolveDelivery = async identity => {
           assert.deepEqual(identity, {invoiceIdentifier: invoiceReference, issuerReference, recipientReference: buyerReference})
@@ -1381,11 +1386,13 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
           deliveryService = 'https://127.0.0.1:1/v1/didcomm/invoice-intake'
           await assert.rejects(worker.deliverConfirmedLicenseInvoice(input), /unauthorized/u)
           assert.equal(gatewayRequests.length, 0, 'A retargeted invoice must not prepare a proof or file originals.')
+          assert.equal(stripeReads, 0, 'Neither an unauthorized nor a retargeted approval may contact Stripe.')
           assert.equal(await issuanceApproval.requests.resolveInvoice(participant, invoiceReference), undefined)
           deliveryService = invoiceDeliveryTarget.serviceReference
           const result = {status: 'registered', invoiceReference, manifestVersion: version}
           assert.deepEqual(await worker.deliverConfirmedLicenseInvoice(input), result)
           assert.deepEqual(await worker.deliverConfirmedLicenseInvoice(input), result)
+          assert.equal(stripeReads, 2, 'Each allowed delivery must verify the exact paid Checkout through the runtime adapter.')
           assert.equal((await db.collection(prefix + 'invoice_issuance_approvals').get()).size, 1)
           assert.ok(gatewayRequests.some(([, path]) => path === '/v1/didcomm/invoice-intake'))
           assert.ok(gatewayRequests.every(([method, path]) => method === 'POST' && [submit, retrieve, '/v1/didcomm/invoice-intake'].includes(path)))

@@ -10,7 +10,7 @@ const response = {id: checkoutSessionId, livemode: false, mode: 'payment', payme
   amount_total: expected.amountTotalMinor, currency: 'cad'}
 
 test('authenticates exact paid Sandbox terms and rejects mismatches or a different route', async () => {
-  const {verifyPaidStripeCheckout} = await import('./support/paid-checkout-provider-binding.mjs')
+  const {verifyPaidStripeCheckout} = await import('../dist/stripe-sandbox-licence-payment.js')
   let calls = 0
   const fetchReply = (data, status = 200) => async (url, request) => {
     calls++
@@ -34,4 +34,66 @@ test('authenticates exact paid Sandbox terms and rejects mismatches or a differe
   await assert.rejects(() => verifyPaidStripeCheckout({...expected, checkoutSessionId: 'cs_test_fake/path'}, key,
     fetchReply(response)), /checkout binding/i)
   assert.equal(calls, before)
+})
+
+
+const orderPayment = {
+  checkoutSessionId, offerId: expected.offerId, recipientReference: 'urn:tenant:buyer-a',
+  issuerReference: 'did:web:seller.example', recipientIndexReference: 'did:web:buyer.example',
+  invoiceIdentifier: 'invoice-1',
+  binding: {invoiceReference: 'invoice-1', pdfContentId: 'pdf', ublContentId: 'ubl', checkoutReceiptContentId: 'receipt'},
+  payment: {environment: 'sandbox', paymentStatus: 'paid', amountTotalMinor: 250, currency: 'CAD'},
+}
+
+test('the issuer uses an exact live approval and the Stripe payment together', async () => {
+  const {createStripeSandboxLicencePaymentResolver} = await import('../dist/stripe-sandbox-licence-payment.js')
+  const approval = {decisionReference: 'approval:offer', expiresAt: 2000}
+  let read = 0
+  let requested = 0
+  let state = 'current'
+  const resolve = createStripeSandboxLicencePaymentResolver({
+    async readCurrentApproval(input) {
+      assert.deepEqual(input, orderPayment)
+      read++
+      return state === 'withdrawn' ? undefined : approval
+    },
+    async readStripeCredential() {return key},
+    async fetch(url) {
+      assert.equal(url, 'https://api.stripe.com/v1/checkout/sessions/' + checkoutSessionId)
+      requested++
+      if (state === 'withdraw-during-verification') state = 'withdrawn'
+      if (state === 'change-during-verification') approval.expiresAt++
+      return Response.json(response)
+    },
+    now: () => 1000,
+  })
+  assert.deepEqual(await resolve(orderPayment), approval)
+  assert.equal(read, 2)
+  state = 'withdrawn'
+  assert.equal(await resolve(orderPayment), undefined)
+  assert.equal(requested, 1)
+  state = 'withdraw-during-verification'
+  assert.equal(await resolve(orderPayment), undefined)
+  state = 'change-during-verification'
+  assert.equal(await resolve(orderPayment), undefined)
+  assert.equal(requested, 3)
+})
+
+test('does not call Stripe for an invalid or unapproved invoice payment', async () => {
+  const {createStripeSandboxLicencePaymentResolver} = await import('../dist/stripe-sandbox-licence-payment.js')
+  let read = 0
+  const resolve = createStripeSandboxLicencePaymentResolver({
+    async readCurrentApproval() {read++; return {decisionReference: 'approval:expired', expiresAt: 1000}},
+    async readStripeCredential() {assert.fail('No provider credential should be needed.')},
+    async fetch() {assert.fail('An expired approval must not query the provider.')},
+    now: () => 1000,
+  })
+  for (const payment of [{...orderPayment, recipientReference: 'urn:other:buyer-a'},
+    {...orderPayment, checkoutSessionId: 'cs_live_not-a-sandbox'},
+    {...orderPayment, payment: {...orderPayment.payment, amountTotalMinor: 0}}]) {
+    assert.equal(await resolve(payment), undefined)
+  }
+  assert.equal(read, 0)
+  assert.equal(await resolve(orderPayment), undefined)
+  assert.equal(read, 1)
 })

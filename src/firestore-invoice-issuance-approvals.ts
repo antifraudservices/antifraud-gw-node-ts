@@ -104,7 +104,7 @@ function prepareApproval({decisionReference, request}: Approval, decode: Approva
   }
 }
 
-type LicenceInvoicePayment = Readonly<{
+export type LicenceInvoicePayment = Readonly<{
   issuerReference: string
   recipientReference: string
   recipientIndexReference: string
