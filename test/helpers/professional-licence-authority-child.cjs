@@ -28,6 +28,7 @@ async function enroll(operation, input) {
       getOrSignInvoiceProof: call('getOrSignInvoiceProof'),
       sellerInvoiceCommunication: communication('seller'),
       buyerInvoiceCommunication: communication('buyer'),
+      deliveryInvoiceCommunication: communication('delivery'),
     } : {}),
   }
 }

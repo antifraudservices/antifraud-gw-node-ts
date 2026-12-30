@@ -53,3 +53,37 @@ export async function createHealthInvoiceCustody(cryptography) {
     }
   }
 }
+
+/** Give the synthetic supplier its own OAuth audience, service and encryption custody. */
+export async function createRegisteredInvoiceSupplier(cryptography, {senderReference, recipientReference, isCurrent, now}) {
+  const {generateKeyPairSync, sign} = await import('node:crypto')
+  const {publicKey, privateKey} = generateKeyPairSync('rsa', {modulusLength: 2048})
+  const kid = 'supplier-fixture-key'
+  const issuer = 'https://issuer.example.invalid/'
+  const audience = 'urn:example:registered-supplier'
+  const binding = {issuer, subject: 'supplier-delivery', clientId: 'supplier-fixture', tokenId: 'supplier-session'}
+  const epoch = now ?? Math.floor(Date.now() / 1000)
+  const parts = [{typ: 'at+jwt', alg: 'RS256', kid},
+    {iss: issuer, aud: audience, sub: binding.subject, client_id: binding.clientId, jti: binding.tokenId,
+      iat: epoch, exp: epoch + 600, scope: 'invoice:deliver-inline'}]
+    .map(value => Buffer.from(JSON.stringify(value)).toString('base64url')).join('.')
+  const deliveryToken = parts + '.' + sign('sha256', Buffer.from(parts), privateKey).toString('base64url')
+  const {enrollment, transport} = await (await createHealthInvoiceCustody(cryptography))(binding)
+  const serviceReference = 'service:registered-supplier'
+  const admitted = candidate => candidate.subject === binding.subject && candidate.clientId === binding.clientId
+    && candidate.tokenId === binding.tokenId && candidate.issuer === issuer && isCurrent()
+  return {
+    deliveryToken, transport,
+    invoiceSender: {issuer, audience, clients: [binding.clientId],
+      jwks: {keys: [{...publicKey.export({format: 'jwk'}), kid, alg: 'RS256'}]},
+      async resolveAdmission(candidate) {
+        if (admitted(candidate)) return {senderReference, serviceReference, capabilities: ['confidential-artifact:write']}
+      },
+    },
+    async resolveInvoiceIntakeCustody(candidate, sender) {
+      if (admitted(candidate) && sender.senderReference === senderReference && sender.serviceReference === serviceReference) {
+        return {...enrollment, recipientReference}
+      }
+    },
+  }
+}

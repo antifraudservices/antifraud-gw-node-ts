@@ -20,6 +20,8 @@ const custodyMethods = {
   'seller-open': ['sellerInvoiceCommunication', 'openVerifiedReply'],
   'buyer-seal': ['buyerInvoiceCommunication', 'seal'],
   'buyer-open': ['buyerInvoiceCommunication', 'openVerifiedReply'],
+  'delivery-seal': ['deliveryInvoiceCommunication', 'seal'],
+  'delivery-open': ['deliveryInvoiceCommunication', 'openVerifiedReply'],
 }
 
 export async function startProfessionalLicenceAuthorityChild({directory, worker, authority, certificate}) {

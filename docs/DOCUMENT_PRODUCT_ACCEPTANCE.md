@@ -4203,6 +4203,24 @@ retry. The configured CH Personal handler recovered the PDF and the unsigned
 R4 and R5 views. This run used a previously paid Sandbox collection and
 synthetic enrollments over local Firestore.
 
+Both CH Professional billing workers supply independent supplier custody to
+the Node SDK. The worker allows only encrypted POSTs to the approved buyer
+intake and receipt routes and rechecks the approval before using custody.
+The clinic worker repeated delivery from the scoped EHR of the retained
+emergency Task. Both health portal handlers recovered the same PDF and linked
+unsigned FHIR views. Withdrawing supplier custody blocked the next delivery
+attempt without erasing the issued invoice.
+
+The licence worker rechecked the retained paid Sandbox Order through Stripe,
+then delivered and verified all three originals over encrypted POST. The
+ERPNext sandbox already held a draft for that invoice number under the
+earlier manifest profile. The worker withheld import when it found the
+different proof version and left the older draft in place. The combined
+paid acceptance requires a fresh invoice number from a new confirmed Order.
+A separate fresh synthetic invoice completed the real ERPNext import.
+Replay returned the same draft and grant withdrawal blocked retrieval of
+its protected originals.
+
 On 30 December 2026, a live Stripe Sandbox probe opened an unpaid CAD 2.50
 Checkout for a synthetic buyer and exact Offer. Readiness accepted the
 authorized Offer. Withdrawing its authorization during a second live

@@ -1,4 +1,4 @@
-// Flow contract: the same registered seller and buyer enrollment serves quote readiness and addressed invoice approval. Missing custody, a mismatched invoice or Offer, and enrollment changes withhold delivery before consulting the payment provider. A withdrawn Offer stops release during Stripe verification or at the final Checkout handoff.
+// Flow contract: the same registered seller, delivery custody and buyer enrollment serves quote readiness and addressed invoice approval. Missing custody, a mismatched invoice or Offer, and enrollment changes withhold delivery before consulting the payment provider. A withdrawn Offer stops release during Stripe verification or at the final Checkout handoff.
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
 import test from 'node:test'
@@ -36,7 +36,7 @@ function fixture(verifyOpenCheckout) {
     destination: {senderReference: issuerReference, recipientReference: recipientIndexReference,
       serviceReference: 'https://buyer.example/v1/didcomm/invoice-intake'},
     sellerGatewayOrigin: 'https://seller.example',
-    sellerInvoiceCommunication: communication, buyerInvoiceCommunication: communication,
+    sellerInvoiceCommunication: communication, buyerInvoiceCommunication: communication, deliveryInvoiceCommunication: communication,
     async readSellerCredential() {return 'issuer-credential'},
     async readDeliveryCredential() {return 'intake-credential'},
     async readBuyerCredential() {return 'recipient-credential'},
@@ -79,6 +79,7 @@ test('resolves a scoped offer and authors one exact paid-invoice approval for it
   assert.equal(stages.length, 0)
   const approved = await authority.resolveLicenseInvoiceDelivery(invoice)
   assert.equal(approved.recipientIndexReference, recipientIndexReference)
+  assert.equal(approved.deliveryInvoiceCommunication, enrollment.deliveryInvoiceCommunication)
   assert.equal(await approved.readBuyerCredential(), 'recipient-credential')
   assert.equal(await approved.prepareInvoiceIssuance(payment), true)
   assert.deepEqual(reads, [payment])
@@ -89,6 +90,11 @@ test('resolves a scoped offer and authors one exact paid-invoice approval for it
 
 test('rejects missing custody, another buyer and unavailable or withdrawn enrollment', async () => {
   const {authority, enrollment, withdraw} = fixture()
+  const deliveryCustody = enrollment.deliveryInvoiceCommunication
+  enrollment.deliveryInvoiceCommunication = undefined
+  assert.equal(await authority.resolveLicenseInvoiceDeliveryReadiness(offer), undefined)
+  assert.equal(await authority.resolveLicenseInvoiceDelivery(invoice), undefined)
+  enrollment.deliveryInvoiceCommunication = deliveryCustody
   const buyerCustody = enrollment.buyerInvoiceCommunication
   enrollment.buyerInvoiceCommunication = undefined
   assert.equal(await authority.resolveLicenseInvoiceDeliveryReadiness(offer), undefined)
