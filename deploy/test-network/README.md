@@ -86,7 +86,10 @@ new profile-specific indexes.
 The approved scanner image must contain `clamd` and a current verified
 signature database accessible to UID 1000 at `/var/lib/clamav`. The
 scanner receives original bytes over a pod-local Unix socket. The readiness
-probe exercises the Gateway's scanner boundary. The internal Service is
+probe exercises the Gateway's scanner boundary and checks read access to the
+named Firestore invoice collection using a one-result query with no invoice
+fields. The storage probe has a four-second response budget. The liveness
+probe checks the HTTP process independently. The internal Service is
 ClusterIP. Use the approved Test Network ingress and TLS configuration when
 connecting a portal. [ClamAV local socket configuration](https://docs.clamav.net/manual/Usage/Configuration.html)
 

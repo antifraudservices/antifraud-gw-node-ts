@@ -105,6 +105,7 @@ export type DocumentServiceSource = Readonly<{
   fulfillmentRequests?: Omit<FulfillmentRequestDependencies, 'readOriginal'>
   educationBooklets?: EducationBookletExportDependencies | ((sections: SectionDocumentIndex) => EducationBookletExportDependencies)
   resolveDisclosureRecipient(reference: string): Promise<DocumentDisclosureRecipient | undefined>
+  checkStorageReadiness?(): Promise<void>
   close(): Promise<void>
 }> & LinkedDocumentSourceConfiguration
 
@@ -461,12 +462,32 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
     } : educationSource
     let scannerReadiness: Promise<boolean> | undefined
     const readinessSample = Buffer.from('Antifraud document scanner readiness probe')
-    async function checkDocumentReadiness() {
-      if (!scan) return true
-      scannerReadiness ??= requireCleanDocument(scan, readinessSample)
+    let storageReadiness: Promise<boolean> | undefined
+    async function checkStorageReadiness() {
+      const probe = source.checkStorageReadiness
+      if (!probe) return true
+      storageReadiness ??= Promise.resolve().then(() => probe.call(source))
         .then(() => true, () => false)
-        .finally(() => { scannerReadiness = undefined })
-      return scannerReadiness
+        .finally(() => { storageReadiness = undefined })
+      // Finish before the pod probe deadline and reuse a pending Firestore read.
+      let timeout: ReturnType<typeof setTimeout> | undefined
+      try {
+        return await Promise.race([
+          storageReadiness,
+          new Promise<boolean>(resolve => { timeout = setTimeout(() => resolve(false), 4000).unref() }),
+        ])
+      } finally {
+        clearTimeout(timeout)
+      }
+    }
+    async function checkDocumentReadiness() {
+      if (scan) {
+        scannerReadiness ??= requireCleanDocument(scan, readinessSample)
+          .then(() => true, () => false)
+          .finally(() => { scannerReadiness = undefined })
+      }
+      const [scannerReady, storageReady] = await Promise.all([scannerReadiness ?? true, checkStorageReadiness()])
+      return scannerReady && storageReady
     }
     const server = createServer(createAntifraudGatewayHttpHandler({
       artifacts, artifactsForTenant, linkedDocuments, invoiceIndex, addressedInvoiceIntake, invoiceProofVerification, admitDocumentUpload, sectionIndex,

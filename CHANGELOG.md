@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Require a successful read of the named invoice index as well as a clean scanner probe for document Gateway readiness.
+
 - Store encrypted invoice Communication enrollment per index, authenticated client and assignment or accounting installation, with revocation and key rotation.
 
 - Bind hosted Firestore invoice verification to the index's issuer enrollment, protected originals and canonical detached proof verifier.
