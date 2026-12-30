@@ -9,6 +9,7 @@ import {
 import {createFirestoreDocumentUploadQuota} from './document-upload-quota.js'
 import {GatewayDocumentObjectBackend} from './durable-demo-adapters.js'
 import {createFirestoreDocumentDisclosureRepository} from './firestore-document-disclosure-repository.js'
+import {createFirestoreInvoiceCommunicationAdmissions, type InvoiceCommunicationAdmissionAuthority} from './firestore-invoice-communication-admissions.js'
 import {createFirestoreInvoiceIntakeProfile, type FirestoreInvoiceIntakeConfiguration} from './firestore-invoice-intake-profile.js'
 import {createFirestoreInvoiceIssuerTrust, type InvoiceIssuerEnrollmentAuthority} from './firestore-invoice-issuer-trust.js'
 import {createFirestoreInvoiceProofRepository} from './firestore-invoice-proof-repository.js'
@@ -28,13 +29,15 @@ export type FirestoreDocumentServiceConfiguration = Omit<FirestoreInvoiceIntakeC
   cryptography: ICryptography
   invoiceIssuerEnrollment: InvoiceIssuerEnrollmentAuthority
   invoiceProofs?: InvoiceProofOptions
-  invoiceCommunications: Omit<NonNullable<DocumentServiceSource['invoiceCommunications']>, 'firestore' | 'prefix' | 'indexReads'>
+  communicationAuthority: InvoiceCommunicationAdmissionAuthority
+  invoiceCommunications?: Omit<NonNullable<DocumentServiceSource['invoiceCommunications']>,
+    'firestore' | 'prefix' | 'indexReads' | 'resolveEnrollment' | 'resolveDisclosureEnrollment'>
 }>
 
 /** Compose the durable document adapters under the Gateway's named deployment profile. */
 export function createFirestoreDocumentServiceSource({
   firestore, persistence, keys, trust, authority, wallet, limitsFor, openLinkedReader, cryptography, invoiceIssuerEnrollment,
-  invoiceProofs, invoiceCommunications,
+  invoiceProofs, communicationAuthority, invoiceCommunications,
 }: FirestoreDocumentServiceConfiguration) {
   const {collectionPrefix: prefix, documentIndexProfile: profile, environment} = persistence
   const namespace = environment === 'test-network' ? 'test_network' : environment
@@ -48,7 +51,11 @@ export function createFirestoreDocumentServiceSource({
     || typeof invoiceIssuerEnrollment?.authorizeChange !== 'function') {
     throw new Error('Document invoice proof requires a configured issuer enrollment and detached verifier.')
   }
+  if (typeof communicationAuthority?.authorizeChange !== 'function' || typeof communicationAuthority?.openCustody !== 'function') {
+    throw new Error('Document invoices require a registered Communication authority.')
+  }
   const intake = createFirestoreInvoiceIntakeProfile({firestore, prefix, keys, trust, authority})
+  const communications = createFirestoreInvoiceCommunicationAdmissions(firestore, prefix, keys, communicationAuthority)
   const proofRepository = createFirestoreInvoiceProofRepository(firestore, prefix, keys)
   const invoiceIssuers = createFirestoreInvoiceIssuerTrust(firestore, prefix, keys, invoiceIssuerEnrollment)
   const providers = createFirestoreLinkedProviderAdmissions(firestore, prefix, keys)
@@ -77,8 +84,12 @@ export function createFirestoreDocumentServiceSource({
         return (await artifacts.forTenant(scope.tenantId).get(original.artifactId, scope.organizationReference)).bytes
       },
     },
-    invoiceCommunications: {...invoiceCommunications, firestore, prefix, indexReads: true},
+    invoiceCommunications: {
+      ...invoiceCommunications, firestore, prefix, indexReads: true,
+      resolveEnrollment: communications.resolveEnrollment,
+      resolveDisclosureEnrollment: communications.resolveDisclosureEnrollment,
+    },
     close: () => firestore.terminate(),
   } satisfies DocumentServiceSource
-  return {source, enrollment: {...intake.enrollment, providers, invoiceIssuers}, proofRepository}
+  return {source, enrollment: {...intake.enrollment, providers, invoiceIssuers, communications}, proofRepository}
 }

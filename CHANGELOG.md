@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Store encrypted invoice Communication enrollment per index, authenticated client and assignment or accounting installation, with revocation and key rotation.
+
 - Bind hosted Firestore invoice verification to the index's issuer enrollment, protected originals and canonical detached proof verifier.
 
 - Recheck the exact licence Offer and buyer enrollment after Stripe verification and at the hosted Checkout handoff.
