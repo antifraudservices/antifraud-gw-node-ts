@@ -41,7 +41,7 @@ export type FirestoreDocumentServiceConfiguration = Omit<FirestoreInvoiceIntakeC
   invoiceSettlementAuthority?: InvoiceSettlementAuthority
   communicationAuthority: InvoiceCommunicationAdmissionAuthority
   invoiceCommunications?: Omit<NonNullable<DocumentServiceSource['invoiceCommunications']>,
-    'firestore' | 'prefix' | 'indexReads' | 'invoiceIssuance' | 'settlements' | 'receiptRecording' | 'resolveEnrollment' | 'resolveDisclosureEnrollment'>
+    'firestore' | 'prefix' | 'indexReads' | 'invoiceGrants' | 'invoiceIssuance' | 'settlements' | 'receiptRecording' | 'resolveEnrollment' | 'resolveDisclosureEnrollment'>
 }>
 
 /** Compose the durable document adapters under the Gateway's named deployment profile. */
@@ -63,6 +63,12 @@ export function createFirestoreDocumentServiceSource({
   }
   if (typeof communicationAuthority?.authorizeChange !== 'function' || typeof communicationAuthority?.openCustody !== 'function') {
     throw new Error('Document invoices require a registered Communication authority.')
+  }
+  const fulfillment = invoiceProofs?.fulfillmentAcceptance
+  if (trust.workload && (typeof fulfillment?.resolveRequirements !== 'function'
+    || typeof fulfillment.resolveProof !== 'function' || typeof fulfillment.resolveTrustedReceiver !== 'function'
+    || typeof fulfillment.verify !== 'function')) {
+    throw new Error('Invoice accounting workloads require an authoritative fulfillment policy.')
   }
   const intake = createFirestoreInvoiceIntakeProfile({firestore, prefix, keys, trust, authority})
   const communications = createFirestoreInvoiceCommunicationAdmissions(firestore, prefix, keys, communicationAuthority)
@@ -112,7 +118,7 @@ export function createFirestoreDocumentServiceSource({
       ? {firestore, prefix, keys, authority: invoiceSettlementAuthority}
       : undefined,
     invoiceCommunications: {
-      ...invoiceCommunications, firestore, prefix, indexReads: true,
+      ...invoiceCommunications, firestore, prefix, indexReads: true, invoiceGrants: true,
       invoiceIssuance: invoiceIssuanceApprovals ? true : undefined,
       settlements: invoiceSettlementAuthority ? true : undefined,
       receiptRecording: invoiceSettlementAuthority ? true : undefined,

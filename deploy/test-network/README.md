@@ -100,6 +100,15 @@ registration use registered encrypted Communications. Paid licence approvals
 use the canonical invoice manifest for the PDF and UBL. The payment receipt
 remains separate evidence linked to that invoice.
 
+Named document profiles use registered encrypted Communications to
+grant, list and revoke access to indexed invoices. Admit each accounting
+installation separately and supply `invoiceProofs.fulfillmentAcceptance`
+when configuring `trust.workload`. That policy must resolve the receiving
+requirements for the exact verified invoice. An empty requirement list is
+an explicit decision for an invoice that needs no receiving evidence.
+The Gateway checks the live installation, grant and proof before releasing
+originals and records accounting access in the protected profile.
+
 The approved scanner image must contain `clamd` and a current verified
 signature database accessible to UID 1000 at `/var/lib/clamav`. The
 scanner receives original bytes over a pod-local Unix socket. The readiness

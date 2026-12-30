@@ -1,4 +1,4 @@
-// Flow contract: tenant-scoped invoice metadata remains encrypted and discoverable after reopening the Firestore index. Concurrent registration is idempotent, a same-named organization in another tenant stays isolated, and pagination neither loses nor repeats references. Personal and Professional preserve independent protected records even with the same tenant, organization and original. The hosted source assigns the same governed profile to metadata, originals, quotas and token admissions and preserves them across independent clients. The named runtime binds a protected approval to the exact clinic assignment and recipient. The clinic reviews canonical invoice bytes and registers its detached proof through encrypted POST. Withdrawal blocks any further issuance while the issued proof stays verifiable. Readiness queries the selected Firestore profile even before any invoice exists. Exact originals verify after reopening, fail under another profile, and are withheld when the enrolled key is withdrawn. The named settlement runtime records a provider-verified patient payment and reimbursement over registered encrypted POST, reopens the resulting balance with a new Firestore client, and never exposes it through a direct Gateway route.
+// Flow contract: tenant-scoped invoice metadata remains encrypted and discoverable after reopening the Firestore index. Concurrent registration is idempotent, a same-named organization in another tenant stays isolated, and pagination neither loses nor repeats references. Personal and Professional preserve independent protected records even with the same tenant, organization and original. The hosted source assigns the same governed profile to metadata, originals, quotas and token admissions and preserves them across independent clients. The named runtime binds a protected approval to the exact clinic assignment and recipient. The clinic reviews canonical invoice bytes and registers its detached proof through encrypted POST. Withdrawal blocks any further issuance while the issued proof stays verifiable. Readiness queries the selected Firestore profile even before any invoice exists. An enrolled accounting workload reads the exact originals through encrypted grants. Another installation is denied, and revoking one grant stops access to its original while the other remains available. Exact originals verify after reopening, fail under another profile, and are withheld when the enrolled key is withdrawn. The named settlement runtime records a provider-verified patient payment and reimbursement over registered encrypted POST, reopens the resulting balance with a new Firestore client, and never exposes it through a direct Gateway route.
 import assert from 'node:assert/strict'
 import {once} from 'node:events'
 import {createHash, generateKeyPairSync, randomBytes, randomUUID, sign} from 'node:crypto'
@@ -68,7 +68,7 @@ test('the two Test Network profiles retain separate exact invoice records across
   const keys = {encryptionKey: randomBytes(32), indexKey: randomBytes(32)}
   const scope = {tenantId: 'synthetic-tenant', organizationReference: 'synthetic-org'}
   const actor = {...scope, employeeReference: 'employee:synthetic', assignmentReference: 'assignment:synthetic',
-    active: true, groupReferences: ['group:billing'], capabilities: ['invoice:settlement:read', 'invoice:settlement:record']}
+    active: true, groupReferences: ['group:billing'], capabilities: ['invoice:settlement:read', 'invoice:settlement:record', 'confidential-artifact:read', 'document-disclosure:manage']}
   const bytes = Buffer.from('%PDF-1.4\nSame synthetic original\n%%EOF')
   const artifactId = buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update(bytes).digest())
   const environment = {ANTIFRAUD_RUNTIME: 'documents', ANTIFRAUD_NETWORK_KIND: 'test-network',
@@ -80,7 +80,7 @@ test('the two Test Network profiles retain separate exact invoice records across
   const tokenIssuer = 'https://issuer.example.invalid/'
   const {publicKey, privateKey} = generateKeyPairSync('rsa', {modulusLength: 2048})
   const jwks = {keys: [{...publicKey.export({format: 'jwk'}), alg: 'RS256', kid: 'synthetic-key'}]}
-  const tokenTrust = audience => ({issuer: tokenIssuer, audience, clients: ['synthetic-client'], jwks})
+  const tokenTrust = (audience, clients = ['synthetic-client']) => ({issuer: tokenIssuer, audience, clients, jwks})
   const cryptography = new CryptographyService({
     async getRandomBytes(length) {return randomBytes(length)},
     async digestString(value, algorithm) {
@@ -94,6 +94,19 @@ test('the two Test Network profiles retain separate exact invoice records across
   const issuerReference = 'did:web:synthetic.example'
   const binding = {issuer: tokenIssuer, subject: 'synthetic', clientId: 'synthetic-client', tokenId: 'synthetic-session'}
   const {enrollment, transport} = await (await createHealthInvoiceCustody(cryptography))(binding)
+  const workloadAudience = 'urn:synthetic:accounting'
+  const workloadScopes = ['document:discover-invoices', 'document:verify-invoices', 'document:retrieve-invoices']
+  const accounting = {principalType: 'workload', tenantId: 'tenant:accounting', organizationReference: 'org:accounting',
+    serviceReference: 'service:erpnext', assignmentReference: 'assignment:accounting',
+    installationReference: 'installation:erpnext', sourceTenantId: scope.tenantId, sourceOrganizationReference: scope.organizationReference,
+    purpose: 'invoice-accounting', operations: ['discover', 'verify', 'download']}
+  const connections = new Map([['erpnext', accounting],
+    ['other-installation', {...accounting, installationReference: 'installation:other'}]])
+  const enrollCustody = await createHealthInvoiceCustody(cryptography)
+  const accountingClients = new Map(await Promise.all([...connections.keys()].map(async connection => {
+    const selection = {...binding, clientId: connection + '-client', subject: connection, tokenId: connection + '-session'}
+    return [connection, {binding: selection, ...await enrollCustody(selection)}]
+  })))
   const invoiceReference = 'synthetic-invoice-proof'
   const issuerParticipant = {tenantId: 'tenant:clinic', organizationReference: 'did:web:synthetic.example',
     employeeReference: 'employee:issuer', assignmentReference: 'assignment:issuer'}
@@ -121,6 +134,17 @@ test('the two Test Network profiles retain separate exact invoice records across
   }
   const options = {
     invoiceSettlementAuthority,
+    invoiceProofs: {
+      fulfillmentAcceptance: {
+        async resolveRequirements(owner, manifest) {
+          if (owner.tenantId === scope.tenantId && owner.organizationReference === scope.organizationReference
+            && manifest.invoiceReference === invoiceReference) return []
+        },
+        async resolveProof() {assert.fail('This invoice has no required fulfillment document.')},
+        async resolveTrustedReceiver() {assert.fail('This invoice has no required fulfillment document.')},
+        async verify() {assert.fail('This invoice has no required fulfillment document.')},
+      },
+    },
     invoiceIssuanceAuthority: {
       async authorizeApproval(decision) {return decision === 'approved:issue'},
       async authorizeWithdrawal(decision) {return decision === 'approved:withdraw'},
@@ -129,13 +153,14 @@ test('the two Test Network profiles retain separate exact invoice records across
       },
     },
     keys, trust: {source: tokenTrust('urn:synthetic:source'), recipient: tokenTrust('urn:synthetic:recipient'),
-      invoiceSender: tokenTrust('urn:synthetic:supplier')},
+      invoiceSender: tokenTrust('urn:synthetic:supplier'),
+      workload: tokenTrust(workloadAudience, [...accountingClients.values()].map(item => item.binding.clientId))},
     wallet: {
       protectArtifact: (owner, value) => wallet.protectArtifactBytes(owner, value),
       unprotectArtifact: (owner, value) => wallet.unprotectArtifactBytes(owner, value),
     },
     authority: {
-      tokenAdmissions: {async resolveSourceAssignment(identity) {return identity.organizationReference === issuerReference ? issuerActor : actor}, async resolveDisclosureRecipient() {}},
+      tokenAdmissions: {async resolveSourceAssignment(identity) {return identity.organizationReference === issuerReference ? issuerActor : actor}, async resolveDisclosureRecipient(reference) {return connections.get(reference)}},
       services: {async authorizeApproval() {return false}, async authorizeWithdrawal() {return false},
         async resolveVerifiedOrganization() {}, async resolveAssignment() {}},
       destinations: {async authorizeChange() {return false}, async resolveVerifiedOrganization() {}, async resolveFilingAssignment() {}},
@@ -156,6 +181,9 @@ test('the two Test Network profiles retain separate exact invoice records across
     communicationAuthority: {
       async authorizeChange(command) {return command.decisionReference === 'approved:communication'},
       async openCustody(selection, reference) {
+        if (selection.principal.kind === 'disclosed' && reference === 'registered-accounting-custody') {
+          return accountingClients.get(selection.binding.subject)?.enrollment
+        }
         if (selection.principal.kind === 'source' && selection.binding.clientId === 'synthetic-client'
           && reference === 'registered-source-custody') {
           return selection.binding.subject === issuerBinding.subject ? issuerCustody.enrollment : enrollment
@@ -164,6 +192,9 @@ test('the two Test Network profiles retain separate exact invoice records across
     },
   }
   const compose = (firestore, persistence) => gateway.createFirestoreDocumentServiceSource({...options, firestore, persistence})
+  assert.throws(() => gateway.createFirestoreDocumentServiceSource({
+    ...options, firestore: writer, persistence: personal, invoiceProofs: undefined,
+  }), /accounting.*fulfillment/u)
   assert.throws(() => compose(writer, resolveGatewayPersistenceProfile({})), /named.*profile/u)
   assert.throws(() => compose(writer, {...personal, collectionPrefix: professional.collectionPrefix}), /named.*profile/u)
   const first = compose(writer, personal)
@@ -224,6 +255,7 @@ test('the two Test Network profiles retain separate exact invoice records across
   await first.source.artifacts.forTenant(scope.tenantId).put({
     ...original, artifactId: ublId, mediaType: 'application/xml', fileName: 'invoice.xml', bytes: ubl,
   })
+  await first.source.invoiceIndexRepository.record(scope, {...personalEntry, artifactId: ublId, mediaType: 'application/xml'})
   const manifestBytes = encodeInvoiceDocumentManifest({
     issuerReference, invoiceReference, documents: [
       {role: 'invoice-pdf', documentReference: invoiceReference, contentId: artifactId, mediaType: 'application/pdf'},
@@ -236,15 +268,15 @@ test('the two Test Network profiles retain separate exact invoice records across
   const proof = header + '..' + Buffer.from(signed).toString('base64url')
   const evidence = {issuerReference, manifestBytes, proof, originals: [artifactId, ublId].map(artifactId => ({artifactId, origin: 'uploaded'}))}
   manifestVersion = hash(manifestBytes)
-  function accessToken(selected, capabilities) {
+  function accessToken(selected, capabilities, audience = 'urn:synthetic:source') {
     const epoch = Math.floor(Date.now() / 1000)
     const payload = [{typ: 'at+jwt', alg: 'RS256', kid: 'synthetic-key'},
-      {iss: tokenIssuer, aud: 'urn:synthetic:source', sub: selected.subject, client_id: selected.clientId,
+      {iss: tokenIssuer, aud: audience, sub: selected.subject, client_id: selected.clientId,
         jti: selected.tokenId, iat: epoch - 1, exp: epoch + 60, scope: capabilities.join(' ')}]
       .map(value => Buffer.from(JSON.stringify(value)).toString('base64url')).join('.')
     return payload + '.' + sign('sha256', Buffer.from(payload), privateKey).toString('base64url')
   }
-  const token = accessToken(binding, actor.capabilities)
+  const token = accessToken(binding, ['invoice:settlement:read', 'invoice:settlement:record', 'document:read-own', 'document:disclose'])
   const issuerToken = accessToken(issuerBinding, issuerActor.capabilities)
   async function withRuntime(profile, run) {
     const runtime = await gateway.createConfiguredAntifraudServer({
@@ -262,13 +294,14 @@ test('the two Test Network profiles retain separate exact invoice records across
       await runtime.close()
     }
   }
-  async function exchangeCommand(origin, command, {token: selectedToken = token, custody = transport} = {}) {
-    const id = randomUUID()
-    const envelope = await custody.seal({id, thid: id, body: {
+  const sealedRequests = new Map()
+  async function exchangeCommand(origin, command, {token: selectedToken = token, custody = transport, id = randomUUID()} = {}) {
+    const envelope = sealedRequests.get(id) ?? await custody.seal({id, thid: id, body: {
       data: [{id: 'invoice-command', type: 'Communication', relationships: {
         operationDocument: {data: {type: 'Attachment', id: 'work'}},
       }}],
     }, attachments: [{id: 'work', media_type: 'application/vnd.api+json', data: {json: {data: [command]}}}]})
+    sealedRequests.set(id, envelope)
     const exchange = (suffix = '') => fetch(origin + '/v1/didcomm/communications' + suffix, {
       method: 'POST', headers: {authorization: 'Bearer ' + selectedToken, 'content-type': 'application/json'},
       body: JSON.stringify({request: envelope}),
@@ -368,6 +401,62 @@ test('the two Test Network profiles retain separate exact invoice records across
     assert.deepEqual(await exchangeSettlement(origin), {status: 404})
     payerAvailable = true
   })
+  for (const [connection, client] of accountingClients) {
+    const recipient = connections.get(connection)
+    assert.equal(await first.enrollment.admissions.admitWorkload({
+      binding: client.binding, identity: recipient, connectionReference: connection,
+      expiresAt: Math.floor(Date.now() / 1000) + 120,
+    }), true)
+    assert.ok(await first.enrollment.communications.change({
+      selection: {binding: client.binding, principal: {kind: 'disclosed', recipient}},
+      custodyReference: 'registered-accounting-custody', expectedRevision: null, decisionReference: 'approved:communication',
+    }))
+  }
+  const readAccountingOriginal = (origin, entry, representation, connection = 'erpnext') => {
+    const client = accountingClients.get(connection)
+    return exchangeCommand(origin, {type: 'DigitalDocument', id: entry.artifactId, meta: {
+      request: {operation: 'read-disclosed-invoice-chunk', method: 'GET'},
+      grantId: entry.id, manifestVersion, representation, offset: 0,
+    }}, {token: accessToken(client.binding, workloadScopes, workloadAudience), custody: client.transport})
+  }
+  let pdfGrant
+  let ublGrant
+  await withRuntime('personal', async origin => {
+    const headers = {authorization: 'Bearer ' + token, 'content-type': 'application/json'}
+    const direct = origin + '/v1/document-index/invoices/' + artifactId + '/disclosures'
+    assert.equal((await fetch(direct, {headers})).status, 404)
+    const expiresAt = Date.now() + 120000
+    const grant = (id, operation, method, fields, messageId) => exchangeCommand(origin,
+      {id, type: 'InvoiceIndex', meta: {request: {operation, method}, ...fields}}, {id: messageId})
+    const fileGrant = (artifact, messageId) => grant(artifact, 'create-indexed-invoice-grant', 'POST',
+      {recipientReference: 'erpnext', expiresAt}, messageId)
+    const grantMessage = randomUUID()
+    pdfGrant = (await fileGrant(artifactId, grantMessage)).entry
+    assert.equal(pdfGrant.artifactId, artifactId)
+    assert.deepEqual((await fileGrant(artifactId, grantMessage)).entry, pdfGrant)
+    ublGrant = (await fileGrant(ublId)).entry
+    assert.equal(ublGrant.artifactId, ublId)
+    const list = await grant(artifactId, 'list-indexed-invoice-grants', 'GET', {})
+    assert.deepEqual(list.page.entries, [{...pdfGrant, recipientReference: 'erpnext'}])
+    const pdfDownload = await readAccountingOriginal(origin, pdfGrant, 'invoice-pdf')
+    const ublDownload = await readAccountingOriginal(origin, ublGrant, 'invoice-ubl')
+    assert.equal(pdfDownload.status, 200)
+    assert.equal(ublDownload.status, 200)
+    assert.equal(pdfDownload.receipt.manifestVersion, manifestVersion)
+    assert.equal(ublDownload.receipt.manifestVersion, manifestVersion)
+    assert.deepEqual(Buffer.from(pdfDownload.attachments[0].data.base64, 'base64url'), bytes)
+    assert.deepEqual(Buffer.from(ublDownload.attachments[0].data.base64, 'base64url'), ubl)
+    assert.deepEqual(await readAccountingOriginal(origin, pdfGrant, 'invoice-pdf', 'other-installation'), {status: 404})
+    assert.equal((await fetch(direct + '/' + pdfGrant.id, {method: 'DELETE', headers})).status, 404)
+    const revoke = await grant(artifactId, 'revoke-indexed-invoice-grant', 'DELETE', {grantId: pdfGrant.id})
+    assert.deepEqual(revoke.revocation, {artifactId, grantId: pdfGrant.id, revoked: true})
+  })
+  await withRuntime('personal', async origin => {
+    assert.deepEqual(await readAccountingOriginal(origin, pdfGrant, 'invoice-pdf'), {status: 404})
+    assert.equal((await readAccountingOriginal(origin, ublGrant, 'invoice-ubl')).status, 200)
+  })
+  const accountingAudit = await reader.collection(personal.collectionPrefix + 'invoice_workload_audit').get()
+  assert.ok(accountingAudit.size > 0)
   const rotated = await first.enrollment.invoiceIssuers.change({...admission, keyId: replacementKey.kid,
     expectedRevision: revision})
   assert.ok(rotated)
@@ -380,9 +469,9 @@ test('the two Test Network profiles retain separate exact invoice records across
   const [personalRows, professionalRows] = await Promise.all(
     [personal, professional].map(profile => reader.collection(profile.collectionPrefix + 'invoice_document_index').get()),
   )
-  assert.equal(personalRows.size, 1)
+  assert.equal(personalRows.size, 2)
   assert.equal(professionalRows.size, 1)
-  assert.notEqual(personalRows.docs[0].id, professionalRows.docs[0].id)
+  assert.ok(personalRows.docs.every(row => row.id !== professionalRows.docs[0].id))
   const extra = {...reservation,
     artifactId: buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update('extra original').digest())}
   for (const profile of [personal, professional]) {
