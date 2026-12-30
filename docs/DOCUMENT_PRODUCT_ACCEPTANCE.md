@@ -2079,6 +2079,12 @@ checks its buyer, offer, quantity, total and currency. This is a
 provider read in the issuer runtime. The registered Antifraud Gateway
 transport still uses encrypted POST. Issuance requires a separate
 confirmation and verified paid receipt.
+
+The Professional portal also sends the exact hosted Checkout address to the
+issuer before releasing the redirect. The Stripe verifier binds it to the
+test-mode session path and compares the complete address returned by Stripe,
+including its opaque fragment. A missing or different Stripe URL withholds
+the redirect in this path.
 [Stripe Checkout Session attributes](https://docs.stripe.com/api/checkout/sessions/object)
 
 The live readiness check used the mounted issuer and Professional invoice

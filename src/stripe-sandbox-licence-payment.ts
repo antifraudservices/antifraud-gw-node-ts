@@ -13,7 +13,7 @@ type StripeCheckoutBinding = Readonly<{
   currency: string
 }>
 
-export type StripeOpenCheckoutBinding = StripeCheckoutBinding & Readonly<{quantity: number}>
+export type StripeOpenCheckoutBinding = StripeCheckoutBinding & Readonly<{quantity: number; checkoutUrl?: string}>
 
 type PaymentDecision = Readonly<{decisionReference: string; expiresAt: number}>
 
@@ -29,15 +29,24 @@ export async function verifyPaidStripeCheckout(expected: StripeCheckoutBinding, 
 
 /** Independently verify an open Sandbox quote before releasing its Checkout address. */
 export async function verifyOpenStripeCheckout(expected: StripeOpenCheckoutBinding, credential: string, request = globalThis.fetch) {
-  const {quantity, checkoutSessionId} = expected
-  if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > 100) {
+  const {quantity, checkoutSessionId, checkoutUrl} = expected
+  if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > 100
+    || (checkoutUrl !== undefined && !isBoundCheckoutUrl(checkoutUrl, checkoutSessionId))) {
     throw new TypeError('An exact open Sandbox checkout binding is required.')
   }
   const session = await readExactStripeCheckout(expected, credential, request)
-  if (session.status !== 'open' || session.payment_status !== 'unpaid' || session.metadata?.quantity !== String(quantity)) {
+  if (session.status !== 'open' || session.payment_status !== 'unpaid' || session.metadata?.quantity !== String(quantity)
+    || (checkoutUrl !== undefined && session.url !== checkoutUrl)) {
     throw new Error('Stripe Sandbox Checkout does not match the open professional licence Offer.')
   }
   return checkoutSessionId
+}
+
+function isBoundCheckoutUrl(value: string, sessionId: string): boolean {
+  if (typeof value !== 'string' || value.length > 8192 || !URL.canParse(value)) return false
+  const url = new URL(value)
+  return url.origin === 'https://checkout.stripe.com' && !url.username && !url.password
+    && (url.pathname === '/c/pay/' + sessionId || url.pathname === '/g/pay/' + sessionId)
 }
 
 async function readExactStripeCheckout(expected: StripeCheckoutBinding, credential: string, request: typeof globalThis.fetch) {
