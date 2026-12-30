@@ -68,16 +68,16 @@ credential in `ERPNEXT_ACCOUNTING_CREDENTIAL` from the worker's server-side
 credential store. Use a trusted JSON configuration with `gatewayOrigin`,
 `erpnextOrigin` and `profile` set to the installation mapping below.
 
-To use encrypted Antifraud Communications, set
+For the required encrypted Antifraud Communications, set
 `ANTIFRAUD_ACCOUNTING_COMMUNICATION_MODULE` to the absolute path of the
 installation's trusted Node module. It must export
 `openRegisteredInvoiceCommunication()` and return the existing registered
 `seal` and `openVerifiedReply` operations. The worker authenticates with
 its installation-scoped token and uses the delegated SDK for discovery,
 proof and exact PDF, UBL and checkout receipt retrieval. The Gateway
-requires its corresponding registered disclosure enrollment. A requested
-encrypted profile with an older SDK or an invalid custody module fails
-before the worker contacts the destination.
+requires its corresponding registered disclosure enrollment. Missing custody,
+an invalid custody module or an older SDK stops the worker before it sends
+a Gateway or ERPNext request.
 Set `erpnextCaFile` when the installation uses a private CA.
 
 ```bash
@@ -93,7 +93,8 @@ A run with no eligible invoices returns zero for both counts. If a
 pair cannot be confirmed, the worker continues with the other pairs
 and exits nonzero after reporting the counts. Use the optional exact
 manifest version to reconcile an individual invoice and receive its
-ERPNext draft reference.
+ERPNext draft reference. Every readback must match the selected source
+organization and manifest version.
 
 Each import rechecks both grants, the supplier proof, the required
 acceptance and the exact original bytes immediately before each ERPNext

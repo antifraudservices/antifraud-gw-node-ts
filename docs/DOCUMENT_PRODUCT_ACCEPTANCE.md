@@ -3755,10 +3755,22 @@ withholds the receipt and prevents the accounting worker from confirming
 another import. This evidence uses synthetic parties and an invoice
 fixture. The ERPNext installation is real.
 
+The connector CLI now requires registered Communications custody before
+contacting either the Gateway or ERPNext. An explicit invoice version
+selects the exact source and proof returned by discovery. If a subsequent
+read returns a different source or version, the connector stops before
+writing the corresponding draft or attachment.
+[Connector checks](../test/erpnext-accounting-worker.test.mjs)
+
 Add `ANTIFRAUD_TEST_CH_PROFESSIONAL_ROOT` for the professional handler
 case and `ANTIFRAUD_TEST_REAL_ERPNEXT=true` for the local accounting
 installation case when running the HTTPS composition. The latter uses the
 existing loopback-only ERPNext sandbox and its dedicated fixture account.
+When the composition includes the CH Personal handler, point
+`ANTIFRAUD_TEST_NODE_SDK_CANDIDATE` to an isolated install containing the
+approved Antifraud and SOS Node SDKs and FHIR Data Utils 0.8.8. CH Personal
+loads its invoice adapter alongside the authority module. The handler test
+loads the FHIR claims contract from the same install.
 Neither case uses Test Network payer, commercial provider or ledger
 credentials.
 

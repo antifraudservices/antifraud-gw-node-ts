@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Require encrypted Gateway custody for the ERPNext connector and bind every accounting readback to the selected source and invoice proof version.
+
 - Compose the hosted invoice and protected document adapters from one named Firestore profile, with deployment-owned enrollment, wallet and issuer trust.
 
 - Reject hosted invoice-index configurations that omit reads through registered encrypted Communications.

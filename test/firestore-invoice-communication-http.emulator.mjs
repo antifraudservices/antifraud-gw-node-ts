@@ -7,7 +7,7 @@
 // 6. Discover the current signed version over encrypted POST without a prior version. A changed receipt binding or foreign organization withholds it. With the packed SDK candidate, use only encrypted POST to recover the complete multi-chunk PDF, UBL and receipt. Revoke during PDF retrieval and verify no partial response.
 // 7. With the configured Gateway, signed OAuth source tokens, CH Personal checkout and packed SOS SDK, exercise the normal portal PDF and FHIR routes with the registered authority.
 // 8. Bind CH Professional and the accounting workload to separate persisted grants and registered custody. Reuse the actual delegated routes and the ERPNext worker, verify that both health projections preserve the invoice total and currency, deny a different installation or withdrawn grant, and keep plaintext originals off the Gateway HTTP transport. Direct legacy proof, file and receipt GETs fail for the same authorized worker.
-// 9. With an exact paid SOS Gateway collection, leave the provider-confirmed PDF, UBL and receipt unchanged through signing, disclosure and ERPNext import.
+// 9. With an exact paid SOS Gateway collection, leave the provider-confirmed PDF, UBL and receipt unchanged through signing, disclosure and ERPNext import. Deny a substituted accounting readback before importing from the verified version.
 // 10. Repeat with a zero-EUR sandbox Checkout fixture and preserve the no-payment-required receipt through the real ERP.
 // 11. With the Professional licence worker candidate, finish a filed licence order only after the registered buyer reads the exact PDF, UBL and checkout receipt. A withdrawn buyer read withholds confirmation.
 // 12. The clinic emergency worker reads the filed PDF and UBL through registered recipient custody and withholds confirmation on revocation.
@@ -972,9 +972,16 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
           id: exact ? issuerReference : 'GUDI-SUPPLIER', supplier: creds.supplier,
           items: [{id: exact ? 'professional' : 'GUDI-LICENCE', unit: 'C62', item_code: creds.item}]}]}
       const authorized = createDisclosedInvoiceSource(published, erpClient, true)
-      const run = () => importDisclosedInvoices({...authorized, manifestVersion: version, profile, credential: creds.allowed,
-        erpnextOrigin: 'http://127.0.0.1:18084', allowLoopbackTest: true})
+      const destination = {manifestVersion: version, profile, credential: creds.allowed,
+        erpnextOrigin: 'http://127.0.0.1:18084', allowLoopbackTest: true}
+      const run = () => importDisclosedInvoices({...authorized, ...destination})
       const readback = async () => {
+        await assert.rejects(importDisclosedInvoices({...authorized, ...destination,
+          async readInvoice(pair) {
+            const original = await authorized.readInvoice(pair)
+            return {...original, manifestVersion: hash(Buffer.from('unrelated invoice proof'))}
+          },
+        }), /does not match the selected source and version/u)
         requests.length = 0
         const imported = await run()
         assert.ok(imported.draftReference)
