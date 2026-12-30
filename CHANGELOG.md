@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Run the paid invoice and ERPNext acceptance through an owner-only local portal connection to the registered invoice worker.
+
 - Support an issuer check of a freshly created open Stripe Sandbox offer before releasing Checkout to the enrolled buyer.
 
 - Map reusable security evidence for shared portal and Gateway components and the verification required for each deployed Antifraud boundary.
