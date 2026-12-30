@@ -116,7 +116,15 @@ test('the two Test Network profiles retain separate exact invoice records across
         if (reference === issuerReference) return issuerKeys.get(kid)
       },
     },
-    invoiceCommunications: {async resolveEnrollment() {}},
+    communicationAuthority: {
+      async authorizeChange(command) {return command.decisionReference === 'approved:communication'},
+      async openCustody(selection, reference) {
+        if (selection.principal.kind === 'source' && selection.binding.clientId === 'synthetic-client'
+          && reference === 'registered-source-custody') {
+          return {enrollmentVersion: 'synthetic-key', async open() {}, async seal() {}}
+        }
+      },
+    },
   }
   const compose = (firestore, persistence) => gateway.createFirestoreDocumentServiceSource({...options, firestore, persistence})
   assert.throws(() => compose(writer, resolveGatewayPersistenceProfile({})), /named.*profile/u)
@@ -143,6 +151,12 @@ test('the two Test Network profiles retain separate exact invoice records across
   }), true)
   assert.deepEqual(await reopened.source.authentication.resolveSource(binding), actor)
   assert.equal(await second.source.authentication.resolveSource(binding), undefined)
+  assert.ok(await first.enrollment.communications.change({
+    selection: {binding, principal: {kind: 'source', actor}}, custodyReference: 'registered-source-custody',
+    expectedRevision: null, decisionReference: 'approved:communication',
+  }))
+  assert.equal(typeof (await reopened.source.invoiceCommunications.resolveEnrollment(binding, actor)).open, 'function')
+  assert.equal(await second.source.invoiceCommunications.resolveEnrollment(binding, actor), undefined)
 
   const reservation = {placement: 'organization', artifactId, byteCount: bytes.length}
   const original = {artifactId, organizationReference: scope.organizationReference,

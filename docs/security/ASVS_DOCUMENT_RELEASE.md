@@ -61,6 +61,15 @@ rejection. This is local evidence for configuration enforcement. Test Network
 must still exercise authorized reads and revocation through each deployment.
 [Configured Gateway test](../../test/document-access-token-resolver.test.mjs)
 
+The protected invoice Communication registry binds custody to an admitted
+client and assignment or accounting installation. Local Firestore tests
+verify that a foreign installation or source receives no custody, a token
+refresh retains the registered scope, and a withdrawal during lookup denies
+the pending request. The tests also verify that a changed custody generation
+changes the enrollment version. The live custody provider and registered
+encrypted browser and ERP journeys still require deployed verification.
+[Communication enrollment tests](../../test/firestore-invoice-communication-admissions.emulator.mjs)
+
 [OWASP ASVS 5.0.0 configuration](https://github.com/OWASP/ASVS/blob/v5.0.0/5.0/en/0x22-V13-Configuration.md)
 
 ## Local evidence and its limits

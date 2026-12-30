@@ -36,6 +36,16 @@ registration and issuance processes. Additional section and settlement
 adapters can be supplied by the private module using the same profile.
 [Local Firestore profile test](../../test/firestore-invoice-index.emulator.mjs)
 
+Supply `communicationAuthority` from the deployment module. It authorizes
+registration changes and opens the approved custody reference for the
+authenticated client and its current assignment or accounting installation.
+Use `enrollment.communications` from the trusted registration process.
+Each index stores its own encrypted registrations and withdrawal revisions.
+Bearer tokens and private keys stay outside the registry. A changed
+registration or custody key generation invalidates the original request
+binding for the asynchronous reply.
+[Local Communication enrollment test](../../test/firestore-invoice-communication-admissions.emulator.mjs)
+
 ### Compose the release image
 
 The public Gateway image supplies the executable and its runtime dependencies.
