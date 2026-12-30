@@ -24,7 +24,7 @@ export type AdmittedInvoiceCommunicationBatch = Readonly<{
       id: string
       meta: Readonly<{request: Readonly<{method: string; operation: string}>; manifestVersion?: unknown;
         representation?: unknown; offset?: unknown; paper?: unknown; grantId?: unknown; ublGrantId?: unknown; cursor?: unknown; receiptReference?: unknown;
-        entryId?: unknown; recipientReference?: unknown; expiresAt?: unknown; artifactId?: unknown; documentReference?: unknown; classification?: unknown;
+        entryId?: unknown; exportHandle?: unknown; recipientReference?: unknown; expiresAt?: unknown; artifactId?: unknown; documentReference?: unknown; classification?: unknown;
         providerReference?: unknown; providerDocumentReference?: unknown; document?: unknown; fileName?: unknown}>
     }>[]
   }>[]
@@ -50,14 +50,21 @@ export function encodeInvoiceCommunicationChunk(communicationId: string, artifac
 }
 
 export function encodeCommunicationChunk(communicationId: string, artifactId: string, bytes: Uint8Array,
-  {representation, offset, mediaType, attachmentId}: Readonly<{
-    representation: string; offset: number; mediaType: string; attachmentId: string
-  }>) {
-  const attachment = buildDidCommInlineBinaryAttachment({id: attachmentId,
-    mediaType, bytes: bytes.subarray(offset, offset + communicationChunkSize)})
+  metadata: CommunicationChunkMetadata) {
+  return encodeCommunicationSlice(communicationId, artifactId,
+    bytes.subarray(metadata.offset, metadata.offset + communicationChunkSize), bytes.byteLength, metadata)
+}
+
+type CommunicationChunkMetadata = Readonly<{
+  representation: string; offset: number; mediaType: string; attachmentId: string
+}>
+
+export function encodeCommunicationSlice(communicationId: string, artifactId: string, bytes: Uint8Array, totalBytes: number,
+  {representation, offset, mediaType, attachmentId}: CommunicationChunkMetadata) {
+  const attachment = buildDidCommInlineBinaryAttachment({id: attachmentId, mediaType, bytes})
   return {
     body: {data: [{type: 'Communication', id: communicationId,
-      meta: {artifactId, representation, offset, totalBytes: bytes.byteLength},
+      meta: {artifactId, representation, offset, totalBytes},
       relationships: {attachments: {data: [{type: 'Attachment', id: attachment.id}]}}}]},
     attachments: [attachment],
   }

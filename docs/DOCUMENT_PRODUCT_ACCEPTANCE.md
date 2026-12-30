@@ -2316,8 +2316,37 @@ printable PDF. Send one `InvoiceIndex` entry with
 artifact ID, exact manifest version, `a4` or `letter` and a 32 KiB-aligned
 offset. Each reply carries the complete PDF content ID and one binary
 attachment. The client checks the complete digest before returning the PDF.
-The profile disables the direct printable GET. The JSON verification package
-has its own export path.
+The profile disables the direct printable GET.
+
+An independently configured `invoiceCommunications.invoiceOfflinePackages`
+profile serves the companion JSON through the same two Gateway POSTs. A
+single `InvoiceIndex` preparation binds the artifact, manifest version and
+current protected status snapshots. Use
+`prepare-indexed-invoice-offline-package` with logical `POST`. The result
+identifies the export handle, expiry, byte count and exact content ID. Read
+each 32 KiB slice with `read-indexed-invoice-offline-package`, logical
+`GET`, the same artifact and manifest version, the handle and offset. The
+client checks the complete digest before returning the JSON. The profile
+disables the direct JSON export GET.
+
+The runtime configuration supplies Firestore and independent encryption and
+blind-index keys. It must enable `deleteAfter` expiration for the
+`invoice_offline_exports` and `invoice_offline_export_parts` collections
+under its document source prefix. A committed pointer exposes one immutable
+encrypted export after all parts are durable. The owner assignment, enrolled
+client and key revision bind every read. A retry returns the same package.
+Requests recheck current issuer and fulfillment authority and reject stale
+policy revisions before returning any sealed result. An authorized download
+can then be read offline until its signed trust policy expires.
+
+The local HTTPS and Firestore runs verified exact reconstruction across
+independent clients, denied changed enrollment and expired exports, and
+detected modified ciphertext. The real browser runs used both Antifraud
+portals to retrieve the matching JSON with both signed originals and the
+issuer proof. A foreign session and a withdrawn session were denied.
+The 2.50 CAD ERPNext receipt and invoice readback passed in the same
+composition. These runs provide local evidence for ASVS 5.0.0 V8
+authorization, V12 transport and V14 data protection.
 
 The configured HTTPS test verified both paper sizes, rejected a different
 manifest version, and withheld a previously sealed reply after the issuer or
@@ -4177,6 +4206,18 @@ orderer blocks with validation code 0.
 | `qualification-education-na` | 4 | `c6ec19b92c43a4ade12f1f4a5c0ac95527356fa05e98e99abca5641fd061448e` |
 | `qualification-education-na` | 5 | `1e9d812f0c32e01a8f06cf09728e3fda8190b8aaddb73e78e52ed9465c4811af` |
 | `identity-global` | 3 | `dd36310140a3ef9095e4ce0c02b9993fb2f4c1087f87c3af4d752881ed075654` |
+
+Run `261230-utc-014449` repeated the local qualification and global identity gate
+with the packed SDK candidate used for encrypted offline package downloads.
+The enrolled Gateway read all four transactions back and peer and orderer
+blocks agreed on the transaction IDs and validation code 0.
+
+| Channel | Block | Committed transaction ID |
+| --- | ---: | --- |
+| `qualification-education-na` | 3 | `2fcfbc6aac65ad3a2cfbc5d56c174d1b0731068b68139f8c559b53d96e23b042` |
+| `qualification-education-na` | 4 | `32f0275b51b6c06632438fb71af1e259f8c7a8a90c3c2b76f53650c12810a8d7` |
+| `qualification-education-na` | 5 | `c628c9b9a02069398ca9e3fa8f5567e8936e9ba3886fdbffa54924b7cc398a77` |
+| `identity-global` | 3 | `d9b924c123f2777d2ae6f960ce047425d839b30b75801eb297d5c1e188de3296` |
 
 This evidence covers the local qualification and global identity adapters.
 Deployed Gateway identities, independent regional peer membership, and
