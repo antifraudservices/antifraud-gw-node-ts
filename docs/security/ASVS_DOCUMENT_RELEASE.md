@@ -281,7 +281,10 @@ real HTTPS and the Firestore Communication job store. It confirmed the exact
 tenant-scoped original, replayed the request without a duplicate write, and
 denied a foreign tenant, a source without the write scope, and the withdrawn
 writer. The configured Gateway denied direct invoice upload on the registered
-profile. This adds local evidence for ASVS 5.0.0 V8.2.2 and V8.3.1.
+profile. Both real portals exercised the same upload operation in Chromium
+with one PDF and one XML per portal. The stored bytes matched, each holder's
+index contained its originals, and the foreign index contained none of them.
+This adds local evidence for ASVS 5.0.0 V8.2.2 and V8.3.1.
 [Registered invoice HTTPS composition](../../test/firestore-invoice-communication-http.emulator.mjs)
 
 The registered Chromium runs exercised the real Antifraud Personal and

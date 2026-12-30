@@ -3292,6 +3292,16 @@ entry and the exact original bytes. The direct invoice upload endpoint returns
 404 when this profile is enabled. Coordinate activation with an enrolled
 manual upload client.
 
+The local browser composition tested SDK candidate `00f9a0d`, Personal
+`b38e6f0` and Professional `d3dbe2c`. Each portal saved a new PDF and an XML
+through its ordinary invoice form. Both refreshed their own index and showed
+the exact identifiers returned in the correlated upload receipts. The test
+compared all four originals to the tenant-scoped storage bytes and denied
+foreign index visibility. Each portal's Gateway traffic was confined to the
+two encrypted POSTs used for submissions and results. The same run verified the
+2 MiB PDF limit through the configured Gateway and independently recovered the
+previously signed invoice, UBL and payment receipt.
+
 **Legacy compatibility path.** On a Gateway configured for registered
 invoice Communications, direct GET on
 `/v1/document-index/invoices/{artifactId}/verification` returns the same
@@ -3932,6 +3942,18 @@ with validation code 0.
 | `qualification-education-na` | 4 | `3f8655ebd1c6ebaed2ac18b2ee49489774ecf6e04cce70ff2780b938ac1ee41b` |
 | `qualification-education-na` | 5 | `89ab032e4d78e9514e28828fbb9623a38d4261cbe7c51ceaad2f8259c0324dbd` |
 | `identity-global` | 3 | `327d8dc00d394f2aefc5086f00d0131d4d097b58608e93a35a5205c1253f8d7b` |
+
+Run `261230-utc-001654` used the packed SDK candidate `00f9a0d` from
+the manual invoice browser test. The isolated Fabric network returned each
+qualification and global identity write through the enrolled Gateway. Each
+transaction matched the peer and orderer blocks with validation code 0.
+
+| Channel | Block | Committed transaction ID |
+| --- | ---: | --- |
+| `qualification-education-na` | 3 | `1ee1edbc0883fc2d04587b8430d826614dd7484b87e14376e2450eb06aa2be51` |
+| `qualification-education-na` | 4 | `ccd853ca778652b8e45205a736bc7354ba7148519510d86fe575ecbbdf9544a3` |
+| `qualification-education-na` | 5 | `1d08e44aa3cbea060153ef3da4a18ae0cf98f7489b67531d7b8fb7fc5ac8ac68` |
+| `identity-global` | 3 | `9e708d4eeeb3a75aa550014337613d01a2ec35e2f658437a4da515bee54c1c6d` |
 
 This evidence covers the local qualification and global identity adapters.
 Deployed Gateway identities, independent regional peer membership, and

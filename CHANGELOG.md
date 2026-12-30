@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Verify registered manual PDF and XML upload through both real portals, including exact protected bytes, holder indexing and foreign index isolation.
+
 - Accept manual invoice originals through registered encrypted Communications, confirm the exact tenant-scoped original and index entry, and disable direct invoice upload on that profile.
 
 - Verify encrypted invoice index paging from both real Antifraud portals and require a POST-only Gateway trace on the registered profile.
