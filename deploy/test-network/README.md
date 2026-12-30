@@ -80,6 +80,22 @@ approval lookup withholds the original, including for a token already
 issued. Use the deployment's existing session authority for recipient
 admissions.
 
+For a Firebase-hosted portal, `createFirebaseDocumentPortalLogin` adapts
+the deployment's Firebase Admin Auth instance to the source session
+registry. Configure the exact project, Firebase tenant if used, portal
+client and session cookie name. Use the tenant-specific Admin Auth
+instance when a tenant is configured. The verifier requests revocation
+checking and looks up a protected enrollment using the verified UID and
+cookie fingerprint. The enrollment supplies the document subject and
+opaque session reference. The browser supplies neither. The issued
+document token is capped by the Firebase cookie's expiry. Use the
+adapter's current-login check on the corresponding protected login
+record during session approval and readback to catch account disablement
+or revoked sign-in without storing the cookie. The deployment still
+supplies the login flow, approved document assignments and Communication
+custody.
+[Firebase session cookies](https://firebase.google.com/docs/auth/admin/manage-cookies)
+
 Issue on initial document access or renewal. Keep the same bearer for the
 duration of an authorized operation and verify the current browser session
 when reusing it. The Gateway checks the live session and assignment again
