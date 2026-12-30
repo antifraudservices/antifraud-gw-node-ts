@@ -3687,6 +3687,11 @@ An open encounter produces no submission or receipt. Once the same
 encounter is finalized, the worker submits exactly one Claim and reuses
 the stored receipt, which contains the Claim reference and version. The
 adjudication read uses that reference to check the versioned ClaimResponse.
+The reimbursement case also drops the payer's first response after the payer
+has accepted the Claim. The Professional worker leaves its local receipt
+empty on that attempt. Its conditional retry returns the same Claim and
+records that Claim's identifier and version. A further retry uses the saved
+receipt without sending the Claim to the payer again.
 The Professional billing worker reads the issued FHIR collection from a
 synthetic HTTPS EHR. It delivers the PDF and UBL to the holder's index and
 registers the clinic's detached organization proof. Exact retries preserve
