@@ -457,6 +457,15 @@ checking the exact original and independently provisioned trust. This is
 local offline evidence. Physical print and native phone capture still require
 their own acceptance. [Face-image acceptance](../../test/offline-printed-faces.live.mjs)
 
+The document startup contract accepts durable job, settlement and offline
+export operations supplied by the configured storage adapter. A named
+document runtime checks the adapter's database and host scope at startup.
+Local emulator coverage exercises protected restart readback, source
+isolation and withdrawal across those operations for ASVS 5.0.0 V8.2.2 and
+V8.3.1. [Configured runtime](../../test/document-access-token-resolver.test.mjs),
+[storage scope](../../test/firestore-invoice-index.emulator.mjs) and
+[encrypted transport](../../test/firestore-invoice-communication-http.emulator.mjs).
+
 ## Next release checks
 
 | Boundary | Evidence needed in Test Network |

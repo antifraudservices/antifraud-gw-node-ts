@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Supply encrypted invoice Communication jobs, settlement evidence storage and offline exports through the host-scoped document adapter.
+
 - Require SOS Gateway scoped-v2 host naming for document storage and move named Firestore connection ownership to the Firestore adapter.
 
 - Bind each managed document Gateway to its explicitly configured named Firestore database and reject an authority that opens a different client for its index or jobs.

@@ -10,12 +10,14 @@ import {createFirestoreDocumentUploadQuota} from './document-upload-quota.js'
 import {GatewayDocumentObjectBackend} from './durable-demo-adapters.js'
 import {createFirestoreDocumentDisclosureRepository} from './firestore-document-disclosure-repository.js'
 import {createFirestoreInvoiceCommunicationAdmissions, type InvoiceCommunicationAdmissionAuthority} from './firestore-invoice-communication-admissions.js'
+import {FirestoreInvoiceCommunicationJobs} from './firestore-invoice-communication-jobs.js'
+import {createFirestoreInvoiceOfflineExports} from './firestore-invoice-offline-exports.js'
 import {firestoreInvoiceDocumentIndexCollection} from './firestore-invoice-document-index.js'
 import {createFirestoreInvoiceIntakeProfile, type FirestoreInvoiceIntakeConfiguration} from './firestore-invoice-intake-profile.js'
 import {createFirestoreInvoiceIssuanceApprovals} from './firestore-invoice-issuance-approvals.js'
 import {createFirestoreInvoiceIssuerTrust, type InvoiceIssuerEnrollmentAuthority} from './firestore-invoice-issuer-trust.js'
 import {createFirestoreInvoiceProofRepository} from './firestore-invoice-proof-repository.js'
-import type {InvoiceSettlementAuthority} from './firestore-invoice-settlement.js'
+import {createFirestoreInvoiceSettlements, type InvoiceSettlementAuthority} from './firestore-invoice-settlement.js'
 import {createFirestoreInvoiceWorkloadAudit} from './firestore-invoice-workload-audit.js'
 import {createFirestoreLinkedDocumentRepository} from './firestore-linked-document-repository.js'
 import {createAdmittedLinkedProviderResolver, createFirestoreLinkedProviderAdmissions} from './firestore-linked-provider-admissions.js'
@@ -50,7 +52,7 @@ export type FirestoreDocumentServiceConfiguration = Omit<FirestoreInvoiceIntakeC
   invoiceSettlementAuthority?: InvoiceSettlementAuthority
   communicationAuthority: InvoiceCommunicationAdmissionAuthority
   invoiceCommunications?: Omit<NonNullable<DocumentServiceSource['invoiceCommunications']>,
-    'firestore' | 'prefix' | 'indexReads' | 'invoiceGrants' | 'invoiceIssuance' | 'settlements' | 'receiptRecording' | 'resolveEnrollment' | 'resolveDisclosureEnrollment'>
+    'jobs' | 'prefix' | 'invoiceOfflinePackages' | 'indexReads' | 'invoiceGrants' | 'invoiceIssuance' | 'settlements' | 'receiptRecording' | 'resolveEnrollment' | 'resolveDisclosureEnrollment'> & Readonly<{invoiceOfflinePackages?: {keys: Parameters<typeof createFirestoreInvoiceOfflineExports>[2]}}>
 }>
 
 /** Compose the durable document adapters under the Gateway's named deployment profile. */
@@ -83,6 +85,10 @@ export function createFirestoreDocumentServiceSource({
     || typeof fulfillment.resolveProof !== 'function' || typeof fulfillment.resolveTrustedReceiver !== 'function'
     || typeof fulfillment.verify !== 'function')) {
     throw new Error('Invoice accounting workloads require an authoritative fulfillment policy.')
+  }
+  if (invoiceSettlementAuthority && (typeof invoiceSettlementAuthority.resolveAuthorizedInvoice !== 'function'
+    || typeof invoiceSettlementAuthority.readVerifiedReceipt !== 'function')) {
+    throw new Error('Invoice settlements require authoritative adjudication and receipt readback.')
   }
   const intake = createFirestoreInvoiceIntakeProfile({firestore, prefix, keys, trust, authority})
   const communications = createFirestoreInvoiceCommunicationAdmissions(firestore, prefix, keys, communicationAuthority)
@@ -131,10 +137,13 @@ export function createFirestoreDocumentServiceSource({
       resolveSignerKey: invoiceIssuanceAuthority.resolveSignerKey.bind(invoiceIssuanceAuthority),
     } : undefined,
     invoiceSettlements: invoiceSettlementAuthority
-      ? {firestore, prefix, keys, authority: invoiceSettlementAuthority}
+      ? {prefix, open: evidence => createFirestoreInvoiceSettlements(firestore, prefix, keys, invoiceSettlementAuthority, evidence)}
       : undefined,
     invoiceCommunications: {
-      ...invoiceCommunications, firestore, prefix, indexReads: true, invoiceGrants: true,
+      ...invoiceCommunications, jobs: new FirestoreInvoiceCommunicationJobs(firestore, prefix), prefix, indexReads: true, invoiceGrants: true,
+      invoiceOfflinePackages: invoiceCommunications?.invoiceOfflinePackages
+        ? createFirestoreInvoiceOfflineExports(firestore, prefix, invoiceCommunications.invoiceOfflinePackages.keys)
+        : undefined,
       invoiceIssuance: invoiceIssuanceApprovals ? true : undefined,
       settlements: invoiceSettlementAuthority ? true : undefined,
       receiptRecording: invoiceSettlementAuthority ? true : undefined,
