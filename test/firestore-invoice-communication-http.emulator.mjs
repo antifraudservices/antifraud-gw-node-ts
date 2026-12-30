@@ -22,6 +22,7 @@
 
 // 21. Prepare one trusted offline file, recover all its exact encrypted chunks and deny an old authority revision or revoked holder.
 // 22. Stage, preview, read exact originals and submit the enrolled issuer proof through registered encrypted POST jobs. After approval withdrawal, withhold sealed reviews and receipts while retaining the committed buyer proof.
+// 23. With the Professional worker and its installed candidate, file the confirmed paid Order, sign and read back all three exact originals with separate issuer and buyer authorization, then import into ERPNext. Deny further filing after issuer enrollment withdrawal.
 import assert from 'node:assert/strict'
 import {execFileSync, spawn} from 'node:child_process'
 import {createServer as createHttpServer} from 'node:http'
@@ -63,6 +64,14 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
   const registeredOfflinePackage = process.env.ANTIFRAUD_TEST_REGISTERED_OFFLINE_PACKAGE === 'true'
   const registeredInvoiceAnnex = process.env.ANTIFRAUD_TEST_REGISTERED_INVOICE_ANNEX === 'true'
   const registeredInvoiceIssuance = process.env.ANTIFRAUD_TEST_REGISTERED_INVOICE_ISSUANCE === 'true'
+  const deployedWorker = process.env.ANTIFRAUD_TEST_REGISTERED_LICENCE_WORKER
+  const workerPackages = process.env.ANTIFRAUD_TEST_REGISTERED_LICENCE_PACKAGES
+  if (deployedWorker) assert.ok(registeredInvoiceIssuance && process.env.ANTIFRAUD_TEST_PAID_CHECKOUT_INVOICE_BUNDLE && chRoot && isAbsolute(deployedWorker)
+    && workerPackages && isAbsolute(workerPackages), 'The worker requires the paid checkout, trusted HTTPS and its exact package installation.')
+  let workerFiling = false
+  let postDeliveryAccounting
+  let issuerEnrolled = true
+
   const registeredInvoiceGrants = process.env.ANTIFRAUD_TEST_REGISTERED_INVOICE_GRANTS === 'true'
   const runAccounting = process.env.ANTIFRAUD_TEST_REAL_ERPNEXT === 'true'
   const zeroCheckout = process.env.ANTIFRAUD_TEST_ZERO_SANDBOX_CHECKOUT === 'true'
@@ -235,7 +244,8 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
   let enrollmentVersion = 'enrollment:1'
   let withdrawDuringSealing = false
   const authenticate = async bearer => {
-    const actor = bearer === 'buyer' ? current : bearer === 'foreign' ? foreign : undefined
+    const actor = bearer === 'buyer' ? current : bearer === 'foreign' ? foreign
+      : bearer === 'licence-issuer' && issuerEnrolled ? seller : undefined
     if (!actor) return
     return {actor, clientId: client, enrollmentVersion,
       async open(encrypted, at, maximumEnvelopeBytes = 128 * 1024) {
@@ -311,7 +321,7 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
       const jwks = {keys: [{...tokenKeys.publicKey.export({format: 'jwk'}), kid: 'oauth-source', alg: 'RS256'}]}
       const artifactsForTenant = tenantId => ({
         async put(file) {
-          assert.ok(registeredInvoiceUpload)
+          assert.ok(registeredInvoiceUpload || workerFiling)
           putCount++
           uploadedFiles.set(tenantId + '/' + file.artifactId, file)
           return {artifactId: file.artifactId, objectName: 'synthetic-object', byteCount: file.bytes.byteLength}
@@ -326,6 +336,9 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
         },
       })
       const artifacts = artifactsForTenant(buyer.tenantId)
+      const durableIntake = deployedWorker
+        ? gateway.createFirestoreAddressedInvoiceReceiptRepository(database, prefix, disclosureKeys) : undefined
+      const durableProofs = gateway.createFirestoreInvoiceProofRepository(database, prefix, disclosureKeys)
       runtime = await gateway.createConfiguredAntifraudServer({
         ANTIFRAUD_RUNTIME: 'documents', ANTIFRAUD_NETWORK_KIND: 'local-network',
         ANTIFRAUD_TEST_NETWORK_ENABLED: 'true', ANTIFRAUD_DOCUMENT_SOURCE_MODULE: '/trusted/invoice-communications.mjs',
@@ -340,9 +353,10 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
             async resolveRecipient(binding) {return recipients.get(binding.subject)},
             async resolveWorkload(binding) {return recipients.get(binding.subject)},
           },
-          invoiceIndexRepository: repository, invoiceProofs,
+          invoiceIndexRepository: repository, invoiceProofs: {...invoiceProofs,
+            resolveEvidence: (scope, artifact) => workerFiling ? durableProofs.get(scope, artifact) : invoiceProofs.resolveEvidence()},
           ...(issuanceApproval ? {invoiceIssuing: {...invoiceProofs, requests: issuanceApproval.requests,
-            repository: gateway.createFirestoreInvoiceProofRepository(database, prefix, disclosureKeys),
+            repository: durableProofs,
             decodeManifest: bytes => JSON.parse(Buffer.from(bytes).toString()),
             async resolveSignerKey() {return issuer.publicJWKey}}} : {}),
 
@@ -363,10 +377,21 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
               assert.deepEqual(recipient, recipients.get(binding.subject))
               return authenticate('buyer')
             }},
-          addressableInvoiceIntake: {async authenticate() {}, repository: {
-            findCheckoutReceipt,
-            async reserve() {assert.fail('Invoice verification cannot reserve delivery.')},
-            async finish() {assert.fail('Invoice verification cannot finish delivery.')},
+          addressableInvoiceIntake: {async authenticate(credential) {
+            if (workerFiling && issuerEnrolled && credential === 'licence-delivery-fixture') {
+              return {senderReference: issuerReference, recipientReference: buyerReference, actor: buyer}
+            }
+          }, repository: {
+            ...durableIntake,
+            findCheckoutReceipt: (scope, pair) => workerFiling ? durableIntake.findCheckoutReceipt(scope, pair) : findCheckoutReceipt(),
+            async reserve(...args) {
+              assert.ok(workerFiling, 'Invoice verification cannot reserve delivery.')
+              return durableIntake.reserve(...args)
+            },
+            async finish(...args) {
+              assert.ok(workerFiling, 'Invoice verification cannot finish delivery.')
+              return durableIntake.finish(...args)
+            },
           }},
           artifacts, artifactsForTenant,
           disclosureRepository: gateway.createFirestoreDocumentDisclosureRepository(database, prefix, disclosureKeys),
@@ -654,8 +679,11 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
         async resolveLicenseInvoiceDelivery(identity) {
           return {...identity, recipientIndexReference: buyerReference,
             destination: {recipientReference: buyerReference, serviceReference: restarted.baseUrl + '/v1/didcomm/invoice-intake'},
-            sellerGatewayOrigin: restarted.baseUrl,
+            sellerGatewayOrigin: restarted.baseUrl, sellerInvoiceCommunication: invoiceCommunication,
             async isCurrent() {return current.active},
+            async readSellerCredential() {assert.fail('This test starts after issuer signing.')},
+            async readDeliveryCredential() {assert.fail('This test starts after invoice delivery.')},
+            async getOrSignInvoiceProof() {assert.fail('This test starts after proof registration.')},
             readBuyerCredential: async () => buyerCredential,
             buyerInvoiceCommunication: invoiceCommunication,
           }
@@ -900,7 +928,8 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
       }
     })
 
-    if (runAccounting) await sdkTest.test('an enrolled accounting worker imports the verified originals into real ERPNext', async () => {
+    if (runAccounting) await sdkTest.test(deployedWorker ? 'authorizes an accounting installation for post-delivery readback'
+      : 'an enrolled accounting worker imports the verified originals into real ERPNext', async () => {
       current = buyer
       const {createDisclosedInvoiceSource, importDisclosedInvoices} = await import('../examples/erpnext/gudi_erpnext_worker.mjs')
       const published = loadSdk('antifraud-sdk-node-ts')
@@ -931,18 +960,22 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
       const authorized = createDisclosedInvoiceSource(published, erpClient, true)
       const run = () => importDisclosedInvoices({...authorized, manifestVersion: version, profile, credential: creds.allowed,
         erpnextOrigin: 'http://127.0.0.1:18084', allowLoopbackTest: true})
-      requests.length = 0
-      const imported = await run()
-      assert.ok(imported.draftReference)
-      assert.deepEqual(await run(), imported)
-      assert.ok(requests.length > 0)
-      assert.ok(requests.every(([method, path]) => method === 'POST' && [submit, retrieve].includes(path)))
-      await revokeGrant(ublGrant)
-      await assert.rejects(erpClient.readDisclosedCheckoutReceipt(pdfGrant.id, ublGrant.id,
-        {pdfArtifactId: pdfGrant.artifactId, manifestVersion: version}), {status: 404})
-      await assert.rejects(run(), /No verified invoice matches/)
-      sdkTest.diagnostic('ERPNext read back a ' + amount + ' ' + currency + ' draft with private originals and its ' + paymentStatus
-        + ' receipt. A retry returned the same draft.')
+      const readback = async () => {
+        requests.length = 0
+        const imported = await run()
+        assert.ok(imported.draftReference)
+        assert.deepEqual(await run(), imported)
+        assert.ok(requests.length > 0)
+        assert.ok(requests.every(([method, path]) => method === 'POST' && [submit, retrieve].includes(path)))
+        await revokeGrant(ublGrant)
+        await assert.rejects(erpClient.readDisclosedCheckoutReceipt(pdfGrant.id, ublGrant.id,
+          {pdfArtifactId: pdfGrant.artifactId, manifestVersion: version}), {status: 404})
+        await assert.rejects(run(), /No verified invoice matches/)
+        t.diagnostic('ERPNext read back a ' + amount + ' ' + currency + ' draft with private originals and its ' + paymentStatus
+          + ' receipt. A retry returned the same draft.')
+      }
+      if (deployedWorker) postDeliveryAccounting = readback
+      else await readback()
     })
 
     if (chRoot !== undefined) await sdkTest.test('configured CH Personal handler reopens the verified PDF and unsigned FHIR views', async () => {
@@ -1214,7 +1247,7 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
   })
 
   if (issuanceApproval) await t.test('registers an exact invoice proof only through registered encrypted issuance jobs', async () => {
-    current = seller
+    current = buyer
     try {
       const participant = {tenantId: seller.tenantId, organizationReference: seller.organizationReference,
         employeeReference: seller.employeeReference, assignmentReference: seller.assignmentReference}
@@ -1224,7 +1257,84 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
         originals: documents.map(document => ({artifactId: document.contentId, origin: 'uploaded'})),
         expiresAt: Date.now() + 60_000,
       }}), true)
-      const credential = issueToken('buyer', tokenAudience, 'invoice:issue-proof')
+      const credential = issueToken('licence-issuer', tokenAudience, 'invoice:issue-proof')
+      if (deployedWorker) {
+        const symbol = 'registered-licence-fixture-' + randomUUID()
+        const authorityModule = join(workerPackages, 'issuer-authority.cjs')
+        const previous = process.env.PROFESSIONAL_STRIPE_INVOICE_AUTHORITY_MODULE
+        const load = createRequire(join(workerPackages, 'package.json'))
+        const {GatewayResponseEntryTypes} = load('sos-data-utils-ts/gateway-response-contract')
+        const offerId = issued.meta.claims['org.schema.Order.acceptedOffer.identifier']
+        const order = {offerId, receipt: {claims: issued.meta.claims}, result: {poll: {body: {data: [{
+          type: GatewayResponseEntryTypes.OrganizationOrder, resource: issued, response: {status: '201'},
+        }]}}}}
+        const sellerEnrollment = await authenticate('licence-issuer')
+        const registeredCustody = {
+          async seal(message) {
+            const application = {...message, jti: message.id, type: messageType, from, iss: from, to: [to], aud: audience,
+              client_id: client, iat: Math.floor(Date.now() / 1000), exp: Math.floor(Date.now() / 1000) + 90}
+            return encrypt(await signRequest(application), sender, receiver)
+          },
+          async openVerifiedReply(encrypted) {
+            const decrypted = await cryptography.decryptJwe(encrypted, {...sender.publicJWKey, dBytes: sender.secretKeyBytes})
+            const signedReply = Buffer.from(decrypted.decryptedBytes).toString()
+            assert.equal(await cryptography.verifyJws(signedReply, gatewaySigning.publicJWKey), true)
+            return cryptography.parseCompactJws(signedReply).payload
+          },
+        }
+        globalThis[Symbol.for(symbol)] = async identity => {
+          assert.deepEqual(identity, {invoiceIdentifier: invoiceReference, issuerReference, recipientReference: buyerReference})
+          return {...identity, recipientIndexReference: buyerReference,
+            destination: {senderReference: issuerReference, recipientReference: buyerReference,
+              serviceReference: restarted.baseUrl + '/v1/didcomm/invoice-intake'},
+            sellerGatewayOrigin: restarted.baseUrl,
+            sellerInvoiceCommunication: registeredCustody, buyerInvoiceCommunication: registeredCustody,
+            async isCurrent() {return issuerEnrolled && sellerEnrollment !== undefined && current.active},
+            async readSellerCredential() {return credential},
+            async readDeliveryCredential() {return 'licence-delivery-fixture'},
+            async readBuyerCredential() {return buyerCredential},
+            async getOrSignInvoiceProof(intent) {
+              assert.equal(intent.keyId, issuer.publicJWKey.kid)
+              assert.deepEqual(Buffer.from(intent.payload), manifestBytes)
+              return proof
+            },
+          }
+        }
+        await writeFile(authorityModule, 'module.exports.resolveLicenseInvoiceDelivery = globalThis[Symbol.for(' + JSON.stringify(symbol) + ')]',
+          {mode: 0o600, flag: 'wx'})
+        process.env.PROFESSIONAL_STRIPE_INVOICE_AUTHORITY_MODULE = authorityModule
+        workerFiling = true
+        try {
+          const worker = load(deployedWorker)
+          worker.validateInvoiceDeliveryConfiguration()
+          gatewayRequests.length = 0
+          const input = {gatewayBaseUrl: 'https://gw.example.test', tenantId: 'sandbox-sos-professional-local',
+            checkoutSessionId: 'cs_test_worker_handoff', order}
+          const result = {status: 'registered', invoiceReference, manifestVersion: version}
+          assert.deepEqual(await worker.deliverConfirmedLicenseInvoice(input), result)
+          assert.deepEqual(await worker.deliverConfirmedLicenseInvoice(input), result)
+          assert.ok(gatewayRequests.some(([, path]) => path === '/v1/didcomm/invoice-intake'))
+          assert.ok(gatewayRequests.every(([method, path]) => method === 'POST' && [submit, retrieve, '/v1/didcomm/invoice-intake'].includes(path)))
+          const receipts = await db.collection(prefix + 'addressed_invoice_receipts').get()
+          assert.equal(receipts.size, 3)
+          for (const [artifact, bytes] of [[documents[0].contentId, pdfBytes], [documents[1].contentId, ubl], [checkoutId, checkoutReceipt]]) {
+            assert.deepEqual(Buffer.from(uploadedFiles.get(buyer.tenantId + '/' + artifact).bytes), bytes)
+          }
+          assert.equal(typeof postDeliveryAccounting, 'function')
+          await postDeliveryAccounting()
+          issuerEnrolled = false
+          await assert.rejects(worker.deliverConfirmedLicenseInvoice(input), /authorization|unauthorized/u)
+          issuerEnrolled = true
+          t.diagnostic('The Professional worker filed, signed and read back the paid collection through the two registered custody bindings.')
+        } finally {
+          workerFiling = false
+          if (previous === undefined) delete process.env.PROFESSIONAL_STRIPE_INVOICE_AUTHORITY_MODULE
+          else process.env.PROFESSIONAL_STRIPE_INVOICE_AUTHORITY_MODULE = previous
+          delete globalThis[Symbol.for(symbol)]
+          await rm(authorityModule)
+        }
+      }
+
       const command = async (id, operation, method, fields = {}) => {
         const message = freshMessage()
         message.id = message.jti = randomUUID()
@@ -1307,7 +1417,8 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
         assert.deepEqual(reviewed.payload, manifestBytes)
         assert.deepEqual(reviewed.originals.map(document => document.original), [pdfBytes, ubl])
         assert.deepEqual(await sdk.submitInvoiceIssuanceProof(reviewed, proof), {status: 'registered', manifestVersion: version})
-        assert.ok(requests.length >= 16)
+        const chunks = [manifestBytes, pdfBytes, ubl].reduce((total, bytes) => total + Math.ceil(bytes.length / 32768), 0)
+        assert.equal(requests.length, (4 + chunks) * 2)
         assert.ok(requests.every(([method, path], index) => method === 'POST' && path === (index % 2 ? retrieve : submit)))
         t.diagnostic('The SDK reassembled the review and exact multi-chunk originals using only encrypted POST.')
       }
