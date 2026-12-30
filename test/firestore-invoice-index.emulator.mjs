@@ -1,10 +1,10 @@
-// Flow contract: tenant-scoped invoice metadata remains encrypted and discoverable after reopening the Firestore index. Concurrent registration is idempotent, a same-named organization in another tenant stays isolated, and pagination neither loses nor repeats references.
+// Flow contract: tenant-scoped invoice metadata remains encrypted and discoverable after reopening the Firestore index. Concurrent registration is idempotent, a same-named organization in another tenant stays isolated, and pagination neither loses nor repeats references. Personal and Professional preserve independent protected records even with the same tenant, organization and original.
 import assert from 'node:assert/strict'
 import {createHash, randomBytes, randomUUID} from 'node:crypto'
 import test from 'node:test'
 import {Firestore} from '@google-cloud/firestore'
 import {buildSha3_384EvidenceContentIdFromDigest} from 'antifraud-data-utils-ts'
-import {createFirestoreInvoiceDocumentIndexRepository, invoiceClassification} from '../dist/index.js'
+import {createFirestoreInvoiceDocumentIndexRepository, invoiceClassification, resolveGatewayPersistenceProfile} from '../dist/index.js'
 
 test('retains protected tenant invoice metadata and paginates after a new client connects', async t => {
   assert.match(process.env.FIRESTORE_EMULATOR_HOST || '', /^127\.0\.0\.1:[0-9]+$/u)
@@ -51,4 +51,38 @@ test('retains protected tenant invoice metadata and paginates after a new client
   for (const privateValue of [scope.tenantId, scope.organizationReference, a.artifactId, invoiceClassification, a.mediaType]) {
     assert.equal(JSON.stringify(snapshot.data()).includes(privateValue), false)
   }
+})
+
+
+test('the two Test Network profiles retain separate exact invoice records across clients', async t => {
+  assert.match(process.env.FIRESTORE_EMULATOR_HOST || '', /^127\.0\.0\.1:[0-9]+$/u)
+  const projectId = 'gudi-isolation-' + randomUUID().slice(0, 8)
+  const writer = new Firestore({projectId})
+  const reader = new Firestore({projectId})
+  t.after(async () => {await Promise.all([writer.terminate(), reader.terminate()])})
+  const keys = {encryptionKey: randomBytes(32), indexKey: randomBytes(32)}
+  const scope = {tenantId: 'synthetic-tenant', organizationReference: 'synthetic-org'}
+  const artifactId = buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update('same-original').digest())
+  const environment = {ANTIFRAUD_RUNTIME: 'documents', ANTIFRAUD_NETWORK_KIND: 'test-network',
+    ANTIFRAUD_TEST_NETWORK_ENABLED: 'true'}
+  const [personalPrefix, professionalPrefix] = ['personal', 'professional'].map(profile =>
+    resolveGatewayPersistenceProfile({...environment, ANTIFRAUD_DOCUMENT_INDEX_PROFILE: profile}).collectionPrefix)
+  const personalEntry = {artifactId, classification: invoiceClassification, origin: 'uploaded',
+    mediaType: 'application/pdf', indexedAt: '2026-12-29T12:00:00.000Z'}
+  const professionalEntry = {...personalEntry, indexedAt: '2026-12-29T12:01:00.000Z'}
+  const personal = createFirestoreInvoiceDocumentIndexRepository(writer, personalPrefix, keys)
+  const professional = createFirestoreInvoiceDocumentIndexRepository(writer, professionalPrefix, keys)
+  await personal.record(scope, personalEntry)
+  assert.equal(await professional.get(scope, artifactId), undefined)
+  await professional.record(scope, professionalEntry)
+  const reopened = prefix => createFirestoreInvoiceDocumentIndexRepository(reader, prefix, keys)
+  assert.deepEqual(await reopened(personalPrefix).get(scope, artifactId), personalEntry)
+  assert.deepEqual(await reopened(professionalPrefix).get(scope, artifactId), professionalEntry)
+  assert.deepEqual(await reopened(professionalPrefix).list({...scope, tenantId: 'different-tenant'}), {entries: []})
+  const [personalRows, professionalRows] = await Promise.all(
+    [personalPrefix, professionalPrefix].map(prefix => reader.collection(prefix + 'invoice_document_index').get()),
+  )
+  assert.equal(personalRows.size, 1)
+  assert.equal(professionalRows.size, 1)
+  assert.notEqual(personalRows.docs[0].id, professionalRows.docs[0].id)
 })

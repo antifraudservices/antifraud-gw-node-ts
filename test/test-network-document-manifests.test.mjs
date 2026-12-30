@@ -30,6 +30,7 @@ test('renders isolated Personal and Professional runtimes with scanner-backed re
     const env = Object.fromEntries(gateway.env.map(({name, value}) => [name, value]))
     assert.equal(env.ANTIFRAUD_RUNTIME, 'documents')
     assert.equal(env.ANTIFRAUD_NETWORK_KIND, 'test-network')
+    assert.equal(env.ANTIFRAUD_DOCUMENT_INDEX_PROFILE, profile)
     assert.equal(env.ANTIFRAUD_TEST_NETWORK_ENABLED, 'true')
     assert.equal(env.ANTIFRAUD_DOCUMENT_SOURCE_MODULE, sourceModule)
     assert.equal(gateway.readinessProbe.httpGet.path, '/readyz')

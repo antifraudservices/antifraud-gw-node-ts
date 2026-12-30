@@ -157,6 +157,11 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
   }
   const source = await open(modulePath, network.networkKind, persistence)
   try {
+    const storageScopes = [source?.invoiceCommunications, source?.invoiceSettlements]
+    if (persistence.documentIndexProfile
+      && storageScopes.some(scope => scope && scope.prefix !== persistence.collectionPrefix)) {
+      throw new Error('Configured document storage belongs to a different document index profile.')
+    }
     if (typeof source?.close !== 'function' || typeof source.resolveDisclosureRecipient !== 'function'
       || typeof source.authentication?.resolveSource !== 'function' || typeof source.authentication?.resolveRecipient !== 'function'
       || typeof source.artifacts?.put !== 'function' || typeof source.artifacts?.get !== 'function'

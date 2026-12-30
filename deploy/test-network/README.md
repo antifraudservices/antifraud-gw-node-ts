@@ -20,6 +20,16 @@ signers, storage scopes and credentials according to the environment
 governance. The Kubernetes account names and mounted files alone
 provide no evidence of Fabric membership or transaction authority.
 
+The deployment fixes `ANTIFRAUD_DOCUMENT_INDEX_PROFILE` to `personal` or
+`professional`. Use the `collectionPrefix` supplied to the trusted document
+source for its Firestore adapters. The resulting prefixes are
+`antifraud_test_network_personal_` and `antifraud_test_network_professional_`.
+Startup checks that the configured invoice jobs and settlement storage use
+the selected prefix. Use separate credential enrollment and keys even when
+both profiles use the same Firestore project. Existing unqualified stores
+require an explicit migration before their records can appear in these
+new profile-specific indexes.
+
 The approved scanner image must contain `clamd` and a current verified
 signature database accessible to UID 1000 at `/var/lib/clamav`. The
 scanner receives original bytes over a pod-local Unix socket. The readiness
