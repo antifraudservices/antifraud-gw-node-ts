@@ -193,7 +193,7 @@ const maximumChunkedObjectBytes = 6 * 1024 * 1024
 type ChunkedSealedObject = Readonly<{format: 'chunks-v1'; byteCount: number; digest: string}>
 
 export class GatewayDocumentObjectBackend implements GatewayObjectBackend {
-  constructor(private readonly documents: NamespacedGatewayDocumentStore) {}
+  constructor(private readonly documents: Pick<NamespacedGatewayDocumentStore, 'create' | 'createBatch' | 'read'>) {}
 
   async put(name: string, value: string): Promise<void> {
     const id = key(name)

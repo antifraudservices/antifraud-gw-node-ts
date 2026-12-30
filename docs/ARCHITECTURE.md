@@ -435,9 +435,28 @@ the Antifraud document store. The storage address remains bound to the
 configured host and the encrypted publication to the tenant, assignment and
 invoice version. The temporary exports and their expiration policy are
 specific to the document service.
+For durable originals, `createVaultConfidentialArtifactStore` connects the
+existing wallet-sealed artifact format to the sectional read and declared
+document transaction of the SOS Vault. A protected manifest and its
+chunks commit together in the host's scoped originals vault. The document
+Gateway must obtain the organization and tenant from its live admission
+before selecting the corresponding artifact view. This store sits behind
+the existing `artifacts` source port. An operator must migrate any
+originals already held in another backend before changing a live source.
+
+The [local PostgreSQL acceptance](../test/vault-confidential-artifacts.postgres.mjs)
+uses the SOS `PostgresVaultRepository` on PostgreSQL 17 and the existing
+managed wallet. It verifies concurrent exact retries, a multi-part PDF
+read through a new PostgreSQL pool, and isolation between hosts and
+between tenants that share the same organization reference. The fixture
+loads a local module via `ANTIFRAUD_TEST_SOS_POSTGRES_MODULE`. Its
+`openVault(connectionString, host, schema)` initializes the isolated SOS
+schema and returns a repository and close function. Supply the isolated
+loopback database through `ANTIFRAUD_TEST_POSTGRES_URL`.
+
 The remaining provider-specific invoice repositories require a shared Vault
 transaction and query contract before the same document flows can use the
-PostgreSQL adapter.
+PostgreSQL adapter for the complete document profile.
 
 The commercial document runtime enables scoped exact-version access. An authenticated application reads
 through the gateway that serves the exact source index. Personal and

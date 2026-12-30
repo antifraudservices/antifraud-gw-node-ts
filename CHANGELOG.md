@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Support wallet-sealed originals in the existing sectional Vault and reuse its declared transaction for atomic document and chunk writes.
+
 - Bind the mounted Professional Stripe invoice authority to the named index's live recipient enrollment, exact intake origin and protected issuance approvals.
 
 - Compose the professional licence invoice authority with exact open and paid Stripe Sandbox checks using the same enrolled issuer credential resolver.
