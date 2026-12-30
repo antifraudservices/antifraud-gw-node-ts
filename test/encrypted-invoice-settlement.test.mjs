@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {createHash} from 'node:crypto'
 import {buildSha3_384EvidenceContentIdFromDigest} from 'antifraud-data-utils-ts'
-import {InvoiceSettlementConflictError} from '../dist/firestore-invoice-settlement.js'
+import {InvoiceSettlementConflictError} from '../dist/invoice-settlement.js'
 import {EncryptedInvoiceCommunicationExchange} from '../dist/encrypted-invoice-communication-exchange.js'
 
 const invoiceVersion = buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update('signed fixture').digest())

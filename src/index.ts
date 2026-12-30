@@ -8,7 +8,7 @@ import {ConfidentialArtifactMissingError} from './demo-persistence.js'
 import {DocumentUploadQuotaError, type AdmitDocumentUpload} from './document-upload-quota.js'
 import {DocumentFileScanError} from './document-file-scanner.js'
 import {InvoiceSettlementConflictError, invoiceSettlementReadCapability, invoiceSettlementRecordCapability,
-  type createFirestoreInvoiceSettlements} from './firestore-invoice-settlement.js'
+  type InvoiceSettlements} from './invoice-settlement.js'
 import {InvoiceIssuingError, type InvoiceIssuingManager} from './invoice-issuing-manager.js'
 import type {FulfillmentRequestManager} from './fulfillment-request-manager.js'
 import {FulfillmentSigningError, type FulfillmentSigningManager} from './fulfillment-signing-manager.js'
@@ -125,7 +125,10 @@ export * from './stripe-sandbox-licence-payment.js'
 export * from './professional-licence-invoice-authority.js'
 export * from './vault-confidential-artifacts.js'
 export * from './vault-invoice-document-index.js'
-export * from './firestore-invoice-settlement.js'
+export {createFirestoreInvoiceSettlements} from './firestore-invoice-settlement.js'
+export {createVaultInvoiceSettlements} from './vault-invoice-settlement.js'
+export {InvoiceSettlementConflictError, invoiceSettlementReadCapability, invoiceSettlementRecordCapability,
+  type InvoiceSettlementAuthority, type InvoiceSettlementBinding, type SettledInvoiceReceipt} from './invoice-settlement.js'
 export * from './fulfillment-request-manager.js'
 export * from './firestore-fulfillment-request-repository.js'
 export type {FulfillmentProofSubject, InvoiceFulfillmentAuthority} from './invoice-fulfillment-verification.js'
@@ -812,7 +815,7 @@ type AntifraudGatewayHttpDependencies = {
   addressedInvoiceIntake?: AddressedInvoiceIntake
   sectionIndex?: SectionDocumentIndex
   invoiceIssuing?: InvoiceIssuingManager
-  invoiceSettlements?: ReturnType<typeof createFirestoreInvoiceSettlements>
+  invoiceSettlements?: InvoiceSettlements
   invoiceProofVerification?: InvoiceProofVerification
   invoiceCommunications?: EncryptedInvoiceCommunicationExchange
   agreementProofs?: AgreementProofManager

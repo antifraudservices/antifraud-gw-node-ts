@@ -1,7 +1,7 @@
 import type {RecordBase} from 'antifraud-data-utils-ts/vault-repository'
 
 export type VaultDocumentAddress = Readonly<{sectionId: string; documentId: string}>
-type VaultDocumentTransaction<T extends RecordBase> = Readonly<{
+export type VaultDocumentTransaction<T extends RecordBase> = Readonly<{
   read(address: VaultDocumentAddress): T | undefined
   write(address: VaultDocumentAddress, document: T): void
 }>

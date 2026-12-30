@@ -2,13 +2,13 @@ import {assertSha3_384EvidenceContentId} from 'antifraud-data-utils-ts'
 import {filingReference, matches} from './governed-section-original.js'
 import {InvoiceIndexError} from './invoice-document-index.js'
 import type {AdmittedInvoiceCommunicationBatch} from './invoice-communication-attachment.js'
-import {InvoiceSettlementConflictError, type createFirestoreInvoiceSettlements} from './firestore-invoice-settlement.js'
+import {InvoiceSettlementConflictError, type InvoiceSettlements} from './invoice-settlement.js'
 import type {WorkforceActor} from './index.js'
 
 export const invoiceSettlementReadOperation = 'read-invoice-settlement'
 export const invoiceSettlementRecordOperation = 'record-invoice-settlement-receipt'
 
-type SettlementAuthority = ReturnType<typeof createFirestoreInvoiceSettlements>
+type SettlementAuthority = InvoiceSettlements
 type SettlementCommand = AdmittedInvoiceCommunicationBatch['entries'][number]['operations'][number]
 type RefreshActor = () => Promise<WorkforceActor | undefined>
 export type SettlementRecording = Pick<SettlementAuthority, 'record' | 'readRecorded'>

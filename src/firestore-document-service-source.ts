@@ -13,7 +13,8 @@ import {FirestoreInvoiceCommunicationJobs} from './firestore-invoice-communicati
 import {createInvoiceOfflineExports} from './invoice-offline-exports.js'
 import {createFirestoreInvoiceIntakeProfile, type FirestoreInvoiceIntakeConfiguration} from './firestore-invoice-intake-profile.js'
 import {createFirestoreInvoiceIssuerTrust, type InvoiceIssuerEnrollmentAuthority} from './firestore-invoice-issuer-trust.js'
-import {createFirestoreInvoiceSettlements, type InvoiceSettlementAuthority} from './firestore-invoice-settlement.js'
+import type {InvoiceSettlementAuthority} from './invoice-settlement.js'
+import {createVaultInvoiceSettlements} from './vault-invoice-settlement.js'
 import {createFirestoreInvoiceWorkloadAudit} from './firestore-invoice-workload-audit.js'
 import {createFirestoreLinkedDocumentRepository} from './firestore-linked-document-repository.js'
 import {createAdmittedLinkedProviderResolver, createFirestoreLinkedProviderAdmissions} from './firestore-linked-provider-admissions.js'
@@ -150,7 +151,7 @@ export function createFirestoreDocumentServiceSource({
       resolveSignerKey: invoiceIssuanceAuthority.resolveSignerKey.bind(invoiceIssuanceAuthority),
     } : undefined,
     invoiceSettlements: invoiceSettlementAuthority
-      ? {prefix, open: evidence => createFirestoreInvoiceSettlements(firestore, prefix, keys, invoiceSettlementAuthority, evidence)}
+      ? {prefix, open: evidence => createVaultInvoiceSettlements(invoiceVault, vaultScope, keys, invoiceSettlementAuthority, evidence)}
       : undefined,
     invoiceCommunications: {
       ...invoiceCommunications, jobs: new FirestoreInvoiceCommunicationJobs(firestore, prefix), prefix, indexReads: true, invoiceGrants: true,
