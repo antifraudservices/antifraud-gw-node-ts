@@ -13,7 +13,7 @@
 // 12. The clinic emergency worker reads the filed PDF and UBL through registered recipient custody and withholds confirmation on revocation.
 // 13. With the SDK candidate, confirm a manual invoice upload on its POST and deny a subsequent direct GET.
 // 14. An enrolled owner reads a bounded invoice page by encrypted POST. The same source cannot use direct GET and a withdrawn or foreign session cannot recover the reply.
-// 15. Start both real Antifraud portals. In Chromium, read the signed PDF, UBL and receipt, file and download fresh PDF and XML originals, and confirm the exact protected bytes. With registered invoice paging enabled, the BFF uses only encrypted POST for the index, proof and original bytes. A foreign tenant and a withdrawn session cannot reuse the download.
+// 15. Open and revoke each buyer browser session with the registered source issuer and prove its admitted bearer against the Gateway. Start both real Antifraud portals. In Chromium, read the signed PDF, UBL and receipt, file and download fresh PDF and XML originals, and confirm the exact protected bytes. With registered invoice paging enabled, the BFF uses only encrypted POST for the index, proof and original bytes. A foreign tenant and a withdrawn session cannot reuse the download.
 // 16. An enrolled invoice writer submits the maximum-size PDF as a DIDComm attachment. The protected vault and index retain the exact bytes once, a foreign source or withdrawn writer cannot recover the receipt, and the direct upload route refuses the invoice.
 // 17. Preview and file a provider invoice through registered Communications. Deny substitutions, cross-tenant retrieval and revoked provider access.
 // 18. Issue, list and revoke one invoice grant as an enrolled owner. A replay preserves exactly one grant, and withdrawal blocks its original recipient.
@@ -309,9 +309,11 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
 
   function issueToken(subject, aud = tokenAudience, scope = 'document:read-own document:disclose') {
     if (!tokenKeys) return subject
-    const encoded = [{typ: 'at+jwt', alg: 'RS256', kid: 'oauth-source'},
-      {iss: tokenIssuer, aud, sub: subject, client_id: client, jti: 'session:' + subject,
-        iat: now, exp: now + 120, scope}]
+    return signSourceToken({iss: tokenIssuer, aud, sub: subject, client_id: client,
+      jti: 'session:' + subject, iat: now, exp: now + 120, scope})
+  }
+  function signSourceToken(claims) {
+    const encoded = [{typ: 'at+jwt', alg: 'RS256', kid: 'oauth-source'}, claims]
       .map(value => Buffer.from(JSON.stringify(value)).toString('base64url')).join('.')
     return encoded + '.' + sign('sha256', Buffer.from(encoded), tokenKeys.privateKey).toString('base64url')
   }
@@ -331,8 +333,19 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
   let allowProvider = true
   let providerReads = 0
   let putCount = 0
+  const activeSessions = new Set()
+  const sessionAuthority = {
+    now: () => now,
+    async resolvePortalSession(admission) {
+      return activeSessions.has(admission.sessionReference) && admission.binding.subject === 'buyer'
+        && admission.binding.clientId === client && admission.identity.assignmentReference === buyer.assignmentReference
+    },
+    async resolveSourceAssignment() {return current},
+    async resolveDisclosureRecipient() {},
+  }
   async function listen(database) {
     const jobs = new gateway.FirestoreInvoiceCommunicationJobs(database, prefix)
+    const portalAdmissions = gateway.createFirestoreDocumentAccessAdmissions(database, prefix, disclosureKeys, sessionAuthority)
     let runtime
     let handler
     if (tokenKeys) {
@@ -368,7 +381,11 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
             workload: {issuer: tokenIssuer, audience: workloadAudience, clients: [client], jwks},
             now: () => now,
             ...(supplier && {invoiceSender: supplier.invoiceSender}),
-            async resolveSource(binding) {return (await authenticate(binding.subject))?.actor},
+            async resolveSource(binding) {
+              // Fixed tokens belong to the independent non-portal fixtures.
+              if (binding.tokenId === 'session:' + binding.subject) return (await authenticate(binding.subject))?.actor
+              return portalAdmissions.resolveSource(binding)
+            },
             async resolveRecipient(binding) {return recipients.get(binding.subject)},
             async resolveWorkload(binding) {return recipients.get(binding.subject)},
           },
@@ -771,6 +788,36 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
 
     if (portals.length) await sdkTest.test('both real Antifraud portals use registered uploads, indexed originals and issuer proof', async () => {
       current = buyer
+      const sourceTrust = {issuer: tokenIssuer, audience: tokenAudience, clients: [client],
+        jwks: {keys: [{...tokenKeys.publicKey.export({format: 'jwk'}), kid: 'oauth-source', alg: 'RS256'}]}}
+      const sessions = gateway.createFirestoreDocumentAccessAdmissions(db, prefix, disclosureKeys, sessionAuthority)
+      const scope = ['document:read-own', 'document:disclose']
+      if (registeredInvoiceUpload || registeredInvoiceLinks) scope.push('document:register')
+      if (registeredInvoiceAnnex || registeredOfflinePackage) scope.push('document:export-offline')
+      const issuePortalBearer = gateway.createDocumentPortalSourceIssuer({
+        source: sourceTrust, clientId: client, now: () => now,
+        async resolveSession(sessionReference) {
+          if (activeSessions.has(sessionReference)) return {
+            subject: 'buyer', sessionReference, identity: buyer, scopes: scope, expiresAt: now + 120,
+          }
+        },
+        async signAccessToken(claims) {return signSourceToken(claims)},
+        admitPortalSource: sessions.admitPortalSource,
+      })
+      const sessionReference = 'browser:' + randomUUID()
+      const assertRevoked = async session => {
+        if (!registeredInvoiceIndex) return
+        const wallet = new AntifraudGatewayClient({baseUrl: restarted.baseUrl, fetch,
+          bearerCredential: async () => session.gatewayAccessToken, invoiceCommunication})
+        // A withdrawn source is indistinguishable from a missing index on the registered transport.
+        await assert.rejects(wallet.listIndexedInvoices(), {status: 404})
+      }
+      activeSessions.add(sessionReference)
+      const probe = await issuePortalBearer(sessionReference)
+      assert.ok(probe)
+      activeSessions.delete(sessionReference)
+      assert.equal(await issuePortalBearer(sessionReference), undefined)
+      await assertRevoked(probe)
       const bridgeKey = randomUUID()
       const downloadableAnnexes = registeredInvoiceAnnex ? {
         a4: Buffer.from(await renderInvoiceProofAnnex({manifest: manifestBytes.toString('base64'), proof}, 'a4')).toString('base64'),
@@ -822,18 +869,23 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
             artifactId: hash(providerBytes), original: providerBytes.toString('base64')} : undefined
           const downloadablePackage = registeredOfflinePackage ? {version, manifest: manifestBytes.toString('base64'),
             proof, originals: files.map(({bytes}, i) => ({contentId: documents[i].contentId, bytes: bytes.toString('base64')}))} : undefined
+          const browserSession = 'browser:' + label
+          activeSessions.add(browserSession)
+          const bearer = await issuePortalBearer(browserSession)
+          assert.ok(bearer)
           browser.stdin.end(JSON.stringify({gatewayOrigin: restarted.baseUrl,
             artifactId: documents[0].contentId, ublArtifactId: documents[1].contentId,
             pdfBytes: pdfBytes.toString('base64'), ublBytes: files[1].bytes.toString('base64'), expectedBytes: checkoutReceipt.toString('base64'),
             manualUploads, providerInvoice, downloadableAnnexes, downloadablePackage, accountingRecipient: registeredInvoiceGrants ? 'erp' : undefined,
-            buyerToken: registeredInvoiceUpload || registeredInvoiceLinks || registeredInvoiceAnnex || registeredOfflinePackage
-              ? issueToken('buyer', tokenAudience, 'document:read-own document:register document:disclose' +
-                ((registeredInvoiceAnnex || registeredOfflinePackage) ? ' document:export-offline' : '')) : buyerCredential,
+            buyerToken: bearer.gatewayAccessToken,
             foreignToken: foreignCredential,
             custodyOrigin: 'http://127.0.0.1:' + custody.address().port, custodyKey: bridgeKey}))
           const [code, signal] = await once(browser, 'exit')
           assert.equal(signal, null)
           assert.equal(code, 0)
+          activeSessions.delete(browserSession)
+          assert.equal(await issuePortalBearer(browserSession), undefined)
+          await assertRevoked(bearer)
           if (providerInvoice) {
             assert.equal((await index.exactEntry(buyer, providerInvoice.artifactId)).origin, 'linked')
             assert.equal(uploadedFiles.has(buyer.tenantId + '/' + providerInvoice.artifactId), false)
