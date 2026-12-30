@@ -1,5 +1,5 @@
 // Flow contract: the Professional worker reads the issued FHIR collection from a scoped loopback EHR and delivers
-// both exact originals to the enrolled recipient through HTTPS. The worker then reads both files with the recipient's separate registered custody. The Gateway registers the clinic proof and preserves it on replay. Withdrawing the receiver enrollment withholds a completed delivery response even after the originals were filed.
+// both exact originals to the enrolled recipient through HTTPS. The worker reviews and registers the proof under the clinic's encrypted custody and reads both files with the recipient's separate registered custody. The Gateway preserves the proof on replay. Withdrawing either enrollment withholds a completed delivery response even after the originals were filed.
 // A different patient or another encounter for the same patient produces no indexed original.
 import assert from 'node:assert/strict'
 import {execFile, execFileSync} from 'node:child_process'
@@ -88,6 +88,7 @@ export async function createClinicIntake({
 export async function deliverClinicInvoice(t, {
   fixtureRoot, gatewayHandler, senderReference, recipientReference, deliveryToken, signingToken, privateKey,
   invoiceReference, manifestVersion, documents, issuerReference, assertNotFiled, clinical, recipientToken, recipientTransport, setRecipientReadback,
+  issuerTransport, setIssuerReadback,
 }) {
   assert.ok(isAbsolute(fixtureRoot) && process.env.NODE_ENV === 'test')
   const root = process.env.ANTIFRAUD_TEST_PROFESSIONAL_PORTAL_ROOT
@@ -122,7 +123,9 @@ export async function deliverClinicInvoice(t, {
   const custodyToken = randomBytes(24).toString('base64url')
   const documentCalls = []
   const actions = {'/fixture/recipient-custody/seal': recipientTransport.seal,
-    '/fixture/recipient-custody/open': recipientTransport.openVerifiedReply}
+    '/fixture/recipient-custody/open': recipientTransport.openVerifiedReply,
+    '/fixture/issuer-custody/seal': issuerTransport.seal,
+    '/fixture/issuer-custody/open': issuerTransport.openVerifiedReply}
   const server = createServer({key: await readFile(key), cert: await readFile(cert)}, async (request, reply) => {
     if (Object.hasOwn(actions, request.url)) {
       if (request.method !== 'POST' || request.headers.authorization !== 'Bearer ' + custodyToken) {
@@ -138,8 +141,10 @@ export async function deliverClinicInvoice(t, {
       }
     }
     if (!request.url.startsWith('/fixture/issued-invoice/')) {
-      if (request.url.startsWith('/v1/didcomm/communications') || request.url.startsWith('/v1/document-index/invoices/')) {
-        documentCalls.push([request.method, request.url])
+      if (request.url.startsWith('/v1/didcomm/communications') || request.url.startsWith('/v1/document-index/')) {
+        const actor = request.headers.authorization === 'Bearer ' + signingToken ? 'issuer'
+          : request.headers.authorization === 'Bearer ' + recipientToken ? 'recipient' : 'other'
+        documentCalls.push([request.method, request.url, actor])
       }
       return gatewayHandler(request, reply)
     }
@@ -169,13 +174,13 @@ export async function deliverClinicInvoice(t, {
     const config = ${JSON.stringify(config)}
     const recipientToken = ${JSON.stringify(recipientToken)}
     const custodyToken = ${JSON.stringify(custodyToken)}
-    function custody(action) {
+    function custody(role, action) {
       return async value => {
-        const response = await fetch(config.signingGatewayOrigin + '/fixture/recipient-custody/' + action, {
+        const response = await fetch(config.signingGatewayOrigin + '/fixture/' + role + '-custody/' + action, {
           method: 'POST', headers: {authorization: 'Bearer ' + custodyToken, 'content-type': 'application/json'},
           body: JSON.stringify(value), redirect: 'error',
         })
-        if (!response.ok) throw Error('Registered recipient custody is unavailable.')
+        if (!response.ok) throw Error('Registered invoice custody is unavailable.')
         return response.json()
       }
     }
@@ -189,7 +194,8 @@ export async function deliverClinicInvoice(t, {
         readSigningCredential: async () => ${JSON.stringify(signingToken)},
         readDeliveryCredential: async () => ${JSON.stringify(deliveryToken)},
         readRecipientCredential: async () => recipientToken,
-        recipientInvoiceCommunication: {seal: custody('seal'), openVerifiedReply: custody('open')},
+        signingInvoiceCommunication: {seal: custody('issuer', 'seal'), openVerifiedReply: custody('issuer', 'open')},
+        recipientInvoiceCommunication: {seal: custody('recipient', 'seal'), openVerifiedReply: custody('recipient', 'open')},
         async getOrSignInvoiceProof(intent) {
           if (existsSync(proofFile)) {
             const existing = JSON.parse(readFileSync(proofFile, 'utf8'))
@@ -216,6 +222,12 @@ export async function deliverClinicInvoice(t, {
   const expected = {status: 'registered', invoiceReference, manifestVersion}
   assert.deepEqual(JSON.parse((await run(workReference)).stdout), expected)
   const firstProof = await readFile(proofFile, 'utf8')
+  setIssuerReadback(false)
+  try {
+    await assert.rejects(run(workReference), {code: 1, stderr: 'clinic_invoice_delivery_unavailable\n', stdout: ''})
+  } finally {
+    setIssuerReadback(true)
+  }
   setRecipientReadback(false)
   try {
     await assert.rejects(run(workReference), {code: 1, stderr: 'clinic_invoice_delivery_unavailable\n', stdout: ''})
@@ -225,6 +237,10 @@ export async function deliverClinicInvoice(t, {
   assert.deepEqual(JSON.parse((await run(workReference)).stdout), expected)
   assert.equal(await readFile(proofFile, 'utf8'), firstProof)
   assert.ok(documentCalls.length >= 8)
-  assert.ok(documentCalls.every(([method, path]) => method === 'POST'
-    && ['/v1/didcomm/communications', '/v1/didcomm/communications/_result'].includes(path)))
+  assert.ok(documentCalls.every(([method, path, actor]) => method === 'POST'
+    && ['/v1/didcomm/communications', '/v1/didcomm/communications/_result'].includes(path)
+    && ['issuer', 'recipient'].includes(actor)))
+  for (const actor of ['issuer', 'recipient']) {
+    assert.ok(documentCalls.some(([, path, principal]) => actor === principal && path === '/v1/didcomm/communications/_result'))
+  }
 }

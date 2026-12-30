@@ -3714,11 +3714,18 @@ records that Claim's identifier and version. A further retry uses the saved
 receipt without sending the Claim to the payer again.
 The Professional billing worker reads the issued FHIR collection from a
 synthetic HTTPS EHR. It delivers the PDF and UBL to the holder's index and
-registers the clinic's detached organization proof. Exact retries preserve
+registers the clinic's detached organization proof. The clinic reviews and
+registers that proof through its own enrolled encrypted Gateway POST. The
+holder uses independent registered custody to read the protected originals.
+Withdrawing either enrollment prevents confirmation. Exact retries preserve
 the two delivery receipts and proof. An invoice collection for a different
 patient with the same billing recipient files nothing. The emergency invoice
 worker also rejects a charge for another encounter of the same patient.
 The submitted Claim and the issued invoice reference the same encounter.
+The registered clinical issuer repeat uses the packed Antifraud Node SDK
+candidate from `57a1a95`. The public `0.13.0` package lacks registered
+issuance. Use the published version that carries this contract before promoting
+the worker to Test Network.
 The payer issues a separate versioned response. The billing authority uses
 it to resolve responsibility amounts for that exact signed invoice.
 R4 and R5 collections use the authority's mapped clinical issuer
