@@ -3982,12 +3982,36 @@ Set `ANTIFRAUD_TEST_PAID_CHECKOUT_INVOICE_BUNDLE` to the absolute path of
 the original, unmodified SOS order collection. Use the isolated
 `ANTIFRAUD_TEST_COMMUNICATION_CANDIDATE` with FHIR Data Utils 0.8.8 and
 run the addressed intake and registered HTTPS tests against a loopback
-Firestore emulator. Both tests validate the invoice issuer, buyer
+Firestore emulator. For the registered Professional worker run, supply the
+exact completed Checkout ID in `ANTIFRAUD_TEST_PAID_CHECKOUT_SESSION_ID`
+and the private Stripe test credential in `ANTIFRAUD_TEST_STRIPE_SANDBOX_KEY`.
+The test verifies the completed Sandbox payment against Stripe, checking the
+SOS Offer identifier, buyer tenant, currency and total before invoking the
+invoice worker. The test uses the same Checkout ID for the handoff. Keep the
+provider credential and Checkout ID in local test configuration. If a new
+collection uses a different configured SOS HTTPS issuer, supply its origin in
+`ANTIFRAUD_TEST_PAID_CHECKOUT_ISSUER_ORIGIN`. Both tests validate the invoice issuer, buyer
 reference and the CAD 2.50 sandbox receipt before using the files. The
 two test compositions use separate stores, synthetic enrollment and
 local signing custody. The SOS Professional order UI, real enrolled
 customer and issuer custody, the single deployed transaction through
 delivery and ERP, and deployed ledger write and readback remain open.
+
+A fresh local acceptance run started from the SOS Gateway professional
+Offer service for a synthetic registered buyer. Chromium completed the
+Stripe-hosted Sandbox Checkout for two seats at CAD 2.50. The Gateway
+verified the payment, allocated exactly two seats and returned the same
+invoice collection on Order replay. The subsequent registered
+Antifraud worker independently reconfirmed that exact Stripe session
+against the recorded Offer, buyer, currency and amount. It registered the
+signed PDF and UBL and verified the original checkout receipt. ERPNext
+returned the same draft on retry, read the three private originals and
+lost access after withdrawal of the UBL grant. The CH Personal handler
+read the exact PDF and linked unsigned FHIR R4 and R5 projections.
+
+This run started at the local SOS Gateway service with fixture enrollment,
+and opened Stripe Checkout in Chromium. Browser entry through CH Professional
+and Test Network acceptance remain open.
 
 The paid-order readiness regression checked the exact Offer, current issuer
 and buyer enrollment before filing. A different buyer, another Offer or a

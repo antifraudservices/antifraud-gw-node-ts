@@ -22,7 +22,7 @@
 
 // 21. Prepare one trusted offline file, recover all its exact encrypted chunks and deny an old authority revision or revoked holder.
 // 22. Stage, preview, read exact originals and submit the enrolled issuer proof through registered encrypted POST jobs. After approval withdrawal, withhold sealed reviews and receipts while retaining the committed buyer proof.
-// 23. Check current issuer and buyer enrollment for the exact paid Offer before filing. Refuse another buyer and withdrawn enrollment without sending any invoice. With the Professional worker and its installed candidate, file the confirmed paid Order, sign and read back all three exact originals with separate issuer and buyer authorization, then import into ERPNext. Deny further filing after issuer enrollment withdrawal.
+// 23. Check current issuer and buyer enrollment for the exact paid Offer before filing. Refuse another buyer and withdrawn enrollment without sending any invoice. With the Professional worker and its installed candidate, file the confirmed paid Order, sign and read back all three exact originals with separate issuer and buyer authorization, then import into ERPNext. Independently read the exact paid Stripe Sandbox session and match the SOS Offer, buyer and totals before forwarding that session. Deny further filing after issuer enrollment withdrawal.
 import assert from 'node:assert/strict'
 import {execFileSync, spawn} from 'node:child_process'
 import {createServer as createHttpServer} from 'node:http'
@@ -42,6 +42,7 @@ import {verifyPinnedDetachedJws} from 'antifraud-data-utils-ts/clearing-house'
 import {CryptographyService} from 'antifraud-data-utils-ts/cryptography'
 import * as gateway from '../dist/index.js'
 import {renderInvoiceProofAnnex} from '../dist/document-proof-annex.js'
+import {verifyPaidStripeCheckout} from './support/paid-checkout-provider-binding.mjs'
 
 test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS and Firestore', {timeout: 240_000}, async t => {
   assert.match(process.env.FIRESTORE_EMULATOR_HOST || '', /^127\.0\.0\.1:[0-9]+$/u)
@@ -86,8 +87,16 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
     assert.ok(!zeroCheckout && runAccounting && isAbsolute(paidCheckoutBundlePath),
       'The paid sandbox journey requires its exact issued invoice collection and the real ERPNext worker.')
   }
-  const currency = zeroCheckout ? 'EUR' : 'CAD'
-  const amountTotalMinor = zeroCheckout ? 0 : 250
+  const issuedPath = zeroCheckout ? checkoutBundlePath : paidCheckoutBundlePath
+  const issued = issuedPath ? JSON.parse(await readFile(issuedPath, 'utf8')) : undefined
+  const total = issued?.entry?.[0]?.resource?.totalGross
+  const currency = zeroCheckout ? 'EUR' : (paidCheckoutBundlePath ? total?.currency : 'CAD')
+  const amountTotalMinor = zeroCheckout ? 0 : (paidCheckoutBundlePath ? Math.round(total?.value * 100) : 250)
+  if (paidCheckoutBundlePath) {
+    assert.equal(currency, 'CAD', 'Use the enrolled CAD payable account for this paid acceptance fixture.')
+    assert.ok(Number.isSafeInteger(amountTotalMinor) && amountTotalMinor > 0 && amountTotalMinor / 100 === total.value,
+      'The issued collection must state a positive, exact CAD total.')
+  }
   const amount = (amountTotalMinor / 100).toFixed(2)
   const paymentStatus = zeroCheckout ? 'no-payment-required' : 'paid'
   if (professionalRoot || runAccounting) assert.ok(chRoot)
@@ -131,10 +140,12 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
     typ: 'application/didcomm-encrypted+json', cty: 'JWS', enc: 'A256GCM',
   }, {...sealer.publicJWKey, dBytes: sealer.secretKeyBytes}, recipient.publicJWKey)
   const hash = value => buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update(value).digest())
-  const issuedPath = zeroCheckout ? checkoutBundlePath : paidCheckoutBundlePath
-  const issued = issuedPath ? JSON.parse(await readFile(issuedPath, 'utf8')) : undefined
-  const issuerReference = paidCheckoutBundlePath ? 'did:web:gw.example.test' : 'org:supplier'
-  const buyerReference = paidCheckoutBundlePath ? 'urn:tenant:sandbox-sos-professional-local' : 'urn:tenant:checkout-fixture'
+  const gatewayBaseUrl = process.env.ANTIFRAUD_TEST_PAID_CHECKOUT_ISSUER_ORIGIN || 'https://gw.example.test'
+  const paidTenantId = issued?.meta?.claims?.['org.schema.Organization.alternateName']
+  const issuerReference = paidCheckoutBundlePath
+    ? load('antifraud-data-utils-ts/organization-identity').buildAuthorityDidWeb({authority: gatewayBaseUrl}) : 'org:supplier'
+  if (paidCheckoutBundlePath) assert.ok(typeof paidTenantId === 'string' && paidTenantId.trim() === paidTenantId && paidTenantId)
+  const buyerReference = paidCheckoutBundlePath ? 'urn:tenant:' + paidTenantId : 'urn:tenant:checkout-fixture'
   const invoiceReference = issued ? issued.entry[0].resource.identifier[0].value : 'GUDI-SECURE-' + randomUUID().slice(0, 12)
   const exact = issued && load('fhir-data-utils-ts').readIssuedInvoiceCollection({
     invoiceIdentifier: invoiceReference, issuerReference, recipientReference: buyerReference, subjectReference: buyerReference,
@@ -186,6 +197,11 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
   assert.deepEqual({environment: checkout.environment, invoiceReference: checkout.invoiceReference,
     currency: checkout.currency, amountTotalMinor: checkout.amountTotalMinor, paymentStatus: checkout.paymentStatus},
   {environment: 'sandbox', invoiceReference, currency, amountTotalMinor, paymentStatus})
+  const paidCheckoutSessionId = deployedWorker ? await verifyPaidStripeCheckout({
+    checkoutSessionId: process.env.ANTIFRAUD_TEST_PAID_CHECKOUT_SESSION_ID,
+    offerId: issued.meta.claims['org.schema.Order.acceptedOffer.identifier'],
+    tenantId: paidTenantId, amountTotalMinor, currency,
+  }, process.env.ANTIFRAUD_TEST_STRIPE_SANDBOX_KEY) : undefined
   const checkoutId = hash(checkoutReceipt)
   let checkoutAuthorized = true
   const manifestBytes = Buffer.from(JSON.stringify(manifest))
@@ -1321,8 +1337,7 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
           const worker = load(deployedWorker)
           worker.validateInvoiceDeliveryConfiguration()
           gatewayRequests.length = 0
-          const input = {gatewayBaseUrl: 'https://gw.example.test', tenantId: 'sandbox-sos-professional-local',
-            checkoutSessionId: 'cs_test_worker_handoff', order}
+          const input = {gatewayBaseUrl, tenantId: paidTenantId, checkoutSessionId: paidCheckoutSessionId, order}
           const checkoutScope = {gatewayBaseUrl: input.gatewayBaseUrl, tenantId: input.tenantId, offerId}
           assert.equal(await worker.checkInvoiceDeliveryReadiness(checkoutScope), true)
           assert.equal(await worker.checkInvoiceDeliveryReadiness({...checkoutScope, tenantId: 'different-organization'}), false)
@@ -1347,7 +1362,7 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
           assert.equal(await worker.checkInvoiceDeliveryReadiness(checkoutScope), false)
           await assert.rejects(worker.deliverConfirmedLicenseInvoice(input), /authorization|unauthorized/u)
           issuerEnrolled = true
-          t.diagnostic('The Professional worker filed, signed and read back the paid collection through the two registered custody bindings.')
+          t.diagnostic('The live Stripe Sandbox session matched the SOS Order. The Professional worker filed and read the paid collection using both registered custody bindings.')
         } finally {
           workerFiling = false
           if (previous === undefined) delete process.env.PROFESSIONAL_STRIPE_INVOICE_AUTHORITY_MODULE
