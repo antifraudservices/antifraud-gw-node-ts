@@ -2048,8 +2048,12 @@ acceptance with the recorded paid Sandbox Order. Withdrawal of the buyer
 or issuer withheld further delivery, and retargeting the intake withheld
 filing before payment verification. With the original enrollment restored,
 ERPNext read the same three invoice originals and recovered the same draft
-on replay. Hosted enrollment and credential provisioning are deployment
-requirements.
+on replay. The worker is launched as a separate process with the configured
+`.cjs` authority module. The local test uses private parent-child IPC
+to supply its registered custody and enrollment operations. Stripe's
+Sandbox credential remains in the issuer process. The mounted module
+opens the same registry for readiness, delivery and replay. Hosted
+enrollment and credential provisioning are deployment requirements.
 
 For a trusted issuer integration, `createFirestoreInvoiceIssuanceApprovals`
 provides the addressed `requests` dependency. Its host-side writer records
