@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Store configured Gateway disclosure grants, revocations and standing approvals in the host-scoped SOS Vault. Preserve exact retry, protected pagination and atomic PDF and UBL grant creation.
+
 - Commit configured Gateway invoice settlements and unique provider receipt bindings together through the host-scoped SOS Vault. Preserve replay, current authorization and exact balance readback over encrypted POST.
 
 - Require the host-scoped SOS Vault for configured invoice originals, protected metadata, issuance approvals, signing requests and signature evidence. Check Vault and authority storage readiness and close both connections on shutdown.

@@ -7,6 +7,8 @@
 // A committed organization signature binds both originals atomically and remains available after approval withdrawal.
 // A receipt reference independently reported for two exact invoice versions can settle only one of them. Two repository
 // connections race their receipt binding and the losing transaction leaves its invoice balance untouched.
+// Accounting grants page across reopened Vault clients and a withdrawn grant stays withdrawn after retry.
+// Standing grants reserve their final slot across competing writers, replace expired rules and create both invoice grants together.
 import assert from 'node:assert/strict'
 import {createHash, generateKeyPairSync, randomBytes, randomUUID, sign, verify} from 'node:crypto'
 import {isAbsolute} from 'node:path'
@@ -15,7 +17,7 @@ import test from 'node:test'
 import {encodeInvoiceDocumentManifest, decodeInvoiceDocumentManifest} from 'antifraud-data-utils-ts'
 import {NodeManagedWallet} from 'antifraud-sdk-node-ts'
 import {buildSha3_384EvidenceContentIdFromDigest} from 'antifraud-data-utils-ts'
-import {createVaultConfidentialArtifactStore, createVaultInvoiceDocumentIndexRepository, createVaultInvoiceIssuanceApprovals, createVaultInvoiceProofRepository, createVaultInvoiceSettlements, InvoiceIssuingManager, InvoiceSettlementConflictError, invoiceClassification} from '../dist/index.js'
+import {createVaultDocumentDisclosureRepository, createVaultConfidentialArtifactStore, createVaultInvoiceDocumentIndexRepository, createVaultInvoiceIssuanceApprovals, createVaultInvoiceProofRepository, createVaultInvoiceSettlements, InvoiceIssuingManager, InvoiceSettlementConflictError, invoiceClassification} from '../dist/index.js'
 
 test('persists exact originals and a protected, paginated invoice index through the SOS PostgreSQL Vault', async t => {
   const fixturePath = process.env.ANTIFRAUD_TEST_SOS_POSTGRES_MODULE ?? ''
@@ -208,5 +210,51 @@ test('persists exact originals and a protected, paginated invoice index through 
   assert.equal((await payers[winner].read(billing, invoiceReferences[loser])).invoiceBalanceMinor, 1000)
   const exactReplay = await payers[loser].record(billing, invoiceReferences[winner], receiptReference)
   assert.deepEqual(exactReplay, recoveredBalance)
+
+  const [grants, reopenedGrants] = [peer, independent].map(vault => createVaultDocumentDisclosureRepository(vault, host, keys))
+  const recipient = {tenantId: 'accounting', installationReference: 'installation:synthetic'}
+  const deadline = Date.now() + 600_000
+  const filedGrant = (id, fields = {}) => ({
+    entry: {id, artifactId, sourceOrganizationReference: organizationReference, expiresAt: deadline},
+    source: owner, recipientReference: 'accountant', recipient, revoked: false, indexedInvoice: true, ...fields,
+  })
+  const candidates = Array.from({length: 26}, () => filedGrant(randomUUID()))
+  for (const entry of candidates) await grants.create(entry)
+  const initialGrants = await reopenedGrants.listInstallationPage(recipient.tenantId, recipient.installationReference)
+  assert.ok(initialGrants.nextCursor)
+  const nextGrants = await grants.listInstallationPage(recipient.tenantId, recipient.installationReference, initialGrants.nextCursor)
+  assert.equal(initialGrants.records.length, 25)
+  assert.equal(nextGrants.records.length, 1)
+  assert.deepEqual([...initialGrants.records, ...nextGrants.records].map(row => row.entry.id).sort(),
+    candidates.map(row => row.entry.id).sort())
+  await assert.rejects(grants.listInstallationPage(recipient.tenantId, 'installation:foreign', initialGrants.nextCursor), {code: 'invalid'})
+  const withdrawnGrant = candidates[0]
+  assert.equal(await reopenedGrants.revoke(withdrawnGrant.entry.id, differentScope), false)
+  assert.equal(await grants.revoke(withdrawnGrant.entry.id, owner), true)
+  assert.equal((await reopenedGrants.createOnce(withdrawnGrant)).revoked, true)
+
+  function rule(startsAt = deadline - 1000, expiresAt = deadline) {
+    const row = filedGrant(randomUUID(), {standingRule: {issuerReference: clinicReference, startsAt}})
+    return {...row, entry: {...row.entry, expiresAt}, indexedInvoice: undefined}
+  }
+  const expiring = rule(deadline - 1000, deadline - 1)
+  assert.equal(await grants.createStandingInvoiceRule(expiring), true)
+  for (let i = 0; i < 23; i++) assert.equal(await grants.createStandingInvoiceRule(rule()), true)
+  const finalSlot = [rule(), rule()]
+  const reservations = await Promise.all(finalSlot.map((row, i) =>
+    [grants, reopenedGrants][i].createStandingInvoiceRule(row)))
+  assert.equal(reservations.filter(Boolean).length, 1)
+  assert.equal((await reopenedGrants.listStandingInvoiceRules(owner, clinicReference)).length, 25)
+  const parent = rule(deadline - 1, deadline + 1000)
+  assert.equal(await reopenedGrants.createStandingInvoiceRule(parent), true)
+  assert.equal((await grants.get(expiring.entry.id)).revoked, true)
+  const children = [artifactId, ublId].map(reference => {
+    const child = filedGrant(randomUUID(), {standingBinding: {ruleId: parent.entry.id, manifestVersion: review.manifestVersion}})
+    return {...child, entry: {...child.entry, artifactId: reference}}
+  })
+  assert.equal(await grants.createStandingInvoicePair(parent, children), true)
+  assert.deepEqual(await reopenedGrants.getMany(children.map(child => child.entry.id)), children)
+  assert.equal(await reopenedGrants.revoke(parent.entry.id, owner), true)
+  assert.equal(await grants.createStandingInvoicePair(parent, children), false)
 
 })

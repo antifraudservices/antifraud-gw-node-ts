@@ -426,10 +426,11 @@ product surface and the database adapter selects the physical backend.
 Confidential Storage owns the protected originals and indexed metadata.
 The Gateway opens its document authority under the configured host scope.
 The deployment source opens the named Firestore database for enrollment,
-grants, jobs and offline exports. The same source
+jobs and offline exports. The same source
 must supply an invoice Vault repository for the configured host. The
 Gateway passes its own derived host scope to the Vault-backed originals,
-invoice index, issuance approvals, signing requests, issuer proofs and settlements.
+invoice index, issuance approvals, signing requests, issuer proofs, settlements
+and disclosure grants.
 The repository must support transactional writes across declared documents
 and ordered cursor reads over protected search attributes. The readiness
 probe checks both the Vault and the named Firestore connection.
@@ -482,7 +483,7 @@ Deployment still requires the approved Vault connection and authority for
 each host. The current SOS Firestore Vault does not implement the ordered
 cursor contract needed by the invoice index. Use the tested PostgreSQL Vault
 for this composition until another implementation passes the same contract.
-Jobs and grants still use protected Firestore repositories. The settlement
+Jobs still use a protected Firestore repository. The settlement
 manager uses the same allocation policy independently of the backend. On the
 configured Gateway, the Vault commits the updated invoice balance and the
 provider receipt binding in a single transaction. The binding is scoped to
@@ -490,6 +491,14 @@ the owner tenant and organization and points to one invoice version and
 adjudication. PostgreSQL tests race two invoices for one receipt, recover the
 winning balance from a separate connection and verify the losing balance
 remains unchanged.
+
+The Vault disclosure repository reuses the existing grant protection and
+revocation policy. It pages by a blind index bound to the accounting
+installation or source invoice and omits revoked grants from discovery.
+Readback and exact retries still recover the original revocation. A standing
+rule reserves its per-issuer capacity with a revision guard, then grants PDF
+and UBL as one transaction while the active rule is locked. PostgreSQL tests
+cover competing reservations, expired rules and cross-client recovery.
 
 The commercial document runtime enables scoped exact-version access. An authenticated application reads
 through the gateway that serves the exact source index. Personal and
