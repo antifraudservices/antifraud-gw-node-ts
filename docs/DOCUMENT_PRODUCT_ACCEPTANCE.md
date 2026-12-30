@@ -3872,6 +3872,13 @@ covers the addressed invoice review page with a synthetic session authority.
 Discovery from the encounter workspace and hosted sign-in remain separate
 acceptance work.
 
+A combined local recheck used Professional `8e4c3690` and Personal
+`d183bc4` in the same settlement composition. Both browser sessions
+downloaded the same original PDF and the linked FHIR views for one issued
+invoice. The clinic's delegated withdrawal withheld its downloads and
+preserved its separately approved settlement lookup. The patient could
+still download the PDF during a payer outage.
+
 Set `ANTIFRAUD_TEST_HEALTH_REGISTERED_SETTLEMENT=true` with the published
 `antifraud-sdk-node-ts@0.11.0` in the authority fixture directory to test both
 balance routes with direct settlement GET disabled. The Professional
