@@ -4045,6 +4045,15 @@ This run started at the local SOS Gateway service with fixture enrollment,
 and opened Stripe Checkout in Chromium. Browser entry through CH Professional
 and Test Network acceptance remain open.
 
+A follow-up reopened the same paid Sandbox session directly from Stripe and
+started with no issuance approval for that invoice. The Professional worker's
+first delivery attempt was blocked before any filing request. Once the
+test billing authority accepted the exact confirmed Order, the worker
+prepared one protected approval using the exact original identifiers,
+filed and read back the three originals, and returned the same registered
+proof on retry. Local ERPNext returned the same CAD 2.50 draft. The
+deployed billing authority and the browser entry are separate gates.
+
 The paid-order readiness regression checked the exact Offer, current issuer
 and buyer enrollment before filing. A different buyer, another Offer or a
 withdrawn buyer or issuer could not pass the check. The readiness request sent

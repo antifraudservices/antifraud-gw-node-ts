@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Exercise preparation of a registered licence invoice approval from an exact confirmed Stripe Sandbox Order and prove denial before delivery when the approval is absent.
+
 - Exercise emergency invoice review, issuer proof registration and recipient readback through their independent encrypted POST enrollments, including withdrawal and exact replay.
 
 - Verify a live QuickBooks Sandbox invoice through the governed provider and encrypted storage. Confirm that a regenerated PDF cannot replace a linked version and that an explicitly filed copy retains the exact received bytes.
