@@ -1,4 +1,4 @@
-// Flow contract: the same registered seller and buyer enrollment serves quote readiness and addressed invoice approval. Missing custody, a mismatched invoice or Offer, and enrollment changes withhold delivery before consulting the payment provider.
+// Flow contract: the same registered seller and buyer enrollment serves quote readiness and addressed invoice approval. Missing custody, a mismatched invoice or Offer, and enrollment changes withhold delivery before consulting the payment provider. A withdrawn Offer stops release during Stripe verification or at the final Checkout handoff.
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
 import test from 'node:test'
@@ -47,6 +47,7 @@ function fixture(verifyOpenCheckout) {
     },
   }
   let present = true
+  let offerActive = true
   let expireDuringOffer = false
   const authority = gateway.createProfessionalLicenceInvoiceAuthority({
     verifyOpenCheckout,
@@ -55,7 +56,7 @@ function fixture(verifyOpenCheckout) {
     },
     async authorizeOffer(input) {
       if (expireDuringOffer) enrollment.revision = 'revoked-during-offer'
-      return input.offerId === offerId
+      return offerActive && input.offerId === offerId
     },
     async resolvePaymentDecision(input) {
       reads.push(input)
@@ -65,7 +66,7 @@ function fixture(verifyOpenCheckout) {
     async readApprovedInvoice() {return approvalActive ? stages.at(-1)?.request : undefined},
   })
   return {authority, enrollment, reads, stages, signed, withdraw() {present = false},
-    changeDuringOffer() {expireDuringOffer = true}, withdrawInSigner() {withdrawDuringSigning = true}}
+    withdrawOffer() {offerActive = false}, changeDuringOffer() {expireDuringOffer = true}, withdrawInSigner() {withdrawDuringSigning = true}}
 }
 
 test('resolves a scoped offer and authors one exact paid-invoice approval for its registered destination', async () => {
@@ -156,5 +157,18 @@ test('a configured offer verifier checks the new session against enrollment befo
   const inFlight = fixture(async () => {inFlight.withdraw(); return true})
   assert.equal(await inFlight.authority.resolveLicenseInvoiceDeliveryReadiness({...offer, checkout}), undefined)
   withdraw()
+  assert.equal(await ready.isCurrent(), false)
+})
+
+
+test('withdraws Checkout when Offer authority changes during provider verification or before handoff', async () => {
+  const checkout = {checkoutSessionId: 'cs_test_fresh_offer', quantity: 1, amountTotalMinor: 250, currency: 'CAD'}
+  const revokedDuringVerification = fixture(async () => {revokedDuringVerification.withdrawOffer(); return true})
+  assert.equal(await revokedDuringVerification.authority.resolveLicenseInvoiceDeliveryReadiness({...offer, checkout}), undefined)
+
+  const available = fixture(async () => true)
+  const ready = await available.authority.resolveLicenseInvoiceDeliveryReadiness({...offer, checkout})
+  assert.ok(ready)
+  available.withdrawOffer()
   assert.equal(await ready.isCurrent(), false)
 })
