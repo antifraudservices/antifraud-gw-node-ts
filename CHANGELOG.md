@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Document the proposed missed-appointment invoice and travel reimbursement. Verify that the Claim and invoice keep the separately assigned clinical Encounter from the local browser run.
+
 - Reread the protected licence invoice approval around issuer signing. Require the exact approved manifest and withhold the proof if approval or enrollment is withdrawn during signing.
 
 - Exercise the mounted licence billing authority from an independent Node worker process with private local IPC for enrolled operations. Keep Stripe verification with the issuer.

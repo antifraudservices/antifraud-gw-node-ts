@@ -91,6 +91,7 @@ issuer identity.
 | Intake and classification | An owner or authorized employee uploads or links the original, classifies it in an approved section and retrieves the exact version after a fresh session. File limits, content restrictions, provenance and source access apply before publication. |
 | Invoice to an ERP | A new supplier invoice is saved in the source index. A verified accounting firm and its approved employee or separately authorized connector read only the permitted fields and file. A real ERP client creates one draft where allowed. A repeated import does not duplicate it. An unrelated organization and an unassigned employee are denied. After withdrawal, the same client cannot discover or download it. |
 | Fulfillment and invoicing | Link a dispatch or delivery note to the separate receipt or proof of delivery where used. For a service, link a service completion or acceptance record where the transaction requires one. Link the applicable records from the invoice and verify the invoice issuer's organization proof. A service agreement establishes agreed terms and has its own signature policy. |
+| Missed appointment fee | When the clinic's applicable terms allow a fee, a human or veterinary clinic can issue a commercial invoice for a missed in-person or virtual appointment. Link the appointment and applicable terms. The appointment has no encounter. The invoice can carry a zero or positive amount in the applicable currency. A zero invoice requires no payment. This proposed case requires dedicated implementation and acceptance. |
 | Signed agreement | Two authorized parties sign the same immutable version. An altered version, a wrong issuer, or a missing mandatory signature fails acceptance. Where ordering is required, a countersignature references its predecessor. Printed annex testing includes complete, missing and mismatched QR sets. |
 | Education and international booklets | A training provider or educational institution signs a completion or qualification credential. The recipient can verify the original PDF and any structured credential, with exact versions and issuer provenance. A booklet assembles selected verified records under the owner's disclosure rules. It does not replace source records or their signatures. |
 | Reconstruct and promote | Read the same state after service restart. For a Fabric-backed release, record the real transaction reference and authoritative readback. Repeat the applicable positive and denial paths on the exact Test Network candidate before production promotion. |
@@ -274,6 +275,17 @@ clinic submits a claim and the insurer adjudicates it to determine each party's
 responsibility. Antifraud delivers the verified clinic invoice. A separate
 receipt records actual payment to the clinic or reimbursement to the patient.
 
+For care during travel, the reimbursement demonstration starts with the
+patient paying the clinic and receiving the original invoice and payment
+receipt. The insurer determines the eligible amount under the policy.
+Record the insurer's decision and the reimbursement as separate records.
+A payment by the insurer directly to the clinic follows its own route.
+The clinic or payer may record the cost of fully covered care even when
+the patient owes zero and receives no invoice. Preserve whatever source
+document was actually issued.
+[CDC travel reimbursement guidance](https://www.cdc.gov/yellow-book/hcp/health-care-abroad/travel-insurance.html)
+[CMS explanation of benefits](https://www.cms.gov/initiatives/your-patient-rights/medical-bill-rights/get-help/guides-resources/read-explanation-benefits)
+
 The clinical Task records that care started under the assigned responder.
 Eligibility and prior authorization are separate reads. A payer outage or
 a pending prior authorization leaves the transition to in-progress
@@ -286,7 +298,7 @@ adjudicated version.
 | --- | --- |
 | Coverage eligibility | The local browser sends FHIR coverage eligibility to a synthetic enrolled payer and presents the returned deductible, coinsurance and out-of-pocket data. The balances are payer-reported and carry no adjudicated payment amount. |
 | Coverage Requirements Discovery (CRD) | The SOS Node SDK at `f2cf200` exercises the Da Vinci CRD 2.2.1 CDS Hooks order-sign request against a local payer fixture. It binds the reply to one R4 draft ServiceRequest, the encounter and its primary coverage. The real local CH Professional browser exercised the assigned Task with a synthetic payer, withheld the result after revocation, and read the persisted start of care during a payer outage. Provider enrollment, deployed acceptance and use of the assertion in later workflows remain to be tested. [HL7 CRD supported hooks](https://hl7.org/fhir/us/davinci-crd/2.2.1/en/hooks.html) |
-| Documentation Templates and Rules (DTR) | When the payer requests additional documentation, its DTR workflow uses computable questionnaires. Local emergency acceptance supplies no questionnaire or response for a payer. [HL7 DTR guide](https://hl7.org/fhir/us/davinci-dtr/) |
+| Documentation Templates and Rules (DTR) | When the payer requests additional documentation, its DTR workflow uses computable questionnaires. Local browser acceptance hands the questionnaire and initial in-progress response to the enrolled synthetic clinical system. Completing and submitting the documentation is a separate step. [HL7 DTR guide](https://hl7.org/fhir/us/davinci-dtr/) |
 | Prior Authorization Support (PAS) | The local browser exercises the inquiry for an existing authorization and its pending status. A live authorization submission and partner conformance are separate acceptance steps. The ordinary claim and its adjudication follow their own workflow. [HL7 PAS inquiry](https://hl7.org/fhir/us/davinci-pas/en/OperationDefinition-Claim-inquiry.html) |
 | Patient Cost Transparency (PCT) | Use the estimate workflow when applicable to the selected service. A good faith estimate and advanced explanation of benefits belong to that workflow. The signed invoice and its settlement are separate records. [HL7 PCT guide](https://hl7.org/fhir/us/davinci-pct/en/index.html) |
 | Payer Data Exchange (PDex) | Provider or payer access to member data follows its own enrolled API and purpose. The local eligibility, claim and invoice fixtures do not exercise a PDex API. [HL7 PDex guide](https://hl7.org/fhir/us/davinci-pdex/) |
@@ -3804,9 +3816,11 @@ support Playwright profile with the synthetic payer in Connect Health
 Professional. Set `ANTIFRAUD_TEST_EMERGENCY_BILLING_SCOPE` to the resulting
 `emergency-billing-scope.json` test attachment. The file contains the clinic
 and exact patient and service request read back from the committed Task after
-starting care. The EHR fixture supplies a synthetic Encounter associated with
-that Task. Claim submission, issued invoice intake and both portal FHIR
-projections use that patient and clinic.
+starting care. The synthetic clinical fixture assigns a distinct Encounter
+reference and includes it in the browser handoff. Claim submission and the
+issued invoice use that exact encounter. The local test read back the same
+reference from the submitted Claim and recovered the signed original and the
+unsigned FHIR R4 and R5 projections through both portal handlers.
 
 The 2026-12-30 UTC recheck with Antifraud Node candidate `57a1a95` reused
 the browser's persisted Task handoff with the synthetic clinical system
