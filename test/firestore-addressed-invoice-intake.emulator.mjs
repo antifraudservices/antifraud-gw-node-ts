@@ -10,12 +10,15 @@
 // 10. Read protected evidence for the completed receipt from an independent Firestore client. It binds the actual supplier service and recipient filing assignment without exposing the token, file or approval to the sender. A retry preserves the original evidence.
 // 11. File the exact sandbox checkout receipt only after both bound invoice representations reach the same recipient, and recover it under recipient authorization. A separate protected lookup resolves only the exact invoice pair in that organization. The buyer verifies its signed invoice and resolves the matching receipt, including after replay, while a foreign or revoked buyer cannot.
 // 12. With the Professional portal candidate, download the committed checkout receipt from a verified invoice in Chromium. A different organization and a withdrawn browser session cannot reuse the URL.
+// 13. When supplied, bind the exact SOS Gateway collection from a paid Stripe session to the enrolled test supplier and repeat the same delivery, proof and revocation checks.
 // Persistence: confidential originals and encrypted delivery continuity are durable and distinct from issuer signature verification.
 import assert from 'node:assert/strict'
 import {spawn} from 'node:child_process'
 import {isAbsolute, join} from 'node:path'
 import {createHash, generateKeyPairSync, randomBytes, randomUUID, sign} from 'node:crypto'
 import {once} from 'node:events'
+import {readFile} from 'node:fs/promises'
+import {createRequire} from 'node:module'
 import {pathToFileURL} from 'node:url'
 import test from 'node:test'
 import {Firestore} from '@google-cloud/firestore'
@@ -25,7 +28,9 @@ import {CryptographyService} from 'antifraud-data-utils-ts/cryptography'
 import {createTrustedDocumentDeliveryController, NodeManagedWallet} from 'antifraud-sdk-node-ts'
 import * as gateway from '../dist/index.js'
 
-const authority = {senderReference: 'did:example:supplier', recipientReference: 'did:example:buyer',
+const paidCheckoutBundlePath = process.env.ANTIFRAUD_TEST_PAID_CHECKOUT_INVOICE_BUNDLE
+const authority = {senderReference: paidCheckoutBundlePath ? 'did:web:gw.example.test' : 'did:example:supplier',
+  recipientReference: 'did:example:buyer',
   actor: {tenantId: 'tenant:buyer', organizationReference: 'org:buyer', employeeReference: 'service:authorized-intake',
     assignmentReference: 'assignment:incoming-documents', active: true, groupReferences: ['group:incoming-documents'],
     capabilities: ['confidential-artifact:write', 'confidential-artifact:read']}}
@@ -537,12 +542,32 @@ test('receives one exact supplier invoice through the SDK transport and recovers
         },
       },
     })).origin
-    const invoiceReference = 'professional-licence-test'
-    const pdf = Buffer.from('%PDF-1.4\nLicence purchase\n%%EOF')
-    const ubl = Buffer.from('<Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2"/>')
-    const record = {receiptReference: invoiceReference + '-payment-receipt', invoiceReference,
+    let invoiceReference = 'professional-licence-test'
+    let pdf = Buffer.from('%PDF-1.4\nLicence purchase\n%%EOF')
+    let ubl = Buffer.from('<Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2"/>')
+    let record = {receiptReference: invoiceReference + '-payment-receipt', invoiceReference,
       verifiedAt: '2026-12-29T11:00:00Z', environment: 'sandbox', paymentStatus: 'paid', amountTotalMinor: 387, currency: 'CAD'}
-    const original = Buffer.from(JSON.stringify(record) + '\n')
+    let original = Buffer.from(JSON.stringify(record) + '\n')
+    if (paidCheckoutBundlePath) {
+      const candidate = process.env.ANTIFRAUD_TEST_COMMUNICATION_CANDIDATE
+      assert.ok(isAbsolute(paidCheckoutBundlePath) && candidate && isAbsolute(candidate))
+      const load = createRequire(join(candidate, 'package.json'))
+      const {readIssuedInvoiceCollection} = load('fhir-data-utils-ts')
+      const issued = JSON.parse(await readFile(paidCheckoutBundlePath, 'utf8'))
+      invoiceReference = issued.entry[0].resource.identifier[0].value
+      const buyer = 'urn:tenant:sandbox-sos-professional-local'
+      const invoice = readIssuedInvoiceCollection({
+        invoiceIdentifier: invoiceReference, issuerReference: issuer, recipientReference: buyer, subjectReference: buyer,
+        pdfIdentifier: invoiceReference + '-pdf', ublIdentifier: invoiceReference + '-json',
+        appendedDocument: {identifier: invoiceReference + '-payment-receipt', mediaType: 'application/json'},
+      }, issued)
+      pdf = Buffer.from(invoice.pdf)
+      ubl = Buffer.from(invoice.ubl)
+      original = Buffer.from(invoice.appendedDocument)
+      record = JSON.parse(original.toString())
+      assert.deepEqual([record.invoiceReference, record.environment, record.paymentStatus, record.amountTotalMinor, record.currency],
+        [invoiceReference, 'sandbox', 'paid', 250, 'CAD'])
+    }
     const deliveryKey = createHash('sha256').update(JSON.stringify([
       authority.senderReference, authority.recipientReference, invoiceReference, contentId(pdf), contentId(ubl),
     ])).digest('hex')

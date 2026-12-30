@@ -3934,10 +3934,31 @@ CAD 2.50 payment, returned the same result on retry and denied use of
 the session with a different tenant or amount. The return landed on a
 controlled test page. Four focused SOS Gateway suites passed 27 tests,
 including local invoice persistence and replay using provider fixtures.
-Composing this provider-confirmed purchase with the SOS Professional
-portal, signed originals and receipt delivery to the Antifraud index,
-real ERP retrieval and the deployed ledger write remains an acceptance
-gate.
+The next run completed the same hosted payment through the SOS
+professional order service with its local vault adapter. Replaying the
+Order returned the same collection and left exactly two new seats.
+The original PDF, UBL and payment receipt from that collection were used
+in two local Gateway compositions. The addressed intake wrote all three
+files to the buyer's protected index, retried the delivery and recovered
+the same receipt after restart. It verified the invoice pair under the
+enrolled synthetic seller and denied a different organization and a
+withdrawn buyer. The registered HTTPS composition used the exact same
+originals with the published Antifraud Node SDK 0.13.0. Both Antifraud
+browser portals and ERPNext recovered the byte-identical files, a retry
+returned the same ERPNext draft, and a different accounting installation
+or withdrawn grant could not recover them. The CH handlers returned the
+exact PDF and linked unsigned R4 and R5 projections.
+
+Set `ANTIFRAUD_TEST_PAID_CHECKOUT_INVOICE_BUNDLE` to the absolute path of
+the original, unmodified SOS order collection. Use the isolated
+`ANTIFRAUD_TEST_COMMUNICATION_CANDIDATE` with FHIR Data Utils 0.8.8 and
+run the addressed intake and registered HTTPS tests against a loopback
+Firestore emulator. Both tests validate the invoice issuer, buyer
+reference and the CAD 2.50 sandbox receipt before using the files. The
+two test compositions use separate stores, synthetic enrollment and
+local signing custody. The SOS Professional order UI, real enrolled
+customer and issuer custody, the single deployed transaction through
+delivery and ERP, and deployed ledger write and readback remain open.
 
 A later local run used the registered-request dispatcher with a synthetic
 confirmed FHIR collection and the actual invoice intake and signing routes.
