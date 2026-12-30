@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Record a fresh Stripe Sandbox professional Offer, unpaid and foreign controller denials, and the hosted Checkout form blocker.
+
 - Bind portal invoice Communication custody to the exact browser session that authorized the Gateway token and recheck it after opening custody.
 
 - Render separate OVH workload federation mounts for document Gateways so Firestore and KMS can use expiring Kubernetes tokens.

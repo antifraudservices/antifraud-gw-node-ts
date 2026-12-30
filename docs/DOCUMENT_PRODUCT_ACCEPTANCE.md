@@ -4347,6 +4347,18 @@ readiness result. The probe expired the session unpaid. It exercised the
 issuer-side readiness check before portal entry or invoice filing.
 [Readiness regression](../test/professional-licence-invoice-authority.test.mjs)
 
+In a later fresh run on 30 December 2026 UTC, published dependencies and a
+clean SOS Gateway source archive at `b261d16e` built successfully on
+Node.js 26.15.1. All 38 focused checkout, payment confirmation, Offer and
+seat commitment tests passed. The actual Offer service created a new
+two-seat CAD 2.50 Checkout with the authorized Stripe Sandbox key. The
+provider returned the matching tenant, Offer, amount and currency with
+payment still pending. The Order service denied an unrelated controller and
+denied confirmation of the unpaid session. The local vault still held zero
+new seats. The hosted page did not render payment fields in Chromium.
+The fresh run ended before payment, invoice issuance or accounting import.
+The temporary Sandbox sessions were expired unpaid.
+
 A later local run used the registered-request dispatcher with a synthetic
 confirmed FHIR collection and the actual invoice intake and signing routes.
 The ERPNext sandbox returned the same CAD 2.50 draft on retry and each of
