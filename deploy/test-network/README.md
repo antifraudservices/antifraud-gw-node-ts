@@ -166,6 +166,17 @@ input and detected the standard EICAR test string over the Unix socket.
 Release acceptance still requires the immutable image containing the
 refreshed database.
 
+Build the scanner with `DocumentScanner.Dockerfile` on Linux amd64. Use an
+empty build context and `--no-cache` so FreshClam checks the current database
+even if the upstream image digest is unchanged. Verify the built image with
+the rendered socket configuration and record the published digest and
+`clamd --version` output in the deployment evidence.
+
+```sh
+docker build --platform linux/amd64 --no-cache --tag "$SCANNER_IMAGE_TAG" - \
+  < deploy/test-network/DocumentScanner.Dockerfile
+```
+
 Render output using the actual immutable digests from the release pipeline.
 Append an absolute authority module path only if it differs from the
 installed default.
