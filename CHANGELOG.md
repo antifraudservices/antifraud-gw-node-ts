@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Separate named Personal and Professional Test Network index collections and refuse invoice jobs or settlement storage configured for a different index profile.
+
 - Render independent Personal and Professional document Gateway deployments for the existing Test Network namespaces with immutable images, scoped enrollment mounts and scanner-backed readiness.
 
 - Run the paid invoice and ERPNext acceptance through an owner-only local portal connection to the registered invoice worker.

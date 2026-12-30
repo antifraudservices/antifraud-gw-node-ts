@@ -55,6 +55,28 @@ test('derives disjoint server-owned collection prefixes and disposable Demo rete
   )
 })
 
+test('isolates the two hosted document index profiles even on a shared backend', async () => {
+  const hosted = {ANTIFRAUD_RUNTIME: 'documents', ANTIFRAUD_NETWORK_KIND: 'test-network',
+    ANTIFRAUD_TEST_NETWORK_ENABLED: 'true'}
+  const personal = resolveGatewayPersistenceProfile({...hosted, ANTIFRAUD_DOCUMENT_INDEX_PROFILE: 'personal'})
+  const professional = resolveGatewayPersistenceProfile({...hosted, ANTIFRAUD_DOCUMENT_INDEX_PROFILE: 'professional'})
+  assert.equal(personal.documentIndexProfile, 'personal')
+  assert.equal(professional.documentIndexProfile, 'professional')
+  assert.equal(personal.collectionPrefix, 'antifraud_test_network_personal_')
+  assert.equal(professional.collectionPrefix, 'antifraud_test_network_professional_')
+  const backend = new InMemoryGatewayDocumentBackend()
+  const personalIndex = new NamespacedGatewayDocumentStore(backend, personal.collectionPrefix)
+  const professionalIndex = new NamespacedGatewayDocumentStore(backend, professional.collectionPrefix)
+  assert.throws(() => new NamespacedGatewayDocumentStore(backend, 'antifraud_test_network_other_'), /governed/u)
+  await personalIndex.create('receipts', 'same-id', {subject: 'person'})
+  await professionalIndex.create('receipts', 'same-id', {subject: 'organization'})
+  assert.deepEqual(await personalIndex.read('receipts', 'same-id'), {subject: 'person'})
+  assert.deepEqual(await professionalIndex.read('receipts', 'same-id'), {subject: 'organization'})
+  assert.throws(() => resolveGatewayPersistenceProfile({...hosted, ANTIFRAUD_DOCUMENT_INDEX_PROFILE: 'arbitrary'}), /document index profile/u)
+  assert.throws(() => resolveGatewayPersistenceProfile({...hosted, ANTIFRAUD_NETWORK_KIND: 'demo',
+    ANTIFRAUD_DOCUMENT_INDEX_PROFILE: 'personal'}), /document index profile/u)
+})
+
 test('stores only wallet-sealed artifact bytes and requires exact organization authorization', async () => {
   const objects = new InMemoryGatewayObjectBackend()
   const walletCalls = []

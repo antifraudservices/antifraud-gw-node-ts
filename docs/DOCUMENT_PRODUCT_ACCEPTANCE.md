@@ -1877,7 +1877,9 @@ custody. Each source is validated at startup before listening and closed
 on a configuration failure. These transport checks supplement the hosted
 requirements for tenant-scoped storage, scanning and upload quota.
 The independent Personal and Professional Test Network deployments use the
-[OVH document Gateway manifests](../deploy/test-network/README.md).
+[OVH document Gateway manifests](../deploy/test-network/README.md). The named deployments
+use distinct server-owned persistence prefixes, and startup rejects a registered
+invoice jobs or settlements adapter configured for another index profile.
 
 A local
 acceptance run loaded the fixture deployment module through the configured

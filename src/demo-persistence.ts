@@ -2,10 +2,12 @@ import { createHash } from 'node:crypto'
 import type {ConfidentialArtifactRepository} from './index.js'
 
 export type GatewayPersistenceEnvironment = 'demo' | 'test-network' | 'production'
+export type DocumentIndexProfile = 'personal' | 'professional'
 
 export type GatewayPersistenceProfile = Readonly<{
   environment: GatewayPersistenceEnvironment
   collectionPrefix: string
+  documentIndexProfile?: DocumentIndexProfile
   enabled: boolean
   disposable: boolean
   retentionDays: number | null
@@ -23,6 +25,17 @@ export function resolveGatewayPersistenceProfile(
   environment: Readonly<Record<string, string | undefined>>,
 ): GatewayPersistenceProfile {
   const networkKind = environment.ANTIFRAUD_NETWORK_KIND ?? 'demo'
+  const configuredProfile = environment.ANTIFRAUD_DOCUMENT_INDEX_PROFILE
+  const documentIndexProfile = configuredProfile === 'personal' || configuredProfile === 'professional'
+    ? configuredProfile : undefined
+  if (configuredProfile !== undefined && (
+    documentIndexProfile === undefined
+    || environment.ANTIFRAUD_RUNTIME !== 'documents' || networkKind === 'demo' || networkKind === 'test'
+  )) {
+    throw new Error('Unsupported document index profile for the configured runtime.')
+  }
+  const scope: Pick<GatewayPersistenceProfile, 'documentIndexProfile'> = documentIndexProfile ? {documentIndexProfile} : {}
+  const suffix = documentIndexProfile ? documentIndexProfile + '_' : ''
   if (networkKind === 'demo' || networkKind === 'test') {
     return {
       environment: 'demo', collectionPrefix: 'antifraud_demo_', enabled: true,
@@ -32,7 +45,8 @@ export function resolveGatewayPersistenceProfile(
   if (networkKind === 'test-network' || networkKind === 'local-network') {
     return {
       environment: 'test-network',
-      collectionPrefix: 'antifraud_test_network_',
+      collectionPrefix: 'antifraud_test_network_' + suffix,
+      ...scope,
       enabled: environment.ANTIFRAUD_TEST_NETWORK_ENABLED === 'true',
       disposable: false,
       retentionDays: null,
@@ -41,7 +55,8 @@ export function resolveGatewayPersistenceProfile(
   if (networkKind === 'network' || networkKind === 'production') {
     return {
       environment: 'production',
-      collectionPrefix: 'antifraud_production_',
+      collectionPrefix: 'antifraud_production_' + suffix,
+      ...scope,
       enabled: environment.ANTIFRAUD_PRODUCTION_ENABLED === 'true',
       disposable: false,
       retentionDays: null,
@@ -240,7 +255,7 @@ export class NamespacedGatewayDocumentStore {
     readonly backend: GatewayDocumentBackend,
     readonly collectionPrefix: string,
   ) {
-    if (!/^antifraud_(?:demo|test_network|production)_$/u.test(collectionPrefix)) {
+    if (!/^antifraud_(?:demo|(?:test_network|production)(?:_personal|_professional)?)_$/u.test(collectionPrefix)) {
       throw new Error('A governed Antifraud collection prefix is required.')
     }
   }

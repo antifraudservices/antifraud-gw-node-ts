@@ -782,3 +782,33 @@ test('scans exact education originals supplied by the configured source before e
   assert.equal((await fetch(origin + '/readyz')).status, 200)
   assert.equal((await download()).status, 200)
 })
+
+test('a named Personal deployment refuses jobs or settlement storage from another index profile', async () => {
+  const {config} = fixture()
+  const artifacts = {async get() {}, async put() {}}
+  const environment = {ANTIFRAUD_RUNTIME: 'documents', ANTIFRAUD_NETWORK_KIND: 'test-network',
+    ANTIFRAUD_TEST_NETWORK_ENABLED: 'true', ANTIFRAUD_DOCUMENT_INDEX_PROFILE: 'personal',
+    ANTIFRAUD_DOCUMENT_SOURCE_MODULE: '/trusted/documents.mjs', ANTIFRAUD_DOCUMENT_SCAN_SOCKET: '/trusted/clamd.sock'}
+  const prefix = 'antifraud_test_network_professional_'
+  let closed = 0
+  for (const storage of [
+    {invoiceCommunications: {prefix}},
+    {invoiceSettlements: {prefix}},
+  ]) {
+    await assert.rejects(createConfiguredAntifraudServer(environment, {async openDocuments(path, network, persistence) {
+      assert.equal(path, environment.ANTIFRAUD_DOCUMENT_SOURCE_MODULE)
+      assert.equal(network, 'test-network')
+      assert.equal(persistence.collectionPrefix, 'antifraud_test_network_personal_')
+      return {
+        authentication: config, artifacts, artifactsForTenant: () => artifacts,
+        reserveDocumentUpload: async () => assert.fail('Startup must not touch committed storage.'),
+        disclosureRepository: new InMemoryDocumentDisclosureRepository(), async resolveDisclosureRecipient() {},
+        linkedDocuments: new LinkedDocumentManager({repository: new InMemoryLinkedDocumentRepository(),
+          resolveProvider: async () => undefined}),
+        async close() {closed++},
+        ...storage,
+      }
+    }}), /different document index profile/u)
+  }
+  assert.equal(closed, 2)
+})
