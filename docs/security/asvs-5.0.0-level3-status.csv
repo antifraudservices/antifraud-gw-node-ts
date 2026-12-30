@@ -152,13 +152,13 @@ v5.0.0-6.8.4,2,Authentication,Authentication with an Identity Provider,REVIEW_RE
 v5.0.0-7.1.1,2,Session Management,Session Management Documentation,REVIEW_REQUIRED,OPEN,PENDING,,
 v5.0.0-7.1.2,2,Session Management,Session Management Documentation,REVIEW_REQUIRED,OPEN,PENDING,,
 v5.0.0-7.1.3,2,Session Management,Session Management Documentation,REVIEW_REQUIRED,OPEN,PENDING,,
-v5.0.0-7.2.1,1,Session Management,Fundamental Session Management Security,REVIEW_REQUIRED,OPEN,PENDING,,Verify the actual Personal and Professional session credentials.
+v5.0.0-7.2.1,1,Session Management,Fundamental Session Management Security,APPLICABLE,PARTIAL_EVIDENCE,PENDING,portal-firebase-login;portal-vault-session-parity,Verify the configured credentials through both deployed portal origins.
 v5.0.0-7.2.2,1,Session Management,Fundamental Session Management Security,REVIEW_REQUIRED,OPEN,PENDING,,
 v5.0.0-7.2.3,1,Session Management,Fundamental Session Management Security,REVIEW_REQUIRED,OPEN,PENDING,,
 v5.0.0-7.2.4,1,Session Management,Fundamental Session Management Security,REVIEW_REQUIRED,OPEN,PENDING,,
 v5.0.0-7.3.1,2,Session Management,Session Timeout,REVIEW_REQUIRED,OPEN,PENDING,,
 v5.0.0-7.3.2,2,Session Management,Session Timeout,REVIEW_REQUIRED,OPEN,PENDING,,
-v5.0.0-7.4.1,1,Session Management,Session Termination,REVIEW_REQUIRED,OPEN,PENDING,,
+v5.0.0-7.4.1,1,Session Management,Session Termination,APPLICABLE,PARTIAL_EVIDENCE,PENDING,portal-firebase-signout;portal-vault-session-parity,Prove logout and expired-session rejection against independently deployed Gateways.
 v5.0.0-7.4.2,1,Session Management,Session Termination,REVIEW_REQUIRED,OPEN,PENDING,,
 v5.0.0-7.4.3,2,Session Management,Session Termination,REVIEW_REQUIRED,OPEN,PENDING,,
 v5.0.0-7.4.4,2,Session Management,Session Termination,REVIEW_REQUIRED,OPEN,PENDING,,
