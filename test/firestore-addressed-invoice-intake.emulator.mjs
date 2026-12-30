@@ -525,7 +525,7 @@ test('receives one exact supplier invoice through the SDK transport and recovers
     })
     let buyerActive = true
     const identity = login()
-    baseUrl = (await start(undefined, undefined, {
+    const source = {
       authentication: {...identity, async resolveSource(binding) {
         if (binding.subject !== 'buyer' || buyerActive) return identity.resolveSource(binding)
       }},
@@ -541,7 +541,9 @@ test('receives one exact supplier invoice through the SDK transport and recovers
           return {manifest, versionId: contentId(manifestBytes)}
         },
       },
-    })).origin
+    }
+    const invoiceRuntime = await start(undefined, undefined, source)
+    baseUrl = invoiceRuntime.origin
     let invoiceReference = 'professional-licence-test'
     let pdf = Buffer.from('%PDF-1.4\nLicence purchase\n%%EOF')
     let ubl = Buffer.from('<Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2"/>')
@@ -591,8 +593,16 @@ test('receives one exact supplier invoice through the SDK transport and recovers
     assert.equal((await sender().deliver(paymentReceipt)).deliveryReference, delivered.deliveryReference)
     await assert.rejects(sender().deliver(part('payment-receipt',
       Buffer.from(JSON.stringify({...record, amountTotalMinor: 500})), 'application/json')), /HTTP 409/)
-    const path = '/v1/confidential-artifacts/' + contentId(original)
-    const read = subject => fetch(baseUrl + path, {headers: {authorization: 'Bearer ' + login().token(subject)}})
+    await invoiceRuntime.close()
+    baseUrl = (await start(undefined, undefined, source)).origin
+    assert.equal((await sender().deliver(paymentReceipt)).deliveryReference, delivered.deliveryReference)
+    const read = (subject, value = original) => fetch(baseUrl + '/v1/confidential-artifacts/' + contentId(value),
+      {headers: {authorization: 'Bearer ' + login().token(subject)}})
+    for (const value of [pdf, ubl]) {
+      const response = await read('buyer', value)
+      assert.equal(response.status, 200)
+      assert.deepEqual(Buffer.from(await response.arrayBuffer()), value)
+    }
     const ownerRead = await read('buyer')
     assert.equal(ownerRead.status, 200)
     assert.deepEqual(Buffer.from(await ownerRead.arrayBuffer()), original)
