@@ -20,10 +20,13 @@
 // 17. The registered balance browser profile uses the same live Gateway with settlement GET disabled and separately enrolled billing custody.
 // 18. Record the provider-verified reimbursement over encrypted POST. Replay the committed result without another write.
 // 19. The deployed-style Professional receipt executable records the owner payment using the SDK installed in the authority fixture. Fresh process replay and withdrawn billing jobs do not add another receipt.
+// 20. Use the holder's registered SDK to grant and revoke the clinic's access to the patient-indexed copy. Direct requests cannot change that grant, and the clinic retains its independent settlement permission.
 import assert from 'node:assert/strict'
 import {createHash, generateKeyPairSync, randomBytes, randomUUID, sign} from 'node:crypto'
 import test from 'node:test'
 import {once} from 'node:events'
+import {createRequire} from 'node:module'
+import {join} from 'node:path'
 import {readFile} from 'node:fs/promises'
 import {Firestore} from '@google-cloud/firestore'
 import {buildSha3_384EvidenceContentIdFromDigest} from 'antifraud-data-utils-ts'
@@ -668,16 +671,11 @@ test('reconciles direct payment and reimbursement independently across Gateway c
     const {verifyHealthPortalInvoice} = await import('./helpers/health-portal-invoice.mjs')
     const {pdfArtifactId, invoiceVersion: manifestVersion} = invoices.get(reimbursement)
     const path = '/v1/document-index/invoices/' + pdfArtifactId + '/disclosures'
-    const disclosure = await request(path, 'owner', 'POST', {
-      recipientReference: connection, expiresAt: Date.now() + (professionalBrowser ? 180_000 : 60_000),
-    })
-    assert.equal(disclosure.status, 201)
-    const {id: grantId} = await disclosure.json()
     const enroll = await createHealthInvoiceCustody(cryptography)
     const [holder, staff] = await Promise.all([enroll(tokenBinding('owner')), enroll(professionalBinding)])
     const billing = registeredSettlement ? await enroll(tokenBinding('clinic')) : undefined
     const registered = await gw.createConfiguredAntifraudServer(environment, {async openDocuments() {
-      return {...source, invoiceCommunications: {firestore: other, prefix, ...(billing && {settlements: true}),
+      return {...source, invoiceCommunications: {firestore: other, prefix, invoiceGrants: true, ...(billing && {settlements: true}),
         async resolveEnrollment(binding, actor) {
           if (binding.subject === 'clinic' && billing) {
             assert.deepEqual(binding, tokenBinding('clinic'))
@@ -704,9 +702,29 @@ test('reconciles direct payment and reimbursement independently across Gateway c
     const directVerification = await fetch(gatewayEndpoint + '/v1/document-index/invoices/' + pdfArtifactId
       + '/verification?originals=1', {headers: {authorization: 'Bearer ' + token('owner')}})
     assert.equal(directVerification.status, 404, 'The registered holder must verify by encrypted Communication.')
+    const directGrantManagement = await fetch(gatewayEndpoint + path, {
+      headers: {authorization: 'Bearer ' + token('owner')},
+    })
+    assert.equal(directGrantManagement.status, 404, 'The registered holder manages grants by encrypted Communication.')
     const requests = []
     registeredServer.on('request', ({method, url}) => {requests.push([method, url])})
+    const load = createRequire(join(fixtureRoot, 'package.json'))
+    const {AntifraudGatewayClient} = load('antifraud-sdk-node-ts')
+    const holderClient = new AntifraudGatewayClient({baseUrl: gatewayEndpoint, allowLocalTestEndpoint: true,
+      bearerCredential: async () => token('owner'), invoiceCommunication: holder.transport})
+    const {id: grantId} = await holderClient.manageRegisteredInvoiceGrant({
+      action: 'share', artifactId: pdfArtifactId,
+      recipientReference: connection, expiresAt: Date.now() + (professionalBrowser ? 180_000 : 60_000),
+    })
+    const authorizeListing = () => holderClient.manageRegisteredInvoiceGrant({action: 'list', artifactId: pdfArtifactId})
+    const withdraw = () => holderClient.manageRegisteredInvoiceGrant({action: 'revoke', artifactId: pdfArtifactId, disclosureId: grantId})
     try {
+      assert.ok((await authorizeListing()).entries.some(({id}) => id === grantId))
+      const directWithdrawal = await fetch(gatewayEndpoint + path + '/' + grantId, {
+        method: 'DELETE', headers: {authorization: 'Bearer ' + token('owner')},
+      })
+      assert.equal(directWithdrawal.status, 404)
+      assert.deepEqual(requests.pop(), ['DELETE', path + '/' + grantId])
       await verifyHealthPortalInvoice(child, {
         fixtureRoot, gatewayEndpoint, invoiceReference: reimbursement,
         transports: {indexed: holder.transport, disclosed: staff.transport},
@@ -717,7 +735,8 @@ test('reconciles direct payment and reimbursement independently across Gateway c
         holderToken: token('owner'), disclosedToken: token('professional'), billingToken: token('clinic'),
         setPayerAvailable(value) {payerAvailable = value},
         async withdrawDisclosure() {
-          assert.equal((await request(path + '/' + grantId, 'owner', 'DELETE')).status, 204)
+          await withdraw()
+          assert.ok(!(await authorizeListing()).entries.some(({id}) => id === grantId))
         },
       })
       const representationRequests = billing ? requests
@@ -726,7 +745,7 @@ test('reconciles direct payment and reimbursement independently across Gateway c
       assert.deepEqual(paths, new Set(['POST /v1/didcomm/communications', 'POST /v1/didcomm/communications/_result']))
       assert.ok(representationRequests.length >= 12)
     } finally {
-      await request(path + '/' + grantId, 'owner', 'DELETE')
+      if ((await authorizeListing()).entries.some(({id}) => id === grantId)) await withdraw()
     }
   })
   for (const [invoice, payer, otherPayer] of [
