@@ -3,11 +3,10 @@ import type {Firestore} from '@google-cloud/firestore'
 import {assertSha3_384EvidenceContentId, buildSha3_384EvidenceContentIdFromDigest} from 'antifraud-data-utils-ts'
 import {AesManager, type ProtectedDataAES} from 'antifraud-data-utils-ts/cryptography'
 import type {InvoiceCommunicationJobScope} from './firestore-invoice-communication-jobs.js'
-import {communicationChunkSize} from './invoice-communication-attachment.js'
 
-export const offlineExportChunkSize = communicationChunkSize
+export const offlineExportChunkSize = 256 * 1024
 export const maximumOfflineExportBytes = 45 * 1024 * 1024
-const storagePartSize = 256 * 1024
+const storagePartSize = offlineExportChunkSize
 const partsPerBatch = 10
 const maximumLifetimeSeconds = 120
 const domain = 'antifraud.invoice-offline-export.v1'

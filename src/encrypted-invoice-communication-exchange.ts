@@ -207,7 +207,8 @@ export class EncryptedInvoiceCommunicationExchange {
     if (ciphertext.length > operationLimit || (uploadSection && !isSingleSectionUpload(batch))) throw new InvoiceIndexError('invalid')
     const invoiceFile = uploadInvoice ? parseManualInvoiceUpload(batch) : undefined
     const request = {messageId: batch.messageId, ciphertext, expiresAt: batch.expiresAt, enrollmentVersion,
-      ...(uploadSection ? {sectionUpload: true} : {}), ...(uploadInvoice ? {invoiceUpload: true} : {})}
+      ...(uploadSection ? {sectionUpload: true} : {}), ...(uploadInvoice ? {invoiceUpload: true} : {}),
+      ...(operations.has(readOfflinePackageOperation) ? {offlineChunk: true} : {})}
     const recordReceipt = operations.has(invoiceSettlementRecordOperation)
     const readSettlement = operations.has(invoiceSettlementReadOperation)
     const readSectionOriginal = operations.has(sectionOriginalOperation)

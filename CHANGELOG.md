@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Bound offline invoice chunks at 256 KiB with a larger encrypted reply allowed only for an admitted offline-chunk operation.
+
 - Prepare a version-pinned offline invoice package and serve scoped encrypted chunks with authority revalidation and protected temporary storage.
 
 - Verify encrypted holder grants and withdrawal in the synthetic emergency browser journey while preserving the clinic’s separate settlement permission.

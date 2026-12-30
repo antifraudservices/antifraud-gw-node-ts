@@ -65,7 +65,7 @@ export async function executeInvoiceOfflinePackage(
   if (descriptor.expiresAt <= clock()) throw new InvoiceIndexError('unavailable')
   const {id: communicationId} = entry.communication
   const archive = {...selection, contentId: descriptor.contentId, totalBytes: descriptor.totalBytes,
-    expiresAt: descriptor.expiresAt, mediaType: invoiceOfflineMediaType}
+    expiresAt: descriptor.expiresAt, chunkBytes: offlineExportChunkSize, mediaType: invoiceOfflineMediaType}
   return {inReplyTo: batch.messageId, threadId: batch.threadId,
     results: [{communicationId, archive}],
     ...(part ? encodeCommunicationSlice(communicationId, descriptor.contentId, part.bytes, descriptor.totalBytes, {
