@@ -146,13 +146,25 @@ originals and records accounting access in the protected profile.
 
 The approved scanner image must contain `clamd` and a current verified
 signature database accessible to UID 1000 at `/var/lib/clamav`. The
-scanner receives original bytes over a pod-local Unix socket. The readiness
+rendered configuration makes ClamAV reject a database older than seven days.
+Refresh the database in the scanner image and validate its immutable digest
+with the rendered configuration before rolling out. The scanner container
+uses a read-only root filesystem and does not update its own image.
+The scanner receives original bytes over a pod-local Unix socket. The readiness
 probe exercises the Gateway's scanner boundary and checks read access to the
 named Firestore invoice collection using a one-result query with no invoice
 fields. The storage probe has a four-second response budget. The liveness
 probe checks the HTTP process independently. The internal Service is
 ClusterIP. Use the approved Test Network ingress and TLS configuration when
 connecting a portal. [ClamAV local socket configuration](https://docs.clamav.net/manual/Usage/Configuration.html)
+
+The 30 December 2026 local container test used ClamAV 1.4.7 as UID 1000
+with the configuration rendered for both profiles. The image's bundled
+database 28210 was rejected. FreshClam validated and updated the database
+to 28226. With that database mounted read-only, the daemon accepted harmless
+input and detected the standard EICAR test string over the Unix socket.
+Release acceptance still requires the immutable image containing the
+refreshed database.
 
 Render output using the actual immutable digests from the release pipeline.
 Append an absolute authority module path only if it differs from the
