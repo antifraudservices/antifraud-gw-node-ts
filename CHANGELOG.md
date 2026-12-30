@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Use registered encrypted Communications for named invoice grants and require a fulfillment policy before enabling accounting workloads.
+
 - Compose governed invoice issuance from the named document profile and use the canonical PDF and UBL manifest for paid licence approvals.
 
 - Bind invoice settlement and receipt recording to the named Firestore document profile and registered encrypted Communications.
