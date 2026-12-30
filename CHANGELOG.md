@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Verify encrypted holder grants and withdrawal in the synthetic emergency browser journey while preserving the clinic’s separate settlement permission.
+
 - Add opt-in registered encrypted retrieval of version-pinned A4 and US Letter signature annexes. Recheck issuer and holder authority before releasing each sealed result.
 
 - Pin the published Antifraud Node SDK 0.12.0 for the Gateway runtime and integration clients.

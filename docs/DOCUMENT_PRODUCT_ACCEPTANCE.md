@@ -3752,6 +3752,16 @@ PDF and derived projections while preserving separate settlement access. Withdra
 access. The settlement worker recorded and recovered the receipt through
 encrypted Communications.
 
+The repeat of this composition used the holder's registered SDK to grant,
+list and withdraw the clinic's access to the copy indexed for the patient.
+The configured Gateway denied direct grant reads and deletes. The holder's
+encrypted revocation removed the grant from the active list. After that
+commit, CH Professional lost access to the indexed PDF and both FHIR
+representations and kept access to its settlement summary until its session
+was closed. CH Personal still retrieved the exact original during the
+payer outage. The gateway trace confirmed encrypted submit and result POSTs
+for grant management and for both document and settlement reads.
+
 Set `ANTIFRAUD_TEST_HEALTH_SETTLEMENT_WORKER=true` for the receipt worker.
 The authority fixture uses the same exact npm version to record the provider
 receipt, read it back and retry from a fresh Professional process.
