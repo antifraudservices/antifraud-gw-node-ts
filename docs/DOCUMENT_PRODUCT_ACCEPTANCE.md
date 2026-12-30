@@ -4457,14 +4457,16 @@ still need environment acceptance.
 
 ### Organization signing keys and commercial signature evidence
 
-The regional local Fabric write exercised `organization-sc` with a
-synthetic organization credential. It did not exercise
-`cryptographickey-sc` or `subjectkeybinding-sc`. In the SOS Gateway
-organization registration flow those two contracts hold the public key
-thumbprint and metadata, and bind that key identifier to the organization,
-purpose and DID verification method. The verification method supplies the
-public key. A regional acceptance run must read the key and its organization
-binding back alongside the organization record.
+The isolated local Fabric trials exercised `organization-sc`,
+`cryptographickey-sc` and `subjectkeybinding-sc` on `identity-apac`,
+`identity-cn` and `identity-wsa`. In each channel the enrolled synthetic
+client confirmed the commits and read the organization, the public key
+thumbprint and metadata and the binding to the organization, purpose and
+DID verification method. The verification method supplies the public key.
+Reads by the other peer organization were denied. Regional Test Network
+acceptance must repeat the writes and readbacks using the deployed Gateway
+identities and the configured organization signing keys.
+[Local Fabric transaction evidence](https://github.com/antifraudservices/antifraud-fabric/blob/main/README.md#organization-key-registration-in-the-local-fabric-trial)
 
 The Antifraud invoice issuer policy uses a protected trust index. It checks
 the verified issuer and the enrolled public key against the stored key
