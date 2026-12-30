@@ -326,7 +326,7 @@ test('reconciles direct payment and reimbursement independently across Gateway c
   const clinicalIntake = clinicDelivery && await clinicDelivery.createClinicIntake({
     fixtureRoot, firestore: other, prefix, keys, ...clinicInvoice, invoiceReference: reimbursement,
     participant: assignment(clinic), recipient: invoiceScope, beneficiary: owner,
-    issuerKey: key, proofAuthority: invoiceProofs, registration: proofs,
+    issuerKey: key, proofAuthority: invoiceProofs, registration: proofs, cryptography, now: epoch,
   })
   const environment = {
     ANTIFRAUD_RUNTIME: 'documents', ANTIFRAUD_NETWORK_KIND: 'local-network', ANTIFRAUD_TEST_NETWORK_ENABLED: 'true',
@@ -334,7 +334,7 @@ test('reconciles direct payment and reimbursement independently across Gateway c
   }
   const source = {
     ...clinicalIntake?.source,
-    authentication, invoiceIndexRepository, invoiceProofs: {...invoiceProofs, accountingSupplierIdentity: undefined},
+    authentication: {...authentication, ...(clinicalIntake && {invoiceSender: clinicalIntake.invoiceSender})}, invoiceIndexRepository, invoiceProofs: {...invoiceProofs, accountingSupplierIdentity: undefined},
     invoiceSettlements: {firestore: other, prefix, keys, authority},
     disclosureRepository: gw.createFirestoreDocumentDisclosureRepository(other, prefix, keys),
     resolveDisclosureRecipient: resolveRecipient,
@@ -418,7 +418,8 @@ test('reconciles direct payment and reimbursement independently across Gateway c
       setRecipientReadback: enabled => {recipientReadback = enabled},
       issuerTransport: issuerCustody.transport, setIssuerReadback: enabled => {issuerReadback = enabled},
       senderReference: clinicalIntake.senderReference, recipientReference: clinicalIntake.recipientReference,
-      deliveryToken: clinicalIntake.deliveryToken, signingToken: token('clinic'), privateKey: signer.privateKey,
+      deliveryToken: clinicalIntake.deliveryToken, deliveryTransport: clinicalIntake.deliveryTransport,
+      setDeliveryAccess: clinicalIntake.setDeliveryAccess, signingToken: token('clinic'), privateKey: signer.privateKey,
       invoiceReference: reimbursement, manifestVersion, documents: clinicInvoice.documents,
       issuerReference: clinic.organizationReference, assertNotFiled, clinical,
     })

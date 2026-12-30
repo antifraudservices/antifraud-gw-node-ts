@@ -23,6 +23,9 @@ type DeliveryPolicy = LicenceInvoiceEnrollment & Readonly<{
 }>
 
 export type RegisteredProfessionalLicenceDelivery = DeliveryPolicy & Readonly<{
+  deliveryInvoiceCommunication: Pick<RegisteredInvoiceCommunication, 'openVerifiedReply'> & {
+    seal(message: object): Promise<string>
+  }
   sellerInvoiceCommunication: RegisteredInvoiceCommunication
   buyerInvoiceCommunication: RegisteredInvoiceCommunication
   readSellerCredential(): Promise<string>
@@ -107,6 +110,7 @@ export function createProfessionalLicenceInvoiceAuthority({
         destination: structuredClone(policy.destination), sellerGatewayOrigin: policy.sellerGatewayOrigin, isCurrent,
         sellerInvoiceCommunication: enrollment.sellerInvoiceCommunication,
         buyerInvoiceCommunication: enrollment.buyerInvoiceCommunication,
+        deliveryInvoiceCommunication: enrollment.deliveryInvoiceCommunication,
         readSellerCredential: enrollment.readSellerCredential.bind(enrollment),
         readBuyerCredential: enrollment.readBuyerCredential.bind(enrollment),
         readDeliveryCredential: enrollment.readDeliveryCredential.bind(enrollment),
@@ -158,7 +162,8 @@ function readPolicy(enrollment: RegisteredProfessionalLicenceDelivery, parties: 
     || ![enrollment.readSellerCredential, enrollment.readBuyerCredential, enrollment.readDeliveryCredential,
       enrollment.getOrSignInvoiceProof, enrollment.sellerInvoiceCommunication?.seal,
       enrollment.sellerInvoiceCommunication?.openVerifiedReply, enrollment.buyerInvoiceCommunication?.seal,
-      enrollment.buyerInvoiceCommunication?.openVerifiedReply].every(action => typeof action === 'function')) return
+      enrollment.buyerInvoiceCommunication?.openVerifiedReply, enrollment.deliveryInvoiceCommunication?.seal,
+      enrollment.deliveryInvoiceCommunication?.openVerifiedReply].every(action => typeof action === 'function')) return
   return structuredClone({participant, recipient, purchaseRecipientReference, indexRecipientReference,
     destination, revision, sellerGatewayOrigin})
 }

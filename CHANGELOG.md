@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Require registered supplier custody before approving a professional licence Checkout or authorizing invoice delivery.
+
 - Require registered encrypted submission and separate encrypted receipt readback for hosted supplier invoice intake.
 
 - Use registered encrypted Communications for named invoice grants and require a fulfillment policy before enabling accounting workloads.

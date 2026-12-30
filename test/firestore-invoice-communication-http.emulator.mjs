@@ -37,10 +37,11 @@ import test from 'node:test'
 import {pathToFileURL} from 'node:url'
 import {Firestore} from '@google-cloud/firestore'
 import {PDFDocument, PageSizes} from 'pdf-lib'
-import {buildDidCommInlineBinaryAttachment, buildSha3_384EvidenceContentIdFromDigest} from 'antifraud-data-utils-ts'
+import {buildDidCommInlineBinaryAttachment, buildSha3_384EvidenceContentIdFromDigest, encodeInvoiceDocumentManifest} from 'antifraud-data-utils-ts'
 import {verifyPinnedDetachedJws} from 'antifraud-data-utils-ts/clearing-house'
 import {CryptographyService} from 'antifraud-data-utils-ts/cryptography'
 import * as gateway from '../dist/index.js'
+import {createRegisteredInvoiceSupplier} from './helpers/registered-health-invoice-custody.mjs'
 import {renderInvoiceProofAnnex} from '../dist/document-proof-annex.js'
 
 test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS and Firestore', {timeout: 240_000}, async t => {
@@ -187,7 +188,8 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
     {bytes: ubl, role: 'invoice-ubl', mediaType: 'application/xml', fileName: 'invoice.xml'}]
   const ordinaryFile = {bytes: Buffer.from('Synthetic quote sent separately from the invoice'),
     mediaType: 'text/plain', fileName: 'quote.txt'}
-  const documents = files.map(({bytes, role, mediaType}) => ({contentId: hash(bytes), role, mediaType}))
+  const documents = files.map(({bytes, role, mediaType}) => ({contentId: hash(bytes), role, mediaType,
+    ...(deployedWorker ? {documentReference: invoiceReference} : {})}))
   const manifest = {issuerReference, invoiceReference, documents}
   const checkoutReceipt = exact ? Buffer.from(exact.appendedDocument) : Buffer.from(JSON.stringify({receiptReference: manifest.invoiceReference + '-payment-receipt',
     invoiceReference: manifest.invoiceReference, environment: 'sandbox', paymentStatus, amountTotalMinor,
@@ -200,7 +202,7 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
   if (deployedWorker) assert.match(paidCheckoutSessionId ?? '', /^cs_test_[A-Za-z0-9_]{1,200}$/u)
   const checkoutId = hash(checkoutReceipt)
   let checkoutAuthorized = true
-  const manifestBytes = Buffer.from(JSON.stringify(manifest))
+  const manifestBytes = deployedWorker ? Buffer.from(encodeInvoiceDocumentManifest(manifest)) : Buffer.from(JSON.stringify(manifest))
   const version = hash(manifestBytes)
   const header = Buffer.from(JSON.stringify({alg: 'ML-DSA-65', kid: issuer.publicJWKey.kid, b64: false, crit: ['b64']})).toString('base64url')
   const proof = header + '..' + Buffer.from(await cryptography.signBytes(Buffer.concat([Buffer.from(header + '.'), manifestBytes]),
@@ -282,6 +284,10 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
   const tokenIssuer = 'https://issuer.example.invalid/'
   const tokenAudience = 'https://gateway.example.invalid/document-source'
   const tokenKeys = (registeredInvoiceIssuance || chRoot || registeredInvoiceUpload || registeredInvoiceLinks || registeredInvoiceGrants || registeredInvoiceAnnex || registeredOfflinePackage) && generateKeyPairSync('rsa', {modulusLength: 2048})
+  const supplier = deployedWorker && await createRegisteredInvoiceSupplier(cryptography, {
+    senderReference: issuerReference, recipientReference: buyerReference, now,
+    isCurrent: () => workerFiling && issuerEnrolled,
+  })
   const professionalRecipient = {tenantId: 'tenant:professional', organizationReference: 'org:clinic',
     employeeReference: 'employee:clinic', roleReference: 'role:clinician',
     assignmentReference: 'assignment:clinic', installationReference: 'installation:clinical'};
@@ -361,6 +367,7 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
             recipient: {issuer: tokenIssuer, audience: recipientAudience, clients: [client], jwks},
             workload: {issuer: tokenIssuer, audience: workloadAudience, clients: [client], jwks},
             now: () => now,
+            ...(supplier && {invoiceSender: supplier.invoiceSender}),
             async resolveSource(binding) {return (await authenticate(binding.subject))?.actor},
             async resolveRecipient(binding) {return recipients.get(binding.subject)},
             async resolveWorkload(binding) {return recipients.get(binding.subject)},
@@ -389,11 +396,12 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
               assert.deepEqual(recipient, recipients.get(binding.subject))
               return authenticate('buyer')
             }},
-          addressableInvoiceIntake: {async authenticate(credential) {
-            if (workerFiling && issuerEnrolled && credential === 'licence-delivery-fixture') {
-              return {senderReference: issuerReference, recipientReference: buyerReference, actor: buyer}
-            }
-          }, repository: {
+          ...(supplier && {resolveInvoiceIntakeCustody: supplier.resolveInvoiceIntakeCustody}),
+          addressableInvoiceIntake: {
+            ...(supplier ? {directory: {async resolveVerifiedRecipient(reference) {
+              if (workerFiling && current.active && reference === buyerReference) return {recipientReference: reference, actor: buyer}
+            }}} : {async authenticate() {return undefined}}),
+            repository: {
             ...durableIntake,
             findCheckoutReceipt: (scope, pair) => workerFiling ? durableIntake.findCheckoutReceipt(scope, pair) : findCheckoutReceipt(),
             async reserve(...args) {
@@ -695,6 +703,8 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
             async isCurrent() {return current.active},
             async readSellerCredential() {assert.fail('This test starts after issuer signing.')},
             async readDeliveryCredential() {assert.fail('This test starts after invoice delivery.')},
+            deliveryInvoiceCommunication: invoiceCommunication,
+            async prepareInvoiceIssuance() {return true},
             async getOrSignInvoiceProof() {assert.fail('This test starts after proof registration.')},
             readBuyerCredential: async () => buyerCredential,
             buyerInvoiceCommunication: invoiceCommunication,
@@ -727,6 +737,8 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
         async isCurrent() {return current.active},
         async readSigningCredential() {assert.fail('This test starts after issuer signing.')},
         signingInvoiceCommunication: invoiceCommunication,
+        async readDeliveryCredential() {assert.fail('This test starts after invoice delivery.')},
+        deliveryInvoiceCommunication: invoiceCommunication,
         readRecipientCredential: async () => buyerCredential, recipientInvoiceCommunication: invoiceCommunication,
       }
       const worker = createProfessionalClinicInvoiceWorker({
@@ -1349,8 +1361,9 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
                 serviceReference: deliveryService},
               sellerGatewayOrigin: restarted.baseUrl,
               sellerInvoiceCommunication: registeredCustody, buyerInvoiceCommunication: registeredCustody,
+              deliveryInvoiceCommunication: supplier.transport,
               async readSellerCredential() {return credential},
-              async readDeliveryCredential() {return 'licence-delivery-fixture'},
+              async readDeliveryCredential() {return supplier.deliveryToken},
               async readBuyerCredential() {return buyerCredential},
               async getOrSignInvoiceProof(intent) {
                 signerRequests++
@@ -1400,8 +1413,8 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
           assert.equal(stripeReads, 2, 'Each allowed delivery must verify the exact paid Checkout through the runtime adapter.')
           assert.equal(signerRequests, 2, 'Both delivery and replay must obtain the same approved proof from custody.')
           assert.equal((await db.collection(prefix + 'invoice_issuance_approvals').get()).size, 1)
-          assert.ok(gatewayRequests.some(([, path]) => path === '/v1/didcomm/invoice-intake'))
-          assert.ok(gatewayRequests.every(([method, path]) => method === 'POST' && [submit, retrieve, '/v1/didcomm/invoice-intake'].includes(path)))
+          assert.ok(gatewayRequests.some(([, path]) => path === '/v1/didcomm/invoice-intake/_result'))
+          assert.ok(gatewayRequests.every(([method, path]) => method === 'POST' && [submit, retrieve, '/v1/didcomm/invoice-intake', '/v1/didcomm/invoice-intake/_result'].includes(path)))
           const receipts = await db.collection(prefix + 'addressed_invoice_receipts').get()
           assert.equal(receipts.size, 3)
           for (const [artifact, bytes] of [[documents[0].contentId, pdfBytes], [documents[1].contentId, ubl], [checkoutId, checkoutReceipt]]) {
