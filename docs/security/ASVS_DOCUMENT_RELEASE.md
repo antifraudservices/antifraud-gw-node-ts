@@ -475,6 +475,15 @@ checks that stored publication and part records carry the configured
 expiration field. [In-memory host isolation](../../test/invoice-offline-export-storage.test.mjs),
 [Firestore restart and protected parts](../../test/firestore-invoice-offline-exports.emulator.mjs).
 
+The local PostgreSQL trial uses the SOS Vault to store wallet-sealed
+originals and encrypted invoice metadata. An independent repository
+reopens the exact version and walks both index pages without receiving
+entries from another tenant or host. Inspection of the stored index row
+checks that it omits the original identifier, organization reference and
+document classification. Backend selection and migration of existing
+production records remain deployment checks.
+[PostgreSQL original and index acceptance](../../test/vault-confidential-artifacts.postgres.mjs)
+
 ## Next release checks
 
 | Boundary | Evidence needed in Test Network |
