@@ -78,6 +78,12 @@ const capabilitiesByScope: ReadonlyMap<string, readonly string[]> = new Map([
   ['document:disclose', ['document-disclosure:manage']],
   ['document:disclose-future', [standingInvoiceCapability]],
 ])
+export function validDocumentPortalScopes(scopes: unknown): scopes is readonly string[] {
+  return Array.isArray(scopes) && scopes.length > 0
+    && Array.from(scopes).every(scope => capabilitiesByScope.has(scope))
+    && [...new Set(scopes)].join(' ').length <= 256
+}
+
 const workloadScope: Readonly<Record<InvoiceWorkloadOperation, string>> = {
   discover: 'document:discover-invoices',
   verify: 'document:verify-invoices',
@@ -243,12 +249,11 @@ export function createDocumentPortalSourceIssuer(input: Readonly<{
     if (!cookie) return undefined
     const session = await input.resolveSession(cookie)
     if (!session || !isReference(session.subject) || !isReference(session.sessionReference)
-      || !Number.isSafeInteger(session.expiresAt) || !session.scopes.length
-      || !session.scopes.every(scope => capabilitiesByScope.has(scope))) return undefined
+      || !Number.isSafeInteger(session.expiresAt) || !validDocumentPortalScopes(session.scopes)) return undefined
     const scope = [...new Set(session.scopes)].join(' ')
     const issuedAt = now()
     const expiresAt = Math.min(session.expiresAt, issuedAt + maximumDocumentTokenLifetimeSeconds)
-    if (expiresAt <= issuedAt || scope.length > 256) return undefined
+    if (expiresAt <= issuedAt) return undefined
 
     const binding = {issuer: source.issuer, subject: session.subject, clientId, tokenId: randomUUID()}
     const claims = Object.freeze({

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Resolve Firebase document assignments from a protected directory with explicit operator decisions, revision checks and live assignment verification.
+
 - End an enrolled browser document session and its active Gateway admissions before expiring the browser cookie.
 
 - Exchange a recent verified Firebase login for a host-only document session after checking the current document assignment.

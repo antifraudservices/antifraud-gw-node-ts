@@ -105,6 +105,18 @@ cookie enrollment, revokes that session and expires the browser cookie.
 An authorization or storage failure withholds the success response.
 [Firebase session cookies](https://firebase.google.com/docs/auth/admin/manage-cookies)
 
+Use `createFirestoreFirebaseDocumentAssignments` for the protected portal
+assignment directory. An approved operator decision binds the exact Firebase
+project, optional tenant, portal client and UID to a verified document subject,
+organization, assignment, scopes and expiry. The deployment supplies the
+operator decision check and authoritative assignment verifier. The account's
+email is outside this binding. Keep the assignment revision with the protected
+cookie enrollment and require the same live revision when admitting a session,
+issuing a document token or serving a request using that token. Withdrawing the
+assignment stops those uses. Reapproval creates a new revision and requires a
+fresh browser session. Keep the cookie fingerprint enrollment and document
+Communication custody in the deployment's trusted authority.
+
 Issue on initial document access or renewal. Keep the same bearer for the
 duration of an authorized operation and verify the current browser session
 when reusing it. The Gateway checks the live session and assignment again
