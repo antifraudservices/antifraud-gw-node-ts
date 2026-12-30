@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Reject hosted invoice-index configurations that omit reads through registered encrypted Communications.
+
 - Render a digest-pinned image recipe for the private document authority and use its installed module path by default in both Test Network manifests.
 
 - Separate named Personal and Professional Test Network index collections and refuse invoice jobs or settlement storage configured for a different index profile.
