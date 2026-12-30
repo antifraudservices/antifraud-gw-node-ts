@@ -1,3 +1,5 @@
+import {addressedInvoiceIntakeResultPath, maximumAddressedInvoiceEnvelopeBytes,
+  type RegisteredAddressedInvoiceIntake} from './registered-addressed-invoice-intake.js'
 import {commitManualInvoiceOriginal} from './manual-invoice-upload-communication.js'
 import {renderInvoiceProofAnnex, type ProofAnnexPaper} from './document-proof-annex.js'
 import {AddressedInvoiceIntakeError, addressedInvoiceIntakePath, isSandboxCheckoutReceipt, type AddressedInvoiceIntake} from './addressed-invoice-intake.js'
@@ -798,6 +800,7 @@ type AntifraudGatewayHttpDependencies = {
   disclosures?: DocumentDisclosureHttpDependencies
   linkedDocuments?: LinkedDocumentManager
   invoiceIndex?: InvoiceDocumentIndex
+  registeredInvoiceIntake?: RegisteredAddressedInvoiceIntake
   addressedInvoiceIntake?: AddressedInvoiceIntake
   sectionIndex?: SectionDocumentIndex
   invoiceIssuing?: InvoiceIssuingManager
@@ -856,6 +859,19 @@ async function handleGatewayRequest(
     }
     if (request.method === 'POST' && url.pathname === '/v1/service-bookings/decisions') {
       await handleBookingDecision(request, response, url, input.booking)
+      return
+    }
+    if (request.method === 'POST' && input.registeredInvoiceIntake
+      && (url.pathname === addressedInvoiceIntakePath || url.pathname === addressedInvoiceIntakeResultPath)) {
+      response.setHeader('cache-control', 'no-store')
+      if (url.search) throw new AddressedInvoiceIntakeError('invalid')
+      const credential = readBearerCredential(request)
+      if (!credential) throw new AddressedInvoiceIntakeError('forbidden')
+      const authority = await input.registeredInvoiceIntake.authorize(credential)
+      const body = await readJsonObject(request, maximumAddressedInvoiceEnvelopeBytes + 32)
+      const result = await input.registeredInvoiceIntake.receive(credential, authority, body,
+        url.pathname === addressedInvoiceIntakeResultPath ? 'result' : 'submit')
+      writeJson(response, result ? 200 : 202, result ?? {status: 'accepted'})
       return
     }
     if (url.pathname === addressedInvoiceIntakePath && request.method === 'POST' && input.addressedInvoiceIntake) {

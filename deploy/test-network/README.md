@@ -100,6 +100,15 @@ registration use registered encrypted Communications. Paid licence approvals
 use the canonical invoice manifest for the PDF and UBL. The payment receipt
 remains separate evidence linked to that invoice.
 
+For hosted supplier intake, supply `resolveInvoiceIntakeCustody` from the
+private module. It binds the authenticated sender service and OAuth client
+to the enrolled recipient reference and signing and encryption custody.
+Use the shared authenticated Communication opener, configured with the
+approved sender, recipient, audience, client and pinned keys. The sender
+uses the Node SDK's registered delivery transport. The upload and result
+routes are separate POSTs. Receipt retrieval reopens the exact committed
+delivery and rechecks its authority before returning an encrypted reply.
+
 Named document profiles use registered encrypted Communications to
 grant, list and revoke access to indexed invoices. Admit each accounting
 installation separately and supply `invoiceProofs.fulfillmentAcceptance`
