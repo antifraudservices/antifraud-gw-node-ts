@@ -13,7 +13,7 @@
 // 11. The clinic emergency worker reads the filed PDF and UBL through registered recipient custody and withholds confirmation on revocation.
 // 12. With the SDK candidate, confirm a manual invoice upload on its POST and deny a subsequent direct GET.
 // 13. An enrolled owner reads a bounded invoice page by encrypted POST. The same source cannot use direct GET and a withdrawn or foreign session cannot recover the reply.
-// 14. With the Antifraud portal candidates, start both real Next.js apps and read the signed PDF, UBL and receipt in Chromium. With registered invoice paging enabled, the BFF uses only encrypted POST for the index, proof and original bytes. A foreign tenant and a withdrawn session cannot reuse the download.
+// 14. Start both real Antifraud portals. In Chromium, read the signed PDF, UBL and receipt, then file fresh PDF and XML originals and confirm the exact protected bytes. With registered invoice paging enabled, the BFF uses only encrypted POST for the index, proof and original bytes. A foreign tenant and a withdrawn session cannot reuse the download.
 // 15. An enrolled invoice writer submits the maximum-size PDF as a DIDComm attachment. The protected vault and index retain the exact bytes once, a foreign source or withdrawn writer cannot recover the receipt, and the direct upload route refuses the invoice.
 
 import assert from 'node:assert/strict'
@@ -657,7 +657,7 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
       await assert.rejects(worker(workReference), /unavailable/u)
     })
 
-    if (portals.length) await sdkTest.test('both real Antifraud portals use the registered browser proof and downloads', async () => {
+    if (portals.length) await sdkTest.test('both real Antifraud portals use registered manual uploads, proof and downloads', async () => {
       current = buyer
       const bridgeKey = randomUUID()
       const custody = createHttpServer(async (request, response) => {
@@ -680,16 +680,30 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
       try {
         for (const portal of portals) {
           gatewayRequests.length = 0
+          const label = randomUUID()
+          const manualUploads = registeredInvoiceUpload ? [
+            {name: 'manual.pdf', mediaType: 'application/pdf', file: Buffer.concat([pdfBytes, Buffer.from('\n% ' + label)])},
+            {name: 'manual.xml', mediaType: 'application/xml', file: Buffer.from(
+              '<?xml version="1.0" encoding="UTF-8"?><Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2"><ID>' +
+              label + '</ID></Invoice>')},
+          ].map(({name, mediaType, file}) => ({name, mediaType, artifactId: hash(file), original: file.toString('base64')})) : []
           const script = join(portals[0], 'tests/professional-checkout-receipt.browser.mjs')
           const browser = spawn(process.execPath, [script], {cwd: portal, stdio: ['pipe', 'inherit', 'inherit'], timeout: 75_000})
           browser.stdin.end(JSON.stringify({gatewayOrigin: restarted.baseUrl,
             artifactId: documents[0].contentId, ublArtifactId: documents[1].contentId,
             pdfBytes: pdfBytes.toString('base64'), ublBytes: files[1].bytes.toString('base64'), expectedBytes: checkoutReceipt.toString('base64'),
-            buyerToken: buyerCredential, foreignToken: foreignCredential,
+            manualUploads,
+            buyerToken: registeredInvoiceUpload ? issueToken('buyer', tokenAudience, 'document:read-own document:register') : buyerCredential,
+            foreignToken: foreignCredential,
             custodyOrigin: 'http://127.0.0.1:' + custody.address().port, custodyKey: bridgeKey}))
           const [code, signal] = await once(browser, 'exit')
           assert.equal(signal, null)
           assert.equal(code, 0)
+          for (const upload of manualUploads) {
+            const filed = uploadedFiles.get(buyer.tenantId + '/' + upload.artifactId)
+            assert.equal(filed.mediaType, upload.mediaType)
+            assert.deepEqual(Buffer.from(filed.bytes), Buffer.from(upload.original, 'base64'))
+          }
           assert.ok(gatewayRequests.filter(([method, path]) => method === 'POST' && path === submit).length >= 7)
           const encrypted = gatewayRequests.filter(([method, path]) => method === 'POST' && [submit, retrieve].includes(path))
           if (registeredInvoiceIndex) assert.deepEqual(gatewayRequests, encrypted)
@@ -929,6 +943,7 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
 
   if (registeredInvoiceUpload) await t.test('files and verifies a maximum-size original through registered HTTPS POST', async () => {
     current = buyer
+    const priorWrites = putCount
     const original = Buffer.concat([pdfBytes, Buffer.alloc(2 * 1024 * 1024 - pdfBytes.length, 32)])
     const digest = createHash('sha3-384').update(original).digest()
     const artifactId = buildSha3_384EvidenceContentIdFromDigest(digest)
@@ -974,7 +989,7 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
     assert.equal(direct.status, 404)
     current = {...buyer, active:false}
     assert.equal((await restarted.post(retrieve, encrypted, uploadCredential)).status, 404)
-    assert.equal(putCount, 1)
+    assert.equal(putCount, priorWrites + 1)
   })
 
 })
