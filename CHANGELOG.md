@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Verify both invoice browsers with issued portal credentials and deny the same credentials at the Gateway after revoking the portal sessions.
+
 - Wire the hosted document profile to a pinned Cloud KMS access-token signer and its own live portal session admissions.
 
 - Issue signed document access tokens from a verified portal session and require its current protected admission before returning the token.

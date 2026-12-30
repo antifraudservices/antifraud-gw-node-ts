@@ -3445,6 +3445,22 @@ A foreign tenant and a withdrawn browser session could not reuse the
 receipt URL. The Gateway trace used encrypted POST for proof and download.
 That browser run used the compatibility request to list the index.
 
+The 30 December 2026 local Chromium run used the published Antifraud Node
+SDK 0.13.0 and the portal source issuer for the buyer in each app. The
+test issued a separate token for each synthetic browser session, persisted
+its assignment, and read the admission through the Gateway's independent
+Firestore client. Both portals recovered the exact signed PDF, UBL and
+payment receipt. The same run covered manual upload, a governed external
+link, grant withdrawal, both annex paper sizes and the matching offline
+package. A different tenant could not reuse the buyer's download.
+After each session was closed, the unchanged bearer was rejected at the
+Gateway even when presented directly by the test SDK through registered
+encrypted POST. The clinical handler also returned the original PDF and
+unsigned FHIR R4 and R5 views in the same run using SOS Node candidate
+`a298a1f`. This composition uses synthetic browser sessions and local
+signing. A hosted sign-in and the deployed custody profile still require
+their own acceptance.
+
 The registered invoice paging profile is enabled with
 `invoiceCommunications.indexReads: true`. The SDK submits and retrieves an
 encrypted Communication using the two POST endpoints above. The DIDComm
