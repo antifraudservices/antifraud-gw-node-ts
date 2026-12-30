@@ -34,8 +34,8 @@ v5.0.0-2.1.2,2,Validation and Business Logic,Validation and Business Logic Docum
 v5.0.0-2.1.3,2,Validation and Business Logic,Validation and Business Logic Documentation,REVIEW_REQUIRED,OPEN,PENDING,,
 v5.0.0-2.2.1,1,Validation and Business Logic,Input Validation,APPLICABLE,PARTIAL_EVIDENCE,PENDING,files;portal,
 v5.0.0-2.2.2,1,Validation and Business Logic,Input Validation,APPLICABLE,PARTIAL_EVIDENCE,PENDING,files;portal,
-v5.0.0-2.2.3,2,Validation and Business Logic,Input Validation,APPLICABLE,PARTIAL_EVIDENCE,PENDING,files;accounting,
-v5.0.0-2.3.1,1,Validation and Business Logic,Business Logic Security,REVIEW_REQUIRED,OPEN,PENDING,,
+v5.0.0-2.2.3,2,Validation and Business Logic,Input Validation,APPLICABLE,PARTIAL_EVIDENCE,PENDING,files;accounting;paid-license-sequence;emergency-claim-sequence,Repeat exact context matching with enrolled buyer and clinical authorities in Test Network.
+v5.0.0-2.3.1,1,Validation and Business Logic,Business Logic Security,APPLICABLE,PARTIAL_EVIDENCE,PENDING,paid-license-sequence;emergency-claim-sequence,Repeat both ordered workflows from the deployed portals and verify that interruption and retries preserve the same authorized transaction.
 v5.0.0-2.3.2,2,Validation and Business Logic,Business Logic Security,APPLICABLE,PARTIAL_EVIDENCE,PENDING,accounting-draft-state,Validate deployed ERP role privileges and separate approval for invoice finalization and payment.
 v5.0.0-2.3.3,2,Validation and Business Logic,Business Logic Security,REVIEW_REQUIRED,OPEN,PENDING,,
 v5.0.0-2.3.4,2,Validation and Business Logic,Business Logic Security,REVIEW_REQUIRED,OPEN,PENDING,,

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Trace the fresh Stripe paid invoice and emergency Claim recovery tests to the applicable ASVS input and workflow-order requirements. Keep deployed acceptance pending.
+
 - Measure both printed proof faces at 203 and 300 dpi during offline acceptance, checking the fixed QR footprint and quiet margins on A4 and US Letter as well as successful verification.
 
 - Verify that the emergency reimbursement journey recovers the payer's existing Claim after a lost submission response, then delivers and settles the exact signed invoice using that Claim's committed reference.
