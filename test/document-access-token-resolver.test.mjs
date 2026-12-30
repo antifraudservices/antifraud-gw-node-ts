@@ -1,4 +1,5 @@
 // Flow contract: the normal Gateway HTTP entry points accept short-lived, correctly purposed OAuth access tokens for an individual controller, a workforce member and an ERP connection. Registered live assignments supply all authority. Stale assignments, wrong audiences, clients, keys and scopes fail before reading a provider. Agreement export requires its own scope and a live grant. An automated invoice workload uses its own audience, exact operation scopes and live service admission. Unapproved provider originals are denied by the configured runtime. Uploaded originals and disclosures bind the exact tenant even if two tenants have the same organization reference. Invalid configured verification keys prevent the document Gateway from opening. An indexed agreement source requires the runtime section index and closes its resources if startup fails. Hosted document intake requires a configured scanner and quota reservation. An education original from a trusted source adapter is scanned before a private download can leave the Gateway. An invoice supplier uses a distinct access token audience and a current supplier admission, scoped to inline or linked delivery. The readiness route performs a bounded clean scan and fails if the named storage probe fails and withholds both scanner and storage diagnostics. Configured invoice Communications bind the authenticated client and current assignment before calling registered custody. Hosted invoice indices require the encrypted index read operation as well as registered custody before enabling document routes. A successful invoice upload returns evidence of an exact storage reread before publishing the index entry. The portal credential issuer admits only the live browser session with the signed source token claims.
+// Document startup accepts durable job operations from the storage adapter without a database client.
 // A named Firestore runtime uses the exact client created at startup and closes the authority on a mismatched store.
 import assert from 'node:assert/strict'
 import {createHash, generateKeyPairSync, sign} from 'node:crypto'
@@ -314,8 +315,10 @@ test('configured invoice Communications require proof and bind enrolled custody 
   const linkedDocuments = new LinkedDocumentManager({repository: new InMemoryLinkedDocumentRepository(), async resolveProvider() {}})
   const bindings = []
   const invoiceCommunications = {
-    firestore: {collection() {assert.fail('An invalid envelope must not reach storage.')},
-      runTransaction() {assert.fail('An invalid envelope must not reach storage.')}},
+    jobs: {admit() {assert.fail('An invalid envelope must not reach storage.')},
+      claim() {assert.fail('An invalid envelope must not reach storage.')},
+      complete() {assert.fail('An invalid envelope must not reach storage.')},
+      readReply() {assert.fail('An invalid envelope must not reach storage.')}},
     prefix: 'configured_invoice_',
     async resolveEnrollment(binding) {
       bindings.push(binding)
@@ -700,8 +703,10 @@ test('fails closed when a hosted invoice, document section or ERP workload lacks
   const invoiceIndexRepository = new InMemoryInvoiceDocumentIndexRepository()
   const invoiceProofs = {async resolveEvidence() {}, async resolveTrustedIssuer() {}, async readOriginal() {}, async verify() {}}
   const invoiceCommunications = {
-    firestore: {collection() {assert.fail('Startup must not touch committed storage.')},
-      runTransaction() {assert.fail('Startup must not touch committed storage.')}},
+    jobs: {admit() {assert.fail('Startup must not touch committed storage.')},
+      claim() {assert.fail('Startup must not touch committed storage.')},
+      complete() {assert.fail('Startup must not touch committed storage.')},
+      readReply() {assert.fail('Startup must not touch committed storage.')}},
     prefix: 'dev_test-network_document-fixture__',
     async resolveEnrollment() {assert.fail('Startup must not resolve a request enrollment.')},
   }

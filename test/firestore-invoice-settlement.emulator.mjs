@@ -355,7 +355,7 @@ test('reconciles direct payment and reimbursement independently across Gateway c
   const source = {
     ...clinicalIntake?.source,
     authentication: {...authentication, ...(clinicalIntake && {invoiceSender: clinicalIntake.invoiceSender})}, invoiceIndexRepository, invoiceProofs: {...invoiceProofs, accountingSupplierIdentity: undefined},
-    invoiceSettlements: {firestore: other, prefix, keys, authority},
+    invoiceSettlements: {prefix, open: evidence => gw.createFirestoreInvoiceSettlements(other, prefix, keys, authority, evidence)},
     disclosureRepository: gw.createFirestoreDocumentDisclosureRepository(other, prefix, keys),
     resolveDisclosureRecipient: resolveRecipient,
     artifacts: {
@@ -417,7 +417,7 @@ test('reconciles direct payment and reimbursement independently across Gateway c
     let recipientReadback = true
     let issuerReadback = true
     const readback = await gw.createConfiguredAntifraudServer(environment, {async openDocuments() {
-      return {...source, invoiceCommunications: {firestore: other, prefix, invoiceIssuance: true,
+      return {...source, invoiceCommunications: {jobs: new gw.FirestoreInvoiceCommunicationJobs(other, prefix), prefix, invoiceIssuance: true,
         async resolveEnrollment(binding, actor) {
           if (binding.subject === 'clinic' && issuerReadback) {
             assert.deepEqual(binding, tokenBinding('clinic'))
@@ -611,7 +611,7 @@ test('reconciles direct payment and reimbursement independently across Gateway c
     const subjects = ['owner', 'clinic', 'recorder', 'foreign', 'unscoped']
     const credentials = new Map(await Promise.all(subjects.map(async subject => [subject, await enroll(tokenBinding(subject))])))
     const registered = await gw.createConfiguredAntifraudServer(environment, {async openDocuments() {
-      return {...source, invoiceCommunications: {firestore: other, prefix, settlements: true, receiptRecording: true,
+      return {...source, invoiceCommunications: {jobs: new gw.FirestoreInvoiceCommunicationJobs(other, prefix), prefix, settlements: true, receiptRecording: true,
         async resolveEnrollment(binding) {
           return credentials.get(binding.subject)?.enrollment
         },
@@ -739,7 +739,7 @@ test('reconciles direct payment and reimbursement independently across Gateway c
     const [holder, staff] = await Promise.all([enroll(tokenBinding('owner')), enroll(professionalBinding)])
     const billing = registeredSettlement ? await enroll(tokenBinding('clinic')) : undefined
     const registered = await gw.createConfiguredAntifraudServer(environment, {async openDocuments() {
-      return {...source, invoiceCommunications: {firestore: other, prefix, invoiceGrants: true, ...(billing && {settlements: true}),
+      return {...source, invoiceCommunications: {jobs: new gw.FirestoreInvoiceCommunicationJobs(other, prefix), prefix, invoiceGrants: true, ...(billing && {settlements: true}),
         async resolveEnrollment(binding, actor) {
           if (binding.subject === 'clinic' && billing) {
             assert.deepEqual(binding, tokenBinding('clinic'))

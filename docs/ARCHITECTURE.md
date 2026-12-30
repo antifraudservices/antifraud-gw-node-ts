@@ -426,7 +426,9 @@ product surface and the database adapter selects the physical backend.
 Confidential Storage owns the protected originals and indexed metadata.
 The Gateway opens its document authority under the configured host scope.
 The Firestore adapter opens the selected database and supplies the protected
-stores. The document startup path does not create a Firestore client.
+stores and the repository operations for encrypted Communication jobs,
+settlement receipts and offline exports. All three use the configured host
+scope. The document runtime receives the operations from the adapter.
 The remaining provider-specific invoice repositories require a shared Vault
 transaction and query contract before the same document flows can use the
 PostgreSQL adapter.

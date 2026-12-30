@@ -1,11 +1,9 @@
 import {RegisteredAddressedInvoiceIntake, type ResolveInvoiceIntakeCustody} from './registered-addressed-invoice-intake.js'
-import {createFirestoreInvoiceOfflineExports} from './firestore-invoice-offline-exports.js'
 import {AddressedInvoiceIntake, type AddressedInvoiceIntakeSource, type InvoiceDeliveryDirectory} from './addressed-invoice-intake.js'
 import type {AdmitDocumentUpload, ReserveDocumentUpload} from './document-upload-quota.js'
 import {createClamdDocumentScanner, requireCleanDocument, withDocumentFileScan} from './document-file-scanner.js'
-import {createFirestoreInvoiceSettlements} from './firestore-invoice-settlement.js'
 import {canUseRegisteredInvoiceSource, EncryptedInvoiceCommunicationExchange, type RegisteredInvoiceCommunicationEnrollment} from './encrypted-invoice-communication-exchange.js'
-import {FirestoreInvoiceCommunicationJobs} from './firestore-invoice-communication-jobs.js'
+import type {RegisteredOfflinePackages} from './invoice-offline-package-communication.js'
 import {InvoiceIssuingManager, type InvoiceIssuingDependencies} from './invoice-issuing-manager.js'
 import {FulfillmentRequestManager, type FulfillmentRequestDependencies} from './fulfillment-request-manager.js'
 import {FulfillmentSigningManager, type FulfillmentSigningDependencies} from './fulfillment-signing-manager.js'
@@ -58,6 +56,9 @@ type LinkedDocumentSourceConfiguration =
   | Readonly<{linkedProviderAuthority: LinkedProviderAuthority; linkedDocuments?: never}>
 
 /** Server-owned adapters for enrollment, disclosure storage, and approved original retrieval. */
+type InvoiceCommunicationJobs = ConstructorParameters<typeof EncryptedInvoiceCommunicationExchange>[0]['jobs']
+type InvoiceSettlements = NonNullable<Parameters<typeof createAntifraudGatewayHttpHandler>[0]['invoiceSettlements']>
+
 export type DocumentServiceSource = Readonly<{
   documentStorageTarget?: GatewayPersistenceProfile['documentFirestore']
   authentication: Parameters<typeof createDocumentAccessTokenResolvers>[0]
@@ -74,7 +75,7 @@ export type DocumentServiceSource = Readonly<{
     & Partial<Pick<SectionIndexDependencies, 'artifactsForTenant'>>
   invoiceProofs?: InvoiceProofDependencies
   invoiceCommunications?: Readonly<{
-    firestore: ConstructorParameters<typeof FirestoreInvoiceCommunicationJobs>[0]
+    jobs: InvoiceCommunicationJobs
     prefix: string
     settlements?: true
     receiptRecording?: true
@@ -84,10 +85,7 @@ export type DocumentServiceSource = Readonly<{
     invoiceGrants?: true
     invoiceIssuance?: true
     invoiceAnnex?: true
-    invoiceOfflinePackages?: Readonly<{
-      firestore: Parameters<typeof createFirestoreInvoiceOfflineExports>[0]
-      keys: Parameters<typeof createFirestoreInvoiceOfflineExports>[2]
-    }>
+    invoiceOfflinePackages?: RegisteredOfflinePackages['store']
     sectionReads?: true
     sectionUploads?: true
     resolveEnrollment(binding: DocumentAccessTokenBinding, actor: WorkforceActor): Promise<RegisteredInvoiceCommunicationEnrollment | undefined>
@@ -96,10 +94,8 @@ export type DocumentServiceSource = Readonly<{
   }>
   invoiceIssuing?: InvoiceIssuingDependencies
   invoiceSettlements?: Readonly<{
-    firestore: Parameters<typeof createFirestoreInvoiceSettlements>[0]
-    prefix: Parameters<typeof createFirestoreInvoiceSettlements>[1]
-    keys: Parameters<typeof createFirestoreInvoiceSettlements>[2]
-    authority: Parameters<typeof createFirestoreInvoiceSettlements>[3]
+    prefix: string
+    open(evidence: {invoiceIndexRepository: InvoiceDocumentIndexRepository; verification: InvoiceProofVerification}): InvoiceSettlements
   }>
   standingInvoiceDisclosures?: true
   recordWorkloadAccess?: ConstructorParameters<typeof DocumentDisclosureManager>[0]['recordWorkloadAccess']
@@ -332,23 +328,27 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
     if (communicationSource?.sectionReads && !sectionIndex) {
       throw new Error('Registered section reads require the authoritative document section index.')
     }
+    if (communicationSource && (typeof communicationSource.prefix !== 'string'
+      || !/^[a-z][a-z0-9_-]{0,127}$/u.test(communicationSource.prefix))) {
+      throw new Error('Invoice Communication jobs require a server-owned collection prefix.')
+    }
     if (communicationSource !== undefined && (!invoiceProofVerification
       || typeof communicationSource?.resolveEnrollment !== 'function'
       || (communicationSource.resolveDisclosureEnrollment !== undefined
         && typeof communicationSource.resolveDisclosureEnrollment !== 'function')
-      || typeof communicationSource.firestore?.collection !== 'function'
-      || typeof communicationSource.firestore?.runTransaction !== 'function')) {
+      || typeof communicationSource.jobs?.admit !== 'function'
+      || typeof communicationSource.jobs.claim !== 'function'
+      || typeof communicationSource.jobs.complete !== 'function'
+      || typeof communicationSource.jobs.readReply !== 'function')) {
       throw new Error('Configured invoice Communications require protected invoice verification, durable jobs and registered custody.')
     }
     const settlementSource = source.invoiceSettlements
     if (settlementSource && (!source.invoiceIndexRepository || !invoiceProofVerification
-      || typeof settlementSource.authority?.resolveAuthorizedInvoice !== 'function'
-      || typeof settlementSource.authority?.readVerifiedReceipt !== 'function')) {
+      || typeof settlementSource.open !== 'function')) {
       throw new Error('Invoice settlements require a protected invoice index, proof verification and authoritative adjudication and receipt readback.')
     }
     const invoiceSettlements = settlementSource && source.invoiceIndexRepository && invoiceProofVerification
-      ? createFirestoreInvoiceSettlements(settlementSource.firestore, settlementSource.prefix, settlementSource.keys,
-        settlementSource.authority, {invoiceIndexRepository: source.invoiceIndexRepository, verification: invoiceProofVerification})
+      ? settlementSource.open({invoiceIndexRepository: source.invoiceIndexRepository, verification: invoiceProofVerification})
       : undefined
     if ((communicationSource?.settlements || communicationSource?.receiptRecording) && !invoiceSettlements) {
       throw new Error('Registered settlement Communications require the authoritative settlement manager.')
@@ -389,13 +389,12 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
       throw new Error('Registered invoice issuance requires the addressed approval workflow.')
     }
     const invoiceCommunications = communicationSource && invoiceProofVerification && new EncryptedInvoiceCommunicationExchange({
-      jobs: new FirestoreInvoiceCommunicationJobs(communicationSource.firestore, communicationSource.prefix),
+      jobs: communicationSource.jobs,
       verification: invoiceProofVerification,
       invoiceIndex: communicationSource.indexReads ? invoiceIndex : undefined,
       invoiceOfflinePackages: communicationSource.invoiceOfflinePackages && invoiceIndex ? {
         index: invoiceIndex, proofs: invoiceProofVerification,
-        store: createFirestoreInvoiceOfflineExports(communicationSource.invoiceOfflinePackages.firestore, communicationSource.prefix,
-          communicationSource.invoiceOfflinePackages.keys),
+        store: communicationSource.invoiceOfflinePackages,
       } : undefined,
       invoiceAnnex: communicationSource.invoiceAnnex && invoiceIndex ? {index: invoiceIndex, proofs: invoiceProofVerification} : undefined,
       invoiceIssuance: communicationSource.invoiceIssuance ? invoiceIssuingManager : undefined,
