@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Compose Firebase cookie enrollment, document assignment verification and session revocation with shared protected Firestore state across portal and Gateway processes.
+
 - Resolve Firebase document assignments from a protected directory with explicit operator decisions, revision checks and live assignment verification.
 
 - End an enrolled browser document session and its active Gateway admissions before expiring the browser cookie.
