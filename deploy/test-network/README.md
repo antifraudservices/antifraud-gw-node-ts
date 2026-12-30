@@ -98,6 +98,11 @@ sign-in provider and a recent Firebase login before authorizing an
 assignment, enrolling the new cookie fingerprint and issuing the
 host-only cookie. The deployment supplies the browser sign-in flow,
 the trusted assignment and enrollment callbacks, and Communication custody.
+Use `createFirebaseDocumentPortalSessionEnd` for the portal's
+`POST /api/documents/session/end`. Bind `endSession` to the same protected
+Firestore registry used for admission. The handler verifies the exact
+cookie enrollment, revokes that session and expires the browser cookie.
+An authorization or storage failure withholds the success response.
 [Firebase session cookies](https://firebase.google.com/docs/auth/admin/manage-cookies)
 
 Issue on initial document access or renewal. Keep the same bearer for the

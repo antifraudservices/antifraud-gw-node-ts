@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- End an enrolled browser document session and its active Gateway admissions before expiring the browser cookie.
+
 - Exchange a recent verified Firebase login for a host-only document session after checking the current document assignment.
 
 - Verify Firebase document portal cookies with account revocation and bind them to the enrolled portal client, project and tenant.
