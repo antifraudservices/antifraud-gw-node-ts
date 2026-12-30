@@ -15,6 +15,8 @@
 // 14. With the Personal browser gate enabled, open the invoice page and download each representation, including the original during payer outage.
 // 15. With the Professional browser gate enabled, use its deployed-style Next.js BFF and deny delegated invoice access after grant withdrawal.
 // 16. A registered settlement reader uses encrypted POST for the exact invoice balance. Direct GET, stale replies, other tenants and document-only scopes are denied.
+// The Professional worker confirms delivery using separately enrolled recipient readback. Withdrawing that enrollment
+// withholds confirmation on replay, and restoring it recovers the same signed invoice over encrypted POST.
 // 17. The registered balance browser profile uses the same live Gateway with settlement GET disabled and separately enrolled billing custody.
 // 18. Record the provider-verified reimbursement over encrypted POST. Replay the committed result without another write.
 // 19. The deployed-style Professional receipt executable records the owner payment using the SDK installed in the authority fixture. Fresh process replay and withdrawn billing jobs do not add another receipt.
@@ -383,8 +385,24 @@ test('reconciles direct payment and reimbursement independently across Gateway c
       assert.equal(await proofs.get(invoiceScope, pdfArtifactId), undefined)
     }
     await assertNotFiled()
+    const enroll = await createHealthInvoiceCustody(cryptography)
+    const holder = await enroll(tokenBinding('owner'))
+    let recipientReadback = true
+    const readback = await gw.createConfiguredAntifraudServer(environment, {async openDocuments() {
+      return {...source, invoiceCommunications: {firestore: other, prefix,
+        async resolveEnrollment(binding, actor) {
+          if (binding.subject !== 'owner' || !recipientReadback) return
+          assert.deepEqual(binding, tokenBinding('owner'))
+          assert.equal(actor.assignmentReference, owner.assignmentReference)
+          return holder.enrollment
+        },
+      }}
+    }})
+    t.after(() => readback.close())
     await clinicDelivery.deliverClinicInvoice(t, {
-      fixtureRoot, gatewayHandler: server.listeners('request')[0],
+      fixtureRoot, gatewayHandler: readback.server.listeners('request')[0],
+      recipientToken: token('owner'), recipientTransport: holder.transport,
+      setRecipientReadback: enabled => {recipientReadback = enabled},
       senderReference: clinicalIntake.senderReference, recipientReference: clinicalIntake.recipientReference,
       deliveryToken: clinicalIntake.deliveryToken, signingToken: token('clinic'), privateKey: signer.privateKey,
       invoiceReference: reimbursement, manifestVersion, documents: clinicInvoice.documents,

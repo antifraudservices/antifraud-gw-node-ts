@@ -1,5 +1,5 @@
 // Flow contract: the Professional worker reads the issued FHIR collection from a scoped loopback EHR and delivers
-// both exact originals to the enrolled recipient through HTTPS. The Gateway registers the clinic proof and preserves it on replay.
+// both exact originals to the enrolled recipient through HTTPS. The worker then reads both files with the recipient's separate registered custody. The Gateway registers the clinic proof and preserves it on replay. Withdrawing the receiver enrollment withholds a completed delivery response even after the originals were filed.
 // A different patient or another encounter for the same patient produces no indexed original.
 import assert from 'node:assert/strict'
 import {execFile, execFileSync} from 'node:child_process'
@@ -87,7 +87,7 @@ export async function createClinicIntake({
 
 export async function deliverClinicInvoice(t, {
   fixtureRoot, gatewayHandler, senderReference, recipientReference, deliveryToken, signingToken, privateKey,
-  invoiceReference, manifestVersion, documents, issuerReference, assertNotFiled, clinical,
+  invoiceReference, manifestVersion, documents, issuerReference, assertNotFiled, clinical, recipientToken, recipientTransport, setRecipientReadback,
 }) {
   assert.ok(isAbsolute(fixtureRoot) && process.env.NODE_ENV === 'test')
   const root = process.env.ANTIFRAUD_TEST_PROFESSIONAL_PORTAL_ROOT
@@ -119,8 +119,30 @@ export async function deliverClinicInvoice(t, {
   const wrongSubject = 'synthetic-wrong-subject'
   const wrongEncounter = 'synthetic-wrong-encounter'
   const ehrToken = randomBytes(24).toString('base64url')
-  const server = createServer({key: await readFile(key), cert: await readFile(cert)}, (request, reply) => {
-    if (!request.url.startsWith('/fixture/issued-invoice/')) return gatewayHandler(request, reply)
+  const custodyToken = randomBytes(24).toString('base64url')
+  const documentCalls = []
+  const actions = {'/fixture/recipient-custody/seal': recipientTransport.seal,
+    '/fixture/recipient-custody/open': recipientTransport.openVerifiedReply}
+  const server = createServer({key: await readFile(key), cert: await readFile(cert)}, async (request, reply) => {
+    if (Object.hasOwn(actions, request.url)) {
+      if (request.method !== 'POST' || request.headers.authorization !== 'Bearer ' + custodyToken) {
+        return reply.writeHead(404).end()
+      }
+      try {
+        const buffers = []
+        for await (const chunk of request) buffers.push(chunk)
+        const result = await actions[request.url](JSON.parse(Buffer.concat(buffers).toString()))
+        return reply.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify(result))
+      } catch {
+        return reply.writeHead(400).end()
+      }
+    }
+    if (!request.url.startsWith('/fixture/issued-invoice/')) {
+      if (request.url.startsWith('/v1/didcomm/communications') || request.url.startsWith('/v1/document-index/invoices/')) {
+        documentCalls.push([request.method, request.url])
+      }
+      return gatewayHandler(request, reply)
+    }
     if (request.headers.authorization !== 'Bearer ' + ehrToken) return reply.writeHead(401).end()
     const job = request.url.split('/').at(-1)
     if (request.method !== 'GET' || ![workReference, wrongSubject, wrongEncounter].includes(job)) return reply.writeHead(404).end()
@@ -145,6 +167,18 @@ export async function deliverClinicInvoice(t, {
     const signer = createPrivateKey(${JSON.stringify(signer)})
     const proofFile = ${JSON.stringify(proofFile)}
     const config = ${JSON.stringify(config)}
+    const recipientToken = ${JSON.stringify(recipientToken)}
+    const custodyToken = ${JSON.stringify(custodyToken)}
+    function custody(action) {
+      return async value => {
+        const response = await fetch(config.signingGatewayOrigin + '/fixture/recipient-custody/' + action, {
+          method: 'POST', headers: {authorization: 'Bearer ' + custodyToken, 'content-type': 'application/json'},
+          body: JSON.stringify(value), redirect: 'error',
+        })
+        if (!response.ok) throw Error('Registered recipient custody is unavailable.')
+        return response.json()
+      }
+    }
     module.exports.loadAuthorizedClinicInvoice = async workReference => {
       const response = await fetch(config.signingGatewayOrigin + '/fixture/issued-invoice/' + workReference, {
         headers: {authorization: 'Bearer ' + ${JSON.stringify(ehrToken)}}, redirect: 'error',
@@ -154,6 +188,8 @@ export async function deliverClinicInvoice(t, {
       return {...config, workReference, collection, isCurrent: async () => true,
         readSigningCredential: async () => ${JSON.stringify(signingToken)},
         readDeliveryCredential: async () => ${JSON.stringify(deliveryToken)},
+        readRecipientCredential: async () => recipientToken,
+        recipientInvoiceCommunication: {seal: custody('seal'), openVerifiedReply: custody('open')},
         async getOrSignInvoiceProof(intent) {
           if (existsSync(proofFile)) {
             const existing = JSON.parse(readFileSync(proofFile, 'utf8'))
@@ -180,6 +216,15 @@ export async function deliverClinicInvoice(t, {
   const expected = {status: 'registered', invoiceReference, manifestVersion}
   assert.deepEqual(JSON.parse((await run(workReference)).stdout), expected)
   const firstProof = await readFile(proofFile, 'utf8')
+  setRecipientReadback(false)
+  try {
+    await assert.rejects(run(workReference), {code: 1, stderr: 'clinic_invoice_delivery_unavailable\n', stdout: ''})
+  } finally {
+    setRecipientReadback(true)
+  }
   assert.deepEqual(JSON.parse((await run(workReference)).stdout), expected)
   assert.equal(await readFile(proofFile, 'utf8'), firstProof)
+  assert.ok(documentCalls.length >= 8)
+  assert.ok(documentCalls.every(([method, path]) => method === 'POST'
+    && ['/v1/didcomm/communications', '/v1/didcomm/communications/_result'].includes(path)))
 }

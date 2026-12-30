@@ -311,6 +311,22 @@ between each BFF and the configured local Gateway. This extends the local
 evidence for V8.2.2 and V8.3.1 to the browser path. The session and custody
 admissions were synthetic. [Browser composition](../../test/firestore-invoice-communication-http.emulator.mjs)
 
+The December 30 UTC paid-invoice recheck used the retained Stripe Sandbox
+collection and the current SDK candidate. The real ERPNext installation
+recovered one CAD 2.50 draft and the same three private attachments on
+retry. The Gateway denied another installation and withheld the checkout
+receipt and another import after the UBL grant was revoked. The current
+emergency composition also requires independent registered recipient custody
+for the Professional worker's readback of the issued originals. Withdrawing
+that custody withholds confirmation of delivery until access is restored.
+These checks add local evidence for ASVS 5.0.0 V8.2.2 and V8.3.1.
+[Registered HTTPS and ERPNext](../../test/firestore-invoice-communication-http.emulator.mjs)
+[Registered emergency settlement](../../test/firestore-invoice-settlement.emulator.mjs)
+
+Production dependency audits of the current Antifraud Gateway and Node SDK
+lockfiles reported zero advisories at the time of this run. The portal
+registry pins and deployed images need their own audit.
+
 The human emergency matrix exercised four independent clinical and payer
 bindings using the real Professional worker and the configured local
 Gateway. Each case withheld submission until its Encounter was final,
