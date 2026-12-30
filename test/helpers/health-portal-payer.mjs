@@ -1,5 +1,6 @@
 // Flow contract: the actual Professional billing executable reads the current, scoped HTTPS EHR Encounter.
 // An open Encounter creates no payer request. The closed Encounter submits one Claim and the retry reads back the saved receipt.
+// For reimbursement, the payer commits the Claim and loses its first response. Conditional replay returns that same Claim before the worker records its receipt.
 // The enrolled payer issues a separately identified decision for each scenario, and the SDK correlates each decision with its own signed invoice.
 import assert from 'node:assert/strict'
 import {execFile, execFileSync} from 'node:child_process'
@@ -52,6 +53,7 @@ export async function openHealthPortalPayer(t, {fixtureRoot, invoice, isAvailabl
   const encounterBinding = {fhirVersion: '4.0', versionId: '1', serviceRequest: clinical.serviceRequest}
   let encounterStatus = 'in-progress'
   let claimSubmissionCount = 0
+  let claimRequestCount = 0
   let received
   const handler = async (request, reply) => {
     const send = (status, body) => reply.writeHead(status, {'content-type': 'application/fhir+json'}).end(JSON.stringify(body))
@@ -65,7 +67,7 @@ export async function openHealthPortalPayer(t, {fixtureRoot, invoice, isAvailabl
     assert.equal(request.headers.authorization, 'Bearer ' + bearerToken)
     if (!isAvailable()) return send(503, {resourceType: 'OperationOutcome'})
     if (request.method === 'POST' && request.url === '/fhir/Claim') {
-      claimSubmissionCount++
+      claimRequestCount++
       const condition = new URLSearchParams({identifier: identifier.system + '|' + identifier.value})
       assert.equal(request.headers['if-none-exist'], condition.toString())
       const chunks = []
@@ -74,6 +76,8 @@ export async function openHealthPortalPayer(t, {fixtureRoot, invoice, isAvailabl
       assert.deepEqual(submitted, claim)
       if (received) return send(200, received)
       received = {...submitted, id: claimId, meta: {versionId: '1'}}
+      claimSubmissionCount++
+      if (scenario === 'reimbursement') return reply.destroy()
       return send(201, received)
     }
     assert.equal(request.method, 'GET')
@@ -124,12 +128,19 @@ export async function openHealthPortalPayer(t, {fixtureRoot, invoice, isAvailabl
   assert.equal(claimSubmissionCount, 0)
   assert.equal(existsSync(receiptFile), false)
   encounterStatus = 'finished'
+  if (scenario === 'reimbursement') {
+    await assert.rejects(run(), {code: 1, stderr: 'payer_claim_submission_unavailable\n'})
+    assert.equal(claimSubmissionCount, 1)
+    assert.equal(claimRequestCount, 1)
+    assert.equal(existsSync(receiptFile), false)
+  }
   const result = {status: 'received', workReference}
   assert.deepEqual(JSON.parse((await run()).stdout), result)
   const claimReceipt = JSON.parse(await readFile(receiptFile, 'utf8'))
   assert.deepEqual(claimReceipt, {workReference, approvalReference, claimReference: 'Claim/' + claimId, versionId: '1'})
   assert.deepEqual(JSON.parse((await run()).stdout), result)
   assert.deepEqual(JSON.parse(await readFile(receiptFile, 'utf8')), claimReceipt)
+  assert.equal(claimRequestCount, scenario === 'reimbursement' ? 2 : 1)
   const endpoint = {baseUrl: 'http://127.0.0.1:' + readServer.address().port + '/fhir', insurerReference: insurer, allowLoopbackHttp: true}
   const payer = createPayerClaimAdjudicationClient({
     ...endpoint, payerOrganizationReference: invoice.insurerReference,
