@@ -4454,6 +4454,16 @@ backup and object stores, standing rules and current linked providers
 still need environment acceptance.
 [Firestore emulator export and import](https://firebase.google.com/docs/emulator-suite/connect_firestore#import_and_export_data)
 
+### Where the acceptance writes land
+
+| Boundary | Committed or persisted in the local evidence |
+| --- | --- |
+| Regional organization identity | `organization-sc` committed one synthetic organization credential in `identity-apac` for Japan, `identity-cn` for mainland China and `identity-wsa` for India. The isolated mainland China profile admitted a different peer organization and denied writes from the other region. [Regional Fabric evidence](https://github.com/antifraudservices/antifraud-fabric/blob/main/README.md#separate-mainland-china-membership-in-the-local-fabric-trial) |
+| Global personal identity | `identity-global` committed a minimized identity evidence anchor with opaque subject, evidence, authorization and proof references. |
+| Qualification evidence | `qualification-education-na` committed evidence creation, issuer confirmation and revocation for the North American qualification scenario. |
+| Antifraud invoices and receipts | The local test recovered the exact PDF, UBL, issuer proof and payment receipt from the authorized confidential document index. Commercial Fabric anchoring remains subject to separate approval and acceptance. |
+| Human and animal care | The health data space owns the clinical records. The emergency journey used an isolated SOS Gateway and a synthetic enrolled payer and EHR. The regional Fabric proof covers organization identity. |
+
 ### Cumulative clean checkout and local network
 
 The cumulative local candidate built both portals from archived Git
