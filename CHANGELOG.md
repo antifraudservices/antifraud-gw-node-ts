@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Provide a runtime Stripe Sandbox payment verifier for the trusted professional licence issuer. Require the same current approval before and after checking the exact paid Checkout.
+
 - Exercise the exact approved buyer intake service in the real Stripe Sandbox and ERPNext composition, including denial before staging an invoice at a changed destination.
 
 - Exercise the Professional invoice review downloads in Chromium through the registered Gateway and verify that withdrawing the copy grant preserves separate settlement access.

@@ -1,0 +1,78 @@
+import type {LicenceInvoicePayment} from './firestore-invoice-issuance-approvals.js'
+import {filingReference, matches} from './governed-section-original.js'
+
+const checkoutId = /^cs_test_[A-Za-z0-9_]{1,200}$/u
+const testCredential = /^(?:sk|rk)_test_[A-Za-z0-9_]+$/u
+const currencies = new Set(['CAD', 'EUR', 'USD'])
+
+type StripeCheckoutBinding = Readonly<{
+  checkoutSessionId: string
+  offerId: string
+  tenantId: string
+  amountTotalMinor: number
+  currency: string
+}>
+
+type PaymentDecision = Readonly<{decisionReference: string; expiresAt: number}>
+
+/** Independently verify the exact paid SOS Offer with the authorized Sandbox adapter. */
+export async function verifyPaidStripeCheckout(expected: StripeCheckoutBinding, credential: string, request = globalThis.fetch) {
+  if (!matches(testCredential, credential)) throw new TypeError('A Stripe test credential is required.')
+  if (!isValidBinding(expected)) throw new TypeError('An exact paid Sandbox checkout binding is required.')
+  const {checkoutSessionId, offerId, tenantId, amountTotalMinor, currency} = expected
+  const result = await request('https://api.stripe.com/v1/checkout/sessions/' + checkoutSessionId, {
+    method: 'GET', redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(10_000),
+    headers: {authorization: 'Bearer ' + credential, accept: 'application/json'},
+  })
+  if (!result.ok) {
+    await result.body?.cancel()
+    throw new Error('Stripe Sandbox provider returned HTTP ' + result.status + '.')
+  }
+  const session = await result.json()
+  if (session?.id !== checkoutSessionId || session.livemode !== false || session.mode !== 'payment'
+    || session.status !== 'complete' || session.payment_status !== 'paid' || session.client_reference_id !== tenantId
+    || session.metadata?.offerId !== offerId || session.amount_total !== amountTotalMinor
+    || session.currency !== currency.toLowerCase()) {
+    throw new Error('Stripe Sandbox Checkout does not match the issued professional licence Order.')
+  }
+  return checkoutSessionId
+}
+
+/** Compose the issuer's independently governed approval with a read of its exact Stripe payment. */
+export function createStripeSandboxLicencePaymentResolver({
+  readCurrentApproval, readStripeCredential, fetch: request = globalThis.fetch, now = Date.now,
+}: Readonly<{
+  readCurrentApproval(input: LicenceInvoicePayment): Promise<PaymentDecision | undefined>
+  readStripeCredential(): Promise<string>
+  fetch?: typeof globalThis.fetch
+  now?: () => number
+}>) {
+  return async (input: LicenceInvoicePayment): Promise<PaymentDecision | undefined> => {
+    const exact = structuredClone(input)
+    const {checkoutSessionId, offerId, recipientReference, payment} = exact
+    const tenantPrefix = 'urn:tenant:'
+    if (typeof recipientReference !== 'string' || !recipientReference.startsWith(tenantPrefix)
+      || payment?.environment !== 'sandbox' || payment.paymentStatus !== 'paid') return
+    const expected = {checkoutSessionId, offerId, tenantId: recipientReference.slice(tenantPrefix.length),
+      amountTotalMinor: payment.amountTotalMinor, currency: payment.currency}
+    if (!isValidBinding(expected)) return
+
+    const readApproval = async () => {
+      const approval = await readCurrentApproval(structuredClone(exact))
+      if (matches(filingReference, approval?.decisionReference) && Number.isSafeInteger(approval?.expiresAt)
+        && approval.expiresAt > now()) {
+        return {decisionReference: approval.decisionReference, expiresAt: approval.expiresAt}
+      }
+    }
+    const approval = await readApproval()
+    if (!approval) return
+    await verifyPaidStripeCheckout(expected, await readStripeCredential(), request)
+    const current = await readApproval()
+    if (current?.decisionReference === approval.decisionReference && current.expiresAt === approval.expiresAt) return current
+  }
+}
+
+function isValidBinding({checkoutSessionId, offerId, tenantId, amountTotalMinor, currency}: StripeCheckoutBinding): boolean {
+  return matches(checkoutId, checkoutSessionId) && matches(filingReference, offerId) && matches(filingReference, tenantId)
+    && Number.isSafeInteger(amountTotalMinor) && amountTotalMinor > 0 && currencies.has(currency)
+}
