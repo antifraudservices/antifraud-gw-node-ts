@@ -46,6 +46,24 @@ registration or custody key generation invalidates the original request
 binding for the asynchronous reply.
 [Local Communication enrollment test](../../test/firestore-invoice-communication-admissions.emulator.mjs)
 
+### Issue a portal source token
+
+Compose `createDocumentPortalSourceIssuer` with the profile's pinned
+source token trust, the portal's registered client, its authenticated
+session resolver, the deployment-managed access-token signer and
+`enrollment.admissions.admitPortalSource`. The resolver verifies the browser
+session and resolves its exact current assignment, approved scopes and expiry
+from trusted state. The issuer verifies the signed claims against the
+configured key and requires a current protected admission before returning
+the token. The bearer expires no later than the session or the configured
+Gateway token limit.
+
+Issue on initial document access or renewal. Keep the same bearer for the
+duration of an authorized operation and verify the current browser session
+when reusing it. The Gateway checks the live session and assignment again
+when the token is used. Configure the registered Communication custody
+separately for the same subject, portal client and assignment.
+
 ### Compose the release image
 
 The public Gateway image supplies the executable and its runtime dependencies.

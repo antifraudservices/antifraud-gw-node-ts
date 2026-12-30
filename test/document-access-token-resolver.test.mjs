@@ -1,4 +1,4 @@
-// Flow contract: the normal Gateway HTTP entry points accept short-lived, correctly purposed OAuth access tokens for an individual controller, a workforce member and an ERP connection. Registered live assignments supply all authority. Stale assignments, wrong audiences, clients, keys and scopes fail before reading a provider. Agreement export requires its own scope and a live grant. An automated invoice workload uses its own audience, exact operation scopes and live service admission. Unapproved provider originals are denied by the configured runtime. Uploaded originals and disclosures bind the exact tenant even if two tenants have the same organization reference. Invalid configured verification keys prevent the document Gateway from opening. An indexed agreement source requires the runtime section index and closes its resources if startup fails. Hosted document intake requires a configured scanner and quota reservation. An education original from a trusted source adapter is scanned before a private download can leave the Gateway. An invoice supplier uses a distinct access token audience and a current supplier admission, scoped to inline or linked delivery. The readiness route performs a bounded clean scan and fails if the named storage probe fails and withholds both scanner and storage diagnostics. Configured invoice Communications bind the authenticated client and current assignment before calling registered custody. Hosted invoice indices require the encrypted index read operation as well as registered custody before enabling document routes. A successful invoice upload returns evidence of an exact storage reread before publishing the index entry.
+// Flow contract: the normal Gateway HTTP entry points accept short-lived, correctly purposed OAuth access tokens for an individual controller, a workforce member and an ERP connection. Registered live assignments supply all authority. Stale assignments, wrong audiences, clients, keys and scopes fail before reading a provider. Agreement export requires its own scope and a live grant. An automated invoice workload uses its own audience, exact operation scopes and live service admission. Unapproved provider originals are denied by the configured runtime. Uploaded originals and disclosures bind the exact tenant even if two tenants have the same organization reference. Invalid configured verification keys prevent the document Gateway from opening. An indexed agreement source requires the runtime section index and closes its resources if startup fails. Hosted document intake requires a configured scanner and quota reservation. An education original from a trusted source adapter is scanned before a private download can leave the Gateway. An invoice supplier uses a distinct access token audience and a current supplier admission, scoped to inline or linked delivery. The readiness route performs a bounded clean scan and fails if the named storage probe fails and withholds both scanner and storage diagnostics. Configured invoice Communications bind the authenticated client and current assignment before calling registered custody. Hosted invoice indices require the encrypted index read operation as well as registered custody before enabling document routes. A successful invoice upload returns evidence of an exact storage reread before publishing the index entry. The portal credential issuer admits only the live browser session with the signed source token claims.
 import assert from 'node:assert/strict'
 import {createHash, generateKeyPairSync, sign} from 'node:crypto'
 import {NodeManagedWallet} from 'antifraud-sdk-node-ts'
@@ -10,7 +10,7 @@ import {join} from 'node:path'
 import test from 'node:test'
 import {buildDidCommInlineBinaryAttachment, buildSha3_384EvidenceContentIdFromDigest} from 'antifraud-data-utils-ts'
 import {
-  ConfidentialArtifactStore, createConfiguredAntifraudServer, createDocumentAccessTokenResolvers,
+  ConfidentialArtifactStore, createConfiguredAntifraudServer, createDocumentAccessTokenResolvers, createDocumentPortalSourceIssuer,
   InMemoryGatewayObjectBackend, InMemoryInvoiceDocumentIndexRepository,
   InMemoryDocumentDisclosureRepository, InMemoryLinkedDocumentRepository, LinkedDocumentManager,
 } from '../dist/index.js'
@@ -70,6 +70,42 @@ function fixture() {
   const auth = createDocumentAccessTokenResolvers(config)
   return {live, lookups, auth, config}
 }
+
+test('issues only an exact signed source credential for an admitted portal session', async () => {
+  const {config} = fixture()
+  const {tenantId, organizationReference, employeeReference, assignmentReference} = person
+  const identity = {tenantId, organizationReference, employeeReference, assignmentReference}
+  const session = {subject: 'user:individual', sessionReference: 'session:holder', expiresAt: now + 30,
+    identity, scopes: sourceScope.split(' ')}
+  const writes = []
+  let isLive = true
+  let changeClaims = false
+  const resolveDocumentSession = createDocumentPortalSourceIssuer({
+    source: config.source, clientId: 'portal-personal', now: () => now,
+    resolveSession: async cookie => cookie === 'session=holder' ? session : undefined,
+    signAccessToken: async claims => token(changeClaims ? {...claims, scope: 'document:read-own'} : claims),
+    admitPortalSource: async admission => { writes.push(admission); return isLive },
+  })
+
+  assert.equal(await resolveDocumentSession('session=foreign'), undefined)
+  changeClaims = true
+  assert.equal(await resolveDocumentSession('session=holder'), undefined)
+  assert.equal(writes.length, 0)
+
+  changeClaims = false
+  const issued = await resolveDocumentSession('session=holder')
+  assert.ok(issued?.gatewayAccessToken)
+  const {binding, expiresAt, sessionReference, identity: admittedIdentity} = writes[0]
+  assert.deepEqual({issuer: binding.issuer, subject: binding.subject, clientId: binding.clientId},
+    {issuer, subject: session.subject, clientId: 'portal-personal'})
+  assert.ok(binding.tokenId)
+  assert.deepEqual({expiresAt, sessionReference, admittedIdentity},
+    {expiresAt: session.expiresAt, sessionReference: session.sessionReference, admittedIdentity: identity})
+
+  isLive = false
+  assert.equal(await resolveDocumentSession('session=holder'), undefined)
+  assert.notEqual(writes[1].binding.tokenId, binding.tokenId)
+})
 
 test('rejects bad token purpose, client, key, dates and scopes before delegating', async () => {
   const {auth, lookups} = fixture()

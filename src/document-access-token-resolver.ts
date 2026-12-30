@@ -1,6 +1,7 @@
 import {invoiceSettlementReadCapability, invoiceSettlementRecordCapability} from './firestore-invoice-settlement.js'
 import type {VerifiedInvoiceSender} from './addressed-invoice-intake.js'
-import {createPublicKey, type JsonWebKey} from 'node:crypto'
+import {createPublicKey, randomUUID, type JsonWebKey} from 'node:crypto'
+import type {createFirestoreDocumentAccessAdmissions} from './firestore-document-access-admissions.js'
 import {verifyPinnedJwt, type PinnedVerificationKeySet} from 'antifraud-data-utils-ts/clearing-house'
 import {agreementInviteCapability, agreementOfflineExportCapability} from './agreement-proof-manager.js'
 import {standingInvoiceCapability} from './document-disclosure-manager.js'
@@ -37,6 +38,26 @@ type AccessTokenDependencies = Readonly<{
   resolveWorkload?(binding: DocumentAccessTokenBinding): Promise<DocumentDisclosureRecipient | undefined>
   /** Unix time in seconds. */
   now?: () => number
+}>
+
+type AdmitPortalSource = ReturnType<typeof createFirestoreDocumentAccessAdmissions>['admitPortalSource']
+type PortalSourceAdmission = Parameters<AdmitPortalSource>[0]
+type PortalSourceSession = Readonly<{
+  subject: string
+  sessionReference: PortalSourceAdmission['sessionReference']
+  identity: PortalSourceAdmission['identity']
+  scopes: readonly string[]
+  expiresAt: number
+}>
+type SourceTokenClaims = Readonly<{
+  iss: string
+  aud: string
+  sub: string
+  client_id: string
+  jti: string
+  iat: number
+  exp: number
+  scope: string
 }>
 
 const capabilitiesByScope: ReadonlyMap<string, readonly string[]> = new Map([
@@ -78,6 +99,7 @@ type VerifiedDocumentToken = Readonly<{
   capabilities: readonly string[]
   scopes: readonly string[]
   expiresAt: number
+  issuedAt: number
 }>
 
 type SourceAuthorization = Readonly<{
@@ -203,6 +225,50 @@ export function createDocumentAccessTokenResolvers(input: AccessTokenDependencie
   })
 }
 
+/** Issue an explicitly admitted source token after the deployment verifies its browser session. */
+export function createDocumentPortalSourceIssuer(input: Readonly<{
+  source: DocumentTokenTrust
+  clientId: string
+  now?: () => number
+  resolveSession(cookie: string): Promise<PortalSourceSession | undefined>
+  signAccessToken(claims: SourceTokenClaims): Promise<string>
+  admitPortalSource: AdmitPortalSource
+}>) {
+  const source = pinTrust(input.source)
+  const {clientId} = input
+  const now = input.now ?? (() => Math.floor(Date.now() / 1000))
+  if (!source.clients.includes(clientId)) throw new TypeError('Unknown document portal client.')
+
+  return async function issueDocumentSession(cookie: string) {
+    if (!cookie) return undefined
+    const session = await input.resolveSession(cookie)
+    if (!session || !isReference(session.subject) || !isReference(session.sessionReference)
+      || !Number.isSafeInteger(session.expiresAt) || !session.scopes.length
+      || !session.scopes.every(scope => capabilitiesByScope.has(scope))) return undefined
+    const scope = [...new Set(session.scopes)].join(' ')
+    const issuedAt = now()
+    const expiresAt = Math.min(session.expiresAt, issuedAt + maximumDocumentTokenLifetimeSeconds)
+    if (expiresAt <= issuedAt || scope.length > 256) return undefined
+
+    const binding = {issuer: source.issuer, subject: session.subject, clientId, tokenId: randomUUID()}
+    const claims = Object.freeze({
+      iss: binding.issuer, aud: source.audience, sub: binding.subject, client_id: clientId,
+      jti: binding.tokenId, iat: issuedAt, exp: expiresAt, scope,
+    })
+    const gatewayAccessToken = await input.signAccessToken(claims)
+    const verified = await verifyDocumentToken(gatewayAccessToken, source, now(), 'source')
+    if (!verified || verified.binding.subject !== binding.subject || verified.binding.clientId !== clientId
+      || verified.binding.tokenId !== binding.tokenId || verified.issuedAt !== issuedAt || verified.expiresAt !== expiresAt
+      || verified.scopes.join(' ') !== scope) return undefined
+
+    const admitted = await input.admitPortalSource({
+      binding, identity: session.identity, expiresAt, sessionReference: session.sessionReference,
+    })
+    if (!admitted || expiresAt <= now()) return undefined
+    return {gatewayAccessToken, expiresAt}
+  }
+}
+
 async function verifyDocumentToken(
   credential: string, trust: DocumentTokenTrust, now: number, kind: 'source' | 'recipient' | 'workload' | 'invoice-sender',
 ): Promise<VerifiedDocumentToken | undefined> {
@@ -226,7 +292,7 @@ async function verifyDocumentToken(
     if (kind === 'recipient' && !scopes.includes('document:retrieve')) return undefined
     if (kind === 'workload' && !Object.values(workloadScope).some(value => scopes.includes(value))) return undefined
     if (kind === 'invoice-sender' && !scopes.some(value => invoiceDeliveryCapabilities.has(value))) return undefined
-    return {binding: {issuer: trust.issuer, subject: sub, clientId, tokenId: jti}, capabilities, scopes, expiresAt: exp}
+    return {binding: {issuer: trust.issuer, subject: sub, clientId, tokenId: jti}, capabilities, scopes, expiresAt: exp, issuedAt: iat}
   } catch {
     return undefined
   }
