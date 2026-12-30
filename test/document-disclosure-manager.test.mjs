@@ -1,4 +1,4 @@
-// Flow contract: the authenticated source grants an exact original to a verified accounting assignment and installation. The same connection discovers and reads it until expiry, assignment suspension or owner revocation. A different source, employee, role or installation cannot discover or read it. In-flight discovery and reads are checked again before metadata or bytes leave. Grant creation rechecks both assignments after the original read and before persistence. Encrypted downloads check the exact signed grant and deny a different installation or an in-flight withdrawal. Compatibility file access checks the canonical source invoice index even for generic grants. Generic GET preserves ordinary files while withholding checkout evidence.
+// Flow contract: the authenticated source grants an exact original to a verified accounting assignment and installation. The same connection discovers and reads it until expiry, assignment suspension or owner revocation. A different source, employee, role or installation cannot discover or read it. In-flight discovery and reads are checked again before metadata or bytes leave. Grant creation rechecks both assignments after the original read and before persistence. Encrypted downloads check the exact signed grant and deny a different installation or an in-flight withdrawal. Compatibility file access checks the canonical source invoice index even for generic grants. Generic GET preserves ordinary files while withholding checkout evidence. A replayed registered job creates one grant, checks the exact replacement record, and cannot recreate its revoked grant.
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
 import test from 'node:test'
@@ -222,4 +222,25 @@ test('direct file access keeps ordinary grants and denies invoice originals rega
   indexed = false
   indexedDuringRead = true
   await assert.rejects(manager.readUnindexed(recipient, generic.id), {code: 'unavailable'})
+})
+
+
+test('creates the same grant for a recovered registered job without recreating a revoked grant', async () => {
+  const {manager} = fixture()
+  const actor = {...owner, assignmentReference: 'assignment:owner'}
+  const key = 'a2a1432e-1244-801a-9905-594729a359ee'
+  const command = {artifactId, recipientReference: 'connection:erpnext', expiresAt: 200}
+  const current = async () => actor
+  const create = () => manager.createRegisteredInvoiceGrant(actor, key, command, 'uploaded', current)
+  const [first, replay] = await Promise.all([create(), create()])
+  assert.deepEqual(first, replay)
+  assert.equal(first.id, key)
+  assert.equal((await manager.listForInvoice(actor, artifactId)).entries.length, 1)
+  await assert.rejects(manager.createRegisteredInvoiceGrant(actor, key, {...command, expiresAt: 201}, 'uploaded', current),
+    {code: 'unavailable'})
+  assert.deepEqual(await manager.confirmRegisteredInvoiceGrant(actor, key, command, current), first)
+  await manager.revokeForInvoice(actor, artifactId, key, current)
+  await manager.confirmInvoiceGrantRevocation(actor, artifactId, key)
+  await assert.rejects(create(), {code:'unavailable'})
+  await assert.rejects(manager.confirmRegisteredInvoiceGrant(actor, key, command, current), {code:'unavailable'})
 })

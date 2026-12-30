@@ -15,6 +15,7 @@
 // 13. An enrolled owner reads a bounded invoice page by encrypted POST. The same source cannot use direct GET and a withdrawn or foreign session cannot recover the reply.
 // 14. Start both real Antifraud portals. In Chromium, read the signed PDF, UBL and receipt, file and download fresh PDF and XML originals, and confirm the exact protected bytes. With registered invoice paging enabled, the BFF uses only encrypted POST for the index, proof and original bytes. A foreign tenant and a withdrawn session cannot reuse the download.
 // 15. An enrolled invoice writer submits the maximum-size PDF as a DIDComm attachment. The protected vault and index retain the exact bytes once, a foreign source or withdrawn writer cannot recover the receipt, and the direct upload route refuses the invoice.
+// 18. Issue, list and revoke one invoice grant as an enrolled owner. A replay preserves exactly one grant, and withdrawal blocks its original recipient.
 // 17. Preview and file a provider invoice through registered Communications. Deny substitutions, cross-tenant retrieval and revoked provider access.
 // 16. Recover a version-pinned original through encrypted chunks with source read scope. A foreign or withdrawn source cannot recover the same sealed response.
 
@@ -54,6 +55,7 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
   const registeredInvoiceIndex = process.env.ANTIFRAUD_TEST_REGISTERED_INVOICE_INDEX === 'true'
   const registeredInvoiceUpload = process.env.ANTIFRAUD_TEST_REGISTERED_INVOICE_UPLOAD === 'true'
   const registeredInvoiceLinks = process.env.ANTIFRAUD_TEST_REGISTERED_INVOICE_LINKS === 'true'
+  const registeredInvoiceGrants = process.env.ANTIFRAUD_TEST_REGISTERED_INVOICE_GRANTS === 'true'
   const runAccounting = process.env.ANTIFRAUD_TEST_REAL_ERPNEXT === 'true'
   const zeroCheckout = process.env.ANTIFRAUD_TEST_ZERO_SANDBOX_CHECKOUT === 'true'
   const checkoutBundlePath = process.env.ANTIFRAUD_TEST_ZERO_CHECKOUT_INVOICE_BUNDLE
@@ -236,7 +238,7 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
   const gatewayRequests = []
   const tokenIssuer = 'https://issuer.example.invalid/'
   const tokenAudience = 'https://gateway.example.invalid/document-source'
-  const tokenKeys = (chRoot || registeredInvoiceUpload || registeredInvoiceLinks) && generateKeyPairSync('rsa', {modulusLength: 2048})
+  const tokenKeys = (chRoot || registeredInvoiceUpload || registeredInvoiceLinks || registeredInvoiceGrants) && generateKeyPairSync('rsa', {modulusLength: 2048})
   const professionalRecipient = {tenantId: 'tenant:professional', organizationReference: 'org:clinic',
     employeeReference: 'employee:clinic', roleReference: 'role:clinician',
     assignmentReference: 'assignment:clinic', installationReference: 'installation:clinical'};
@@ -314,6 +316,7 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
           invoiceCommunications: {firestore: database, prefix, ...(registeredInvoiceIndex ? {indexReads: true} : {}),
             ...(registeredInvoiceUpload ? {invoiceUploads: true} : {}),
             ...(registeredInvoiceLinks ? {invoiceLinks: true} : {}),
+            ...(registeredInvoiceGrants ? {invoiceGrants: true} : {}),
             async resolveEnrollment(binding, actor) {
               const enrollment = await authenticate(binding.subject)
               assert.equal(actor.tenantId, enrollment.actor.tenantId)
@@ -1087,6 +1090,55 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
     allowProvider = false
     assert.equal((await restarted.post(retrieve, registered, uploadCredential)).status, 404)
     assert.equal(providerReads, count)
+  })
+
+  if (registeredInvoiceGrants) await t.test('manages one exact invoice grant through registered HTTPS and withdraws the recipient', async () => {
+    current = buyer
+    const artifactId = documents[0].contentId
+    const foreignOwner = issueToken('foreign', tokenAudience, 'document:read-own document:disclose')
+    const command = async (id, operation, method, fields = {}, type = 'InvoiceIndex') => {
+      const message = structuredClone(payload)
+      message.id = message.jti = id
+      message.attachments[0].data.json.data = [{type, id:artifactId, meta:{...fields, request:{operation, method}}}]
+      return encrypt(await signRequest(message), sender, receiver)
+    }
+    const open = async (request, credential = buyerCredential) => {
+      const result = await restarted.post(retrieve, request, credential)
+      assert.equal(result.status, 200)
+      const decrypted = await cryptography.decryptJwe(JSON.parse(result.body).response,
+        {...sender.publicJWKey, dBytes:sender.secretKeyBytes})
+      const signedReceipt = Buffer.from(decrypted.decryptedBytes).toString()
+      assert.equal(await cryptography.verifyJws(signedReceipt, gatewaySigning.publicJWKey), true)
+      return cryptography.parseCompactJws(signedReceipt).payload.results[0]
+    }
+    const issued = await command('grant-issue-1', 'create-indexed-invoice-grant', 'POST',
+      {recipientReference: 'professional', expiresAt: Date.now() + 600_000})
+    assert.equal((await restarted.post(submit, issued, foreignOwner)).status, 404)
+    assert.equal((await restarted.post(submit, issued, buyerCredential)).status, 202)
+    const {entry} = await open(issued)
+    assert.match(entry.id, /^[a-f0-9-]{36}$/u)
+    assert.equal(entry.artifactId, artifactId)
+    assert.equal((await restarted.post(submit, issued, buyerCredential)).status, 202)
+    assert.deepEqual((await open(issued)).entry, entry)
+    const list = await command('grant-list-1', 'list-indexed-invoice-grants', 'GET')
+    assert.equal((await restarted.post(submit, list, buyerCredential)).status, 202)
+    assert.deepEqual((await open(list)).page.entries, [{...entry, recipientReference: 'professional'}])
+    const uri = '/v1/document-index/invoices/' + artifactId + '/disclosures'
+    const headers = {authorization: 'Bearer ' + buyerCredential, 'content-type':'application/json'}
+    assert.equal((await restarted.wire(uri, {method:'GET', headers})).status, 404)
+    assert.equal((await restarted.wire(uri + '/' + entry.id, {method:'DELETE', headers})).status, 404)
+    const recipientRead = await command('grant-recipient-read-1', 'verify-disclosed-invoice', 'GET',
+      {grantId: entry.id, manifestVersion: version}, 'DigitalDocument')
+    assert.equal((await restarted.post(submit, recipientRead, professionalCredential)).status, 202)
+    assert.equal((await open(recipientRead, professionalCredential)).receipt.manifestVersion, version)
+    const revoke = await command('grant-revoke-1', 'revoke-indexed-invoice-grant', 'DELETE', {grantId: entry.id})
+    assert.equal((await restarted.post(submit, revoke, foreignOwner)).status, 404)
+    assert.equal((await restarted.post(submit, revoke, buyerCredential)).status, 202)
+    assert.deepEqual((await open(revoke)).revocation, {grantId:entry.id, artifactId, revoked:true})
+    assert.equal((await restarted.post(retrieve, recipientRead, professionalCredential)).status, 404)
+    assert.equal((await restarted.post(retrieve, issued, buyerCredential)).status, 404)
+    assert.equal((await restarted.post(retrieve, list, buyerCredential)).status, 404)
+    assert.equal((await restarted.post(submit, revoke, buyerCredential)).status, 202)
   })
 
 })

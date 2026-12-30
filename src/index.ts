@@ -1223,6 +1223,7 @@ async function handleGatewayRequest(
     const indexedDisclosure = url.pathname.match(/^\/v1\/document-index\/invoices\/([^/]+)\/disclosures(?:\/([a-f0-9-]{36}))?$/u)
     if (input.invoiceIndex && input.disclosures && indexedDisclosure) {
       response.setHeader('cache-control', 'no-store')
+      if (input.invoiceCommunications?.servesInvoiceGrants) throw new DocumentDisclosureError('unavailable')
       const artifactId = decodeURIComponent(indexedDisclosure[1])
       const disclosureId = indexedDisclosure[2]
       const invoice = await input.invoiceIndex.exactEntry(actor, artifactId)

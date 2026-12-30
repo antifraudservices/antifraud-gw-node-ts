@@ -1,4 +1,4 @@
-// Flow contract: a source creates a protected disclosure; an ERP session reads after a Gateway restart. The wrong tenant fails, concurrent owner withdrawal succeeds, and the same recipient stays denied after a second restart. Firestore reveals neither the source nor recipient claims. Paged discovery advances even when roles or withdrawals hide a page, and cursors remain bound to the installation.
+// Flow contract: a source creates a protected disclosure; an ERP session reads after a Gateway restart. The wrong tenant fails, concurrent owner withdrawal succeeds, and the same recipient stays denied after a second restart. Firestore reveals neither the source nor recipient claims. Paged discovery advances even when roles or withdrawals hide a page, and cursors remain bound to the installation. Concurrent recovery of a registered creation converges on one protected grant and a delayed retry retains its revocation.
 import assert from 'node:assert/strict'
 import {createHash, randomBytes, randomUUID} from 'node:crypto'
 import {once} from 'node:events'
@@ -226,4 +226,25 @@ test('pages accounting discovery past other assignments and withdrawals without 
   assert.equal(tail.nextCursor, undefined)
   assert.ok(tail.items.every(entry => entry.id !== eligible.entry.id))
   assert.equal(new Set([...page.items, ...tail.items].map(item => item.id)).size, 27)
+})
+
+
+test('atomically recovers the exact registered grant and retains a later withdrawal', async t => {
+  assert.match(process.env.FIRESTORE_EMULATOR_HOST || '', /^127\.0\.0\.1:[0-9]+$/u)
+  const projectId = 'gudi-disclosure-recovery'
+  const clients = [new Firestore({projectId}), new Firestore({projectId})]
+  t.after(() => Promise.all(clients.map(client => client.terminate())))
+  const prefix = 'grant_recovery_' + randomUUID().replaceAll('-', '') + '_'
+  const keys = {encryptionKey: randomBytes(32), indexKey: randomBytes(32)}
+  const [first, second] = clients.map(client => createFirestoreDocumentDisclosureRepository(client, prefix, keys))
+  const record = {
+    entry: {id: randomUUID(), artifactId, sourceOrganizationReference: source.organizationReference, expiresAt: Date.now() + 60_000},
+    source: {tenantId: source.tenantId, organizationReference: source.organizationReference},
+    recipientReference, recipient, revoked: false, indexedInvoice: true,
+  }
+  assert.deepEqual(await Promise.all([first.createOnce(record), second.createOnce(record)]), [record, record])
+  assert.equal((await second.listForInvoice(record.source, artifactId)).records.length, 1)
+  assert.equal(await first.revoke(record.entry.id, record.source), true)
+  assert.deepEqual(await second.createOnce(record), {...record, revoked:true})
+  assert.deepEqual((await first.listForInvoice(record.source, artifactId)).records, [])
 })

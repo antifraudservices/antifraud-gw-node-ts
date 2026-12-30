@@ -3347,6 +3347,25 @@ separate test replaced the provider bytes between preview and registration,
 confirmed that the stale version was absent from the index and link store, and
 denied a foreign tenant or withdrawn provider access to the saved reply.
 
+**Registered invoice disclosure management.** A configured Gateway can
+enable `invoiceCommunications.invoiceGrants: true` for exact invoice grants.
+The current owner assignment needs the index read and disclosure management
+capabilities. Submit a single `InvoiceIndex` operation identified by the
+exact content ID. Use `create-indexed-invoice-grant` with logical `POST`
+and a verified recipient reference and expiry, `list-indexed-invoice-grants`
+with logical `GET` and an optional cursor, or
+`revoke-indexed-invoice-grant` with logical `DELETE` and the grant ID.
+The encrypted submission and retrieval remain POST. The profile denies
+the corresponding direct Gateway routes.
+
+An admitted creation derives a stable grant ID from the authenticated job
+scope and signed message ID. Retrying after a lost confirmation or lease
+recovery keeps the same stored grant. The Gateway returns the creation
+receipt only while the exact recipient and grant remain current. It returns
+the revocation receipt only after confirming that the exact grant is
+withdrawn. After withdrawal the recipient cannot recover a previously sealed
+reply, and replaying creation cannot restore the grant.
+
 **Legacy compatibility path.** On a Gateway configured for registered
 invoice Communications, direct GET on
 `/v1/document-index/invoices/{artifactId}/verification` returns the same
