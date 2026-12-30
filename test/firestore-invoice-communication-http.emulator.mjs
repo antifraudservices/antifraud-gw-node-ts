@@ -1275,6 +1275,7 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
       const credential = issueToken('licence-issuer', tokenAudience, 'invoice:issue-proof')
       if (deployedWorker) {
         const {startProfessionalLicenceAuthorityChild} = await import('./helpers/professional-licence-authority-process.mjs')
+        const {startProfessionalLicencePortalBridge} = await import('./helpers/professional-licence-portal-bridge.mjs')
         const load = createRequire(join(workerPackages, 'package.json'))
         const {GatewayResponseEntryTypes} = load('sos-data-utils-ts/gateway-response-contract')
         const offerId = issued.meta.claims['org.schema.Order.acceptedOffer.identifier']
@@ -1356,11 +1357,14 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
         const worker = await startProfessionalLicenceAuthorityChild({
           directory: workerPackages, worker: deployedWorker, authority, certificate: process.env.NODE_EXTRA_CA_CERTS,
         })
-        const check = input => worker.call('checkInvoiceDeliveryReadiness', input)
-        const deliver = input => worker.call('deliverConfirmedLicenseInvoice', input)
+        let portalBridge
         workerFiling = true
         try {
-          await worker.call('validateInvoiceDeliveryConfiguration')
+          portalBridge = await startProfessionalLicencePortalBridge({directory: workerPackages, call: worker.call})
+          const portal = load(portalBridge.modulePath)
+          const check = portal.checkInvoiceDeliveryReadiness
+          const deliver = portal.deliverConfirmedLicenseInvoice
+          await portal.validateInvoiceDeliveryConfiguration()
           gatewayRequests.length = 0
           const checkoutScope = {gatewayBaseUrl, tenantId: paidTenantId, offerId}
           const checkedTarget = await check(checkoutScope)
@@ -1373,11 +1377,11 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
           current = buyer
           assert.equal(gatewayRequests.length, 0, 'Enrollment readiness must not file any invoice.')
           assert.equal(await issuanceApproval.requests.resolveInvoice(participant, invoiceReference), undefined)
-          await assert.rejects(deliver(input), /issuance approval/u)
+          await assert.rejects(deliver(input), /withheld the operation/u)
           assert.equal(gatewayRequests.length, 0, 'A payment without issuance approval must not start filing.')
           allowIssuanceApproval = true
           deliveryService = 'https://127.0.0.1:1/v1/didcomm/invoice-intake'
-          await assert.rejects(deliver(input), /unauthorized/u)
+          await assert.rejects(deliver(input), /withheld the operation/u)
           assert.equal(gatewayRequests.length, 0, 'A retargeted invoice must not prepare a proof or file originals.')
           assert.equal(signerRequests, 0, 'Denied delivery must not reach the issuer signer.')
           assert.equal(stripeReads, 0, 'Neither an unauthorized nor a retargeted approval may contact Stripe.')
@@ -1400,12 +1404,12 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
           await postDeliveryAccounting()
           issuerEnrolled = false
           assert.equal(await check(checkoutScope), false)
-          await assert.rejects(deliver(input), /authorization|unauthorized/u)
+          await assert.rejects(deliver(input), /withheld the operation/u)
           issuerEnrolled = true
           t.diagnostic('The live Stripe Sandbox session matched the SOS Order. The Professional worker filed and read the paid collection using both registered custody bindings.')
         } finally {
           workerFiling = false
-          await worker.close()
+          await Promise.all([portalBridge?.close(), worker.close()])
         }
       }
 

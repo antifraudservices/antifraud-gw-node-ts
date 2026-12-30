@@ -1,8 +1,10 @@
 // Flow contract: a separate Node worker loads the mounted invoice authority. Only enrolled methods cross private process IPC. Payment credentials remain in the parent, binary signing input survives, and withdrawing enrollment withholds a second operation.
 import assert from 'node:assert/strict'
-import {mkdtemp, rm, writeFile} from 'node:fs/promises'
+import {access, mkdtemp, rm, stat, writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
+import {execFile} from 'node:child_process'
+import {promisify} from 'node:util'
 import test from 'node:test'
 
 test('mounts the invoice authority in a separate worker and preserves scoped custody', {timeout: 15_000}, async t => {
@@ -60,4 +62,33 @@ test('mounts the invoice authority in a separate worker and preserves scoped cus
   assert.equal(receipt.proof, 'registered-proof')
   enrolled = false
   await assert.rejects(parent.call('deliverConfirmedLicenseInvoice', {buyer: 'approved'}), /denied invoice/i)
+})
+
+
+test('a separate portal process calls only the mounted invoicing actions through a private local socket', async t => {
+  const {startProfessionalLicencePortalBridge} = await import('./helpers/professional-licence-portal-bridge.mjs')
+  const directory = await mkdtemp(join(tmpdir(), 'licensed-portal-'))
+  t.after(() => rm(directory, {recursive: true, force: true}))
+  const calls = []
+  const bridge = await startProfessionalLicencePortalBridge({directory, async call(operation, input) {
+    calls.push({operation, input})
+    if (operation === 'deliverConfirmedLicenseInvoice') throw new Error('internal fixture detail')
+    if (operation === 'checkInvoiceDeliveryReadiness') return {recipientIndexReference: 'urn:org:enrolled'}
+  }})
+  t.after(() => bridge.close())
+  assert.equal((await stat(bridge.directory)).mode & 0o777, 0o700)
+  const run = code => promisify(execFile)(process.execPath, ['-e', code, bridge.modulePath])
+  assert.deepEqual(JSON.parse((await run(
+    "require(process.argv[1]).checkInvoiceDeliveryReadiness({offerId:'new-offer'}).then(x=>console.log(JSON.stringify(x)))",
+  )).stdout), {recipientIndexReference: 'urn:org:enrolled'})
+  await assert.rejects(run(
+    "require(process.argv[1]).deliverConfirmedLicenseInvoice({offerId:'denied'}).catch(x=>{console.error(x.message);process.exitCode=1})",
+  ), {stderr: 'The enrolled invoice service withheld the operation.\n'})
+  assert.deepEqual(calls, [
+    {operation: 'checkInvoiceDeliveryReadiness', input: {offerId: 'new-offer'}},
+    {operation: 'deliverConfirmedLicenseInvoice', input: {offerId: 'denied'}},
+  ])
+  await bridge.close()
+  await assert.rejects(access(bridge.modulePath), {code: 'ENOENT'})
+  await assert.rejects(access(bridge.directory), {code: 'ENOENT'})
 })

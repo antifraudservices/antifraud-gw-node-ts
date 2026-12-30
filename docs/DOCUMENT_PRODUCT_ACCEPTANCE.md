@@ -2088,8 +2088,13 @@ on replay. The worker is launched as a separate process with the configured
 `.cjs` authority module. The local test uses private parent-child IPC
 to supply its registered custody and enrollment operations. Stripe's
 Sandbox credential remains in the issuer process. The mounted module
-opens the same registry for readiness, delivery and replay. Hosted
-enrollment and credential provisioning are deployment requirements.
+opens the same registry for readiness, delivery and replay. For the local paid integration, the Professional delivery module calls that
+worker over an owner-only Unix socket. The bridge exposes invoice readiness,
+delivery and runtime validation to the local portal. It forwards only those
+operations and returns a generic denial if the worker withholds delivery.
+The protected Gateway requests still use registered encrypted POST. The
+integration reuses an existing paid Sandbox checkout. The ordinary browser
+purchase and hosted enrollment and provisioning retain their own gates.
 
 For a trusted issuer integration, `createFirestoreInvoiceIssuanceApprovals`
 provides the addressed `requests` dependency. Its host-side writer records
