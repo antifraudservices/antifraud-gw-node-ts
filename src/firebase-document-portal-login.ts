@@ -1,5 +1,9 @@
-import {createHash} from 'node:crypto'
-import type {DocumentPortalSourceSessionAuthority} from './firestore-document-portal-source-sessions.js'
+import {createHash, randomUUID} from 'node:crypto'
+import {isDeepStrictEqual} from 'node:util'
+import type {Firestore} from '@google-cloud/firestore'
+import type {createFirestoreFirebaseDocumentAssignments} from './firestore-firebase-document-assignments.js'
+import {createFirestoreProtectedDocumentIndex, type ProtectedDocumentIndexKeys} from './firestore-protected-document-index.js'
+import {createFirestoreDocumentPortalSourceSessions, type DocumentPortalSourceSessionAuthority} from './firestore-document-portal-source-sessions.js'
 
 type FirebaseSessionClaims = Readonly<{
   uid: string
@@ -162,13 +166,14 @@ type SessionExchangeAuth = FirebaseDocumentAuth & Readonly<{
 }>
 
 /** Exchange an authorized, recent sign-in for a host-only document portal cookie. */
-export function createFirebaseDocumentPortalSessionExchange(configuration: FirebasePortalLoginConfiguration & Readonly<{
+export function createFirebaseDocumentPortalSessionExchange<Approval extends EnrolledLogin = EnrolledLogin>(
+  configuration: FirebasePortalLoginConfiguration & Readonly<{
   auth: SessionExchangeAuth
   portalOrigin: string
   provider: string
   sessionLifetimeSeconds: number
-  authorizeLogin(login: Omit<FirebaseDocumentLogin, 'expiresAt'>): Promise<EnrolledLogin | undefined>
-  admitLogin(login: LoginLookup, assignment: EnrolledLogin): Promise<boolean>
+  authorizeLogin(login: Omit<FirebaseDocumentLogin, 'expiresAt'>): Promise<Approval | undefined>
+  admitLogin(login: LoginLookup, assignment: Approval): Promise<boolean>
 }>) {
   const {auth, clientId, projectId, tenantId, cookieName, provider, sessionLifetimeSeconds, portalOrigin,
     now = () => Math.floor(Date.now() / 1000)} = configuration
@@ -224,5 +229,108 @@ export function createFirebaseDocumentPortalSessionExchange(configuration: Fireb
     } catch {
       return respond(503)
     }
+  }
+}
+
+// A verified cookie and the same approved assignment revision must survive portal and Gateway restarts.
+type FirebaseDocumentAssignments = Pick<ReturnType<typeof createFirestoreFirebaseDocumentAssignments>, 'resolve'>
+type AssignmentRecord = NonNullable<Awaited<ReturnType<FirebaseDocumentAssignments['resolve']>>>
+type PortalLoginApproval = EnrolledLogin & Readonly<{assignmentRevision: string}>
+type BrowserEnrollment = Readonly<{
+  login: LoginLookup
+  binding: PortalLoginApproval
+}>
+
+const storedLogin = ({tenantId, ...login}: LoginLookup): LoginLookup =>
+  tenantId === undefined ? login : {...login, tenantId}
+
+export function createFirestoreFirebaseDocumentPortalSessions(configuration:
+  Omit<FirebasePortalLoginConfiguration, 'resolveEnrolledLogin' | 'auth'> & Readonly<{
+    auth: SessionExchangeAuth
+    firestore: Pick<Firestore, 'collection' | 'runTransaction'>
+    prefix: string
+    keys: ProtectedDocumentIndexKeys
+    assignments: FirebaseDocumentAssignments
+    portalOrigin: string
+    provider: string
+    sessionLifetimeSeconds: number
+    authorizeWithdrawal?: DocumentPortalSourceSessionAuthority['authorizeWithdrawal']
+  }>,
+) {
+  const {firestore, prefix, keys, clientId, projectId, tenantId, assignments,
+    now = () => Math.floor(Date.now()/1000)} = configuration
+  const storagePolicy = {
+    scope: (client: string) => [projectId, tenantId ?? '', client],
+    pageSize: 1,
+    invalidCursor: () => new TypeError('Invalid Firebase document session cursor.'),
+    deleteAfter: (entry: BrowserEnrollment) => new Date(entry.login.expiresAt * 1000),
+  }
+  const byCookie = createFirestoreProtectedDocumentIndex<string, BrowserEnrollment>(firestore, prefix, keys, {
+    ...storagePolicy,
+    collection: 'firebase_document_session_cookies',
+    domain: 'antifraud.firebase-document-session-cookies.v1',
+    entryId: entry => entry.login.cookieFingerprint,
+  })
+  const byReference = createFirestoreProtectedDocumentIndex<string, BrowserEnrollment>(firestore, prefix, keys, {
+    ...storagePolicy,
+    collection: 'firebase_document_session_references',
+    domain: 'antifraud.firebase-document-session-references.v1',
+    entryId: entry => entry.binding.sessionReference,
+  })
+
+  const portalConfiguration = {
+    ...configuration,
+    async resolveEnrolledLogin(login: LoginLookup) {
+      const entry = await byCookie.get(clientId, login.cookieFingerprint)
+      if (!entry || !isDeepStrictEqual(entry.login, storedLogin(login))) return undefined
+      const registered = await byReference.get(clientId, entry.binding.sessionReference)
+      return registered && isDeepStrictEqual(registered, entry) ? entry.binding : undefined
+    },
+  }
+  const verifier = createFirebaseDocumentPortalLogin(portalConfiguration)
+  const portalSourceSessionAuthority: DocumentPortalSourceSessionAuthority = {
+    now,
+    verifyBrowserSession: verifier.verifyBrowserSession,
+    authorizeWithdrawal: configuration.authorizeWithdrawal ?? (async () => false),
+    async authorizeSession(session) {
+      if (session.clientId !== clientId) return false
+      const enrolled = await byReference.get(clientId, session.sessionReference)
+      if (!enrolled || enrolled.binding.subject !== session.subject || !await verifier.isCurrentLogin(enrolled.login)) return false
+      const current = await assignments.resolve(enrolled.login)
+      return !!current && current.revision === enrolled.binding.assignmentRevision && current.subject === session.subject
+        && session.expiresAt === Math.min(current.expiresAt, enrolled.login.expiresAt)
+        && isDeepStrictEqual(current.identity, session.identity) && isDeepStrictEqual(current.scopes, session.scopes)
+    },
+  }
+  const portalSourceSessions = createFirestoreDocumentPortalSourceSessions(firestore, prefix, keys, portalSourceSessionAuthority)
+
+  function sessionBinding(assignment: AssignmentRecord): PortalLoginApproval {
+    return {subject: assignment.subject, sessionReference: randomUUID(), expiresAt: assignment.expiresAt,
+      assignmentRevision: assignment.revision}
+  }
+
+  return {
+    portalSourceSessionAuthority,
+    portalSourceSessions,
+    endDocumentPortalSession: createFirebaseDocumentPortalSessionEnd({...portalConfiguration, endSession: portalSourceSessions.endSession}),
+    exchangeDocumentPortalSession: createFirebaseDocumentPortalSessionExchange<PortalLoginApproval>({
+      ...portalConfiguration,
+      async authorizeLogin(login) {
+        const assignment = await assignments.resolve(login)
+        return assignment && sessionBinding(assignment)
+      },
+      async admitLogin(login, binding) {
+        const assignment = await assignments.resolve(login)
+        if (!assignment || assignment.revision !== binding.assignmentRevision || assignment.subject !== binding.subject) return false
+        const entry = {login: storedLogin(login), binding}
+        // A duplicate signed cookie cannot be enrolled under a competing reference or another assignment revision.
+        if (!isDeepStrictEqual(await byCookie.record(clientId, entry), entry)
+          || !isDeepStrictEqual(await byReference.record(clientId, entry), entry)) return false
+        return portalSourceSessions.admit({
+          clientId, subject: binding.subject, sessionReference: binding.sessionReference,
+          expiresAt: Math.min(login.expiresAt, assignment.expiresAt), identity: assignment.identity, scopes: assignment.scopes,
+        })
+      },
+    }),
   }
 }

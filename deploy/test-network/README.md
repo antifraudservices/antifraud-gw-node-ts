@@ -117,6 +117,18 @@ assignment stops those uses. Reapproval creates a new revision and requires a
 fresh browser session. Keep the cookie fingerprint enrollment and document
 Communication custody in the deployment's trusted authority.
 
+`createFirestoreFirebaseDocumentPortalSessions` composes that assignment
+directory with persistent browser enrollment and the protected source session
+registry. Export its exchange and end handlers from the portal's private
+session module. Supply its `portalSourceSessionAuthority` as
+`authority.portalSourceSessions` when opening the existing Firestore invoice
+intake profile. Independently deployed processes use the same Firestore
+database and profile-specific prefix and protection keys. They can resolve the
+session after a restart and check the same assignment revision before issuing
+a token or serving an invoice. Configure the trusted operator verifier, the
+managed source issuer and registered encrypted Communication custody for each
+portal before enabling private routes.
+
 Issue on initial document access or renewal. Keep the same bearer for the
 duration of an authorized operation and verify the current browser session
 when reusing it. The Gateway checks the live session and assignment again
