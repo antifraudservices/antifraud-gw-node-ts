@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Exercise the mounted Professional licence worker against an empty SOS PostgreSQL Vault and verify an archived ERPNext draft is preserved on a conflicting invoice version.
+
 - Store addressed invoice delivery receipts and checkout associations in the SOS Vault. Commit the delivery completion and exact PDF and UBL receipt binding together, preserving the first delivery reference on replay.
 
 - Add a real local ERPNext acceptance run against the SOS PostgreSQL Vault for exact encrypted PDF, UBL and checkout receipt retrieval, draft idempotency and withdrawal.
