@@ -3920,6 +3920,25 @@ Playwright entrypoint. Run the addressed invoice intake emulator test.
 This uses synthetic sessions and signed provider fixtures. The Stripe
 sandbox purchase, ERP import and deployed login retain separate acceptance.
 
+The SOS Gateway professional licence Offer on main at `f9ed4fb5`
+supports a server-configured sandbox unit price and currency. The price
+and quantity of the resulting Offer are bound to the approved Checkout
+Session, tenant and Offer reference. On 30 December 2026 UTC the Gateway's
+actual Offer and verification helpers contacted Stripe Sandbox with the
+authorized restricted credential. They created an Offer for two CAD 1.25
+seats, recovered the same Checkout Session on retry and refused to confirm
+the Order while Stripe reported it unpaid. The hosted Stripe form then
+accepted a Stripe test card and redirected the browser with the original
+Checkout Session ID. The SOS verification helper read back a completed
+CAD 2.50 payment, returned the same result on retry and denied use of
+the session with a different tenant or amount. The return landed on a
+controlled test page. Four focused SOS Gateway suites passed 27 tests,
+including local invoice persistence and replay using provider fixtures.
+Composing this provider-confirmed purchase with the SOS Professional
+portal, signed originals and receipt delivery to the Antifraud index,
+real ERP retrieval and the deployed ledger write remains an acceptance
+gate.
+
 A later local run used the registered-request dispatcher with a synthetic
 confirmed FHIR collection and the actual invoice intake and signing routes.
 The ERPNext sandbox returned the same CAD 2.50 draft on retry and each of
