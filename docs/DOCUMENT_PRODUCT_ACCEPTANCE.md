@@ -2309,6 +2309,21 @@ recipient acceptance. Each page names the invoice version. The PDF
 contains the detached proofs. Open the separate saved package to verify
 the original documents and consult the signed trust snapshots.
 
+A registered Gateway can enable `invoiceCommunications.invoiceAnnex`.
+It then uses its encrypted submission and result POSTs to retrieve the
+printable PDF. Send one `InvoiceIndex` entry with
+`read-indexed-invoice-annex`, its logical `GET` method, the selected invoice
+artifact ID, exact manifest version, `a4` or `letter` and a 32 KiB-aligned
+offset. Each reply carries the complete PDF content ID and one binary
+attachment. The client checks the complete digest before returning the PDF.
+The profile disables the direct printable GET. The JSON verification package
+has its own export path.
+
+The configured HTTPS test verified both paper sizes, rejected a different
+manifest version, and withheld a previously sealed reply after the issuer or
+holder lost authority. Both portal buttons still require integration with the
+registered annex operation.
+
 Both local portal candidates downloaded two-page A4 annexes for ERPNext
 invoices. The verifier recovered both codes for each signature from
 200 DPI PDF rasters, matched the exact detached signatures, and checked

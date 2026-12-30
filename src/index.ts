@@ -1284,6 +1284,7 @@ async function handleGatewayRequest(
       const paper = proofAnnexPaper(url)
       const printable = paper !== null
       if (paper === undefined) throw new InvoiceIndexError('invalid')
+      if (printable && input.invoiceCommunications?.servesInvoiceAnnex) throw new InvoiceIndexError('unavailable')
       const artifactId = decodeURIComponent(invoiceOffline[1])
       if (!actor.capabilities.includes(invoiceOfflineCapability)) throw new InvoiceIndexError('forbidden')
       if (!input.invoiceProofVerification) {

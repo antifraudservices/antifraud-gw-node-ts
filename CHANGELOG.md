@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add opt-in registered encrypted retrieval of version-pinned A4 and US Letter signature annexes. Recheck issuer and holder authority before releasing each sealed result.
+
 - Record the parallel synthetic emergency acceptance through both Connect Health browsers, including payer outage, independent settlement access and withdrawal.
 
 - Verify the paid Sandbox invoice across both Antifraud portals, ERPNext and both Connect Health document handlers in one local run. Check R4 and R5 currency, gross total, original PDF linkage and delegated withdrawal.
