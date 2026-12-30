@@ -1,3 +1,4 @@
+import {createVaultAddressedInvoiceReceiptRepository} from './addressed-invoice-intake.js'
 import {Firestore} from '@google-cloud/firestore'
 import {decodeInvoiceDocumentManifest, verifyInvoiceDocumentManifest} from 'antifraud-data-utils-ts'
 import type {ICryptography} from 'antifraud-data-utils-ts/cryptography'
@@ -44,7 +45,7 @@ export function openFirestoreDocumentStorage(target: NonNullable<GatewayPersiste
   return Object.freeze({client: new Firestore(settings), target: settings})
 }
 
-export type FirestoreDocumentServiceConfiguration = Omit<FirestoreInvoiceIntakeConfiguration, 'firestore' | 'prefix' | 'invoiceIndexRepository'> & Readonly<{
+export type FirestoreDocumentServiceConfiguration = Omit<FirestoreInvoiceIntakeConfiguration, 'firestore' | 'prefix' | 'invoiceIndexRepository' | 'receiptRepository'> & Readonly<{
   firestore?: Firestore
   storage?: FirestoreDocumentStorage
   persistence: GatewayPersistenceProfile
@@ -104,7 +105,8 @@ export function createFirestoreDocumentServiceSource({
     throw new Error('Invoice settlements require authoritative adjudication and receipt readback.')
   }
   const invoiceIndexRepository = createVaultInvoiceDocumentIndexRepository(invoiceVault, vaultScope, keys)
-  const intake = createFirestoreInvoiceIntakeProfile({firestore, prefix, keys, trust, authority, invoiceIndexRepository})
+  const receiptRepository = createVaultAddressedInvoiceReceiptRepository(invoiceVault, vaultScope, keys)
+  const intake = createFirestoreInvoiceIntakeProfile({firestore, prefix, keys, trust, authority, invoiceIndexRepository, receiptRepository})
   const communications = createFirestoreInvoiceCommunicationAdmissions(firestore, prefix, keys, communicationAuthority)
   const proofRepository = createVaultInvoiceProofRepository(invoiceVault, vaultScope, keys)
   const invoiceIssuers = createFirestoreInvoiceIssuerTrust(firestore, prefix, keys, invoiceIssuerEnrollment)

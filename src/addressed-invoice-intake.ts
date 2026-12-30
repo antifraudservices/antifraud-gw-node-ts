@@ -9,6 +9,8 @@ import {decodeBase58btc} from 'antifraud-data-utils-ts/encoding'
 import type {Firestore} from '@google-cloud/firestore'
 import type {AdmitDocumentUpload} from './document-upload-quota.js'
 import {createFirestoreProtectedDocumentIndex, type ProtectedDocumentIndexKeys} from './firestore-protected-document-index.js'
+import {createVaultProtectedDocumentIndex, type ProtectedIndexVault, type ProtectedIndexVaultRow} from './vault-protected-document-index.js'
+import type {ProtectedDocumentIndexPolicy} from './protected-document-index-codec.js'
 import type {ConfidentialArtifactRepository, WorkforceActor} from './index.js'
 import {readInlineDocumentAttachment} from './inline-document-attachment.js'
 import {invoiceClassification, invoicePdfLimit, validateInvoiceOriginal, type InvoiceDocumentIndex} from './invoice-document-index.js'
@@ -98,40 +100,81 @@ export class AddressedInvoiceIntakeError extends Error {
   }
 }
 
-/** A pending binding survives an interrupted file/index write. Only a completed binding yields a receipt. */
+const deliveryPolicy: ProtectedDocumentIndexPolicy<DeliveryScope, DeliveryRecord> = {
+  collection: 'addressed_invoice_receipts', domain: 'antifraud.addressed-invoice-receipt.v1',
+  scope: scope => [scope.tenantId, scope.organizationReference, scope.senderReference, scope.recipientReference],
+  entryId: row => row.messageId, pageSize: 1, invalidCursor: () => new AddressedInvoiceIntakeError('invalid'),
+}
+const checkoutPolicy: ProtectedDocumentIndexPolicy<InvoiceOwner, CheckoutReceiptIndexEntry> = {
+  collection: 'addressed_checkout_receipts', domain: 'antifraud.addressed-checkout-receipt.v1',
+  scope: owner => [owner.tenantId, owner.organizationReference],
+  entryId: checkoutPairReference, pageSize: 1, invalidCursor: () => new AddressedInvoiceIntakeError('invalid'),
+}
+
+type DeliveryCommit = (scope: DeliveryScope, binding: Binding, completion: DeliveryCompletion) => Promise<Receipt>
+
+function completeDelivery(scope: DeliveryScope, binding: Binding, completion: DeliveryCompletion,
+  stored: DeliveryRecord | undefined, existing: CheckoutReceiptIndexEntry | undefined,
+) {
+  if (!stored || stored.fingerprint !== binding.fingerprint || stored.artifactId !== binding.artifactId
+    || stored.documentReference !== binding.documentReference
+    || !isDeepStrictEqual(stored.invoiceOriginals, binding.invoiceOriginals)) {
+    throw new AddressedInvoiceIntakeError('unavailable')
+  }
+  const receipt = stored.receipt ?? {deliveryReference: 'urn:antifraud:delivery:' + randomUUID(), deliveredAt: new Date().toISOString()}
+  const {tenantId, organizationReference, senderReference, recipientReference} = scope
+  const association = stored.invoiceOriginals && {...stored.invoiceOriginals, artifactId: stored.artifactId,
+    messageId: stored.messageId, scope: {tenantId, organizationReference, senderReference, recipientReference}}
+  if (existing && !isDeepStrictEqual(existing, association)) throw new AddressedInvoiceIntakeError('conflict')
+  return {receipt, record: stored.receipt ? undefined : {...stored, receipt, completion},
+    association: existing ? undefined : association}
+}
+
 export function createFirestoreAddressedInvoiceReceiptRepository(
   firestore: Pick<Firestore, 'collection' | 'runTransaction'>, prefix: string, keys: ProtectedDocumentIndexKeys,
 ) {
-  const ledger = createFirestoreProtectedDocumentIndex<DeliveryScope, DeliveryRecord>(firestore, prefix, keys, {
-    collection: 'addressed_invoice_receipts', domain: 'antifraud.addressed-invoice-receipt.v1',
-    scope: scope => [scope.tenantId, scope.organizationReference, scope.senderReference, scope.recipientReference],
-    entryId: row => row.messageId, pageSize: 1, invalidCursor: () => new AddressedInvoiceIntakeError('invalid'),
+  const ledger = createFirestoreProtectedDocumentIndex(firestore, prefix, keys, deliveryPolicy)
+  const checkouts = createFirestoreProtectedDocumentIndex(firestore, prefix, keys, checkoutPolicy)
+  return createAddressedInvoiceReceiptRepository(ledger, checkouts, (scope, binding, completion) =>
+    firestore.runTransaction(async transaction => {
+      const stored = await ledger.get(scope, binding.messageId, transaction)
+      const existing = binding.invoiceOriginals && await checkouts.get(scope, checkoutPairReference(binding.invoiceOriginals), transaction)
+      const result = completeDelivery(scope, binding, completion, stored, existing)
+      if (result.record) await ledger.setInTransaction(transaction, scope, result.record)
+      if (result.association) await checkouts.setInTransaction(transaction, scope, result.association)
+      return result.receipt
+    }))
+}
+
+export function createVaultAddressedInvoiceReceiptRepository(vault: ProtectedIndexVault, vaultScope: string,
+  keys: ProtectedDocumentIndexKeys,
+) {
+  const ledger = createVaultProtectedDocumentIndex(vault, vaultScope, keys, deliveryPolicy)
+  const checkouts = createVaultProtectedDocumentIndex(vault, vaultScope, keys, checkoutPolicy)
+  return createAddressedInvoiceReceiptRepository(ledger, checkouts, (scope, binding, completion) => {
+    const delivery = ledger.prepare(scope, binding.messageId)
+    const checkout = binding.invoiceOriginals && checkouts.prepare(scope, checkoutPairReference(binding.invoiceOriginals))
+    const addresses = checkout ? [delivery.address, checkout.address] : [delivery.address]
+    return vault.transactVaultDocuments<ProtectedIndexVaultRow, Receipt>(vaultScope + '__documents', addresses, async transaction => {
+      const result = completeDelivery(scope, binding, completion, await delivery.read(transaction), await checkout?.read(transaction))
+      if (result.record) await delivery.write(transaction, result.record)
+      if (result.association && checkout) await checkout.write(transaction, result.association)
+      return result.receipt
+    })
   })
-  const checkouts = createFirestoreProtectedDocumentIndex<InvoiceOwner, CheckoutReceiptIndexEntry>(firestore, prefix, keys, {
-    collection: 'addressed_checkout_receipts', domain: 'antifraud.addressed-checkout-receipt.v1',
-    scope: owner => [owner.tenantId, owner.organizationReference],
-    entryId: checkoutPairReference, pageSize: 1, invalidCursor: () => new AddressedInvoiceIntakeError('invalid'),
-  })
+}
+
+/** Retry unfinished filing while exposing only an authoritative completed delivery and exact checkout binding. */
+function createAddressedInvoiceReceiptRepository(
+  ledger: {record(scope: DeliveryScope, entry: DeliveryRecord): Promise<DeliveryRecord>
+    get(scope: DeliveryScope, id: string): Promise<DeliveryRecord | undefined>},
+  checkouts: {get(owner: InvoiceOwner, id: string): Promise<CheckoutReceiptIndexEntry | undefined>},
+  finish: DeliveryCommit,
+) {
   return {
-    reserve: (scope: DeliveryScope, binding: Binding) => ledger.record(scope, {...binding, senderReference: scope.senderReference, recipientReference: scope.recipientReference}),
-    async finish(scope: DeliveryScope, binding: Binding, completion: DeliveryCompletion) {
-      const receipt = {deliveryReference: 'urn:antifraud:delivery:' + randomUUID(), deliveredAt: new Date().toISOString()}
-      const saved = await ledger.replaceIf(scope,
-        {...binding, senderReference: scope.senderReference, recipientReference: scope.recipientReference, receipt, completion},
-        row => !!row && row.fingerprint === binding.fingerprint && !row.receipt)
-      const completed = saved ?? await ledger.get(scope, binding.messageId)
-      if (completed?.fingerprint !== binding.fingerprint || !completed.receipt) {
-        throw new AddressedInvoiceIntakeError('unavailable')
-      }
-      if (completed.invoiceOriginals) {
-        const {tenantId, organizationReference, senderReference, recipientReference} = scope
-        const association = {...completed.invoiceOriginals, artifactId: completed.artifactId,
-          messageId: completed.messageId, scope: {tenantId, organizationReference, senderReference, recipientReference}}
-        const indexed = await checkouts.record(scope, association)
-        if (!isDeepStrictEqual(indexed, association)) throw new AddressedInvoiceIntakeError('conflict')
-      }
-      return completed.receipt
-    },
+    reserve: (scope: DeliveryScope, binding: Binding) => ledger.record(scope,
+      {...binding, senderReference: scope.senderReference, recipientReference: scope.recipientReference}),
+    finish,
     async findCheckoutReceipt(owner: InvoiceOwner, originals: InvoiceOriginals) {
       const entry = await checkouts.get(owner, checkoutPairReference(originals))
       if (!entry) return undefined

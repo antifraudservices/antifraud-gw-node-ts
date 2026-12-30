@@ -430,7 +430,7 @@ jobs and offline exports. The same source
 must supply an invoice Vault repository for the configured host. The
 Gateway passes its own derived host scope to the Vault-backed originals,
 invoice index, issuance approvals, signing requests, issuer proofs, settlements
-and disclosure grants.
+disclosure grants, addressed delivery receipts and checkout associations.
 The repository must support transactional writes across declared documents
 and ordered cursor reads over protected search attributes. The readiness
 probe checks both the Vault and the named Firestore connection.
