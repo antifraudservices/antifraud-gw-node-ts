@@ -53,6 +53,8 @@ export const invoiceSettlementRecordCapability = 'invoice:settlement:record'
 export class InvoiceSettlementConflictError extends Error {}
 
 type SettlementRecord = Readonly<{id: string; binding: InvoiceSettlementBinding; receipts: readonly SettledInvoiceReceipt[]}>
+type ReceiptBindingRecord = Readonly<{id: string; receipt?: SettledInvoiceReceipt}>
+const receiptBindingsInitialized = 'initialized'
 
 /** Accounts for settled transfers without initiating a payment or modifying invoice originals. */
 export function createFirestoreInvoiceSettlements(
@@ -62,8 +64,40 @@ export function createFirestoreInvoiceSettlements(
   const index = createFirestoreProtectedDocumentIndex<ProofScope, SettlementRecord>(firestore, prefix, keys, {
     collection: 'invoice_settlements', domain: 'antifraud.invoice-settlement.v1',
     scope: owner => [owner.tenantId, owner.organizationReference], entryId: row => row.id,
-    pageSize: 1, invalidCursor: () => new Error('Invalid invoice settlement cursor.'),
+    pageSize: 32, invalidCursor: () => new Error('Invalid invoice settlement cursor.'),
   })
+  const receiptBindings = createFirestoreProtectedDocumentIndex<ProofScope, ReceiptBindingRecord>(firestore, prefix, keys, {
+    collection: 'invoice_settlement_receipt_bindings', domain: 'antifraud.invoice-settlement-receipt-bindings.v1',
+    scope: owner => [owner.tenantId, owner.organizationReference], entryId: row => row.id,
+    pageSize: 1, invalidCursor: () => new Error('Invalid invoice settlement receipt binding cursor.'),
+  })
+
+  function receiptBinding(receipt: SettledInvoiceReceipt): ReceiptBindingRecord {
+    return {id: 'receipt:' + receipt.receiptReference, receipt}
+  }
+
+  function requireSameReceiptBinding(existing: ReceiptBindingRecord | undefined, expected: ReceiptBindingRecord) {
+    if (existing && !isDeepStrictEqual(existing, expected)) {
+      throw new InvoiceSettlementConflictError('The verified receipt is already bound to a different settlement or transfer.')
+    }
+  }
+
+  async function initializeReceiptBindings(owner: ProofScope) {
+    if (await receiptBindings.get(owner, receiptBindingsInitialized)) return
+    // Existing settlements remain readable. Index their recorded transfers before accepting the first new write.
+    let cursor: string | undefined
+    do {
+      const page = await index.list(owner, cursor)
+      for (const row of page.entries) {
+        for (const receipt of row.receipts) {
+          const expected = receiptBinding(receipt)
+          requireSameReceiptBinding(await receiptBindings.record(owner, expected), expected)
+        }
+      }
+      cursor = page.nextCursor
+    } while (cursor)
+    await receiptBindings.record(owner, {id: receiptBindingsInitialized})
+  }
 
   async function authorize(actor: WorkforceActor, reference: string, operation: 'read' | 'record', refresh?: RefreshActor,
     invoiceVersion?: string,
@@ -122,27 +156,34 @@ export function createFirestoreInvoiceSettlements(
       const receipt = verified && normalizeReceipt(binding, verified, receiptReference)
       if (!receipt) return undefined
       const initial = empty(binding)
-      for (let attempt = 0; attempt < 16; attempt++) {
-        const stored = await index.get(binding.owner, initial.id)
+      const expectedReceiptBinding = receiptBinding(receipt)
+      if (!isDeepStrictEqual(await authorize(actor, reference, 'record', refresh, invoiceVersion), binding)) return undefined
+      await initializeReceiptBindings(binding.owner)
+      const recorded = await firestore.runTransaction(async transaction => {
+        if (!isDeepStrictEqual(await authorize(actor, reference, 'record', refresh, invoiceVersion), binding)) return undefined
+        const stored = await index.get(binding.owner, initial.id, transaction)
         const row = currentRecord(stored, initial)
-        if (!isDeepStrictEqual(await authorize(actor, reference, 'record', refresh, invoiceVersion), binding)) return undefined
+        const existingBinding = await receiptBindings.get(binding.owner, expectedReceiptBinding.id, transaction)
         const existing = row.receipts.find(entry => entry.receiptReference === receiptReference)
-        if (existing) {
-          if (!isDeepStrictEqual(existing, receipt)) throw new InvoiceSettlementConflictError('The verified receipt changed.')
-          return summarize(row)
+        if (existing && !isDeepStrictEqual(existing, receipt)) {
+          throw new InvoiceSettlementConflictError('The verified receipt changed.')
         }
-        checkAllocation(row, receipt)
-        const next = {...row, receipts: [...row.receipts, receipt]}
-        const saved = await index.replaceIf(binding.owner, next, current => isDeepStrictEqual(current, stored))
-        if (!saved) continue
-        const readback = await index.get(binding.owner, initial.id)
-        if (!readback?.receipts.some(entry => isDeepStrictEqual(entry, receipt))) {
-          throw new Error('The committed invoice receipt could not be recovered.')
+        requireSameReceiptBinding(existingBinding, expectedReceiptBinding)
+        if (!existing) {
+          checkAllocation(row, receipt)
+          await index.setInTransaction(transaction, binding.owner, {...row, receipts: [...row.receipts, receipt]})
         }
-        if (!isDeepStrictEqual(await authorize(actor, reference, 'record', refresh, invoiceVersion), binding)) return undefined
-        return summarize(currentRecord(readback, initial))
+        if (!existingBinding) await receiptBindings.setInTransaction(transaction, binding.owner, expectedReceiptBinding)
+        return true
+      })
+      if (!recorded) return undefined
+      const readback = await index.get(binding.owner, initial.id)
+      if (!readback?.receipts.some(entry => isDeepStrictEqual(entry, receipt))
+        || !isDeepStrictEqual(await receiptBindings.get(binding.owner, expectedReceiptBinding.id), expectedReceiptBinding)) {
+        throw new Error('The committed invoice receipt could not be recovered.')
       }
-      throw new InvoiceSettlementConflictError('Concurrent invoice settlement changed. Retry the same receipt.')
+      if (!isDeepStrictEqual(await authorize(actor, reference, 'record', refresh, invoiceVersion), binding)) return undefined
+      return summarize(currentRecord(readback, initial))
     },
   }
 }
