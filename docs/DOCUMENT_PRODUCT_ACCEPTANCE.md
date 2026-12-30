@@ -3837,9 +3837,12 @@ through encrypted POST to the same configured Gateway.
 
 Set `ANTIFRAUD_TEST_HEALTH_PROFESSIONAL_BROWSER=true` to run the
 Professional browser case against the same committed invoice. Chromium
-opens the real Professional portal and uses its same-origin invoice API.
-The delegated installation recovers the exact PDF and both linked,
-unsigned FHIR exports. A separate session is denied. After the holder
+opens the Professional invoice review page and uses its original PDF and
+FHIR download controls. The delegated installation recovers the exact PDF
+and both linked, unsigned FHIR exports. The December 30 UTC recheck
+used Professional `efe2bdb8` with the retained emergency Task handoff
+and the synthetic payer. The registered Gateway trace contained encrypted
+submission and result POSTs for the document and settlement operations. A separate session is denied. After the holder
 withdraws the copy-access grant from the patient's Antifraud Personal
 index, the same Professional session can no longer download the patient's
 indexed PDF or derived FHIR representations. The clinic's own issued
@@ -3847,9 +3850,9 @@ invoice and the documents already delivered to the payer are outside this
 grant. The clinic's separately authorized settlement summary remains
 available until the test withdraws the Professional session. The case
 does not change the policy or the payer's claim-specific permissions. This case
-covers browser requests to the Professional BFF with a synthetic session
-authority. An invoice control in the Professional workspace and hosted
-sign-in are separate acceptance work.
+covers the addressed invoice review page with a synthetic session authority.
+Discovery from the encounter workspace and hosted sign-in remain separate
+acceptance work.
 
 Set `ANTIFRAUD_TEST_HEALTH_REGISTERED_SETTLEMENT=true` with the published
 `antifraud-sdk-node-ts@0.11.0` in the authority fixture directory to test both
