@@ -24,6 +24,7 @@ export type FirestoreInvoiceIntakeConfiguration = Readonly<{
   firestore: Pick<Firestore, 'collection' | 'runTransaction'>
   prefix: string
   keys: ProtectedDocumentIndexKeys
+  invoiceIndexRepository?: NonNullable<DocumentServiceSource['invoiceIndexRepository']>
   trust: Pick<Authentication, 'source' | 'recipient' | 'workload' | 'now'> & Readonly<{invoiceSender: SenderTrust}>
   authority: Readonly<{
     tokenAdmissions: Omit<AdmissionAuthority, 'resolveInvoiceSender' | 'now'>
@@ -36,7 +37,7 @@ export type FirestoreInvoiceIntakeConfiguration = Readonly<{
 
 /** Assemble the managed invoice delivery configuration and the trusted enrollment writers using the same protected store. */
 export function createFirestoreInvoiceIntakeProfile({
-  firestore, prefix, keys, trust, authority,
+  firestore, prefix, keys, trust, authority, invoiceIndexRepository,
 }: FirestoreInvoiceIntakeConfiguration) {
   const services = createFirestoreInvoiceDeliveryServices(firestore, prefix, keys, authority.services)
   const destinations = createFirestoreInvoiceDestinations(firestore, prefix, keys, authority.destinations)
@@ -68,7 +69,7 @@ export function createFirestoreInvoiceIntakeProfile({
       directory: {resolveVerifiedRecipient: destinations.resolveVerifiedRecipient},
       resolveProviderLink: authority.resolveProviderLink?.bind(authority),
     },
-    invoiceIndexRepository: createFirestoreInvoiceDocumentIndexRepository(firestore, prefix, keys),
+    invoiceIndexRepository: invoiceIndexRepository ?? createFirestoreInvoiceDocumentIndexRepository(firestore, prefix, keys),
   } satisfies Pick<DocumentServiceSource, 'authentication' | 'addressableInvoiceIntake' | 'invoiceIndexRepository'>
   async function openPortalSourceIssuer({kid, keyVersion, clientId, resolveSession}: PortalIssuerOptions,
     transport?: Parameters<typeof createKmsDocumentAccessTokenSigner>[1]) {

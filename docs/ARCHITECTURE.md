@@ -425,10 +425,14 @@ product surface and the database adapter selects the physical backend.
 
 Confidential Storage owns the protected originals and indexed metadata.
 The Gateway opens its document authority under the configured host scope.
-The Firestore adapter opens the selected database and supplies the protected
-stores and the repository operations for encrypted Communication jobs,
-settlement receipts and offline exports. All three use the configured host
-scope. The document runtime receives the operations from the adapter.
+The deployment source opens the named Firestore database for enrollment,
+grants, jobs, settlement receipts and offline exports. The same source
+must supply an invoice Vault repository for the configured host. The
+Gateway passes its own derived host scope to the Vault-backed originals,
+invoice index, issuance approvals, signing requests and issuer proofs.
+The repository must support transactional writes across declared documents
+and ordered cursor reads over protected search attributes. The readiness
+probe checks both the Vault and the named Firestore connection.
 SOS Gateway's Vault transaction is the reference for atomic publication. The
 offline export uses an equivalent single-document conditional commit through
 the Antifraud document store. The storage address remains bound to the
@@ -468,9 +472,18 @@ during review. The Vault proof repository commits the same verified issuer
 proof for both exact representations in one transaction. The PostgreSQL
 trial registers an ML-DSA-65 signature, checks retries and refuses a partial
 rebinding of the pair. Removing an issuance approval withholds new signing
-while the committed proof remains available. The production authority
-still needs its remaining repositories, including jobs, grants and
-settlement, composed against the selected backend.
+while the committed proof remains available. A second local acceptance test
+starts each configured Gateway profile against the SOS PostgreSQL Vault
+and a separate named Firestore emulator database for its other authorities.
+It runs encrypted signing, verification, the accounting grant lifecycle and
+settlement readback, then checks that the earlier direct invoice collections
+stay empty. This proves the configured code path with synthetic identities.
+Deployment still requires the approved Vault connection and authority for
+each host. The current SOS Firestore Vault does not implement the ordered
+cursor contract needed by the invoice index. Use the tested PostgreSQL Vault
+for this composition until another implementation passes the same contract.
+Jobs, grants and settlement storage still use their existing protected
+Firestore repositories.
 
 The commercial document runtime enables scoped exact-version access. An authenticated application reads
 through the gateway that serves the exact source index. Personal and

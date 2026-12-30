@@ -1,9 +1,11 @@
 // Flow contract: tenant-scoped invoice metadata remains encrypted and discoverable after reopening the Firestore index. Concurrent registration is idempotent, a same-named organization in another tenant stays isolated, and pagination neither loses nor repeats references. Personal and Professional preserve independent protected records even with the same tenant, organization and original. The hosted source assigns the same governed profile to metadata, originals, quotas and token admissions and preserves them across independent clients. The named runtime binds a protected approval to the exact clinic assignment and recipient. The clinic reviews canonical invoice bytes and registers its detached proof through encrypted POST. Withdrawal blocks any further issuance while the issued proof stays verifiable. Readiness queries the selected Firestore profile even before any invoice exists. An enrolled accounting workload reads the exact originals through encrypted grants. Another installation is denied, and revoking one grant stops access to its original while the other remains available. Exact originals verify after reopening, fail under another profile, and are withheld when the enrolled key is withdrawn. The named settlement runtime records a provider-verified patient payment and reimbursement over registered encrypted POST, reopens the resulting balance with a new Firestore client, and never exposes it through a direct Gateway route.
 // The Professional licence authority requires the protected recipient enrollment in its own named database and denies an in-flight destination withdrawal.
-// The named runtime opens the exact Firestore database for each profile, shares that client throughout its authority and reads the protected state back after a restart.
+// The named runtime opens the SOS PostgreSQL Vault repository for each profile and retains the named Firestore client for admissions. Originals, protected invoice metadata, issuance approvals and signature evidence use that Vault on every restart. The superseded invoice metadata collections stay empty.
 import assert from 'node:assert/strict'
 import {once} from 'node:events'
 import {createHash, generateKeyPairSync, randomBytes, randomUUID, sign} from 'node:crypto'
+import {isAbsolute} from 'node:path'
+import {pathToFileURL} from 'node:url'
 import test from 'node:test'
 import {Firestore} from '@google-cloud/firestore'
 import {NodeManagedWallet} from 'antifraud-sdk-node-ts'
@@ -63,6 +65,13 @@ test('retains protected tenant invoice metadata and paginates after a new client
 
 test('the two Test Network profiles retain separate exact invoice records across clients', async t => {
   assert.match(process.env.FIRESTORE_EMULATOR_HOST || '', /^127\.0\.0\.1:[0-9]+$/u)
+  const fixturePath = process.env.ANTIFRAUD_TEST_SOS_POSTGRES_MODULE ?? ''
+  assert.ok(isAbsolute(fixturePath))
+  const {openVault} = await import(pathToFileURL(fixturePath).href)
+  const databaseUrl = new URL(process.env.ANTIFRAUD_TEST_POSTGRES_URL ?? '')
+  assert.equal(databaseUrl.protocol, 'postgresql:')
+  assert.equal(databaseUrl.hostname, '127.0.0.1')
+  const schema = 'invoice_runtime_' + randomUUID().replaceAll('-', '')
   const projectId = 'gudi-isolation-' + randomUUID().slice(0, 8)
   const databaseIds = {personal:'personal-documents-test', professional:'professional-documents-test'}
   const connect = profile => gateway.openFirestoreDocumentStorage({projectId,databaseId:databaseIds[profile]})
@@ -205,9 +214,26 @@ test('the two Test Network profiles retain separate exact invoice records across
       },
     },
   }
-  const compose = (storage, persistence) => gateway.createFirestoreDocumentServiceSource({...options, storage, persistence})
+  const vaults = new Map()
+  async function openProfileVault(storage, persistence) {
+    const vault = await openVault(databaseUrl.href, persistence.vaultScope, schema)
+    vaults.set(storage, vault)
+    return vault
+  }
+  t.after(() => Promise.all([...vaults.values()].map(vault => vault.close())))
+  const vaultFor = storage => vaults.get(storage).repository
+  for (const [storage, persistence] of [[writer, personal], [reader, personal],
+    [professionalClient, professional], [professionalAuthorityClient, professional]]) {
+    await openProfileVault(storage, persistence)
+  }
+  const compose = (storage, persistence, closeInvoiceVault) => gateway.createFirestoreDocumentServiceSource({
+    ...options, storage, persistence, invoiceVault: vaultFor(storage), closeInvoiceVault,
+  })
   assert.throws(() => gateway.createFirestoreDocumentServiceSource({
-    ...options, storage: writer, persistence: personal, invoiceProofs: undefined,
+    ...options, storage: writer, persistence: personal,
+  }), /invoice Vault/u)
+  assert.throws(() => gateway.createFirestoreDocumentServiceSource({
+    ...options, storage: writer, persistence: personal, invoiceVault: vaultFor(writer), invoiceProofs: undefined,
   }), /accounting.*fulfillment/u)
   assert.throws(() => compose(writer, resolveGatewayPersistenceProfile({})), /named.*profile/u)
   assert.throws(() => compose(writer, {...personal, collectionPrefix: professional.collectionPrefix}), /named.*profile/u)
@@ -369,7 +395,11 @@ test('the two Test Network profiles retain separate exact invoice records across
     }, {async openDocuments(_path, _network, persistence) {
       const storage = gateway.openFirestoreDocumentStorage(persistence.documentFirestore)
       assert.equal(storage.client.databaseId, databaseIds[profile])
-      return compose(storage, persistence).source
+      const vault = await openProfileVault(storage, persistence)
+      return compose(storage, persistence, async () => {
+        vaults.delete(storage)
+        await vault.close()
+      }).source
     }})
     try {
       runtime.server.listen(0, '127.0.0.1')
@@ -553,12 +583,30 @@ test('the two Test Network profiles retain separate exact invoice records across
   assert.equal((await verifier.checkForGrant(scope, artifactId, 'uploaded')).status, 'unavailable')
 
   const [personalRows, professionalRows] = await Promise.all(
-    [reader.client.collection(personal.collectionPrefix + 'invoice_document_index').get(),
-      professionalClient.client.collection(professional.collectionPrefix + 'invoice_document_index').get()],
+    [[reader, personal], [professionalClient, professional]].map(([storage, persistence]) =>
+      vaultFor(storage).listContainersInSection(persistence.collectionPrefix + 'documents', 'invoice_document_index')),
   )
-  assert.equal(personalRows.size, 2)
-  assert.equal(professionalRows.size, 1)
-  assert.ok(personalRows.docs.every(row => row.id !== professionalRows.docs[0].id))
+  assert.equal(personalRows.length, 2)
+  assert.equal(professionalRows.length, 1)
+  assert.ok(personalRows.every(row => row.id !== professionalRows[0].id))
+  for (const [storage, persistence] of [[reader, personal], [professionalClient, professional]]) {
+    for (const section of ['invoice_document_index', 'invoice_proofs', 'invoice_issuance_approvals', 'invoice_issuance_requests']) {
+      assert.equal((await storage.client.collection(persistence.collectionPrefix + section).limit(1).get()).empty, true)
+    }
+  }
+  const paginatedOwner = {...scope, organizationReference: 'synthetic-pagination'}
+  const index = first.source.invoiceIndexRepository
+  const paginated = Array.from({length: 26}, (_, number) => ({...personalEntry,
+    artifactId: buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update('indexed invoice ' + number).digest())}))
+  for (const entry of paginated) await index.record(paginatedOwner, entry)
+  const targetIndex = reopened.source.invoiceIndexRepository
+  const page = await targetIndex.list(paginatedOwner)
+  assert.equal(page.entries.length, 25)
+  assert.ok(page.nextCursor)
+  const rest = await targetIndex.list(paginatedOwner, page.nextCursor)
+  assert.equal(rest.entries.length, 1)
+  assert.deepEqual([...page.entries, ...rest.entries].map(entry => entry.artifactId).sort(),
+    paginated.map(entry => entry.artifactId).sort())
   const extra = {...reservation,
     artifactId: buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update('extra original').digest())}
   for (const profile of [personal, professional]) {
