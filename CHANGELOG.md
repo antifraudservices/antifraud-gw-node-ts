@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Pin the published Antifraud Node SDK 0.13.0 for the Gateway runtime and acceptance clients.
+
 - Bound offline invoice chunks at 256 KiB with a larger encrypted reply allowed only for an admitted offline-chunk operation.
 
 - Prepare a version-pinned offline invoice package and serve scoped encrypted chunks with authority revalidation and protected temporary storage.

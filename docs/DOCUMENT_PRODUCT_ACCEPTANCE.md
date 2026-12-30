@@ -4238,6 +4238,27 @@ orderer blocks with validation code 0.
 | `qualification-education-na` | 5 | `bcb92b5c8013793ad6e029e86d66f51c5a71072457db281225d2828828a3cab7` |
 | `identity-global` | 3 | `b6ce5f457c2668fb60ab2fcc43e6a29cbe7eaaf6059fb8522ee69d250d7f14fb` |
 
+Run `261230-utc-015907` repeated the ledger gate with published Antifraud Node SDK
+`0.13.0` from `2d8edc0`. The enrolled Gateway read back all four writes.
+The verifier matched their IDs and validation code 0 in the peer and
+orderer blocks.
+
+| Channel | Block | Committed transaction ID |
+| --- | ---: | --- |
+| `qualification-education-na` | 3 | `863a50f6b3919502d0f9ce68fb02dbe0ec7881f1749facfcadaded9591a5430a` |
+| `qualification-education-na` | 4 | `5ea50a6b683c798107d783f3d26f5ef245cdcf5102cd517150aa83e04c01927d` |
+| `qualification-education-na` | 5 | `b43ee0c34d536607a12c5dfc625af0cfa7738a583cd9f13c3a6ba11861b132e0` |
+| `identity-global` | 3 | `179f78edda1d7d9cfd19b765a95252eb2a6850c0cac7c991a3239c142ace9eca` |
+
+The three Antifraud consumers pin the registry artifact at SDK
+`0.13.0`. The lockfile integrity matched the registry in the Gateway,
+Personal and Professional. The local paid-license browser run recovered
+the originals, printable annex and companion package through the configured
+Gateway and read back the same ERPNext draft on retry. The synthetic
+emergency browsers also completed with the published SDK, including the
+patient's encrypted withdrawal of the clinic's access to the indexed copy
+and the independent settlement authorization.
+
 This evidence covers the local qualification and global identity adapters.
 Deployed Gateway identities, independent regional peer membership, and
 commercial invoice verification have separate acceptance gates.
