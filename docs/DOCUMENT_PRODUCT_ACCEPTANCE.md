@@ -3373,8 +3373,11 @@ read the exact original before withdrawal and received a private 404 after
 withdrawal. The Gateway trace contained only the registered encrypted POST
 exchange. A real ERPNext worker also read back the existing 2.50 CAD Stripe
 Sandbox invoice with its PDF, UBL and separate receipt. Repeating the import
-returned the same draft. This provides partial local ASVS 5.0.0 evidence for
-V8 authorization and V11 protected communication.
+returned the same draft. The grant and withdrawal checks provide partial
+local ASVS 5.0.0 V8 authorization evidence. Signed, encrypted envelopes
+exercise V11 cryptography at the message boundary. The HTTPS-only Gateway
+trace supplies partial V12 secure communication evidence for that
+connection. [OWASP ASVS 5.0.0](https://github.com/OWASP/ASVS/releases/tag/v5.0.0).
 
 **Legacy compatibility path.** On a Gateway configured for registered
 invoice Communications, direct GET on
