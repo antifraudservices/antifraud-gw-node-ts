@@ -9,7 +9,7 @@
 // 8. A requested signed version must match before provider receipt access. Denial leaves the authorized settlement and original PDF unchanged.
 // 9. The healthcare composition submits a synthetic Claim through the actual Professional billing executable, reads back its committed receipt and uses the versioned payer decision for the exact invoice, and exercises both portal handlers against its committed reimbursement and original.
 // 10. The healthcare composition starts with an empty recipient index for this invoice and obtains the two originals and proof through the clinic billing worker. The Claim and invoice charges select the same encounter. A different patient or another encounter for the same patient leaves the recipient index empty.
-// 11. With browser evidence, both workers must use the exact patient, clinic and service request read back after care starts.
+// 11. With browser evidence, both workers must use the exact patient, clinic, service request and independently assigned Encounter.
 // 12. Coinsurance, deductible and out-of-pocket scenarios each cross the same worker and payer boundary on their own encounter, claim and signed invoice.
 // 13. Registered holder and delegated staff recover representations exclusively through encrypted POST. Direct invoice GET cannot disclose evidence.
 // 14. With the Personal browser gate enabled, open the invoice page and download each representation, including the original during payer outage.
@@ -87,6 +87,8 @@ test('reconciles direct payment and reimbursement independently across Gateway c
     assert.ok(billingScope && typeof billingScope === 'object' && !Array.isArray(billingScope))
     assert.equal(billingScope.status, 'in-progress')
     assert.match(billingScope.taskReference, /^Task\/[A-Za-z0-9.-]{1,64}$/u)
+    assert.match(billingScope.encounterReference, /^Encounter\/[A-Za-z0-9.-]{1,64}$/u)
+    assert.notEqual(billingScope.encounterReference.slice('Encounter/'.length), billingScope.taskReference.slice('Task/'.length))
     assert.match(billingScope.subjectReference, /^Patient\/[A-Za-z0-9.-]{1,64}$/u)
     assert.match(billingScope.serviceRequestReference, /^ServiceRequest\/[A-Za-z0-9.-]{1,64}$/u)
     assert.match(billingScope.clinicReference, /^Organization\/[A-Za-z0-9.-]{1,64}$/u)
@@ -185,7 +187,7 @@ test('reconciles direct payment and reimbursement independently across Gateway c
   })
   const clinical = billingScope ? {
     patient: billingScope.subjectReference, provider: billingScope.clinicReference,
-    encounter: billingScope.taskReference.replace(/^Task\//u, 'Encounter/'), serviceRequest: billingScope.serviceRequestReference,
+    encounter: billingScope.encounterReference, serviceRequest: billingScope.serviceRequestReference,
   } : {patient: 'Patient/synthetic', provider: 'Organization/clinic', encounter: 'Encounter/synthetic-closed',
     serviceRequest: 'ServiceRequest/synthetic-emergency-request'}
   const readHealthAdjudications = new Map()
@@ -207,6 +209,7 @@ test('reconciles direct payment and reimbursement independently across Gateway c
       })
       assert.equal(payerJourney.claimReceipt.claimReference, 'Claim/received-' + scenario)
       assert.equal(payerJourney.claimReceipt.versionId, '1')
+      assert.equal(payerJourney.claimEncounterReference, encounterScope.encounter)
       assert.equal(payerJourney.claimSubmissionCount, 1)
       const allocated = await payerJourney.readSettlement(binding(invoiceReference))
       assert.equal(allocated?.ownerResponsibilityMinor, adjudicatedOwnerMinor)

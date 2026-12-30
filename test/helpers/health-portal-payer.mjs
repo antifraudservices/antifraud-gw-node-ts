@@ -148,5 +148,6 @@ export async function openHealthPortalPayer(t, {fixtureRoot, invoice, isAvailabl
   })
   const decision = {adjudicationReference: invoice.adjudicationReference, responseId: decisionId, versionId: '1',
     expected: {claim: claimReceipt.claimReference, patient, insurer}, bearerToken, invoiceBinding: invoice, isCurrent: async () => true}
-  return {claimReceipt, claimSubmissionCount, readSettlement: candidate => readPayerInvoiceSettlement(payer, candidate, decision)}
+  return {claimReceipt, claimSubmissionCount, claimEncounterReference: received.item[0].encounter[0].reference,
+    readSettlement: candidate => readPayerInvoiceSettlement(payer, candidate, decision)}
 }
