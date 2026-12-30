@@ -14,6 +14,7 @@
 // 12. With the SDK candidate, confirm a manual invoice upload on its POST and deny a subsequent direct GET.
 // 13. An enrolled owner reads a bounded invoice page by encrypted POST. The same source cannot use direct GET and a withdrawn or foreign session cannot recover the reply.
 // 14. With the Antifraud portal candidates, start both real Next.js apps and read the signed PDF, UBL and receipt in Chromium. With registered invoice paging enabled, the BFF uses only encrypted POST for the index, proof and original bytes. A foreign tenant and a withdrawn session cannot reuse the download.
+// 15. An enrolled invoice writer submits the maximum-size PDF as a DIDComm attachment. The protected vault and index retain the exact bytes once, a foreign source or withdrawn writer cannot recover the receipt, and the direct upload route refuses the invoice.
 
 import assert from 'node:assert/strict'
 import {execFileSync, spawn} from 'node:child_process'
@@ -29,7 +30,7 @@ import test from 'node:test'
 import {pathToFileURL} from 'node:url'
 import {Firestore} from '@google-cloud/firestore'
 import {PDFDocument} from 'pdf-lib'
-import {buildSha3_384EvidenceContentIdFromDigest} from 'antifraud-data-utils-ts'
+import {buildDidCommInlineBinaryAttachment, buildSha3_384EvidenceContentIdFromDigest} from 'antifraud-data-utils-ts'
 import {verifyPinnedDetachedJws} from 'antifraud-data-utils-ts/clearing-house'
 import {CryptographyService} from 'antifraud-data-utils-ts/cryptography'
 import * as gateway from '../dist/index.js'
@@ -49,6 +50,7 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
   const verifyUploadPost = process.env.ANTIFRAUD_TEST_VERIFY_UPLOAD_POST === 'true'
   if (verifyUploadPost) assert.ok(!chRoot && process.env.ANTIFRAUD_TEST_NODE_SDK_CANDIDATE)
   const registeredInvoiceIndex = process.env.ANTIFRAUD_TEST_REGISTERED_INVOICE_INDEX === 'true'
+  const registeredInvoiceUpload = process.env.ANTIFRAUD_TEST_REGISTERED_INVOICE_UPLOAD === 'true'
   const runAccounting = process.env.ANTIFRAUD_TEST_REAL_ERPNEXT === 'true'
   const zeroCheckout = process.env.ANTIFRAUD_TEST_ZERO_SANDBOX_CHECKOUT === 'true'
   const checkoutBundlePath = process.env.ANTIFRAUD_TEST_ZERO_CHECKOUT_INVOICE_BUNDLE
@@ -210,10 +212,10 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
     const actor = bearer === 'buyer' ? current : bearer === 'foreign' ? foreign : undefined
     if (!actor) return
     return {actor, clientId: client, enrollmentVersion,
-      async open(encrypted, at) {
+      async open(encrypted, at, maximumEnvelopeBytes = 128 * 1024) {
         return openVerifiedDidCommCommunicationBatch(encrypted, {sender: from, recipient: to, audience, clientId: client,
           messageType, now: at, senderSigningKey: senderSigning.publicJWKey, recipientKeyId: receiver.publicJWKey.kid,
-          maximumEnvelopeBytes: 128 * 1024, maximumLifetimeSeconds: 120}, {
+          maximumEnvelopeBytes, maximumLifetimeSeconds: 120}, {
           verifyJws: cryptography.verifyJws.bind(cryptography),
           async decryptForRecipient(envelope) {return (await cryptography.decryptJwe(envelope,
             {...receiver.publicJWKey, dBytes: receiver.secretKeyBytes})).decryptedBytes},
@@ -231,7 +233,7 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
   const gatewayRequests = []
   const tokenIssuer = 'https://issuer.example.invalid/'
   const tokenAudience = 'https://gateway.example.invalid/document-source'
-  const tokenKeys = chRoot && generateKeyPairSync('rsa', {modulusLength: 2048})
+  const tokenKeys = (chRoot || registeredInvoiceUpload) && generateKeyPairSync('rsa', {modulusLength: 2048})
   const professionalRecipient = {tenantId: 'tenant:professional', organizationReference: 'org:clinic',
     employeeReference: 'employee:clinic', roleReference: 'role:clinician',
     assignmentReference: 'assignment:clinic', installationReference: 'installation:clinical'};
@@ -254,26 +256,37 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
   }
   const buyerCredential = issueToken('buyer')
   const foreignCredential = issueToken('foreign')
+  const uploadCredential = issueToken('buyer', tokenAudience, 'document:register')
+  const foreignUploadCredential = issueToken('foreign', tokenAudience, 'document:register')
   const professionalCredential = issueToken('professional', recipientAudience, 'document:retrieve')
   const workloadScope = 'document:discover-invoices document:verify-invoices document:retrieve-invoices'
   const erpCredential = issueToken('erp', workloadAudience, workloadScope)
   const otherInstallationCredential = issueToken('different-installation', workloadAudience, workloadScope)
   const uploadedFiles = new Map()
+  let putCount = 0
   async function listen(database) {
     const jobs = new gateway.FirestoreInvoiceCommunicationJobs(database, prefix)
     let runtime
     let handler
     if (tokenKeys) {
       const jwks = {keys: [{...tokenKeys.publicKey.export({format: 'jwk'}), kid: 'oauth-source', alg: 'RS256'}]}
-      const artifacts = {
-        async put() {assert.fail('Invoice verification cannot write an original.')},
+      const artifactsForTenant = tenantId => ({
+        async put(file) {
+          assert.ok(registeredInvoiceUpload)
+          putCount++
+          uploadedFiles.set(tenantId + '/' + file.artifactId, file)
+          return {artifactId: file.artifactId, objectName: 'synthetic-object', byteCount: file.bytes.byteLength}
+        },
         async get(artifactId) {
+          const uploaded = uploadedFiles.get(tenantId + '/' + artifactId)
+          if (uploaded) return uploaded
           if (artifactId === checkoutId) return {bytes: checkoutReceipt, mediaType: 'application/json', fileName: 'payment.json'}
           const file = [...files, ordinaryFile].find(item => hash(item.bytes) === artifactId)
           if (!file) throw new gateway.ConfidentialArtifactMissingError()
           return file
         },
-      }
+      })
+      const artifacts = artifactsForTenant(buyer.tenantId)
       runtime = await gateway.createConfiguredAntifraudServer({
         ANTIFRAUD_RUNTIME: 'documents', ANTIFRAUD_NETWORK_KIND: 'local-network',
         ANTIFRAUD_TEST_NETWORK_ENABLED: 'true', ANTIFRAUD_DOCUMENT_SOURCE_MODULE: '/trusted/invoice-communications.mjs',
@@ -290,6 +303,7 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
           },
           invoiceIndexRepository: repository, invoiceProofs,
           invoiceCommunications: {firestore: database, prefix, ...(registeredInvoiceIndex ? {indexReads: true} : {}),
+            ...(registeredInvoiceUpload ? {invoiceUploads: true} : {}),
             async resolveEnrollment(binding, actor) {
               const enrollment = await authenticate(binding.subject)
               assert.equal(actor.tenantId, enrollment.actor.tenantId)
@@ -305,7 +319,7 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
             async reserve() {assert.fail('Invoice verification cannot reserve delivery.')},
             async finish() {assert.fail('Invoice verification cannot finish delivery.')},
           }},
-          artifacts, artifactsForTenant: () => artifacts,
+          artifacts, artifactsForTenant,
           disclosureRepository: gateway.createFirestoreDocumentDisclosureRepository(database, prefix, disclosureKeys),
           async recordWorkloadAccess(event) {assert.ok(event.actor.installationReference.startsWith('installation:'))},
           linkedDocuments: new gateway.LinkedDocumentManager({repository: new gateway.InMemoryLinkedDocumentRepository(),
@@ -911,6 +925,56 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
     assert.equal((await restarted.post(retrieve,encrypted,foreignCredential)).status,404)
     current = {...buyer,active:false}
     assert.equal((await restarted.post(retrieve,encrypted)).status,404)
+  })
+
+  if (registeredInvoiceUpload) await t.test('files and verifies a maximum-size original through registered HTTPS POST', async () => {
+    current = buyer
+    const original = Buffer.concat([pdfBytes, Buffer.alloc(2 * 1024 * 1024 - pdfBytes.length, 32)])
+    const digest = createHash('sha3-384').update(original).digest()
+    const artifactId = buildSha3_384EvidenceContentIdFromDigest(digest)
+    const classification = 'https://schema.org/Invoice'
+    const attachmentId = 'invoice-upload-original'
+    const attachment = buildDidCommInlineBinaryAttachment({id: attachmentId, mediaType: 'application/pdf', bytes: original})
+    const fileName = 'invoice.pdf'
+    const document = {
+      manifest: {id: 'urn:manifest:registered-invoice-upload', name: 'Invoice', additionalType: classification, version: '1'},
+      documents: [{id: 'urn:document:registered-invoice-upload', name: 'Invoice', additionalType: classification, version: '1',
+        attachment: {id: attachmentId, mediaType:'application/pdf', contentSize:original.length,
+          contentUrl:'/v1/confidential-artifacts/' + artifactId, digestAlgorithm:'sha3-384',
+          digest:digest.toString('base64'), contentId:artifactId}}],
+    }
+    const message = structuredClone(payload)
+    message.id = message.jti = 'registered-invoice-upload'
+    message.body.data[0].relationships.attachments = {data: [{type: 'Attachment', id: attachmentId}]}
+    message.attachments[0].data.json.data = [{type: 'InvoiceIndex', id: 'invoices', meta: {
+      request: {operation: 'upload-indexed-invoice', method: 'POST'}, document, fileName,
+    }}]
+    message.attachments.push(attachment)
+    const encrypted = await encrypt(await signRequest(message), sender, receiver)
+    assert.ok(encrypted.length > 2 * 1024 * 1024)
+    assert.equal((await restarted.post(submit, encrypted, buyerCredential)).status, 400)
+    const accepted = await restarted.post(submit, encrypted, uploadCredential)
+    assert.equal(accepted.status, 202)
+    assert.equal((await restarted.post(submit, encrypted, uploadCredential)).status, 202)
+    const result = await restarted.post(retrieve, encrypted, uploadCredential)
+    assert.equal(result.status, 200)
+    const opened = await cryptography.decryptJwe(JSON.parse(result.body).response,
+      {...sender.publicJWKey,dBytes:sender.secretKeyBytes})
+    const reply = Buffer.from(opened.decryptedBytes).toString()
+    assert.equal(await cryptography.verifyJws(reply, gatewaySigning.publicJWKey),true)
+    const {payload: receipt} = cryptography.parseCompactJws(reply)
+    assert.equal(receipt.inReplyTo, message.id)
+    assert.deepEqual(receipt.results[0].upload.originalReadback, {artifactId, byteCount: original.length})
+    assert.deepEqual(receipt.results[0].upload.indexEntry, await index.exactEntry(buyer, artifactId))
+    assert.deepEqual(Buffer.from(uploadedFiles.get(buyer.tenantId + '/' + artifactId).bytes), original)
+    assert.equal((await restarted.post(retrieve, encrypted, foreignUploadCredential)).status, 404)
+    const direct = await restarted.wire('/v1/confidential-artifacts', {method:'POST', headers:{
+      authorization:'Bearer ' + uploadCredential, 'content-type':'application/json',
+    }, body:JSON.stringify({document, fileName, attachment})})
+    assert.equal(direct.status, 404)
+    current = {...buyer, active:false}
+    assert.equal((await restarted.post(retrieve, encrypted, uploadCredential)).status, 404)
+    assert.equal(putCount, 1)
   })
 
 })

@@ -75,6 +75,7 @@ export type DocumentServiceSource = Readonly<{
     settlements?: true
     receiptRecording?: true
     indexReads?: true
+    invoiceUploads?: true
     sectionReads?: true
     sectionUploads?: true
     resolveEnrollment(binding: DocumentAccessTokenBinding, actor: WorkforceActor): Promise<RegisteredInvoiceCommunicationEnrollment | undefined>
@@ -283,6 +284,9 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
         findCheckoutReceipt: intake?.repository.findCheckoutReceipt?.bind(intake.repository),
       })
       : undefined
+    if (communicationSource?.invoiceUploads && (!invoiceIndex || !artifactsForTenant)) {
+      throw new Error('Registered invoice uploads require a tenant-scoped invoice index and original store.')
+    }
     if (communicationSource?.sectionUploads && !communicationSource.sectionReads) {
       throw new Error('Registered section uploads require the registered section profile.')
     }
@@ -344,6 +348,8 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
       jobs: new FirestoreInvoiceCommunicationJobs(communicationSource.firestore, communicationSource.prefix),
       verification: invoiceProofVerification,
       invoiceIndex: communicationSource.indexReads ? invoiceIndex : undefined,
+      invoiceUploads: communicationSource.invoiceUploads && invoiceIndex && artifactsForTenant
+        ? {index: invoiceIndex, artifactsForTenant, admitDocumentUpload} : undefined,
       settlements: communicationSource.settlements ? invoiceSettlements : undefined,
       settlementRecording: communicationSource.receiptRecording ? invoiceSettlements : undefined,
       sections: communicationSource.sectionReads ? sectionIndex : undefined,
@@ -352,7 +358,7 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
         const authorization = await auth.resolveSourceAuthorization(credential)
         if (!authorization || !canUseRegisteredInvoiceSource(authorization.actor,
           communicationSource.settlements === true, communicationSource.receiptRecording === true,
-          communicationSource.sectionReads === true, communicationSource.sectionUploads === true)) {
+          communicationSource.sectionReads === true, communicationSource.sectionUploads === true, communicationSource.invoiceUploads === true)) {
           return undefined
         }
         const {actor, binding} = authorization

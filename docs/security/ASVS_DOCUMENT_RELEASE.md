@@ -276,6 +276,14 @@ matching index entry, and a withdrawn session lost index and receipt access.
 This adds local evidence for ASVS 5.0.0 V8.2.2 and V8.3.1.
 [Registered invoice HTTPS composition](../../test/firestore-invoice-communication-http.emulator.mjs)
 
+The registered manual upload composition filed a 2 MiB invoice PDF through
+real HTTPS and the Firestore Communication job store. It confirmed the exact
+tenant-scoped original, replayed the request without a duplicate write, and
+denied a foreign tenant, a source without the write scope, and the withdrawn
+writer. The configured Gateway denied direct invoice upload on the registered
+profile. This adds local evidence for ASVS 5.0.0 V8.2.2 and V8.3.1.
+[Registered invoice HTTPS composition](../../test/firestore-invoice-communication-http.emulator.mjs)
+
 The registered Chromium runs exercised the real Antifraud Personal and
 Professional BFFs, then matched the downloaded PDF, UBL and receipt to the
 stored bytes. A foreign tenant and a withdrawn BFF session could not reuse

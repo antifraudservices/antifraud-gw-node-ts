@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Accept manual invoice originals through registered encrypted Communications, confirm the exact tenant-scoped original and index entry, and disable direct invoice upload on that profile.
+
 - Verify encrypted invoice index paging from both real Antifraud portals and require a POST-only Gateway trace on the registered profile.
 
 - Add registered encrypted invoice index paging and disable the direct list GET when the registered paging profile is enabled.
