@@ -20,6 +20,40 @@ signers, storage scopes and credentials according to the environment
 governance. The Kubernetes account names and mounted files alone
 provide no evidence of Fabric membership or transaction authority.
 
+### Google Cloud workload identity on OVH
+
+The renderer can use the same Google federation paths as the SOS and UHC
+Gateways on OVH. Pass the approved Google provider resource and, when the
+deployment uses service account impersonation, its dedicated Google service
+account. Run this separately for each profile with its own enrollment.
+
+```sh
+node deploy/test-network/render-documents.mjs \
+  --google-federation "$APPROVED_PERSONAL_PROVIDER_RESOURCE" \
+  --google-service-account "$APPROVED_PERSONAL_SERVICE_ACCOUNT" \
+  personal "$GATEWAY_IMAGE_BY_DIGEST" "$SCANNER_IMAGE_BY_DIGEST"
+```
+
+The provider resource is `projects/PROJECT_NUMBER/locations/global/workloadIdentityPools/POOL_ID/providers/PROVIDER_ID`.
+The generated ConfigMap contains an external account configuration. It contains
+no private key. Only the Gateway mounts the time-limited projected token at
+`/var/run/google-federation/token` and uses its ADC file at
+`/etc/google-federation/adc.json`. Automatic Kubernetes API token mounting
+stays disabled, including for the scanner sidecar. Omitting the federation
+flags preserves profiles whose private module supplies another approved
+credential source.
+
+The cloud provider must trust the OVH issuer and its current public signing
+keys. Bind access to the exact `system:serviceaccount:NAMESPACE:NAME` subject
+for that Gateway and grant only its required data and signing permissions.
+This rendering does not provision IAM, the registry pull credential, Fabric
+membership or the private document source. Confirm a real token exchange and
+authorized Firestore and KMS operations from the enrolled workload before
+counting the cloud identity as verified.
+[Google Cloud Kubernetes workload federation](https://docs.cloud.google.com/iam/docs/workload-identity-federation-with-kubernetes)
+
+### Document authority
+
 The private module can return the `source` from
 `createFirestoreDocumentServiceSource`. Pass through the Gateway's
 `persistence` argument. The helper binds invoice metadata, originals,

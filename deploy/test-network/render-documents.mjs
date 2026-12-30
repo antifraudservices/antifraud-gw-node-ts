@@ -1,14 +1,53 @@
 import {spawnSync} from 'node:child_process'
 import {isAbsolute} from 'node:path'
+import {parseArgs} from 'node:util'
 import {documentSourceEntry, immutableImageReference} from './render-document-image.mjs'
 
 const profiles = ['personal', 'professional']
 const socketDirectory = '/run/antifraud-scanner'
 const socketPath = socketDirectory + '/clamd.sock'
 const port = 8080
+const federationProvider = /^projects\/[0-9]+\/locations\/global\/workloadIdentityPools\/[a-z][a-z0-9-]{3,31}\/providers\/[a-z][a-z0-9-]{3,31}$/u
+const googleServiceAccount = /^[a-z][a-z0-9-]{4,28}[a-z0-9]@[a-z][a-z0-9-]{4,28}[a-z0-9]\.iam\.gserviceaccount\.com$/u
+
+function renderGoogleFederation(metadata, {provider, serviceAccount} = {}) {
+  if (typeof provider !== 'string' || !federationProvider.test(provider)
+    || (serviceAccount !== undefined && (typeof serviceAccount !== 'string' || !googleServiceAccount.test(serviceAccount)))) {
+    throw new TypeError('Google workload federation requires a canonical provider resource and optional service account email.')
+  }
+  const name = metadata.name + '-google-federation'
+  const configPath = '/etc/google-federation'
+  const tokenPath = '/var/run/google-federation'
+  const audience = '//iam.googleapis.com/' + provider
+  const configuration = {apiVersion: 'v1', kind: 'ConfigMap', metadata: {...metadata, name}, data: {
+    'adc.json': JSON.stringify({
+      type: 'external_account', audience, subject_token_type: 'urn:ietf:params:oauth:token-type:jwt',
+      token_url: 'https://sts.googleapis.com/v1/token',
+      credential_source: {file: tokenPath + '/token', format: {type: 'text'}},
+      ...(serviceAccount ? {service_account_impersonation_url:
+        'https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/' + serviceAccount + ':generateAccessToken'} : {}),
+    }),
+  }}
+  return {
+    configuration,
+    env: {name: 'GOOGLE_APPLICATION_CREDENTIALS', value: configPath + '/adc.json'},
+    volumes: [
+      {name: 'ovh-gcp-credentials', configMap: {name}},
+      {name: 'ovh-gcp-token', projected: {defaultMode: 0o440, sources: [
+        {serviceAccountToken: {path: 'token', audience: 'https:' + audience, expirationSeconds: 3600}},
+      ]}},
+    ],
+    mounts: [
+      {name: 'ovh-gcp-credentials', mountPath: configPath, readOnly: true},
+      {name: 'ovh-gcp-token', mountPath: tokenPath, readOnly: true},
+    ],
+  }
+}
 
 /** Render only. An operator applies the output after the local and deployment gates pass. */
-export function renderDocumentTestNetwork(profile, {gatewayImage, scannerImage, sourceModule = documentSourceEntry}) {
+export function renderDocumentTestNetwork(profile, {
+  gatewayImage, scannerImage, sourceModule = documentSourceEntry, googleFederation,
+}) {
   if (!profiles.includes(profile)) throw new TypeError('Unsupported Antifraud Test Network profile.')
   if (![gatewayImage, scannerImage].every(image => typeof image === 'string' && immutableImageReference.test(image))) {
     throw new TypeError('Gateway and scanner images require an immutable SHA-256 digest.')
@@ -22,6 +61,7 @@ export function renderDocumentTestNetwork(profile, {gatewayImage, scannerImage, 
   const namespace = 'gw-' + name + '-staging'
   const labels = {'app.kubernetes.io/name': name, 'app.kubernetes.io/component': 'document-gateway'}
   const metadata = {name, namespace, labels}
+  const federation = googleFederation === undefined ? undefined : renderGoogleFederation(metadata, googleFederation ?? undefined)
   const scannerConfig = name + '-scanner'
   const enrollmentPath = '/run/antifraud/enrollment'
   const securityContext = {
@@ -37,9 +77,11 @@ export function renderDocumentTestNetwork(profile, {gatewayImage, scannerImage, 
     ANTIFRAUD_DOCUMENT_SCAN_SOCKET: socketPath,
     ANTIFRAUD_ENROLLMENT_DIR: enrollmentPath,
   }).map(([name, value]) => ({name, value}))
+  if (federation) env.push(federation.env)
   const scannerSocket = {name: 'scanner-socket', mountPath: socketDirectory}
   return {apiVersion: 'v1', kind: 'List', items: [
     {apiVersion: 'v1', kind: 'ServiceAccount', metadata, automountServiceAccountToken: false},
+    ...(federation ? [federation.configuration] : []),
     {apiVersion: 'v1', kind: 'ConfigMap', metadata: {...metadata, name: scannerConfig}, data: {
       'clamd.conf': [
         'Foreground yes', 'LocalSocket ' + socketPath, 'LocalSocketMode 660',
@@ -69,6 +111,7 @@ export function renderDocumentTestNetwork(profile, {gatewayImage, scannerImage, 
             volumeMounts: [
               {...scannerSocket, readOnly: true},
               {name: 'enrollment', mountPath: enrollmentPath, readOnly: true},
+              ...(federation?.mounts ?? []),
             ]},
           {name: 'scanner', image: scannerImage, securityContext,
             command: ['clamd'], args: ['--config-file=/etc/antifraud-scanner/clamd.conf'],
@@ -80,6 +123,7 @@ export function renderDocumentTestNetwork(profile, {gatewayImage, scannerImage, 
           {name: 'scanner-socket', emptyDir: {}},
           {name: 'scanner-tmp', emptyDir: {}},
           {name: 'scanner-config', configMap: {name: scannerConfig}},
+          ...(federation?.volumes ?? []),
         ],
       }},
     }},
@@ -117,14 +161,22 @@ export async function preflightDocumentTestNetwork(profile, images, runKubectl) 
 }
 
 if (import.meta.main) {
-  const args = process.argv.slice(2)
-  const preflight = args[0] === '--preflight'
-  const context = preflight ? args[1] : undefined
-  const [profile, gatewayImage, scannerImage, sourceModule, ...extra] = preflight ? args.slice(2) : args
-  if (extra.length || (preflight && (!context || context.startsWith('-')))) {
-    throw new TypeError('Use: render-documents.mjs [--preflight CONTEXT] PROFILE GATEWAY_IMAGE SCANNER_IMAGE [SOURCE_MODULE]')
+  const {values, positionals} = parseArgs({allowPositionals: true, options: {
+    preflight: {type: 'string'},
+    'google-federation': {type: 'string'},
+    'google-service-account': {type: 'string'},
+  }})
+  const context = values.preflight
+  const preflight = context !== undefined
+  const [profile, gatewayImage, scannerImage, sourceModule, ...extra] = positionals
+  const provider = values['google-federation']
+  const serviceAccount = values['google-service-account']
+  if (extra.length || (preflight && (!context || context.startsWith('-'))) ||
+    (serviceAccount !== undefined && provider === undefined)) {
+    throw new TypeError('Use: render-documents.mjs [--preflight CONTEXT] [--google-federation PROVIDER [--google-service-account EMAIL]] PROFILE GATEWAY_IMAGE SCANNER_IMAGE [SOURCE_MODULE]')
   }
-  const images = {gatewayImage, scannerImage, sourceModule}
+  const images = {gatewayImage, scannerImage, sourceModule,
+    ...(provider === undefined ? {} : {googleFederation: {provider, serviceAccount}})}
   const output = preflight
     ? await preflightDocumentTestNetwork(profile, images, (command, input) => {
       const result = spawnSync('kubectl', ['--context=' + context, '--request-timeout=15s', ...command],

@@ -1,4 +1,4 @@
-// Flow contract: render the two isolated document gateways with immutable inputs. Verify the prerequisites in their exact namespaces and submit only a server dry run. A successful dry run with missing enrollment stays incomplete. Rendering and preflight persist no cluster resources.
+// Flow contract: render the two isolated document gateways with immutable inputs. Project a Google federation token only to the selected Gateway, using its own service account and a matching code-only ADC configuration. Verify the prerequisites in their exact namespaces and submit only a server dry run. A successful dry run with missing enrollment stays incomplete. Rendering and preflight persist no cluster resources.
 import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
 import test from 'node:test'
@@ -6,6 +6,52 @@ import test from 'node:test'
 const gatewayImage = 'registry.example/antifraud/documents@sha256:' + 'a'.repeat(64)
 const scannerImage = 'registry.example/security/clamd@sha256:' + 'b'.repeat(64)
 const sourceModule = '/app/deployment/documents.mjs'
+
+test('uses the existing OVH credential mount contract without exposing the token to the scanner', async () => {
+  const {renderDocumentTestNetwork} = await import('../deploy/test-network/render-documents.mjs')
+  const provider = 'projects/123456789/locations/global/workloadIdentityPools/ovh-test/providers/k3s-ovh'
+  const serviceAccount = 'documents-runtime@example-project.iam.gserviceaccount.com'
+  const credentialFiles = []
+  for (const profile of ['personal', 'professional']) {
+    const {items} = renderDocumentTestNetwork(profile, {gatewayImage,scannerImage,
+      googleFederation: {provider, serviceAccount}})
+    const pod = items.find(item=>item.kind==='Deployment').spec.template.spec
+    const adc = items.find(item=>item.kind==='ConfigMap' && item.data['adc.json'])
+    assert.ok(adc)
+    assert.equal(adc.metadata.namespace, 'gw-antifraud-'+profile+'-staging')
+    credentialFiles.push(adc.metadata.name)
+    assert.deepEqual(JSON.parse(adc.data['adc.json']), {
+      type:'external_account', audience:'//iam.googleapis.com/'+provider,
+      subject_token_type:'urn:ietf:params:oauth:token-type:jwt', token_url:'https://sts.googleapis.com/v1/token',
+      credential_source:{file:'/var/run/google-federation/token',format:{type:'text'}},
+      service_account_impersonation_url:'https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/'+serviceAccount+':generateAccessToken',
+    })
+    assert.equal(pod.serviceAccountName,'antifraud-'+profile)
+    assert.equal(pod.automountServiceAccountToken,false)
+    const token = pod.volumes.find(volume=>volume.name==='ovh-gcp-token')
+    assert.deepEqual(token.projected.sources,[{serviceAccountToken:{
+      path:'token',audience:'https://iam.googleapis.com/'+provider,expirationSeconds:3600,
+    }}])
+    const [gateway,scanner] = pod.containers
+    assert.ok(gateway.env.some(entry=>entry.name==='GOOGLE_APPLICATION_CREDENTIALS' &&
+      entry.value==='/etc/google-federation/adc.json'))
+    assert.ok(gateway.volumeMounts.some(mount=>mount.name===token.name && mount.readOnly))
+    assert.ok(gateway.volumeMounts.some(mount=>mount.name==='ovh-gcp-credentials' && mount.readOnly))
+    assert.ok(scanner.volumeMounts.every(mount=>!mount.name.startsWith('ovh-gcp-')))
+  }
+  assert.equal(new Set(credentialFiles).size,2)
+})
+
+test('refuses external URLs and mismatched federation input, preserving the existing mounted-authority mode', async () => {
+  const {renderDocumentTestNetwork} = await import('../deploy/test-network/render-documents.mjs')
+  const options = {gatewayImage,scannerImage}
+  for (const googleFederation of [{provider:'https://example.invalid/token'}, {provider:''},
+    {provider:'projects/123/locations/global/workloadIdentityPools/ovh-test/providers/k3s-ovh',serviceAccount:'bad/example'}]) {
+    assert.throws(()=>renderDocumentTestNetwork('personal',{...options,googleFederation}),/Google workload federation/u)
+  }
+  const {items} = renderDocumentTestNetwork('personal', options)
+  assert.ok(items.every(item=>!item.data?.['adc.json']))
+})
 
 test('requires the exact target and both named secrets independently of the server dry run', async () => {
   const {preflightDocumentTestNetwork} = await import('../deploy/test-network/render-documents.mjs')
