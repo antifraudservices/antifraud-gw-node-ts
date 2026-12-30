@@ -6,18 +6,18 @@
 // 5. A substituted envelope, a foreign scope and a revoked assignment cannot retrieve the committed invoice evidence.
 // 6. Discover the current signed version over encrypted POST without a prior version. A changed receipt binding or foreign organization withholds it. With the packed SDK candidate, use only encrypted POST to recover the complete multi-chunk PDF, UBL and receipt. Revoke during PDF retrieval and verify no partial response.
 // 7. With the configured Gateway, signed OAuth source tokens, CH Personal checkout and packed SOS SDK, exercise the normal portal PDF and FHIR routes with the registered authority.
-// 8. Bind CH Professional and the accounting workload to separate persisted grants and registered custody. Reuse the actual delegated routes and the ERPNext worker, deny a different installation or withdrawn grant, and keep plaintext originals off the Gateway HTTP transport. Direct legacy proof, file and receipt GETs fail for the same authorized worker.
+// 8. Bind CH Professional and the accounting workload to separate persisted grants and registered custody. Reuse the actual delegated routes and the ERPNext worker, verify that both health projections preserve the invoice total and currency, deny a different installation or withdrawn grant, and keep plaintext originals off the Gateway HTTP transport. Direct legacy proof, file and receipt GETs fail for the same authorized worker.
 // 9. With an exact paid SOS Gateway collection, leave the provider-confirmed PDF, UBL and receipt unchanged through signing, disclosure and ERPNext import.
-// 9. Repeat with a zero-EUR sandbox Checkout fixture and preserve the no-payment-required receipt through the real ERP.
-// 10. With the Professional licence worker candidate, finish a filed licence order only after the registered buyer reads the exact PDF, UBL and checkout receipt. A withdrawn buyer read withholds confirmation.
-// 11. The clinic emergency worker reads the filed PDF and UBL through registered recipient custody and withholds confirmation on revocation.
-// 12. With the SDK candidate, confirm a manual invoice upload on its POST and deny a subsequent direct GET.
-// 13. An enrolled owner reads a bounded invoice page by encrypted POST. The same source cannot use direct GET and a withdrawn or foreign session cannot recover the reply.
-// 14. Start both real Antifraud portals. In Chromium, read the signed PDF, UBL and receipt, file and download fresh PDF and XML originals, and confirm the exact protected bytes. With registered invoice paging enabled, the BFF uses only encrypted POST for the index, proof and original bytes. A foreign tenant and a withdrawn session cannot reuse the download.
-// 15. An enrolled invoice writer submits the maximum-size PDF as a DIDComm attachment. The protected vault and index retain the exact bytes once, a foreign source or withdrawn writer cannot recover the receipt, and the direct upload route refuses the invoice.
-// 18. Issue, list and revoke one invoice grant as an enrolled owner. A replay preserves exactly one grant, and withdrawal blocks its original recipient.
+// 10. Repeat with a zero-EUR sandbox Checkout fixture and preserve the no-payment-required receipt through the real ERP.
+// 11. With the Professional licence worker candidate, finish a filed licence order only after the registered buyer reads the exact PDF, UBL and checkout receipt. A withdrawn buyer read withholds confirmation.
+// 12. The clinic emergency worker reads the filed PDF and UBL through registered recipient custody and withholds confirmation on revocation.
+// 13. With the SDK candidate, confirm a manual invoice upload on its POST and deny a subsequent direct GET.
+// 14. An enrolled owner reads a bounded invoice page by encrypted POST. The same source cannot use direct GET and a withdrawn or foreign session cannot recover the reply.
+// 15. Start both real Antifraud portals. In Chromium, read the signed PDF, UBL and receipt, file and download fresh PDF and XML originals, and confirm the exact protected bytes. With registered invoice paging enabled, the BFF uses only encrypted POST for the index, proof and original bytes. A foreign tenant and a withdrawn session cannot reuse the download.
+// 16. An enrolled invoice writer submits the maximum-size PDF as a DIDComm attachment. The protected vault and index retain the exact bytes once, a foreign source or withdrawn writer cannot recover the receipt, and the direct upload route refuses the invoice.
 // 17. Preview and file a provider invoice through registered Communications. Deny substitutions, cross-tenant retrieval and revoked provider access.
-// 16. Recover a version-pinned original through encrypted chunks with source read scope. A foreign or withdrawn source cannot recover the same sealed response.
+// 18. Issue, list and revoke one invoice grant as an enrolled owner. A replay preserves exactly one grant, and withdrawal blocks its original recipient.
+// 19. Recover a version-pinned original through encrypted chunks with source read scope. A foreign or withdrawn source cannot recover the same sealed response.
 
 import assert from 'node:assert/strict'
 import {execFileSync, spawn} from 'node:child_process'
@@ -837,8 +837,12 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
           assert.equal(fhir.status, 200)
           const bundle = await fhir.json()
           assert.equal(bundle.signature, undefined)
-          assert.equal(bundle.entry[0].resource.issuer.reference, clinic)
-          assert.equal(bundle.entry[2].resource.signature, undefined)
+          const [invoice, document, provenance] = bundle.entry.map(item => item.resource)
+          assert.equal(invoice.issuer.reference, clinic)
+          assert.deepEqual(invoice.totalGross, {value: Number(amount), currency})
+          assert.equal(document.content[0].attachment.url, portalOrigin + '/api/invoices/pdf?' +
+            new URLSearchParams({invoice: invoiceReference, version}))
+          assert.equal(provenance.signature, undefined)
         }
         assert.deepEqual(gatewayRequests, [...secureRead, ...secureRead, ...secureRead])
         await revokeGrant(grant)
@@ -914,8 +918,8 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
             fhirIssuerReference: clinic, documentId: 'source-invoice-pdf', provenanceId: 'derived-invoice',
             recorded: '2026-12-29T12:00:00Z',
             invoice: {id: 'clinical-invoice', claims: {[InvoiceClaim.Status]: 'issued', [InvoiceClaim.Issuer]: clinic,
-              [InvoiceClaim.Recipient]: 'Patient/synthetic', [InvoiceClaim.TotalGrossValue]: '100.00',
-              [InvoiceClaim.TotalGrossCurrency]: 'USD'}},
+              [InvoiceClaim.Recipient]: 'Patient/synthetic', [InvoiceClaim.TotalGrossValue]: amount,
+              [InvoiceClaim.TotalGrossCurrency]: currency}},
           }}
         },
         async resolveInvoiceCommunication(cookie, pdf) {
@@ -945,6 +949,7 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
           assert.equal(bundle.signature, undefined)
           const [invoice, document, provenance] = bundle.entry.map(item => item.resource)
           assert.equal(invoice.issuer.reference, clinic)
+          assert.deepEqual(invoice.totalGross, {value: Number(amount), currency})
           assert.equal(provenance.signature, undefined)
           assert.equal(document.content[0].attachment.url, portalOrigin + '/api/invoices/pdf?' +
             new URLSearchParams({invoice: selection.invoiceReference, version}))

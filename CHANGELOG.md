@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Record the parallel synthetic emergency acceptance through both Connect Health browsers, including payer outage, independent settlement access and withdrawal.
+
+- Verify the paid Sandbox invoice across both Antifraud portals, ERPNext and both Connect Health document handlers in one local run. Check R4 and R5 currency, gross total, original PDF linkage and delegated withdrawal.
+
 - Verify exact invoice grant management through both real portals and the registered HTTPS Gateway, including original download before withdrawal and private denial afterward.
 
 - Manage exact invoice disclosures through registered encrypted Communications and preserve one grant across an interrupted creation and replay.
