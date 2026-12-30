@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Render independent Personal and Professional document Gateway deployments for the existing Test Network namespaces with immutable images, scoped enrollment mounts and scanner-backed readiness.
+
 - Run the paid invoice and ERPNext acceptance through an owner-only local portal connection to the registered invoice worker.
 
 - Support an issuer check of a freshly created open Stripe Sandbox offer before releasing Checkout to the enrolled buyer.
