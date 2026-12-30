@@ -2039,6 +2039,24 @@ and expiry. The host supplies the current approval and withdrawal authorities.
 The adapter reopens both the decision and the protected row before releasing
 an approval. A withdrawal leaves the previously registered proof intact and
 prevents reopening or signing again through the withdrawn approval.
+The trusted issuer adapter can call `createProfessionalLicenceInvoicePreparer`
+with the currently enrolled issuer, the buyer's purchase reference and the
+buyer's Antifraud index. It requires an independent decision for the exact
+Checkout session, Offer, buyer, payment facts and three original content IDs.
+It constructs the existing PDF and UBL signing manifest and passes it to
+`createFirestoreInvoiceIssuanceApprovals`. The payment receipt is bound to
+the decision and separately verified on recipient readback. The provider
+decision supplies a stable reference and validity for idempotent retries.
+The integration process calls this writer directly. The deployment binds
+the delivery address separately from the identifier of the buyer's internal
+record. Both come from the current enrollment.
+
+The 2026-12-30 UTC local recheck used a retained paid Stripe Sandbox session
+and the matching SOS Order. The Professional worker withheld filing before
+approval and replayed delivery against the same protected approval. ERPNext
+recovered the original PDF, UBL and payment receipt, reused the same draft
+and lost access when the purchase document grant was withdrawn.
+
 The adapter stores encrypted decision and manifest metadata. The issuer and
 recipient document providers remain responsible for the original files.
 The local Firestore emulator test uses the real signing routes and registered
@@ -3750,6 +3768,12 @@ and exact patient and service request read back from the committed Task after
 starting care. The EHR fixture supplies a synthetic Encounter associated with
 that Task. Claim submission, issued invoice intake and both portal FHIR
 projections use that patient and clinic.
+
+The 2026-12-30 UTC recheck with Antifraud Node candidate `57a1a95` reused
+the browser's persisted Task handoff with the synthetic clinical system
+and payer. It recovered the signed PDF and unsigned FHIR R4 and R5 views
+from both portal handlers, verified the committed receipt and exercised
+payer outage and grant withdrawal through the registered Gateway.
 
 The composition now supplies the CH Professional delivery worker with
 the receiver's own scoped token and registered custody. It reads both issued

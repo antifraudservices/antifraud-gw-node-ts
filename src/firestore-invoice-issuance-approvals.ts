@@ -103,3 +103,87 @@ function prepareApproval({decisionReference, request}: Approval, decode: Approva
     originals: originals.map(({artifactId, origin}) => ({artifactId, origin})).sort((a, b) => a.artifactId.localeCompare(b.artifactId)),
   }
 }
+
+type LicenceInvoicePayment = Readonly<{
+  issuerReference: string
+  recipientReference: string
+  recipientIndexReference: string
+  invoiceIdentifier: string
+  offerId: string
+  checkoutSessionId: string
+  binding: Readonly<{
+    invoiceReference: string
+    pdfContentId: string
+    ublContentId: string
+    checkoutReceiptContentId: string
+  }>
+  payment: Readonly<{
+    environment: string
+    invoiceReference: string
+    receiptReference: string
+    paymentStatus: string
+    amountTotalMinor: number
+    currency: string
+    verifiedAt: string
+  }>
+}>
+
+type LicenceInvoiceEnrollment = Readonly<{
+  participant: AgreementParticipant
+  recipient: ApprovedInvoice['recipient']
+  purchaseRecipientReference: string
+  indexRecipientReference: string
+}>
+
+type LicenceInvoiceApprovalDependencies = Readonly<{
+  resolvePaymentDecision(payment: LicenceInvoicePayment): Promise<Pick<Approval, 'decisionReference'> & {
+    expiresAt: number
+  } | undefined>
+  approve(approval: Approval): Promise<boolean>
+}>
+
+/** Trusted issuer-side composer. Only an independent exact-payment decision can stage the enrolled invoice. */
+export function createProfessionalLicenceInvoicePreparer({resolvePaymentDecision, approve}: LicenceInvoiceApprovalDependencies) {
+  return async (input: LicenceInvoicePayment, enrollment: LicenceInvoiceEnrollment): Promise<boolean> => {
+    const {participant, recipient, purchaseRecipientReference, indexRecipientReference} = structuredClone(enrollment)
+    const exact = structuredClone(input)
+    const {issuerReference, recipientReference, recipientIndexReference, invoiceIdentifier,
+      offerId, checkoutSessionId, binding, payment} = exact
+    if (!validParticipant(participant) || issuerReference !== participant.organizationReference
+      || !matches(filingReference, purchaseRecipientReference) || recipientReference !== purchaseRecipientReference
+      || !matches(filingReference, indexRecipientReference) || recipientIndexReference !== indexRecipientReference
+      || !recipient || !matches(filingReference, recipient.organizationReference) || recipient.organizationReference === issuerReference
+      || !matches(filingReference, recipient.tenantId) || recipientIndexReference === issuerReference
+      || !matches(invoiceReferenceShape, invoiceIdentifier) || binding?.invoiceReference !== invoiceIdentifier
+      || !matches(filingReference, offerId) || !matches(/^cs_test_[A-Za-z0-9_]{1,200}$/u, checkoutSessionId)
+      || !validLicencePayment(payment, invoiceIdentifier)) return false
+    const {pdfContentId, ublContentId, checkoutReceiptContentId} = binding
+    const ids = new Set([pdfContentId, ublContentId, checkoutReceiptContentId])
+    if (ids.size !== 3) return false
+    try { for (const id of ids) assertSha3_384EvidenceContentId(id) } catch { return false }
+
+    const documents = [
+      {contentId: pdfContentId, role: 'invoice-pdf', mediaType: 'application/pdf'},
+      {contentId: ublContentId, role: 'invoice-ubl', mediaType: 'application/xml'},
+    ]
+    const invoiceReference = invoiceIdentifier
+    const manifestBytes = new TextEncoder().encode(JSON.stringify({issuerReference, invoiceReference, documents}))
+    const decision = await resolvePaymentDecision(exact)
+    if (!decision) return false
+    return approve({decisionReference: decision.decisionReference, request: {
+      participant, recipient, issuerReference, invoiceReference, manifestBytes,
+      originals: documents.map(({contentId: artifactId}) => ({artifactId, origin: 'uploaded'})),
+      expiresAt: decision.expiresAt,
+    }})
+  }
+}
+
+function validLicencePayment(payment: LicenceInvoicePayment['payment'], invoiceReference: string): boolean {
+  return !!payment && payment.environment === 'sandbox' && payment.invoiceReference === invoiceReference
+    && payment.receiptReference === invoiceReference + '-payment-receipt'
+    && Number.isSafeInteger(payment.amountTotalMinor) && payment.amountTotalMinor >= 0
+    && (payment.amountTotalMinor === 0
+      ? payment.paymentStatus === 'no-payment-required' && payment.currency === 'EUR'
+      : payment.paymentStatus === 'paid' && ['CAD', 'EUR', 'USD'].includes(payment.currency))
+    && Number.isFinite(Date.parse(payment.verifiedAt))
+}

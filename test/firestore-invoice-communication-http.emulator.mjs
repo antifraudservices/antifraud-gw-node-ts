@@ -1307,6 +1307,20 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
             && enrolledIssuer.actor.tenantId === seller.tenantId && enrolledBuyer.actor.tenantId === buyer.tenantId
             && enrolledBuyer.actor.assignmentReference === buyer.assignmentReference
         }
+        const prepareApproval = gateway.createProfessionalLicenceInvoicePreparer({
+          async resolvePaymentDecision(input) {
+            // The provider binding was independently read from Stripe before starting this acceptance.
+            assert.ok(input.offerId === offerId && input.checkoutSessionId === paidCheckoutSessionId,
+              'The approval must match the independently verified Sandbox session and Offer.')
+            assert.ok(input.issuerReference === issuerReference && input.recipientReference === buyerReference
+              && input.invoiceIdentifier === invoiceReference, 'The approval must name the exact issuer, buyer and invoice.')
+            assert.deepEqual(input.binding, {invoiceReference, pdfContentId: documents[0].contentId,
+              ublContentId: documents[1].contentId, checkoutReceiptContentId: checkoutId})
+            assert.deepEqual(input.payment, checkout)
+            if (allowIssuanceApproval) return {decisionReference: approval.decisionReference, expiresAt: approval.request.expiresAt}
+          },
+          approve: issuanceApproval.approve,
+        })
         const resolveDelivery = async identity => {
           assert.deepEqual(identity, {invoiceIdentifier: invoiceReference, issuerReference, recipientReference: buyerReference})
           return {...identity, recipientIndexReference: buyerReference,
@@ -1318,14 +1332,9 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
             async readSellerCredential() {return credential},
             async readDeliveryCredential() {return 'licence-delivery-fixture'},
             async readBuyerCredential() {return buyerCredential},
-            async prepareInvoiceIssuance(input) {
-              assert.ok(input.offerId === offerId && input.checkoutSessionId === paidCheckoutSessionId,
-                'The approval must match the independently verified Sandbox session and Offer.')
-              assert.ok(input.issuerReference === issuerReference && input.recipientReference === buyerReference
-                && input.invoiceIdentifier === invoiceReference, 'The approval must name the exact issuer, buyer and invoice.')
-              assert.deepEqual(input.binding, {invoiceReference, pdfContentId: documents[0].contentId,
-                ublContentId: documents[1].contentId, checkoutReceiptContentId: checkoutId})
-              return allowIssuanceApproval && await issuanceApproval.approve(approval)
+            prepareInvoiceIssuance(input) {
+              return prepareApproval(input, {participant, recipient: scope, purchaseRecipientReference: buyerReference,
+                indexRecipientReference: buyerReference})
             },
             async getOrSignInvoiceProof(intent) {
               assert.equal(intent.keyId, issuer.publicJWKey.kid)
