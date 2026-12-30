@@ -2,14 +2,17 @@
 // Concurrent exact retries share one committed object. A new repository recovers the same bytes. A different tenant
 // with the same organization reference, or a different host vault, has no access to that original.
 // Reopen the separately protected invoice index in PostgreSQL, list across pages and reject lookups from a different scope.
+// Issue and reopen a scoped signing request. Withdraw its protected approval from an independent client during review,
+// so an already staged request and subsequent retries cannot recover the signing material.
 import assert from 'node:assert/strict'
-import {createHash, randomBytes, randomUUID} from 'node:crypto'
+import {createHash, generateKeyPairSync, randomBytes, randomUUID} from 'node:crypto'
 import {isAbsolute} from 'node:path'
 import {pathToFileURL} from 'node:url'
 import test from 'node:test'
+import {encodeInvoiceDocumentManifest, decodeInvoiceDocumentManifest} from 'antifraud-data-utils-ts'
 import {NodeManagedWallet} from 'antifraud-sdk-node-ts'
 import {buildSha3_384EvidenceContentIdFromDigest} from 'antifraud-data-utils-ts'
-import {createVaultConfidentialArtifactStore, createVaultInvoiceDocumentIndexRepository, invoiceClassification} from '../dist/index.js'
+import {createVaultConfidentialArtifactStore, createVaultInvoiceDocumentIndexRepository, createVaultInvoiceIssuanceApprovals, InvoiceIssuingManager, invoiceClassification} from '../dist/index.js'
 
 test('persists exact originals and a protected, paginated invoice index through the SOS PostgreSQL Vault', async t => {
   const fixturePath = process.env.ANTIFRAUD_TEST_SOS_POSTGRES_MODULE ?? ''
@@ -81,5 +84,52 @@ test('persists exact originals and a protected, paginated invoice index through 
   const foreignIndex = createVaultInvoiceDocumentIndexRepository(independent, otherHost, keys)
   assert.equal(await foreignIndex.get(owner, artifactId), undefined)
   assert.deepEqual(await foreignIndex.list(owner), {entries: []})
+
+  const invoiceReference = 'approved-clinic-invoice'
+  const participant = {tenantId: 'clinic', organizationReference: 'did:web:clinic.example',
+    employeeReference: 'clinic-employee', assignmentReference: 'clinic-billing'}
+  const issuerActor = {...participant, active: true, capabilities: ['invoice:issue-proof'], groupReferences: ['billing']}
+  const ubl = Buffer.from('<Invoice/>')
+  const ublId = buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update(ubl).digest())
+  const manifestBytes = encodeInvoiceDocumentManifest({issuerReference: participant.organizationReference, invoiceReference, documents: [
+    {contentId: artifactId, role: 'invoice-pdf', documentReference: invoiceReference, mediaType: 'application/pdf'},
+    {contentId: ublId, role: 'invoice-ubl', documentReference: invoiceReference, mediaType: 'application/xml'},
+  ]})
+  const request = {invoiceReference, participant, recipient: owner, issuerReference: participant.organizationReference, manifestBytes,
+    originals: [artifactId, ublId].map(reference => ({artifactId: reference, origin: 'uploaded'})), expiresAt: Date.now() + 90_000}
+  let duringApproval
+  const authority = {
+    decodeManifest: bytes => decodeInvoiceDocumentManifest(bytes).manifest,
+    async authorizeApproval(decision) {await duringApproval?.(); return decision === 'issued-approval'},
+    async authorizeWithdrawal(decision) {return decision === 'withdraw-issued-approval'},
+  }
+  const approvals = createVaultInvoiceIssuanceApprovals(peer, host, keys, authority)
+  const independentApprovals = createVaultInvoiceIssuanceApprovals(independent, host, keys, authority)
+  const approval = {decisionReference: 'issued-approval', request}
+  assert.equal(await approvals.approve(approval), true)
+  assert.equal(await independentApprovals.approve(approval), true)
+  assert.equal(await independentApprovals.requests.resolveInvoice({...participant, assignmentReference: 'other-assignment'}, invoiceReference), undefined)
+  assert.deepEqual((await independentApprovals.requests.resolveInvoice(participant, invoiceReference)).manifestBytes, manifestBytes)
+  const {publicKey} = generateKeyPairSync('ml-dsa-65')
+  const key = {...publicKey.export({format: 'jwk'}), kid: 'synthetic-key'}
+  const manager = new InvoiceIssuingManager({
+    requests: independentApprovals.requests, decodeManifest: authority.decodeManifest,
+    async resolveSignerKey() {return key},
+    async resolveTrustedIssuer(reference) {return {reference, key}},
+    async readOriginal(_scope, reference) {return reference.artifactId === artifactId ? original : ubl},
+    repository: {async bind() {assert.fail('Review must not register a proof.')}, async get() {}},
+    async verify() {assert.fail('This trial does not submit a proof.')},
+  })
+  const refresh = async () => issuerActor
+  const staged = await manager.stage(issuerActor, invoiceReference, refresh)
+  const review = await manager.prepareManifest(issuerActor, staged.requestId, refresh)
+  assert.equal(review.manifestVersion, staged.manifestVersion)
+  duringApproval = async () => {
+    duringApproval = undefined
+    assert.equal(await approvals.withdraw({decisionReference: 'withdraw-issued-approval', participant, invoiceReference}), true)
+  }
+  await assert.rejects(manager.prepareManifest(issuerActor, staged.requestId, refresh), /unavailable/i)
+  assert.equal(await approvals.approve(approval), false)
+  assert.equal(await independentApprovals.requests.resolveInvoice(participant, invoiceReference), undefined)
 
 })

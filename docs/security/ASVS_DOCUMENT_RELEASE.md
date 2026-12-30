@@ -482,7 +482,10 @@ entries from another tenant or host. Inspection of the stored index row
 checks that it omits the original identifier, organization reference and
 document classification. Backend selection and migration of existing
 production records remain deployment checks.
-[PostgreSQL original and index acceptance](../../test/vault-confidential-artifacts.postgres.mjs)
+The same trial reopens the issuer's staged signing request and checks both
+assignment isolation and withdrawal during approval verification. A retry
+cannot reactivate the withdrawn approval.
+[PostgreSQL original, index and approval acceptance](../../test/vault-confidential-artifacts.postgres.mjs)
 
 ## Next release checks
 

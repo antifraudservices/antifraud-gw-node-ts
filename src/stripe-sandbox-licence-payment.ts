@@ -1,4 +1,4 @@
-import type {LicenceInvoicePayment} from './firestore-invoice-issuance-approvals.js'
+import type {LicenceInvoicePayment} from './invoice-issuance-approvals.js'
 import {filingReference, matches} from './governed-section-original.js'
 
 const checkoutId = /^cs_test_[A-Za-z0-9_]{1,200}$/u

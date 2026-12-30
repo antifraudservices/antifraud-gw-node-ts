@@ -459,9 +459,14 @@ The invoice index can use the same Vault through
 existing protected index codec. The repository uses a blind tenant and
 organization lookup and the Vault's ordered document cursor. The local
 PostgreSQL acceptance checks two-page discovery, exact readback, encrypted
-metadata at rest and host and tenant isolation. The production authority
-still needs the remaining repositories, including jobs, approvals, grants
-and settlement, composed against the selected backend.
+metadata at rest and host and tenant isolation.
+`createVaultInvoiceIssuanceApprovals` stores signed-invoice approvals and
+addressed signing requests using the same review and withdrawal policy as
+Firestore. The PostgreSQL trial reopens the signing request from another
+client and withholds the signing material when the approval is withdrawn
+during review. The production authority still needs its remaining
+repositories, including jobs, proofs, grants and settlement, composed
+against the selected backend.
 
 The commercial document runtime enables scoped exact-version access. An authenticated application reads
 through the gateway that serves the exact source index. Personal and
