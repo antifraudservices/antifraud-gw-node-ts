@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Exercise the mounted licence billing authority from an independent Node worker process with private local IPC for enrolled operations. Keep Stripe verification with the issuer.
+
 - Compose licence Checkout readiness and paid invoice issuance through one mountable issuer authority that resolves the same live seller and buyer enrollment.
 
 - Provide a runtime Stripe Sandbox payment verifier for the trusted professional licence issuer. Require the same current approval before and after checking the exact paid Checkout.

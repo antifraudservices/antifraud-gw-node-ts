@@ -1274,9 +1274,7 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
       if (!deployedWorker) assert.equal(await issuanceApproval.approve(approval), true)
       const credential = issueToken('licence-issuer', tokenAudience, 'invoice:issue-proof')
       if (deployedWorker) {
-        const symbol = 'registered-licence-fixture-' + randomUUID()
-        const authorityModule = join(workerPackages, 'issuer-authority.cjs')
-        const previous = process.env.PROFESSIONAL_STRIPE_INVOICE_AUTHORITY_MODULE
+        const {startProfessionalLicenceAuthorityChild} = await import('./helpers/professional-licence-authority-process.mjs')
         const load = createRequire(join(workerPackages, 'package.json'))
         const {GatewayResponseEntryTypes} = load('sos-data-utils-ts/gateway-response-contract')
         const offerId = issued.meta.claims['org.schema.Order.acceptedOffer.identifier']
@@ -1326,7 +1324,7 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
             return fetch(...args)
           },
         })
-        globalThis[Symbol.for(symbol)] = gateway.createProfessionalLicenceInvoiceAuthority({
+        const authority = gateway.createProfessionalLicenceInvoiceAuthority({
           resolvePaymentDecision, approve: issuanceApproval.approve,
           async authorizeOffer(identity) {
             return identity.issuerReference === issuerReference && identity.recipientReference === buyerReference
@@ -1352,37 +1350,38 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
             }
           },
         })
-        await writeFile(authorityModule, 'module.exports = globalThis[Symbol.for(' + JSON.stringify(symbol) + ')]',
-          {mode: 0o600, flag: 'wx'})
-        process.env.PROFESSIONAL_STRIPE_INVOICE_AUTHORITY_MODULE = authorityModule
+        const worker = await startProfessionalLicenceAuthorityChild({
+          directory: workerPackages, worker: deployedWorker, authority, certificate: process.env.NODE_EXTRA_CA_CERTS,
+        })
+        const check = input => worker.call('checkInvoiceDeliveryReadiness', input)
+        const deliver = input => worker.call('deliverConfirmedLicenseInvoice', input)
         workerFiling = true
         try {
-          const worker = load(deployedWorker)
-          worker.validateInvoiceDeliveryConfiguration()
+          await worker.call('validateInvoiceDeliveryConfiguration')
           gatewayRequests.length = 0
           const checkoutScope = {gatewayBaseUrl, tenantId: paidTenantId, offerId}
-          const checkedTarget = await worker.checkInvoiceDeliveryReadiness(checkoutScope)
+          const checkedTarget = await check(checkoutScope)
           assert.deepEqual(checkedTarget, invoiceDeliveryTarget)
           const input = {...checkoutScope, checkoutSessionId: paidCheckoutSessionId, order, invoiceDeliveryTarget: checkedTarget}
-          assert.equal(await worker.checkInvoiceDeliveryReadiness({...checkoutScope, tenantId: 'different-organization'}), false)
-          assert.equal(await worker.checkInvoiceDeliveryReadiness({...checkoutScope, offerId: 'another-offer'}), false)
+          assert.equal(await check({...checkoutScope, tenantId: 'different-organization'}), false)
+          assert.equal(await check({...checkoutScope, offerId: 'another-offer'}), false)
           current = {...buyer, active: false}
-          assert.equal(await worker.checkInvoiceDeliveryReadiness(checkoutScope), false)
+          assert.equal(await check(checkoutScope), false)
           current = buyer
           assert.equal(gatewayRequests.length, 0, 'Enrollment readiness must not file any invoice.')
           assert.equal(await issuanceApproval.requests.resolveInvoice(participant, invoiceReference), undefined)
-          await assert.rejects(worker.deliverConfirmedLicenseInvoice(input), /issuance approval/u)
+          await assert.rejects(deliver(input), /issuance approval/u)
           assert.equal(gatewayRequests.length, 0, 'A payment without issuance approval must not start filing.')
           allowIssuanceApproval = true
           deliveryService = 'https://127.0.0.1:1/v1/didcomm/invoice-intake'
-          await assert.rejects(worker.deliverConfirmedLicenseInvoice(input), /unauthorized/u)
+          await assert.rejects(deliver(input), /unauthorized/u)
           assert.equal(gatewayRequests.length, 0, 'A retargeted invoice must not prepare a proof or file originals.')
           assert.equal(stripeReads, 0, 'Neither an unauthorized nor a retargeted approval may contact Stripe.')
           assert.equal(await issuanceApproval.requests.resolveInvoice(participant, invoiceReference), undefined)
           deliveryService = invoiceDeliveryTarget.serviceReference
           const result = {status: 'registered', invoiceReference, manifestVersion: version}
-          assert.deepEqual(await worker.deliverConfirmedLicenseInvoice(input), result)
-          assert.deepEqual(await worker.deliverConfirmedLicenseInvoice(input), result)
+          assert.deepEqual(await deliver(input), result)
+          assert.deepEqual(await deliver(input), result)
           assert.equal(stripeReads, 2, 'Each allowed delivery must verify the exact paid Checkout through the runtime adapter.')
           assert.equal((await db.collection(prefix + 'invoice_issuance_approvals').get()).size, 1)
           assert.ok(gatewayRequests.some(([, path]) => path === '/v1/didcomm/invoice-intake'))
@@ -1395,16 +1394,13 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
           assert.equal(typeof postDeliveryAccounting, 'function')
           await postDeliveryAccounting()
           issuerEnrolled = false
-          assert.equal(await worker.checkInvoiceDeliveryReadiness(checkoutScope), false)
-          await assert.rejects(worker.deliverConfirmedLicenseInvoice(input), /authorization|unauthorized/u)
+          assert.equal(await check(checkoutScope), false)
+          await assert.rejects(deliver(input), /authorization|unauthorized/u)
           issuerEnrolled = true
           t.diagnostic('The live Stripe Sandbox session matched the SOS Order. The Professional worker filed and read the paid collection using both registered custody bindings.')
         } finally {
           workerFiling = false
-          if (previous === undefined) delete process.env.PROFESSIONAL_STRIPE_INVOICE_AUTHORITY_MODULE
-          else process.env.PROFESSIONAL_STRIPE_INVOICE_AUTHORITY_MODULE = previous
-          delete globalThis[Symbol.for(symbol)]
-          await rm(authorityModule)
+          await worker.close()
         }
       }
 
