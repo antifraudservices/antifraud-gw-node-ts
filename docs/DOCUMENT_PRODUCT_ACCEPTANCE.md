@@ -3584,7 +3584,27 @@ Professional. Set `ANTIFRAUD_TEST_EMERGENCY_BILLING_SCOPE` to the resulting
 and exact patient and service request read back from the committed Task after
 starting care. The EHR fixture supplies a synthetic Encounter associated with
 that Task. Claim submission, issued invoice intake and both portal FHIR
-projections use that patient and clinic. The other source fixtures are the
+projections use that patient and clinic.
+
+The composition now supplies the CH Professional delivery worker with
+the receiver's own scoped token and registered custody. It reads both issued
+originals through encrypted POST before confirming delivery. After withdrawal
+of receiver custody, an exact delivery replay withholds confirmation. After
+restoration the replay recovers the registered proof and the same originals.
+
+The December 30 UTC recheck used CH Personal `422a51b`, CH Professional
+`f54f0974` and Antifraud Node candidate `0c00d4a`, plus the retained Task
+handoff from the registered human emergency browser run. The composed worker
+used the scoped synthetic EHR and payer over HTTPS. The case matrix recovered
+the same confirmed values for direct payment, reimbursement, deductible and
+out-of-pocket maximum. A payer outage withheld the balance while the
+holder retained the verified invoice. Both portal server handlers recovered
+the exact invoice PDF and the unsigned R4/R5 views. Withdrawing the
+Professional disclosure removed document access while the separately
+authorized settlement read continued. These results cover local handlers
+with synthetic authorities and the retained clinical Task.
+
+ The other source fixtures are the
 payer and the payment receipt provider. The final PDF and FHIR reads invoke
 the real portal handlers directly. Each handler reuses the shared SDK to
 request the signed invoice evidence over encrypted DIDComm POST. The patient
@@ -3689,6 +3709,20 @@ private originals, recovers one unpaid accounting draft on retry, and loses
 access after withdrawal of the UBL grant. Deployed organization admission,
 licensed-seat persistence and target-network ERP enrollment remain separate
 acceptance steps. [Registered HTTPS and ERPNext composition](../test/firestore-invoice-communication-http.emulator.mjs)
+
+On 2026-12-30 UTC the combined acceptance used the exact retained
+CAD 2.50 collection from that Stripe Sandbox purchase. It used Gateway
+`02c1729` and the packaged Antifraud Node candidate `0c00d4a`.
+No new checkout was created. Both real Antifraud portals downloaded the
+original PDF, UBL and receipt in Chromium. CH Personal returned the same
+PDF and unsigned versioned FHIR R4/R5 views. The enrolled ERPNext
+installation read back one unpaid CAD 2.50 accounting draft with all
+three exact private attachments. A retry recovered the same draft.
+A different installation received no grant and could not read the
+original. Withdrawing the UBL grant withheld the linked receipt and stopped
+another import. The Gateway trace for the ERP installation contained only
+registered encrypted POSTs.
+
 
 SOS Gateway supports a zero-EUR sandbox Checkout and a separately configured
 positive-price Professional sandbox Checkout. The positive-price path needs

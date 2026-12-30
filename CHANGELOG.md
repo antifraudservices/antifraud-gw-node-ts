@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Recheck the paid Stripe Sandbox invoice through the current portals and real ERPNext, and require independent registered receiver readback in the emergency invoice composition.
+
 - Bind exact provider invoice versions through registered encrypted preview and registration, and refuse direct linking on that profile.
 
 - Read exact indexed invoice originals through registered encrypted Communications, including manually uploaded invoices without issuer proof.
