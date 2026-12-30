@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Verify Firebase document portal cookies with account revocation and bind them to the enrolled portal client, project and tenant.
+
 - Persist exact document portal source sessions in the protected profile and recheck current session authority through token issuance and download.
 
 - Pin the published Antifraud Node SDK 0.14.0 and record the local Fabric role-licence and invoice commitment probes.

@@ -8,7 +8,8 @@ type StoredSourceSession = ApprovedSourceSession & Readonly<{revoked: boolean}>
 
 export type DocumentPortalSourceSessionAuthority = Readonly<{
   /** Verify the portal's current browser login, independently of this document grant. */
-  verifyBrowserSession(cookie: string, clientId: string): Promise<Readonly<Pick<PortalSourceSession, 'subject' | 'sessionReference'>> | undefined>
+  verifyBrowserSession(cookie: string, clientId: string): Promise<Readonly<Pick<PortalSourceSession, 'subject' | 'sessionReference'>
+    & Partial<Pick<PortalSourceSession, 'expiresAt'>>> | undefined>
   /** Confirm the exact operator-approved session and its current document privileges. */
   authorizeSession(session: ApprovedSourceSession): Promise<boolean>
   authorizeWithdrawal(decisionReference: string, session: ApprovedSourceSession): Promise<boolean>
@@ -72,7 +73,10 @@ export function createFirestoreDocumentPortalSourceSessions(
       if (!cookie || !isReference(clientId)) return undefined
       const login = await authority.verifyBrowserSession(cookie, clientId)
       if (!login) return undefined
-      return current(clientId, login.sessionReference, entry => entry.subject === login.subject)
+      const session = await current(clientId, login.sessionReference, entry => entry.subject === login.subject)
+      if (!session) return undefined
+      const expiresAt = Math.min(session.expiresAt, login.expiresAt ?? session.expiresAt)
+      return Number.isSafeInteger(expiresAt) && expiresAt > now() ? {...session, expiresAt} : undefined
     },
     async confirmAdmission({binding, identity, expiresAt, sessionReference}: PortalSourceAdmission) {
       return !!await current(binding.clientId, sessionReference, entry => entry.subject === binding.subject
