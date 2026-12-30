@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Reuse the protected invoice metadata codec and add exact lookup and paginated invoice discovery through the SOS PostgreSQL Vault.
+
 - Support wallet-sealed originals in the existing sectional Vault and reuse its declared transaction for atomic document and chunk writes.
 
 - Bind the mounted Professional Stripe invoice authority to the named index's live recipient enrollment, exact intake origin and protected issuance approvals.

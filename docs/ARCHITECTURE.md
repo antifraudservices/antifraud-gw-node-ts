@@ -454,9 +454,14 @@ loads a local module via `ANTIFRAUD_TEST_SOS_POSTGRES_MODULE`. Its
 schema and returns a repository and close function. Supply the isolated
 loopback database through `ANTIFRAUD_TEST_POSTGRES_URL`.
 
-The remaining provider-specific invoice repositories require a shared Vault
-transaction and query contract before the same document flows can use the
-PostgreSQL adapter for the complete document profile.
+The invoice index can use the same Vault through
+`createVaultInvoiceDocumentIndexRepository`. Its metadata is sealed with the
+existing protected index codec. The repository uses a blind tenant and
+organization lookup and the Vault's ordered document cursor. The local
+PostgreSQL acceptance checks two-page discovery, exact readback, encrypted
+metadata at rest and host and tenant isolation. The production authority
+still needs the remaining repositories, including jobs, approvals, grants
+and settlement, composed against the selected backend.
 
 The commercial document runtime enables scoped exact-version access. An authenticated application reads
 through the gateway that serves the exact source index. Personal and
