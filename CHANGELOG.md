@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Bind invoice settlement and receipt recording to the named Firestore document profile and registered encrypted Communications.
+
 - Require a successful read of the named invoice index as well as a clean scanner probe for document Gateway readiness.
 
 - Store encrypted invoice Communication enrollment per index, authenticated client and assignment or accounting installation, with revocation and key rotation.
