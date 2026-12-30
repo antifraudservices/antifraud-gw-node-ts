@@ -24,6 +24,7 @@ export type FirestoreInvoiceIntakeConfiguration = Readonly<{
   firestore: Pick<Firestore, 'collection' | 'runTransaction'>
   prefix: string
   keys: ProtectedDocumentIndexKeys
+  openPortalSourceSessions?: (authority: DocumentPortalSourceSessionAuthority) => ReturnType<typeof createFirestoreDocumentPortalSourceSessions>
   receiptRepository?: AddressedInvoiceIntakeSource['repository']
   invoiceIndexRepository?: NonNullable<DocumentServiceSource['invoiceIndexRepository']>
   trust: Pick<Authentication, 'source' | 'recipient' | 'workload' | 'now'> & Readonly<{invoiceSender: SenderTrust}>
@@ -39,12 +40,11 @@ export type FirestoreInvoiceIntakeConfiguration = Readonly<{
 /** Assemble the managed invoice delivery configuration and the trusted enrollment writers using the same protected store. */
 export function createFirestoreInvoiceIntakeProfile({
   firestore, prefix, keys, trust, authority, invoiceIndexRepository, receiptRepository,
+  openPortalSourceSessions = sessionAuthority => createFirestoreDocumentPortalSourceSessions(firestore, prefix, keys, sessionAuthority, trust.now),
 }: FirestoreInvoiceIntakeConfiguration) {
   const services = createFirestoreInvoiceDeliveryServices(firestore, prefix, keys, authority.services)
   const destinations = createFirestoreInvoiceDestinations(firestore, prefix, keys, authority.destinations)
-  const portalSourceSessions = authority.portalSourceSessions && createFirestoreDocumentPortalSourceSessions(
-    firestore, prefix, keys, authority.portalSourceSessions, trust.now,
-  )
+  const portalSourceSessions = authority.portalSourceSessions && openPortalSourceSessions(authority.portalSourceSessions)
   const admissions = createFirestoreDocumentAccessAdmissions(firestore, prefix, keys, {
     now: trust.now,
     resolveSourceAssignment: authority.tokenAdmissions.resolveSourceAssignment.bind(authority.tokenAdmissions),
