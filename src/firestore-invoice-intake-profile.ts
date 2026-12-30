@@ -4,6 +4,7 @@ import {createDocumentPortalSourceIssuer} from './document-access-token-resolver
 import {createFirestoreAddressedInvoiceReceiptRepository, type AddressedInvoiceIntakeSource} from './addressed-invoice-intake.js'
 import type {DocumentServiceSource} from './configured-server.js'
 import {createFirestoreDocumentAccessAdmissions} from './firestore-document-access-admissions.js'
+import {createFirestoreDocumentPortalSourceSessions, type DocumentPortalSourceSessionAuthority} from './firestore-document-portal-source-sessions.js'
 import {createFirestoreInvoiceDeliveryServices, type InvoiceDeliveryServiceAuthority} from './firestore-invoice-delivery-services.js'
 import {createFirestoreInvoiceDestinations, type InvoiceDestinationAuthority} from './firestore-invoice-destinations.js'
 import {createFirestoreInvoiceDocumentIndexRepository} from './firestore-invoice-document-index.js'
@@ -13,7 +14,8 @@ import type {ProtectedDocumentIndexKeys} from './firestore-protected-document-in
 type Authentication = DocumentServiceSource['authentication']
 type SenderTrust = Omit<NonNullable<Authentication['invoiceSender']>, 'resolveAdmission'>
 type AdmissionAuthority = Parameters<typeof createFirestoreDocumentAccessAdmissions>[3]
-type PortalIssuerOptions = Pick<Parameters<typeof createDocumentPortalSourceIssuer>[0], 'clientId' | 'resolveSession'>
+type PortalIssuerOptions = Pick<Parameters<typeof createDocumentPortalSourceIssuer>[0], 'clientId'>
+  & Partial<Pick<Parameters<typeof createDocumentPortalSourceIssuer>[0], 'resolveSession'>>
   & Readonly<{keyVersion: string; kid: string}>
 
 export type FirestoreInvoiceIntakeConfiguration = Readonly<{
@@ -23,6 +25,7 @@ export type FirestoreInvoiceIntakeConfiguration = Readonly<{
   trust: Pick<Authentication, 'source' | 'recipient' | 'workload' | 'now'> & Readonly<{invoiceSender: SenderTrust}>
   authority: Readonly<{
     tokenAdmissions: Omit<AdmissionAuthority, 'resolveInvoiceSender' | 'now'>
+    portalSourceSessions?: DocumentPortalSourceSessionAuthority
     services: InvoiceDeliveryServiceAuthority
     destinations: InvoiceDestinationAuthority
     resolveProviderLink?: AddressedInvoiceIntakeSource['resolveProviderLink']
@@ -35,11 +38,19 @@ export function createFirestoreInvoiceIntakeProfile({
 }: FirestoreInvoiceIntakeConfiguration) {
   const services = createFirestoreInvoiceDeliveryServices(firestore, prefix, keys, authority.services)
   const destinations = createFirestoreInvoiceDestinations(firestore, prefix, keys, authority.destinations)
+  const portalSourceSessions = authority.portalSourceSessions && createFirestoreDocumentPortalSourceSessions(
+    firestore, prefix, keys, authority.portalSourceSessions, trust.now,
+  )
   const admissions = createFirestoreDocumentAccessAdmissions(firestore, prefix, keys, {
     now: trust.now,
     resolveSourceAssignment: authority.tokenAdmissions.resolveSourceAssignment.bind(authority.tokenAdmissions),
     resolveDisclosureRecipient: authority.tokenAdmissions.resolveDisclosureRecipient.bind(authority.tokenAdmissions),
-    resolvePortalSession: authority.tokenAdmissions.resolvePortalSession?.bind(authority.tokenAdmissions),
+    async resolvePortalSession(admission) {
+      if (admission.kind === 'source' && portalSourceSessions) {
+        return admission.binding.issuer === trust.source.issuer && portalSourceSessions.confirmAdmission(admission)
+      }
+      return await authority.tokenAdmissions.resolvePortalSession?.(admission) === true
+    },
     resolveInvoiceSender: services.resolve,
   })
   const source = {
@@ -61,15 +72,18 @@ export function createFirestoreInvoiceIntakeProfile({
     transport?: Parameters<typeof createKmsDocumentAccessTokenSigner>[1]) {
     const profile = trust.source
     const approvedKey = profile.jwks.keys.find(key => key.kid === kid)
+    const resolveCurrentSession = portalSourceSessions
+      ? (cookie: string) => portalSourceSessions.resolveSession(cookie, clientId) : resolveSession
     if ((profile.algorithm ?? 'RS256') !== 'RS256' || !approvedKey || approvedKey.kty !== 'RSA'
-      || !profile.clients.includes(clientId) || typeof authority.tokenAdmissions.resolvePortalSession !== 'function') {
+      || !profile.clients.includes(clientId) || typeof resolveCurrentSession !== 'function'
+      || (portalSourceSessions ? resolveSession !== undefined : typeof authority.tokenAdmissions.resolvePortalSession !== 'function')) {
       throw new Error('Managed portal source issuer requires a pinned RSA key, admitted client and live session authority.')
     }
     const signer = await createKmsDocumentAccessTokenSigner({
       issuer: profile.issuer, kid, keyVersion, publicKeyThumbprint: toJwkThumbprintSha256Urn(approvedKey),
     }, transport)
-    return createDocumentPortalSourceIssuer({source: profile, clientId, resolveSession, now: trust.now,
+    return createDocumentPortalSourceIssuer({source: profile, clientId, resolveSession: resolveCurrentSession, now: trust.now,
       signAccessToken: signer.signAccessToken, admitPortalSource: admissions.admitPortalSource})
   }
-  return {source, enrollment: {services, destinations, admissions, openPortalSourceIssuer}}
+  return {source, enrollment: {services, destinations, admissions, portalSourceSessions, openPortalSourceIssuer}}
 }

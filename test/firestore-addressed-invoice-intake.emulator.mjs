@@ -6,7 +6,7 @@
 // 6. Losing the exact inline or link capability during delivery stops filing even if the sender retains the other capability. Withdrawal of the locator mapping during the first provider read stops the binding.
 // 7. A supplier enrolled with a pinned access token files the same addressed message reference separately for two verified recipients. The directory denies an unknown recipient, a spoofed sender and a replaced recipient assignment during admission.
 // 8. The sender delivers a 2 MiB PDF, but larger PDFs and oversized XML create no receipt or artifact. Reopen the Gateway and retrieve the exact PDF and receipt.
-// 9. Bootstrap the deployment intake profile with controller-approved supplier and destination records. Only the enrolled token delivers to the exact readable recipient. A withdrawn destination remains closed after reboot and a separately approved revision can recover the exact receipt. The managed portal token uses the profile pin and a current portal session to recover the original.
+// 9. Bootstrap the deployment intake profile with controller-approved supplier and destination records. Only the enrolled token delivers to the exact readable recipient. A withdrawn destination remains closed after reboot and a separately approved revision can recover the exact receipt. The managed portal token uses the profile pin and a protected source session shared with an independent authority client. Reject a foreign subject and a withdrawn session without letting the original token outlive that withdrawal.
 // 10. Read protected evidence for the completed receipt from an independent Firestore client. It binds the actual supplier service and recipient filing assignment without exposing the token, file or approval to the sender. A retry preserves the original evidence.
 // 11. File the exact sandbox checkout receipt only after both bound invoice representations reach the same recipient, and recover it under recipient authorization. A separate protected lookup resolves only the exact invoice pair in that organization. The buyer verifies its signed invoice and resolves the matching receipt, including after replay, while a foreign or revoked buyer cannot.
 // 12. With the Professional portal candidate, download the committed checkout receipt from a verified invoice in Chromium. A different organization and a withdrawn browser session cannot reuse the URL.
@@ -446,7 +446,25 @@ test('receives one exact supplier invoice through the SDK transport and recovers
     const recipientOwner = {tenantId: authority.actor.tenantId, organizationReference: authority.actor.organizationReference}
     const filing = {employeeReference: authority.actor.employeeReference, assignmentReference: authority.actor.assignmentReference,
       capabilities: ['confidential-artifact:write']}
-    let ownerSessionActive = true
+
+    const sourceSession = {
+      sessionReference: 'session:buyer', subject: 'buyer', clientId: 'invoice-reader',
+      identity: {...recipientOwner, employeeReference: authority.actor.employeeReference,
+        assignmentReference: authority.actor.assignmentReference},
+      scopes: ['document:read-own'], expiresAt: Math.floor(Date.now() / 1000) + 300,
+    }
+    let duringSessionCheck
+    const portalAuthority = {
+      async verifyBrowserSession(cookie) {
+        if (cookie === 'session=buyer') return {sessionReference: sourceSession.sessionReference, subject: sourceSession.subject}
+        if (cookie === 'session=foreign') return {sessionReference: sourceSession.sessionReference, subject: 'foreign'}
+      },
+      async authorizeSession(session) {
+        await duringSessionCheck?.()
+        return session.subject === sourceSession.subject
+      },
+      async authorizeWithdrawal(reference) {return reference === 'decision:withdraw-session'},
+    }
     const profile = gateway.createFirestoreInvoiceIntakeProfile({
       firestore: db, prefix: prefix + 'profile_', keys,
       trust: {source: loginProfile.source, recipient: loginProfile.recipient,
@@ -455,12 +473,8 @@ test('receives one exact supplier invoice through the SDK transport and recovers
         tokenAdmissions: {
           async resolveSourceAssignment() {return authority.actor},
           async resolveDisclosureRecipient() {},
-          async resolvePortalSession(admission) {
-            return ownerSessionActive && admission.sessionReference === 'session:buyer'
-              && admission.binding.subject === 'buyer' && admission.binding.clientId === 'invoice-reader'
-              && admission.identity.assignmentReference === authority.actor.assignmentReference
-          },
         },
+        portalSourceSessions: portalAuthority,
         services: {
           async authorizeApproval(reference) {return reference === 'controller:supplier-approval'},
           async authorizeWithdrawal() {return false},
@@ -500,19 +514,23 @@ test('receives one exact supplier invoice through the SDK transport and recovers
         return Response.json({name: keyVersion, signature: signature.toString('base64')})
       },
     }
-    const issuerOptions = {keyVersion, kid: 'invoice-reader', clientId: 'invoice-reader',
-      async resolveSession(cookie) {
-        if (cookie === 'session=buyer') return {subject: 'buyer', sessionReference: 'session:buyer',
-          identity: authority.actor, expiresAt, scopes: ['document:read-own']}
-      },
-    }
+    const issuerOptions = {keyVersion, kid: 'invoice-reader', clientId: 'invoice-reader'}
+    const sessionClient = new Firestore({projectId: 'gudi-disclosures-emulator'})
+    profileTest.after(() => sessionClient.terminate())
+    const sessionStore = gateway.createFirestoreDocumentPortalSourceSessions(sessionClient, prefix + 'profile_', keys, portalAuthority)
+    assert.equal(await sessionStore.admit({...sourceSession, subject: 'foreign'}), false)
+    assert.equal(await profile.enrollment.portalSourceSessions.admit(sourceSession), true)
+    assert.equal(await sessionStore.admit({...sourceSession, expiresAt: sourceSession.expiresAt + 1}), false)
     await assert.rejects(profile.enrollment.openPortalSourceIssuer({...issuerOptions, clientId: 'foreign'}, kms), /admitted client/iu)
+    await assert.rejects(profile.enrollment.openPortalSourceIssuer({
+      ...issuerOptions, async resolveSession() {return sourceSession},
+    }, kms), /live session authority/iu)
     const issue = await profile.enrollment.openPortalSourceIssuer(issuerOptions, kms)
     assert.equal(await issue('session=foreign'), undefined)
     assert.equal(signatureRequests, 0)
     const issued = await issue('session=buyer')
     assert.ok(issued?.gatewayAccessToken)
-    assert.equal(issued.expiresAt, expiresAt)
+    assert.ok(issued.expiresAt <= sourceSession.expiresAt)
     assert.equal(signatureRequests, 1)
     const ownerToken = issued.gatewayAccessToken
     const supplierToken = loginProfile.token(supplierBinding.subject, {aud: supplierAudience, client_id: supplierBinding.clientId,
@@ -657,7 +675,15 @@ test('receives one exact supplier invoice through the SDK transport and recovers
       {headers: {authorization: 'Bearer ' + ownerToken}})
     assert.equal(response.status, 200)
     assert.deepEqual(Buffer.from(await response.arrayBuffer()), original)
-    ownerSessionActive = false
+    assert.equal(await sessionStore.revoke(sourceSession.clientId, sourceSession.sessionReference, 'wrong-decision'), false)
+    duringSessionCheck = async () => {
+      duringSessionCheck = undefined
+      assert.equal(await sessionStore.revoke(sourceSession.clientId, sourceSession.sessionReference, 'decision:withdraw-session'), true)
+    }
+    assert.equal((await fetch(baseUrl + '/v1/document-index/invoices/' + contentId(original) + '/file',
+      {headers: {authorization: 'Bearer ' + ownerToken}})).status, 401)
+    assert.equal(duringSessionCheck, undefined)
+    assert.equal(await sessionStore.admit(sourceSession), false)
     assert.equal(await issue('session=buyer'), undefined)
     assert.equal((await fetch(baseUrl + '/v1/document-index/invoices/' + contentId(original) + '/file',
       {headers: {authorization: 'Bearer ' + ownerToken}})).status, 401)

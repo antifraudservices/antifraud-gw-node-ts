@@ -41,8 +41,8 @@ type AccessTokenDependencies = Readonly<{
 }>
 
 type AdmitPortalSource = ReturnType<typeof createFirestoreDocumentAccessAdmissions>['admitPortalSource']
-type PortalSourceAdmission = Parameters<AdmitPortalSource>[0]
-type PortalSourceSession = Readonly<{
+export type PortalSourceAdmission = Parameters<AdmitPortalSource>[0]
+export type PortalSourceSession = Readonly<{
   subject: string
   sessionReference: PortalSourceAdmission['sessionReference']
   identity: PortalSourceAdmission['identity']
