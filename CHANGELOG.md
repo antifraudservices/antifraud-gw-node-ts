@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Record regional local Fabric confirmation and peer readback for organization signing-key thumbprints and their organization bindings.
+
 - Clarify the tested organization registration, key-trust and protected signature writes, and the proposed commercial Fabric anchor.
 
 - Document the verified regional identity, global evidence, qualification and confidential invoice write boundaries.
