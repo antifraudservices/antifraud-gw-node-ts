@@ -4986,3 +4986,14 @@ adapter passed a local run against the pinned PostgreSQL image first.
 This verifies the adapter against the deployed databases. The issuing
 and reading Gateway workloads still require their registered authority
 and authenticated end-to-end acceptance.
+
+
+The local document Gateway subsequently loaded its private test authority
+through the configured module path. Both profiles used the shared SOS
+Vault opener merged at `e677360a`, with separate PostgreSQL connections
+and their named Firestore databases. The Antifraud SDK job, section,
+invoice, settlement and accounting checks passed across reopening and
+withdrawal. A separate startup test verified that an invalid storage
+profile allocates no Vault and a failed assembly closes its opened Vault.
+The test authority supplies synthetic approved records. Deployed trust
+and custody are separate inputs.

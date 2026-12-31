@@ -31,7 +31,7 @@ import {createAdmittedLinkedProviderResolver} from './firestore-linked-provider-
 import {ReviewedWalletApprovalManager, reviewedWalletApprovalPath} from './reviewed-wallet-approval.js'
 
 type Environment = Readonly<Record<string, string | undefined>>
-type AuthorityNetwork = 'local-network' | 'test-network' | 'network'
+export type AuthorityNetwork = 'local-network' | 'test-network' | 'network'
 type ApprovalDependencies = ConstructorParameters<typeof ReviewedWalletApprovalManager>[0]
 type SignerConfig = Parameters<typeof createKmsReviewedWalletReceiptSigner>[0]
 
