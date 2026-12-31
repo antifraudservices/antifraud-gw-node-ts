@@ -3960,6 +3960,26 @@ issued invoice use that exact encounter. The local test read back the same
 reference from the submitted Claim and recovered the signed original and the
 unsigned FHIR R4 and R5 projections through both portal handlers.
 
+On 31 December 2026 UTC, a new paired Chromium journey started care while the
+payer still held the eligibility query, then read the committed Task from SOS
+Gateway `e677360a`. It produced a fresh billing handoff for the same patient,
+clinic, service request and Encounter. The follow-on PostgreSQL Vault test used
+that handoff and the exact completed Encounter to submit the Claim. It checked
+deductible, coinsurance and out-of-pocket maximum, direct insurer payment,
+reimbursement and unavailable-payer scenarios. In both real CH portal pages,
+Chromium downloaded the clinic's exact signed PDF and linked unsigned FHIR R4
+and R5 views. Payer unavailability left the original available. Revoking the
+professional disclosure withheld subsequent document requests and withdrawing
+the session blocked the corresponding reads. The portal document requests sent
+only encrypted POST to the registered Gateway.
+
+The browser start used SOS Node candidate `0.12.0` from `a298a1f`. The
+settlement test used the published SOS Node `0.11.2`, Antifraud Node
+`0.14.0` and FHIR Data Utils `0.8.8` with Personal `a65a02c` and
+Professional `9a127bb3`. Four tests passed without skips. The payer, EHR,
+clinical enrollment and payment receipts were synthetic. This is local
+acceptance before the Local Network and OVH Test Network journeys.
+
 A later run on 30 December 2026 reused the exact browser attachment
 from the pending-payer acceptance in CH Professional `84338807`.
 The payer still held the eligibility request when the start-care operation
