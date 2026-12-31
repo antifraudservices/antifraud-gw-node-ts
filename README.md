@@ -453,3 +453,7 @@ See [Public organization and professional credential contracts](docs/PUBLIC-CRED
 - The routes return HTTP 404 for unconfigured scopes. Publication does not
   onboard an organization, write to Fabric or constitute Gaia-X compliance
   verification.
+
+## Container promotion
+
+Follow the [container promotion contract](.codex/skills/enforce-antifraud-release-discipline/SKILL.md#promote-the-locally-verified-container). Build once, prove the image in `local-network`, and promote that same image by digest to Test Network.

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Document promotion of the locally verified container by digest without rebuilding.
+
 - Exercise exact document recovery, access withdrawal and expired Communication group deletion against both shared SOS Vault adapters in the same configured Gateway test.
 
 - Record the local protected invoice index proof through the shared Firestore Vault, including cursor pagination and tenant and profile isolation after reopening.
