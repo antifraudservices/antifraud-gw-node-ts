@@ -23,7 +23,7 @@
 // 21. Prepare one trusted offline file, recover all its exact encrypted chunks and deny an old authority revision or revoked holder.
 // 22. Stage, preview, read exact originals and submit the enrolled issuer proof through registered encrypted POST jobs. After approval withdrawal, withhold sealed reviews and receipts while retaining the committed buyer proof.
 // 23. Check current issuer and buyer enrollment for the exact paid Offer before filing. Refuse another buyer and withdrawn enrollment without sending any invoice. With the Professional worker and its installed candidate, stage the issuance approval from the confirmed paid Order, then sign and read back all three exact originals with separate issuer and buyer authorization before ERPNext import. Independently read the exact paid Stripe Sandbox session and match the SOS Offer, buyer and totals before forwarding that session. Deny further filing after issuer enrollment withdrawal.
-// 24. The mounted licence worker starts with an empty buyer Vault. Exercise real ERPNext against that delivery.
+// 24. The mounted licence worker starts with an empty buyer Vault. The same executable used by the CH Professional browser runner imports through its enrolled ERPNext installation, then denies a different installation and a withdrawn grant.
 // The archived conflict profile uses an existing invoice with a different ERPNext proof and checks that the draft is unchanged.
 // With the SOS PostgreSQL Vault, reopen the signed PDF, UBL and receipt, import through real ERPNext and read back withdrawal from an independent Vault client. The HTTPS job queue uses the same scoped Vault.
 import {FirestoreGatewayDocumentBackend, NamespacedGatewayDocumentStore} from '../dist/demo-persistence.js'
@@ -37,9 +37,9 @@ import {mkdtemp, readFile, rm, writeFile} from 'node:fs/promises'
 import {createServer, request} from 'node:https'
 import {createRequire} from 'node:module'
 import {tmpdir} from 'node:os'
-import {isAbsolute, join} from 'node:path'
+import {dirname, isAbsolute, join} from 'node:path'
 import test from 'node:test'
-import {pathToFileURL} from 'node:url'
+import {fileURLToPath, pathToFileURL} from 'node:url'
 import {NodeManagedWallet} from 'antifraud-sdk-node-ts'
 import {Firestore} from '@google-cloud/firestore'
 import {PDFDocument, PageSizes} from 'pdf-lib'
@@ -1114,6 +1114,47 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
           },
         }), /does not match the selected source and version/u)
         requests.length = 0
+        if (deployedWorker && runVaultAccounting && !archivedDraftConflict) {
+          const {startProfessionalLicenceAccountingBridge} = await import('./helpers/professional-licence-portal-bridge.mjs')
+          const {readLocalStripeAccounting, verifyLocalStripeAccounting} = await import(
+            pathToFileURL(join(dirname(deployedWorker), 'local-stripe-accounting.mjs')).href)
+          const bridge = await startProfessionalLicenceAccountingBridge(invoiceCommunication)
+          try {
+            const configPath = join(bridge.directory, 'erpnext.json')
+            await writeFile(configPath, JSON.stringify({profile, gatewayOrigin: restarted.baseUrl,
+              erpnextOrigin: destination.erpnextOrigin, allowLoopbackTest: true}), {mode: 0o600})
+            async function openWorker(bearer, name) {
+              const settingsPath = join(bridge.directory, name)
+              await writeFile(settingsPath, Object.entries({
+                ANTIFRAUD_ACCOUNTING_BEARER: bearer,
+                ANTIFRAUD_ACCOUNTING_COMMUNICATION_MODULE: bridge.modulePath,
+                ERPNEXT_ACCOUNTING_CREDENTIAL: creds.allowed,
+              }).map(([key, value]) => key + '=' + JSON.stringify(value)).join('\n'), {mode: 0o600})
+              return readLocalStripeAccounting({
+                CH_LOCAL_STRIPE_ERP_WORKER: fileURLToPath(new URL('../examples/erpnext/gudi_erpnext_worker.mjs', import.meta.url)),
+                CH_LOCAL_STRIPE_ERP_CONFIG: configPath, CH_LOCAL_STRIPE_ERP_SETTINGS_FILE: settingsPath,
+                NODE_EXTRA_CA_CERTS: process.env.NODE_EXTRA_CA_CERTS,
+              })
+            }
+            const accounting = await openWorker(erpCredential, 'erpnext.env')
+            const otherInstallation = await openWorker(otherInstallationCredential, 'other-installation.env')
+            gatewayRequests.length = 0
+            await assert.rejects(verifyLocalStripeAccounting(otherInstallation, version), /ERPNext did not read back/u)
+            assert.deepEqual(await verifyLocalStripeAccounting(accounting, version),
+              {erpnextInvoiceVerified: true, erpnextReplayMatched: true})
+            await revokeGrant(ublGrant, workerClient(buyerCredential))
+            await assert.rejects(verifyLocalStripeAccounting(accounting, version), /ERPNext did not read back/u)
+            assert.ok(gatewayRequests.length > 0)
+            assert.ok(gatewayRequests.every(([method, path]) => method === 'POST' && [submit, retrieve].includes(path)))
+            assert.equal((await workerReadback.disclosures.get(ublGrant.id)).revoked, true)
+            assert.equal((await workerReadback.disclosures.get(pdfGrant.id)).revoked, false)
+            assert.equal((await restartedDb.collection(prefix + 'document_disclosures').get()).empty, true)
+            t.diagnostic('The browser accounting runner independently imported the same exact paid licence twice through encrypted HTTPS and lost access on withdrawal.')
+            return
+          } finally {
+            await bridge.close()
+          }
+        }
         if (archivedDraftConflict) {
           const query = new URLSearchParams({
             filters: JSON.stringify({bill_no: invoiceReference, company: creds.company, supplier: creds.supplier}),

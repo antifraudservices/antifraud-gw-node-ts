@@ -1,18 +1,41 @@
-// The local portal calls the real invoice worker without receiving its authority or Stripe credentials.
+// Local portal and accounting workers call enrolled operations without receiving signing or Stripe credentials.
 import {once} from 'node:events'
 import {mkdtemp, rm, writeFile} from 'node:fs/promises'
 import {createServer} from 'node:http'
 import {join} from 'node:path'
 import {randomUUID} from 'node:crypto'
 
-const actions = ['validateInvoiceDeliveryConfiguration', 'checkInvoiceDeliveryReadiness', 'deliverConfirmedLicenseInvoice']
+const invoicingActions = ['validateInvoiceDeliveryConfiguration', 'checkInvoiceDeliveryReadiness', 'deliverConfirmedLicenseInvoice']
 const maximumRequestBytes = 16 * 1024 * 1024
 
-export async function startProfessionalLicencePortalBridge({directory: packageDirectory, call}) {
+export function startProfessionalLicencePortalBridge({directory, call}) {
+  return startBridge({packageDirectory: directory, extension: 'cjs', actions: invoicingActions, call,
+    renderModule(socketPath) {
+      return renderClient(socketPath, 'const {request} = require("node:http")', 16_384) + `
+for (const operation of ${JSON.stringify(invoicingActions)}) exports[operation] = input => invoke(operation, input)
+`
+    },
+  })
+}
+
+export function startProfessionalLicenceAccountingBridge(custody) {
+  const actions = ['seal', 'openVerifiedReply']
+  return startBridge({extension: 'mjs', actions, call: (operation, input) => custody[operation](input),
+    renderModule(socketPath) {
+      return renderClient(socketPath, 'import {request} from "node:http"', maximumRequestBytes) + `
+export async function openRegisteredInvoiceCommunication() {
+  return {seal: input => invoke('seal', input), openVerifiedReply: input => invoke('openVerifiedReply', input)}
+}
+`
+    },
+  })
+}
+
+async function startBridge({packageDirectory, extension, actions, call, renderModule}) {
   // A short, owner-only temporary directory also fits Unix socket path limits on macOS.
   const directory = await mkdtemp('/tmp/af-licence-')
   const socketPath = join(directory, 'worker.sock')
-  const modulePath = join(packageDirectory, 'portal-invoice-bridge-' + randomUUID() + '.cjs')
+  const modulePath = join(packageDirectory ?? directory, 'invoice-bridge-' + randomUUID() + '.' + extension)
   const server = createServer(async (request, response) => {
     const reply = (status, body) => response.writeHead(status, {'content-type': 'application/json',
       'cache-control': 'no-store', connection: 'close'}).end(JSON.stringify(body))
@@ -49,7 +72,7 @@ export async function startProfessionalLicencePortalBridge({directory: packageDi
     const ready = once(server, 'listening')
     server.listen(socketPath)
     await ready
-    await writeFile(modulePath, renderPortalModule(socketPath), {mode: 0o600, flag: 'wx'})
+    await writeFile(modulePath, renderModule(socketPath), {mode: 0o600, flag: 'wx'})
     return {modulePath, directory, close}
   } catch (error) {
     await close()
@@ -57,9 +80,9 @@ export async function startProfessionalLicencePortalBridge({directory: packageDi
   }
 }
 
-function renderPortalModule(socketPath) {
+function renderClient(socketPath, importStatement, maximumResponseBytes) {
   return `
-const {request} = require('node:http')
+${importStatement}
 const socketPath = ${JSON.stringify(socketPath)}
 
 function invoke(operation, input) {
@@ -77,7 +100,7 @@ function invoke(operation, input) {
       let received = 0
       response.on('data', chunk => {
         received += chunk.length
-        if (received > 16384) response.destroy(unavailable())
+        if (received > ${maximumResponseBytes}) response.destroy(unavailable())
         else chunks.push(chunk)
       })
       response.on('error', () => reject(unavailable()))
@@ -92,6 +115,5 @@ function invoke(operation, input) {
   })
 }
 
-for (const operation of ${JSON.stringify(actions)}) exports[operation] = input => invoke(operation, input)
 `
 }
