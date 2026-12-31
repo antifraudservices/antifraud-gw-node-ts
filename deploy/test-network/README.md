@@ -54,9 +54,11 @@ coordinated PostgreSQL password rotation. They do not rerun database init.
 
 Use `--postgres-vault` with the document Gateway renderer to mount the
 runtime password and CA in the Gateway only. The trusted source module
-reads `POSTGRES_PASSWORD_FILE` and `POSTGRES_SSL_CA_FILE`, verifies the
-DNS hostname through TLS and injects the SOS PostgreSQL Vault adapter
-under the specified host scope. The Gateway preflight checks for both
+opens its pool with SOS Gateway's `readOperationalPostgresConfig`
+and `createPostgresPool` from `c2dc064c` or an approved successor.
+These use `POSTGRES_PASSWORD_FILE` and `POSTGRES_SSL_CA_FILE` and
+verify the configured DNS hostname over TLS. The source injects the
+SOS PostgreSQL Vault adapter under the specified host scope. The Gateway preflight checks for both
 runtime mounts. For the database check, use its enrolled runtime login
 and the namespace's CA to verify TLS, transactional write and readback.
 Check that plaintext and cross-profile connections are refused.
