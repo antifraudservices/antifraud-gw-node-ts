@@ -2,6 +2,8 @@ import type {Firestore} from '@google-cloud/firestore'
 import {isDeepStrictEqual} from 'node:util'
 import type {PortalSourceAdmission, PortalSourceSession} from './document-access-token-resolver.js'
 import {createFirestoreProtectedDocumentIndex, type ProtectedDocumentIndexKeys} from './firestore-protected-document-index.js'
+import type {ProtectedDocumentIndexPolicy} from './protected-document-index-codec.js'
+import {createVaultProtectedDocumentIndex, type ProtectedIndexVault} from './vault-protected-document-index.js'
 
 type ApprovedSourceSession = PortalSourceSession & Readonly<{clientId: string}>
 type StoredSourceSession = ApprovedSourceSession & Readonly<{revoked: boolean}>
@@ -27,19 +29,35 @@ function sourceSessionOf(session: ApprovedSourceSession): ApprovedSourceSession 
     scopes: [...new Set(scopes)], expiresAt}
 }
 
-/** Store document-session authority without retaining browser cookies or bearer tokens. */
+const sourceSessionPolicy: ProtectedDocumentIndexPolicy<string, StoredSourceSession> = {
+  collection: 'document_portal_source_sessions', domain: 'antifraud.document-portal-source-sessions.v1',
+  scope: clientId => [clientId], entryId: session => session.sessionReference,
+  pageSize: 1, invalidCursor: () => new TypeError('Invalid document portal session cursor.'),
+  deleteAfter: entry => new Date(entry.expiresAt * 1000),
+}
+
 export function createFirestoreDocumentPortalSourceSessions(
   firestore: Pick<Firestore, 'collection' | 'runTransaction'>, prefix: string, keys: ProtectedDocumentIndexKeys,
+  authority: DocumentPortalSourceSessionAuthority, now?: () => number,
+) {
+  return createDocumentPortalSourceSessions(createFirestoreProtectedDocumentIndex(firestore, prefix, keys, sourceSessionPolicy),
+    authority, now)
+}
+
+export function createVaultDocumentPortalSourceSessions(
+  vault: ProtectedIndexVault, vaultScope: string, keys: ProtectedDocumentIndexKeys,
+  authority: DocumentPortalSourceSessionAuthority, now?: () => number,
+) {
+  return createDocumentPortalSourceSessions(createVaultProtectedDocumentIndex(vault, vaultScope, keys, sourceSessionPolicy),
+    authority, now)
+}
+
+/** Store document-session authority without retaining browser cookies or bearer tokens. */
+function createDocumentPortalSourceSessions(
+  sessions: Pick<ReturnType<typeof createVaultProtectedDocumentIndex<string, StoredSourceSession>>, 'get' | 'record' | 'replaceIf'>,
   authority: DocumentPortalSourceSessionAuthority,
   now = authority.now ?? (() => Math.floor(Date.now() / 1000)),
 ) {
-  const sessions = createFirestoreProtectedDocumentIndex<string, StoredSourceSession>(firestore, prefix, keys, {
-    collection: 'document_portal_source_sessions', domain: 'antifraud.document-portal-source-sessions.v1',
-    scope: clientId => [clientId], entryId: session => session.sessionReference,
-    pageSize: 1, invalidCursor: () => new TypeError('Invalid document portal session cursor.'),
-    deleteAfter: entry => new Date(entry.expiresAt * 1000),
-  })
-
   async function current(clientId: string, sessionReference: string, matches: (entry: StoredSourceSession) => boolean) {
     if (!isReference(clientId) || !isReference(sessionReference)) return undefined
     const entry = await sessions.get(clientId, sessionReference)

@@ -158,7 +158,7 @@ host-only cookie. The deployment supplies the browser sign-in flow,
 the trusted assignment and enrollment callbacks, and Communication custody.
 Use `createFirebaseDocumentPortalSessionEnd` for the portal's
 `POST /api/documents/session/end`. Bind `endSession` to the same protected
-Firestore registry used for admission. The handler verifies the exact
+Vault registry used for admission. The handler verifies the exact
 cookie enrollment, revokes that session and expires the browser cookie.
 An authorization or storage failure withholds the success response.
 [Firebase session cookies](https://firebase.google.com/docs/auth/admin/manage-cookies)
@@ -175,17 +175,24 @@ assignment stops those uses. Reapproval creates a new revision and requires a
 fresh browser session. Keep the cookie fingerprint enrollment and document
 Communication custody in the deployment's trusted authority.
 
-`createFirestoreFirebaseDocumentPortalSessions` composes that assignment
-directory with persistent browser enrollment and the protected source session
-registry. Export its exchange and end handlers from the portal's private
-session module. Supply its `portalSourceSessionAuthority` as
-`authority.portalSourceSessions` when opening the existing Firestore invoice
-intake profile. Independently deployed processes use the same Firestore
-database and profile-specific prefix and protection keys. They can resolve the
-session after a restart and check the same assignment revision before issuing
-a token or serving an invoice. Configure the trusted operator verifier, the
-managed source issuer and registered encrypted Communication custody for each
-portal before enabling private routes.
+`createVaultFirebaseDocumentPortalSessions` connects that assignment
+directory to the browser enrollment and protected session records in the
+Vault. In both Next BFFs, the private session module exports its exchange
+and end handlers. It passes `portalSourceSessionAuthority` as
+`authority.portalSourceSessions` to the document Gateway source. Open the
+same profile's authorized Vault scope with its protection keys in both
+processes. Personal and Professional use separate host scopes. The Gateway
+independently reopens the original admission and checks the current assignment
+revision before issuing a token or serving an invoice. Configure the trusted
+operator verifier, managed source issuer and registered encrypted
+Communication custody separately for each portal.
+
+Both backends check the session expiration on read. PostgreSQL needs an
+operator-approved expiry cleanup policy for the three protected session
+sections. Firestore TTL settings do not apply there. Re-enroll browser
+sessions at cutover so an old cookie or token cannot be promoted from the
+former storage backend. The assignment directory continues to use the
+configured protected Firestore repository.
 
 Issue on initial document access or renewal. Keep the same bearer for the
 duration of an authorized operation and verify the current browser session

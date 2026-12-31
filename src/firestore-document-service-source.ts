@@ -12,6 +12,7 @@ import {createVaultDocumentDisclosureRepository} from './vault-document-disclosu
 import {createFirestoreInvoiceCommunicationAdmissions, type InvoiceCommunicationAdmissionAuthority} from './firestore-invoice-communication-admissions.js'
 import {FirestoreInvoiceCommunicationJobs} from './firestore-invoice-communication-jobs.js'
 import {createInvoiceOfflineExports} from './invoice-offline-exports.js'
+import {createVaultDocumentPortalSourceSessions} from './firestore-document-portal-source-sessions.js'
 import {createFirestoreInvoiceIntakeProfile, type FirestoreInvoiceIntakeConfiguration} from './firestore-invoice-intake-profile.js'
 import {createFirestoreInvoiceIssuerTrust, type InvoiceIssuerEnrollmentAuthority} from './firestore-invoice-issuer-trust.js'
 import type {InvoiceSettlementAuthority} from './invoice-settlement.js'
@@ -45,7 +46,7 @@ export function openFirestoreDocumentStorage(target: NonNullable<GatewayPersiste
   return Object.freeze({client: new Firestore(settings), target: settings})
 }
 
-export type FirestoreDocumentServiceConfiguration = Omit<FirestoreInvoiceIntakeConfiguration, 'firestore' | 'prefix' | 'invoiceIndexRepository' | 'receiptRepository'> & Readonly<{
+export type FirestoreDocumentServiceConfiguration = Omit<FirestoreInvoiceIntakeConfiguration, 'firestore' | 'prefix' | 'invoiceIndexRepository' | 'receiptRepository' | 'openPortalSourceSessions'> & Readonly<{
   firestore?: Firestore
   storage?: FirestoreDocumentStorage
   persistence: GatewayPersistenceProfile
@@ -106,7 +107,10 @@ export function createFirestoreDocumentServiceSource({
   }
   const invoiceIndexRepository = createVaultInvoiceDocumentIndexRepository(invoiceVault, vaultScope, keys)
   const receiptRepository = createVaultAddressedInvoiceReceiptRepository(invoiceVault, vaultScope, keys)
-  const intake = createFirestoreInvoiceIntakeProfile({firestore, prefix, keys, trust, authority, invoiceIndexRepository, receiptRepository})
+  const intake = createFirestoreInvoiceIntakeProfile({
+    firestore, prefix, keys, trust, authority, invoiceIndexRepository, receiptRepository,
+    openPortalSourceSessions: sessionAuthority => createVaultDocumentPortalSourceSessions(invoiceVault, vaultScope, keys, sessionAuthority, trust.now),
+  })
   const communications = createFirestoreInvoiceCommunicationAdmissions(firestore, prefix, keys, communicationAuthority)
   const proofRepository = createVaultInvoiceProofRepository(invoiceVault, vaultScope, keys)
   const invoiceIssuers = createFirestoreInvoiceIssuerTrust(firestore, prefix, keys, invoiceIssuerEnrollment)

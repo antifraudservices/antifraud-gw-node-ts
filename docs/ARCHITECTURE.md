@@ -432,6 +432,13 @@ session or profile storage is separate from the invoice Vault. Connect
 Health invoice projections also read from the document Gateway while the
 clinical index remains with its health provider's Gateway.
 
+Both document portal BFFs use a shared session authority module. The
+Vault-backed composition puts cookie fingerprints, session references and
+document admissions behind the same scoped repository contract. The
+Gateway reopens that session when checking a document token. The portal's
+verified Firebase identity and current assignment remain independent
+inputs to every session authorization.
+
 Confidential Storage owns the protected originals and indexed metadata.
 The Gateway opens its document authority under the configured host scope.
 The deployment source opens the named Firestore database for enrollment,

@@ -3,7 +3,9 @@ import {isDeepStrictEqual} from 'node:util'
 import type {Firestore} from '@google-cloud/firestore'
 import type {createFirestoreFirebaseDocumentAssignments} from './firestore-firebase-document-assignments.js'
 import {createFirestoreProtectedDocumentIndex, type ProtectedDocumentIndexKeys} from './firestore-protected-document-index.js'
-import {createFirestoreDocumentPortalSourceSessions, type DocumentPortalSourceSessionAuthority} from './firestore-document-portal-source-sessions.js'
+import {createVaultProtectedDocumentIndex, type ProtectedIndexVault} from './vault-protected-document-index.js'
+import type {ProtectedDocumentIndexPolicy} from './protected-document-index-codec.js'
+import {createFirestoreDocumentPortalSourceSessions, createVaultDocumentPortalSourceSessions, type DocumentPortalSourceSessionAuthority} from './firestore-document-portal-source-sessions.js'
 
 type FirebaseSessionClaims = Readonly<{
   uid: string
@@ -244,34 +246,61 @@ type BrowserEnrollment = Readonly<{
 const storedLogin = ({tenantId, ...login}: LoginLookup): LoginLookup =>
   tenantId === undefined ? login : {...login, tenantId}
 
-export function createFirestoreFirebaseDocumentPortalSessions(configuration:
-  Omit<FirebasePortalLoginConfiguration, 'resolveEnrolledLogin' | 'auth'> & Readonly<{
-    auth: SessionExchangeAuth
-    firestore: Pick<Firestore, 'collection' | 'runTransaction'>
-    prefix: string
-    keys: ProtectedDocumentIndexKeys
-    assignments: FirebaseDocumentAssignments
-    portalOrigin: string
-    provider: string
-    sessionLifetimeSeconds: number
-    authorizeWithdrawal?: DocumentPortalSourceSessionAuthority['authorizeWithdrawal']
-  }>,
-) {
-  const {firestore, prefix, keys, clientId, projectId, tenantId, assignments,
-    now = () => Math.floor(Date.now()/1000)} = configuration
+type FirebaseDocumentPortalSessionsConfiguration = Omit<FirebasePortalLoginConfiguration, 'resolveEnrolledLogin' | 'auth'> & Readonly<{
+  auth: SessionExchangeAuth
+  assignments: FirebaseDocumentAssignments
+  portalOrigin: string
+  provider: string
+  sessionLifetimeSeconds: number
+  authorizeWithdrawal?: DocumentPortalSourceSessionAuthority['authorizeWithdrawal']
+}>
+
+export function createFirestoreFirebaseDocumentPortalSessions(configuration: FirebaseDocumentPortalSessionsConfiguration & Readonly<{
+  firestore: Pick<Firestore, 'collection' | 'runTransaction'>
+  prefix: string
+  keys: ProtectedDocumentIndexKeys
+}>) {
+  const {firestore, prefix, keys} = configuration
+  return createFirebaseDocumentPortalSessions(configuration, {
+    openIndex: policy => createFirestoreProtectedDocumentIndex(firestore, prefix, keys, policy),
+    openSessions: authority => createFirestoreDocumentPortalSourceSessions(firestore, prefix, keys, authority),
+  })
+}
+
+/** Shared BFF session composition for the Personal and Professional document portals. */
+export function createVaultFirebaseDocumentPortalSessions(configuration: FirebaseDocumentPortalSessionsConfiguration & Readonly<{
+  vault: ProtectedIndexVault
+  vaultScope: string
+  keys: ProtectedDocumentIndexKeys
+}>) {
+  const {vault, vaultScope, keys} = configuration
+  return createFirebaseDocumentPortalSessions(configuration, {
+    openIndex: policy => createVaultProtectedDocumentIndex(vault, vaultScope, keys, policy),
+    openSessions: authority => createVaultDocumentPortalSourceSessions(vault, vaultScope, keys, authority),
+  })
+}
+
+function createFirebaseDocumentPortalSessions(configuration: FirebaseDocumentPortalSessionsConfiguration, {
+  openIndex, openSessions,
+}: Readonly<{
+  openIndex(policy: ProtectedDocumentIndexPolicy<string, BrowserEnrollment>):
+    Pick<ReturnType<typeof createVaultProtectedDocumentIndex<string, BrowserEnrollment>>, 'record' | 'get'>
+  openSessions(authority: DocumentPortalSourceSessionAuthority): ReturnType<typeof createVaultDocumentPortalSourceSessions>
+}>) {
+  const {clientId, projectId, tenantId, assignments, now = () => Math.floor(Date.now()/1000)} = configuration
   const storagePolicy = {
     scope: (client: string) => [projectId, tenantId ?? '', client],
     pageSize: 1,
     invalidCursor: () => new TypeError('Invalid Firebase document session cursor.'),
     deleteAfter: (entry: BrowserEnrollment) => new Date(entry.login.expiresAt * 1000),
   }
-  const byCookie = createFirestoreProtectedDocumentIndex<string, BrowserEnrollment>(firestore, prefix, keys, {
+  const byCookie = openIndex({
     ...storagePolicy,
     collection: 'firebase_document_session_cookies',
     domain: 'antifraud.firebase-document-session-cookies.v1',
     entryId: entry => entry.login.cookieFingerprint,
   })
-  const byReference = createFirestoreProtectedDocumentIndex<string, BrowserEnrollment>(firestore, prefix, keys, {
+  const byReference = openIndex({
     ...storagePolicy,
     collection: 'firebase_document_session_references',
     domain: 'antifraud.firebase-document-session-references.v1',
@@ -302,7 +331,7 @@ export function createFirestoreFirebaseDocumentPortalSessions(configuration:
         && isDeepStrictEqual(current.identity, session.identity) && isDeepStrictEqual(current.scopes, session.scopes)
     },
   }
-  const portalSourceSessions = createFirestoreDocumentPortalSourceSessions(firestore, prefix, keys, portalSourceSessionAuthority)
+  const portalSourceSessions = openSessions(portalSourceSessionAuthority)
 
   function sessionBinding(assignment: AssignmentRecord): PortalLoginApproval {
     return {subject: assignment.subject, sessionReference: randomUUID(), expiresAt: assignment.expiresAt,
