@@ -4875,3 +4875,26 @@ and the independent settlement authorization.
 This evidence covers the local qualification and global identity adapters.
 Deployed Gateway identities, independent regional peer membership, and
 commercial invoice verification have separate acceptance gates.
+
+### OVH Test Network inventory
+
+On 31 December 2026 UTC, the OVH Kubernetes API listed the dedicated
+service accounts for Antifraud Personal and Professional in their respective
+document namespaces. Neither namespace contained a Deployment, Service,
+Job or Secret. The older `antifraud-beta` Gateway was running in a different
+namespace and does not establish acceptance of either document profile.
+
+The Fabric peers `peer0-0`, `peer0-public-0` and `peer1-private-0` in
+`staging-fabric-v3` each returned `identity-global`, `identity-na` and
+`identity-eu` in `peer channel list`. None of those three peers reported
+`identity-apac`, `identity-cn` or `identity-wsa`. This is a peer membership
+inventory. It provides no transaction, endorsement or Gateway readback
+evidence for the acceptance journeys.
+
+After the affected local gates, provision the independently approved
+enrollments and registry access described in the
+[OVH deployment guide](../deploy/test-network/README.md). Obtain the
+approved regional membership and channel configuration, including the
+distinct mainland China membership. For each tested deployment, use its
+own enrolled identity to record the committed transaction and confirm
+authoritative readback from the expected channel.

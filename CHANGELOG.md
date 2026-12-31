@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Record the OVH document namespace and Fabric peer membership checks separately from deployed transaction acceptance.
+
 - Run the human emergency invoice delivery, independent proof and settlement readback, and both CH document handlers against the SOS PostgreSQL Vault.
 
 - Reuse the scoped SOS Vault for both document portal BFF session bindings and Gateway admission readback. Preserve Firebase identity verification, current assignment checks and exact sign-out revocation.
