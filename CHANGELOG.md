@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Prove a fresh paid Stripe Sandbox licence collection through the registered Professional worker, SOS PostgreSQL Vault and real ERPNext import and revocation.
+
 - Record the OVH document namespace and Fabric peer membership checks separately from deployed transaction acceptance.
 
 - Run the human emergency invoice delivery, independent proof and settlement readback, and both CH document handlers against the SOS PostgreSQL Vault.
