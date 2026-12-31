@@ -3,7 +3,7 @@ import {isAbsolute} from 'node:path'
 import {parseArgs} from 'node:util'
 import {documentSourceEntry, immutableImageReference} from './render-document-image.mjs'
 
-const profiles = ['personal', 'professional']
+import {documentGatewayTarget, documentVaultClient} from './render-document-vault.mjs'
 const socketDirectory = '/run/antifraud-scanner'
 const socketPath = socketDirectory + '/clamd.sock'
 const port = 8080
@@ -46,9 +46,10 @@ function renderGoogleFederation(metadata, {provider, serviceAccount} = {}) {
 
 /** Render only. An operator applies the output after the local and deployment gates pass. */
 export function renderDocumentTestNetwork(profile, {
-  gatewayImage, scannerImage, sourceModule = documentSourceEntry, googleFederation, firestore,
+  gatewayImage, scannerImage, sourceModule = documentSourceEntry, googleFederation, firestore, postgresVault,
 }) {
-  if (!profiles.includes(profile)) throw new TypeError('Unsupported Antifraud Test Network profile.')
+  const metadata = documentGatewayTarget(profile)
+  const {name, namespace, labels} = metadata
   if (![gatewayImage, scannerImage].every(image => typeof image === 'string' && immutableImageReference.test(image))) {
     throw new TypeError('Gateway and scanner images require an immutable SHA-256 digest.')
   }
@@ -62,10 +63,7 @@ export function renderDocumentTestNetwork(profile, {
     throw new TypeError('An explicit project and named Firestore database are required.')
   }
 
-  const name = 'antifraud-' + profile
-  const namespace = 'gw-' + name + '-staging'
-  const labels = {'app.kubernetes.io/name': name, 'app.kubernetes.io/component': 'document-gateway'}
-  const metadata = {name, namespace, labels}
+  const vaultClient = postgresVault ? documentVaultClient(namespace) : undefined
   const federation = googleFederation === undefined ? undefined : renderGoogleFederation(metadata, googleFederation ?? undefined)
   const scannerConfig = name + '-scanner'
   const enrollmentPath = '/run/antifraud/enrollment'
@@ -91,6 +89,7 @@ export function renderDocumentTestNetwork(profile, {
     {name: 'ANTIFRAUD_DOCUMENT_FIRESTORE_DATABASE_ID', value: firestore.databaseId},
   )
   if (federation) env.push(federation.env)
+  if (vaultClient) env.push(...vaultClient.env)
   const scannerSocket = {name: 'scanner-socket', mountPath: socketDirectory}
   return {apiVersion: 'v1', kind: 'List', items: [
     {apiVersion: 'v1', kind: 'ServiceAccount', metadata, automountServiceAccountToken: false},
@@ -125,6 +124,7 @@ export function renderDocumentTestNetwork(profile, {
               {...scannerSocket, readOnly: true},
               {name: 'enrollment', mountPath: enrollmentPath, readOnly: true},
               ...(federation?.mounts ?? []),
+              ...(vaultClient?.mounts ?? []),
             ]},
           {name: 'scanner', image: scannerImage, securityContext,
             command: ['clamd'], args: ['--config-file=/etc/antifraud-scanner/clamd.conf'],
@@ -137,6 +137,7 @@ export function renderDocumentTestNetwork(profile, {
           {name: 'scanner-tmp', emptyDir: {}},
           {name: 'scanner-config', configMap: {name: scannerConfig}},
           ...(federation?.volumes ?? []),
+          ...(vaultClient?.volumes ?? []),
         ],
       }},
     }},
@@ -163,6 +164,13 @@ export async function preflightDocumentTestNetwork(profile, images, runKubectl) 
     if (!selectedSecret) missingSecrets.push(name)
     else if (selectedSecret !== 'secret/' + name) throw new Error('Kubernetes returned a different Secret reference.')
   }
+  const missingConfigMaps = []
+  if (images.postgresVault) {
+    const name = pod.volumes.find(volume => volume.name === 'vault-postgres-ca').configMap.name
+    const selected = (await runKubectl(['--namespace', namespace, 'get', 'configmap', name, '--ignore-not-found', '-o', 'name'])).trim()
+    if (!selected) missingConfigMaps.push(name)
+    else if (selected !== 'configmap/' + name) throw new Error('Kubernetes returned a different Vault CA reference.')
+  }
   let serverDryRun = 'accepted'
   try {
     await runKubectl(['--namespace', namespace, 'apply', '--dry-run=server', '--validate=strict', '-f', '-', '-o', 'name'],
@@ -170,7 +178,8 @@ export async function preflightDocumentTestNetwork(profile, images, runKubectl) 
   } catch {
     serverDryRun = 'rejected'
   }
-  return {namespace, missingSecrets, serverDryRun, checksPassed: serverDryRun === 'accepted' && missingSecrets.length === 0}
+  return {namespace, missingSecrets, ...(images.postgresVault ? {missingConfigMaps} : {}), serverDryRun,
+    checksPassed: serverDryRun === 'accepted' && missingSecrets.length === 0 && missingConfigMaps.length === 0}
 }
 
 if (import.meta.main) {
@@ -180,6 +189,7 @@ if (import.meta.main) {
     'google-service-account': {type: 'string'},
     'firestore-project': {type: 'string'},
     'firestore-database': {type: 'string'},
+    'postgres-vault': {type: 'boolean'},
   }})
   const context = values.preflight
   const preflight = context !== undefined
@@ -188,9 +198,9 @@ if (import.meta.main) {
   const serviceAccount = values['google-service-account']
   if (extra.length || (preflight && (!context || context.startsWith('-'))) ||
     (serviceAccount !== undefined && provider === undefined)) {
-    throw new TypeError('Use: render-documents.mjs [--preflight CONTEXT] [--google-federation PROVIDER [--google-service-account EMAIL]] [--firestore-project PROJECT --firestore-database DATABASE] PROFILE GATEWAY_IMAGE SCANNER_IMAGE [SOURCE_MODULE]')
+    throw new TypeError('Use: render-documents.mjs [--preflight CONTEXT] [--google-federation PROVIDER [--google-service-account EMAIL]] [--firestore-project PROJECT --firestore-database DATABASE] [--postgres-vault] PROFILE GATEWAY_IMAGE SCANNER_IMAGE [SOURCE_MODULE]')
   }
-  const images = {gatewayImage, scannerImage, sourceModule,
+  const images = {gatewayImage, scannerImage, sourceModule, postgresVault: values['postgres-vault'],
     ...(provider === undefined ? {} : {googleFederation: {provider, serviceAccount}}),
     ...(values['firestore-project'] === undefined && values['firestore-database'] === undefined ? {}
       : {firestore: {projectId: values['firestore-project'], databaseId: values['firestore-database']}})}
