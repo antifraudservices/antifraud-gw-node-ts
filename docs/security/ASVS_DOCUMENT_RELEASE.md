@@ -33,6 +33,17 @@ Record the reason and reviewer for any later inapplicability decision.
 
 ## Evidence from shared components
 
+The configured Gateway exercised the protected section catalog and
+approval in the SOS PostgreSQL Vault. The registered Node SDK used only
+encrypted POST for listing, original filing, linked filing and exact
+download after restart. The same original could not be retrieved by the
+section compatibility route or the general artifact route. Withdrawal of
+the linked provider stopped its download. Withdrawal of the catalog
+withheld the remaining selection. This provides local evidence for
+ASVS 5.0.0 V8.2.2 and V8.3.1. The deployed role matrix and catalog
+enrollment still require acceptance.
+[Configured section tests](../../test/firestore-invoice-index.emulator.mjs)
+
 Use an existing test result when the same shared component, revision and
 security contract apply. Record the dependency version, the relevant
 configuration and the authority boundary exercised by the original test.

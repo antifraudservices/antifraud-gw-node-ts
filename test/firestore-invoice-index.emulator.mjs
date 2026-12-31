@@ -1,4 +1,5 @@
 // Flow contract: tenant-scoped invoice metadata remains encrypted and discoverable after reopening the Firestore index. Concurrent registration is idempotent, a same-named organization in another tenant stays isolated, and pagination neither loses nor repeats references. Personal and Professional preserve independent protected records even with the same tenant, organization and original. The hosted source assigns the same governed profile to metadata, originals, quotas and token admissions and preserves them across independent clients. The named runtime binds a protected approval to the exact clinic assignment and recipient. The clinic reviews canonical invoice bytes and registers its detached proof through encrypted POST. Withdrawal blocks any further issuance while the issued proof stays verifiable. Readiness queries the selected Firestore profile even before any invoice exists. An enrolled accounting workload reads the exact originals through encrypted grants. Another installation is denied, and revoking one grant stops access to its original while the other remains available. Exact originals verify after reopening, fail under another profile, and are withheld when the enrolled key is withdrawn. The named settlement runtime records a provider-verified patient payment and reimbursement over registered encrypted POST, reopens the resulting balance with a new PostgreSQL Vault client, and never exposes it through a direct Gateway route.
+// The signed section client lists an approved catalog, files an original and an approved link over encrypted POST, then verifies exact bytes after restart. Revocation disables the appropriate access and the other profile cannot see the catalog.
 // The Professional licence authority requires the protected recipient enrollment in its own named database and denies an in-flight destination withdrawal.
 // The named runtime opens the SOS PostgreSQL Vault repository for each profile and retains the named Firestore client for admissions. Originals, protected invoice metadata, issuance approvals and signature evidence use that Vault on every restart. Document grants and revocations are recoverable through the same Vault. The encrypted Communication queue admits concurrent work in the same Vault, fences expired leases and clears upload parts after committing a reply. The superseded direct collections stay empty.
 import assert from 'node:assert/strict'
@@ -8,9 +9,9 @@ import {isAbsolute} from 'node:path'
 import {pathToFileURL} from 'node:url'
 import test from 'node:test'
 import {Firestore} from '@google-cloud/firestore'
-import {NodeManagedWallet} from 'antifraud-sdk-node-ts'
+import {AntifraudGatewayClient, NodeManagedWallet} from 'antifraud-sdk-node-ts'
 import {CryptographyService} from 'antifraud-data-utils-ts/cryptography'
-import {buildSha3_384EvidenceContentIdFromDigest, encodeInvoiceDocumentManifest} from 'antifraud-data-utils-ts'
+import {buildDidCommInlineBinaryAttachment, buildSha3_384EvidenceContentIdFromDigest, encodeInvoiceDocumentManifest} from 'antifraud-data-utils-ts'
 import * as gateway from '../dist/index.js'
 import {createHealthInvoiceCustody} from './helpers/registered-health-invoice-custody.mjs'
 const {createFirestoreInvoiceDocumentIndexRepository, invoiceClassification, resolveGatewayPersistenceProfile} = gateway
@@ -84,7 +85,9 @@ test('the two Test Network profiles retain separate exact invoice records across
   const scope = {tenantId: 'synthetic-tenant', organizationReference: 'synthetic-org'}
   const licenceDestination = 'did:web:synthetic.example:buyer-index'
   const actor = {...scope, employeeReference: 'employee:synthetic', assignmentReference: 'assignment:synthetic',
-    active: true, groupReferences: ['group:billing'], capabilities: ['invoice:settlement:read', 'invoice:settlement:record', 'confidential-artifact:read', 'document-disclosure:manage', 'confidential-artifact:write']}
+    active: true, groupReferences: ['group:billing'], capabilities: ['invoice:settlement:read', 'invoice:settlement:record', 'confidential-artifact:read', 'document-disclosure:manage', 'confidential-artifact:write', 'document-section:read', 'document-section:write', 'linked-document:register']}
+  const sectionProvider = {...scope, section: 'agreements', providerReference: 'approved:test-library', documentReference: 'agreement-17'}
+  const linkedOriginal = Buffer.from('%PDF-1.4\nIndependent library agreement\n%%EOF')
   const bytes = Buffer.from('%PDF-1.4\nSame synthetic original\n%%EOF')
   const artifactId = buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update(bytes).digest())
   const environment = {STORAGE_LAYOUT: 'scoped-v2', DEPLOYMENT_ENV: 'dev', NETWORK_MODE: 'test-network', HOST_STORAGE_SCOPE: 'document-fixture', ANTIFRAUD_RUNTIME: 'documents', ANTIFRAUD_NETWORK_KIND: 'test-network',
@@ -188,8 +191,16 @@ test('the two Test Network profiles retain separate exact invoice records across
         },
       },
     },
-    async limitsFor() {return {files: 1, bytes: 1024}},
-    async openLinkedReader() {},
+    async limitsFor() {return {files: 2, bytes: 1024}},
+    async openLinkedReader(selection, readerReference) {
+      if (readerReference !== 'reader:approved-agreements'
+        || Object.entries(sectionProvider).some(([key, value]) => selection[key] !== value)) return undefined
+      return {async read() {return {bytes: linkedOriginal, mediaType: 'application/pdf', fileName: 'library-agreement.pdf'}}}
+    },
+    documentSectionCatalogAuthority: {
+      async authorizeChange(command) {return command.decisionReference === 'approved:section-catalog'},
+      async isApprovalCurrent() {return true},
+    },
     cryptography,
     invoiceIssuerEnrollment: {
       async authorizeChange(command) {return command.decisionReference === 'approved:' + command.operation},
@@ -491,6 +502,83 @@ test('the two Test Network profiles retain separate exact invoice records across
     assert.equal(reply.threadId, id)
     return {status: result.status, ...reply.results[0], ...(reply.attachments && {attachments: reply.attachments})}
   }
+  await t.test('configured document sections use the approved catalog and Vault through encrypted POST', async () => {
+    const {section, providerReference, documentReference: providerDocumentReference} = sectionProvider
+    const classification = 'https://schema.org/DigitalDocument'
+    const revision = 'synthetic-section-catalog'
+    const {catalog, approvals} = first.enrollment.documentSectionCatalog
+    assert.deepEqual(await catalog.record(scope, {
+      revision, sourceReference: 'urn:approved:section-test',
+      sections: [{id: section, label: 'Agreements', classifications: [{id: classification, mediaTypes: ['application/pdf']}],
+        readGroups: ['group:billing'], writeGroups: ['group:billing']}],
+    }), await catalog.get(scope, revision))
+    const approval = await approvals.change({scope, expectedRevision: null, catalogRevision: revision,
+      decisionReference: 'approved:section-catalog'})
+    assert.ok(approval)
+    assert.equal(await second.enrollment.documentSectionCatalog.catalog.get(scope, revision), undefined)
+
+    const original = Buffer.from('%PDF-1.4\nSynthetic agreement source\n%%EOF\n')
+    const digest = createHash('sha3-384').update(original).digest()
+    const sectionArtifactId = buildSha3_384EvidenceContentIdFromDigest(digest)
+    const documentReference = 'urn:document:approved-section-test'
+    const descriptor = {name: 'Synthetic agreement', additionalType: classification, version: '1'}
+    const attachmentId = 'urn:attachment:approved-section-test'
+    const attachment = {id: attachmentId, mediaType: 'application/pdf', contentSize: original.length,
+      contentUrl: '/v1/confidential-artifacts/' + sectionArtifactId, digestAlgorithm: 'sha3-384',
+      digest: digest.toString('base64'), contentId: sectionArtifactId}
+    const upload = {
+      document: {manifest: {...descriptor, id: 'urn:manifest:approved-section-test'},
+        documents: [{...descriptor, id: documentReference, attachment}]},
+      attachment: buildDidCommInlineBinaryAttachment({id: attachmentId, mediaType: attachment.mediaType, bytes: original}),
+      fileName: 'agreement.pdf',
+    }
+    const sectionToken = accessToken(binding, ['document-section:read', 'document-section:write', 'document:register', 'document:read-own'])
+    function client(origin) {
+      return new AntifraudGatewayClient({baseUrl: origin, bearerCredential: async () => sectionToken,
+        invoiceCommunication: transport, registeredSectionReads: true, allowLocalTestEndpoint: true,
+        fetch(url, init) {
+          assert.equal(init.method, 'POST')
+          assert.match(new URL(url).pathname, /^\/v1\/didcomm\/communications(?:\/_result)?$/u)
+          return fetch(url, init)
+        }})
+    }
+
+    const linkedSelection = {documentReference: 'urn:document:approved-linked-section-test',
+      classification, providerReference, providerDocumentReference}
+    let filed
+    let linked
+    await withRuntime('personal', async origin => {
+      const sdk = client(origin)
+      assert.deepEqual((await sdk.listDocumentSections()).map(item => item.id), [section])
+      filed = await sdk.uploadSectionDocument(section, upload)
+      assert.deepEqual(await sdk.uploadSectionDocument(section, upload), filed)
+      await assert.rejects(sdk.linkSectionDocument(section, linkedSelection), {status: 404})
+      assert.ok(await first.enrollment.providers.change(sectionProvider, null, 'reader:approved-agreements'))
+      linked = await sdk.linkSectionDocument(section, linkedSelection)
+      const headers = {authorization: 'Bearer ' + sectionToken}
+      assert.equal((await fetch(origin + '/v1/document-index/sections/' + section, {headers})).status, 404)
+      assert.equal((await fetch(origin + '/v1/confidential-artifacts/' + sectionArtifactId, {headers})).status, 404)
+    })
+    assert.equal((await writer.client.collection(personal.collectionPrefix + 'section_document_index').get()).empty, true)
+    await withRuntime('personal', async origin => {
+      const sdk = client(origin)
+      assert.deepEqual((await sdk.listSectionDocuments(section)).entries.toSorted((a, b) => a.entryId.localeCompare(b.entryId)),
+        [filed, linked].toSorted((a, b) => a.entryId.localeCompare(b.entryId)))
+      const retrieved = await sdk.readSectionDocument(section, filed.entryId, sectionArtifactId)
+      assert.deepEqual(Buffer.from(retrieved.bytes), original)
+      const linkedCopy = await sdk.readSectionDocument(section, linked.entryId, linked.artifactId)
+      assert.deepEqual(Buffer.from(linkedCopy.bytes), linkedOriginal)
+      const admission = await first.enrollment.providers.get(sectionProvider)
+      assert.ok(await first.enrollment.providers.change(sectionProvider, admission.revision, null))
+      await assert.rejects(sdk.readSectionDocument(section, linked.entryId, linked.artifactId), {status: 404})
+      assert.ok(await reopened.enrollment.documentSectionCatalog.approvals.change({
+        scope, expectedRevision: approval, catalogRevision: null, decisionReference: 'approved:section-catalog',
+      }))
+      assert.deepEqual(await sdk.listDocumentSections(), [])
+      await assert.rejects(sdk.readSectionDocument(section, filed.entryId, sectionArtifactId), {status: 404})
+    })
+  })
+
   function exchangeSettlement(origin, receiptReference, invoiceVersion = manifestVersion) {
     const request = receiptReference
       ? {method: 'POST', operation: 'record-invoice-settlement-receipt'}
@@ -694,6 +782,7 @@ test('the two Test Network profiles retain separate exact invoice records across
   for (const profile of [personal, professional]) {
     const {source} = compose(profile === personal ? reader : professionalClient, profile)
     await source.reserveDocumentUpload(actor, reservation)
+    if (profile === professional) await source.reserveDocumentUpload(actor, {...reservation, placement: 'section'})
     await assert.rejects(source.reserveDocumentUpload(actor, extra), {code: 'limit'})
   }
 })

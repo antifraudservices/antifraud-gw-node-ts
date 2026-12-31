@@ -4920,6 +4920,20 @@ Deployed Gateway identities, independent regional peer membership, and
 commercial invoice verification have separate acceptance gates.
 
 
+### Configured document sections
+
+The configured Personal profile used a reviewed synthetic agreements
+catalog in the SOS PostgreSQL Vault. The published Antifraud Node SDK
+used encrypted POST for catalog listing, upload and exact-version reads.
+Reopening the Gateway returned the same uploaded and linked originals.
+The link required the exact provider admission. Withdrawing it denied
+the linked original. Withdrawing the approved catalog denied the remaining
+section original while preserving the recorded version. The separately
+configured Professional profile could not recover the Personal catalog.
+The direct Firestore section index stayed empty. These checks exercise the
+normal source composition locally. Test Network needs the approved catalog
+revision and current approval authority for each deployed profile.
+
 ### OVH Test Network inventory
 
 On 31 December 2026 UTC, the OVH Kubernetes API listed the dedicated
