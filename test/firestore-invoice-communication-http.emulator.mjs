@@ -23,7 +23,7 @@
 // 21. Prepare one trusted offline file, recover all its exact encrypted chunks and deny an old authority revision or revoked holder.
 // 22. Stage, preview, read exact originals and submit the enrolled issuer proof through registered encrypted POST jobs. After approval withdrawal, withhold sealed reviews and receipts while retaining the committed buyer proof.
 // 23. Check current issuer and buyer enrollment for the exact paid Offer before filing. Refuse another buyer and withdrawn enrollment without sending any invoice. With the Professional worker and its installed candidate, stage the issuance approval from the confirmed paid Order, then sign and read back all three exact originals with separate issuer and buyer authorization before ERPNext import. Independently read the exact paid Stripe Sandbox session and match the SOS Offer, buyer and totals before forwarding that session. Deny further filing after issuer enrollment withdrawal.
-// 24. The mounted licence worker starts with an empty buyer Vault. The same executable used by the CH Professional browser runner imports through its enrolled ERPNext installation, then denies a different installation and a withdrawn grant.
+// 24. The mounted licence worker starts with an empty buyer Vault. An employee of the verified buyer reads the exact paid collection under a separate assignment and loses access when that assignment is withdrawn. The same executable used by the CH Professional browser runner imports through its enrolled ERPNext installation, then denies a different installation and a withdrawn grant.
 // The archived conflict profile uses an existing invoice with a different ERPNext proof and checks that the draft is unchanged.
 // With the SOS PostgreSQL Vault, reopen the signed PDF, UBL and receipt, import through real ERPNext and read back withdrawal from an independent Vault client. The HTTPS job queue uses the same scoped Vault.
 import {FirestoreGatewayDocumentBackend, NamespacedGatewayDocumentStore} from '../dist/demo-persistence.js'
@@ -154,6 +154,9 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
     assignmentReference: 'assignment:buyer', groupReferences: ['group:billing'], capabilities: ['confidential-artifact:read', 'confidential-artifact:write', 'linked-document:register', 'document-disclosure:manage', ...((registeredInvoiceAnnex || registeredOfflinePackage) ? ['document:export-offline'] : [])], active: true}
   let current = buyer
   const foreign = {...buyer, tenantId: 'tenant:foreign'}
+  const staff = {...buyer, employeeReference: 'actor:buyer-billing-staff', assignmentReference: 'assignment:buyer-billing-staff',
+    capabilities: ['confidential-artifact:read']}
+  let staffAssigned = true
   const client = 'client:accounting'
   const from = 'did:example:accounting'
   const to = 'did:example:gateway'
@@ -163,6 +166,9 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
   const receiver = await cryptography.generateKeyPairMlKem()
   const sender = await cryptography.generateKeyPairMlKem()
   const senderSigning = await cryptography.generateKeyPairMlDsa(undefined, 'ML-DSA-65')
+  const staffFrom = 'did:example:buyer-billing-staff'
+  const staffSender = await cryptography.generateKeyPairMlKem()
+  const staffSigning = await cryptography.generateKeyPairMlDsa(undefined, 'ML-DSA-65')
   const gatewaySigning = await cryptography.generateKeyPairMlDsa(undefined, 'ML-DSA-65')
   const issuer = await cryptography.generateKeyPairMlDsa(undefined, 'ML-DSA-65')
   const encrypt = (value, sealer, recipient) => cryptography.encryptJweToCompact(value, {
@@ -278,8 +284,8 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
       operationDocument: {data: {type: 'Attachment', id: 'work'}}}}]}, attachments: [{id: 'work', media_type: 'application/vnd.api+json',
       data: {json: {data: [{type: 'DigitalDocument', id: documents[0].contentId,
         meta: {request: {method: 'GET', operation: 'verify-invoice'}, manifestVersion: version}}]}}}]}
-  const signRequest = async value => cryptography.jwsToCompact(await cryptography.signDataJws(value,
-    {alg: 'ML-DSA-65', kid: senderSigning.publicJWKey.kid}, senderSigning.secretKeyBytes))
+  const signRequest = async (value, signing = senderSigning) => cryptography.jwsToCompact(await cryptography.signDataJws(value,
+    {alg: 'ML-DSA-65', kid: signing.publicJWKey.kid}, signing.secretKeyBytes))
   const signed = await signRequest(payload)
   const ciphertext = await encrypt(signed, sender, receiver)
   const substituted = await encrypt(signed, sender, receiver)
@@ -287,13 +293,18 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
   let enrollmentVersion = 'enrollment:1'
   let withdrawDuringSealing = false
   const authenticate = async bearer => {
-    const actor = bearer === 'buyer' ? current : bearer === 'foreign' ? foreign
-      : bearer === 'licence-issuer' && issuerEnrolled ? seller : undefined
+    const isStaff = bearer === 'buyer-billing-staff'
+    const actor = isStaff ? (staffAssigned ? staff : undefined)
+      : bearer === 'buyer' ? current : bearer === 'foreign' ? foreign
+        : bearer === 'licence-issuer' && issuerEnrolled ? seller : undefined
     if (!actor) return
+    const senderIdentity = isStaff ? staffFrom : from
+    const signingPublicKey = isStaff ? staffSigning.publicJWKey : senderSigning.publicJWKey
+    const replyRecipient = isStaff ? staffSender : sender
     return {actor, clientId: client, enrollmentVersion,
       async open(encrypted, at, maximumEnvelopeBytes = 128 * 1024) {
-        return openVerifiedDidCommCommunicationBatch(encrypted, {sender: from, recipient: to, audience, clientId: client,
-          messageType, now: at, senderSigningKey: senderSigning.publicJWKey, recipientKeyId: receiver.publicJWKey.kid,
+        return openVerifiedDidCommCommunicationBatch(encrypted, {sender: senderIdentity, recipient: to, audience, clientId: client,
+          messageType, now: at, senderSigningKey: signingPublicKey, recipientKeyId: receiver.publicJWKey.kid,
           maximumEnvelopeBytes, maximumLifetimeSeconds: 120}, {
           verifyJws: cryptography.verifyJws.bind(cryptography),
           async decryptForRecipient(envelope) {return (await cryptography.decryptJwe(envelope,
@@ -305,7 +316,7 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
         const reply = await cryptography.signDataJws(result,
           {alg: 'ML-DSA-65', kid: gatewaySigning.publicJWKey.kid}, gatewaySigning.secretKeyBytes)
         if (withdrawDuringSealing) current = {...buyer, active: false}
-        return encrypt(cryptography.jwsToCompact(reply), receiver, sender)
+        return encrypt(cryptography.jwsToCompact(reply), receiver, replyRecipient)
       },
     }
   }
@@ -376,6 +387,7 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
   }
   const buyerCredential = issueToken('buyer')
   const foreignCredential = issueToken('foreign')
+  const staffCredential = issueToken('buyer-billing-staff', tokenAudience, 'document:read-own')
   const uploadCredential = issueToken('buyer', tokenAudience, 'document:register')
   const foreignUploadCredential = issueToken('foreign', tokenAudience, 'document:register')
   const professionalCredential = issueToken('professional', recipientAudience, 'document:retrieve')
@@ -664,19 +676,22 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
     const loadSdk = createRequire(join(sdkFixture, 'package.json'))
     const {AntifraudGatewayClient, createVerifiedInvoicePdfRoute, serveRegisteredIndexedInvoiceRead} = loadSdk('antifraud-sdk-node-ts')
     withdrawDuringSealing = false
-    const invoiceCommunication = {
-      async seal(message) {
-        const application = {...message, jti: message.id, type: messageType, from, iss: from, to: [to], aud: audience,
-          client_id: client, iat: Math.floor(Date.now() / 1000), exp: Math.floor(Date.now() / 1000) + 90}
-        return encrypt(await signRequest(application), sender, receiver)
-      },
-      async openVerifiedReply(encrypted) {
-        const decrypted = await cryptography.decryptJwe(encrypted, {...sender.publicJWKey, dBytes: sender.secretKeyBytes})
-        const signedReply = Buffer.from(decrypted.decryptedBytes).toString()
-        assert.equal(await cryptography.verifyJws(signedReply, gatewaySigning.publicJWKey), true)
-        return cryptography.parseCompactJws(signedReply).payload
-      },
+    function invoiceTransport({identity = from, encryption = sender, signing = senderSigning} = {}) {
+      return {
+        async seal(message) {
+          const application = {...message, jti: message.id, type: messageType, from: identity, iss: identity, to: [to], aud: audience,
+            client_id: client, iat: Math.floor(Date.now() / 1000), exp: Math.floor(Date.now() / 1000) + 90}
+          return encrypt(await signRequest(application, signing), encryption, receiver)
+        },
+        async openVerifiedReply(encrypted) {
+          const decrypted = await cryptography.decryptJwe(encrypted, {...encryption.publicJWKey, dBytes: encryption.secretKeyBytes})
+          const signedReply = Buffer.from(decrypted.decryptedBytes).toString()
+          assert.equal(await cryptography.verifyJws(signedReply, gatewaySigning.publicJWKey), true)
+          return cryptography.parseCompactJws(signedReply).payload
+        },
+      }
     }
+    const invoiceCommunication = invoiceTransport()
     const requests = []
     let revokeAfterFirstChunk = false
     const fetch = async (url, options) => {
@@ -1079,8 +1094,8 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
         current = buyer
         const {createDisclosedInvoiceSource, importDisclosedInvoices} = await import('../examples/erpnext/gudi_erpnext_worker.mjs')
         const published = loadSdk('antifraud-sdk-node-ts')
-        const workerClient = bearerCredential => new AntifraudGatewayClient({baseUrl: restarted.baseUrl, fetch,
-          bearerCredential: async () => bearerCredential, invoiceCommunication})
+        const workerClient = (bearerCredential, custody = invoiceCommunication) => new AntifraudGatewayClient({baseUrl: restarted.baseUrl, fetch,
+          bearerCredential: async () => bearerCredential, invoiceCommunication: custody})
         const erpClient = workerClient(erpCredential)
         const pdfGrant = await addGrant(documents[0].contentId, 'erp', workerClient(buyerCredential))
         const ublGrant = await addGrant(documents[1].contentId, 'erp', workerClient(buyerCredential))
@@ -1115,6 +1130,21 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
         }), /does not match the selected source and version/u)
         requests.length = 0
         if (deployedWorker && runVaultAccounting && !archivedDraftConflict) {
+          const staffClient = workerClient(staffCredential, invoiceTransport({identity: staffFrom,
+            encryption: staffSender, signing: staffSigning}))
+          const staffSelection = {artifactId: documents[0].contentId, invoiceReference, issuerReference,
+            manifestVersion: version}
+          for (const [position, representation] of ['invoice-pdf', 'invoice-ubl'].entries()) {
+            const original = await staffClient.readVerifiedIndexedInvoiceOriginal({...staffSelection,
+              artifactId: documents[position].contentId, representation})
+            assert.deepEqual(Buffer.from(original.bytes), files[position].bytes)
+          }
+          const staffReceipt = await staffClient.readVerifiedIndexedInvoiceCheckoutReceipt(staffSelection)
+          assert.deepEqual(Buffer.from(staffReceipt.bytes), checkoutReceipt)
+          staffAssigned = false
+          await assert.rejects(staffClient.readVerifiedIndexedInvoiceCheckoutReceipt(staffSelection), {status: 404})
+          await assert.rejects(workerClient(foreignCredential).readVerifiedIndexedInvoiceOriginal({
+            ...staffSelection, representation: 'invoice-pdf'}), {status: 404})
           const {startProfessionalLicenceAccountingBridge} = await import('./helpers/professional-licence-portal-bridge.mjs')
           const {readLocalStripeAccounting, verifyLocalStripeAccounting} = await import(
             pathToFileURL(join(dirname(deployedWorker), 'local-stripe-accounting.mjs')).href)
