@@ -37,14 +37,14 @@ export async function clinicalInvoiceOriginals(invoiceReference) {
 }
 
 export async function createClinicIntake({
-  fixtureRoot, firestore, prefix, keys, participant, recipient, beneficiary, registration,
+  fixtureRoot, firestore, prefix, keys, vault, vaultScope, vaultArtifacts, participant, recipient, beneficiary, registration,
   manifestBytes, documents, invoiceReference, issuerKey, proofAuthority, cryptography, now,
 }) {
   const load = createRequire(join(fixtureRoot, 'package.json'))
   const {NodeManagedWallet} = load('antifraud-sdk-node-ts')
   const wallet = new NodeManagedWallet()
   await wallet.provision(recipient.organizationReference)
-  const store = new gateway.ConfidentialArtifactStore({
+  const store = vaultArtifacts ?? new gateway.ConfidentialArtifactStore({
     objects: new gateway.GatewayDocumentObjectBackend(new gateway.NamespacedGatewayDocumentStore(
       new gateway.FirestoreGatewayDocumentBackend(firestore), 'antifraud_demo_')),
     objectPrefix: prefix + 'clinic-invoice-',
@@ -53,11 +53,13 @@ export async function createClinicIntake({
   })
   const decodeManifest = bytes => JSON.parse(Buffer.from(bytes).toString('utf8'))
   const decisionReference = 'decision:fixture-clinic-issue'
-  const approvals = gateway.createFirestoreInvoiceIssuanceApprovals(firestore, prefix, keys, {
+  const approvalAuthority = {
     decodeManifest,
     async authorizeApproval(decision) {return decision === decisionReference},
     async authorizeWithdrawal() {return false},
-  })
+  }
+  const approvals = vault ? gateway.createVaultInvoiceIssuanceApprovals(vault, vaultScope, keys, approvalAuthority)
+    : gateway.createFirestoreInvoiceIssuanceApprovals(firestore, prefix, keys, approvalAuthority)
   const originals = documents.map(({contentId}) => ({artifactId: contentId, origin: 'uploaded'}))
   assert.equal(await approvals.approve({decisionReference, request: {
     participant, recipient, issuerReference: participant.organizationReference, invoiceReference, manifestBytes,
@@ -81,7 +83,8 @@ export async function createClinicIntake({
         directory: {async resolveVerifiedRecipient(reference) {
           if (reference === recipientReference) return {recipientReference, actor}
         }},
-        repository: gateway.createFirestoreAddressedInvoiceReceiptRepository(firestore, prefix, keys),
+        repository: vault ? gateway.createVaultAddressedInvoiceReceiptRepository(vault, vaultScope, keys)
+          : gateway.createFirestoreAddressedInvoiceReceiptRepository(firestore, prefix, keys),
       },
       invoiceIssuing: {...proofAuthority, requests: approvals.requests, repository: registration, decodeManifest,
         async resolveSignerKey(_, selected) {

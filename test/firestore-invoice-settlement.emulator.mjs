@@ -21,12 +21,15 @@
 // 18. Record the provider-verified reimbursement over encrypted POST. Replay the committed result without another write.
 // 19. The deployed-style Professional receipt executable records the owner payment using the SDK installed in the authority fixture. Fresh process replay and withdrawn billing jobs do not add another receipt.
 // 20. Use the holder's registered SDK to grant and revoke the clinic's access to the patient-indexed copy. Direct requests cannot change that grant, and the clinic retains its independent settlement permission.
+// The PostgreSQL profile files the clinic invoice and persists the two allocation and receipt repositories through the SOS Vault.
 import assert from 'node:assert/strict'
 import {createHash, generateKeyPairSync, randomBytes, randomUUID, sign} from 'node:crypto'
 import test from 'node:test'
 import {once} from 'node:events'
 import {createRequire} from 'node:module'
-import {join} from 'node:path'
+import {isAbsolute, join} from 'node:path'
+import {pathToFileURL} from 'node:url'
+import {NodeManagedWallet} from 'antifraud-sdk-node-ts'
 import {readFile} from 'node:fs/promises'
 import {Firestore} from '@google-cloud/firestore'
 import {buildSha3_384EvidenceContentIdFromDigest} from 'antifraud-data-utils-ts'
@@ -97,7 +100,34 @@ test('reconciles direct payment and reimbursement independently across Gateway c
   const db = new Firestore({projectId: 'gudi-invoice-settlement-test'})
   const other = new Firestore({projectId: 'gudi-invoice-settlement-test'})
   t.after(async () => { await db.terminate(); await other.terminate() })
-  const prefix = 'vet_settlement_' + randomUUID().replaceAll('-', '') + '_'
+  const hostScope = 'emergency-' + randomUUID().slice(0, 12)
+  const vaultScope = 'dev_test_' + hostScope
+  const prefix = vaultScope + '__'
+  const vaultModule = process.env.ANTIFRAUD_TEST_SOS_POSTGRES_MODULE
+  let writer, reader, vaultArtifacts
+  if (vaultModule) {
+    assert.ok(isAbsolute(vaultModule))
+    const database = new URL(process.env.ANTIFRAUD_TEST_POSTGRES_URL ?? '')
+    assert.equal(database.hostname, '127.0.0.1')
+    assert.equal(database.protocol, 'postgresql:')
+    const {openVault} = await import(pathToFileURL(vaultModule).href)
+    const schema = 'emergency_settlement_' + randomUUID().replaceAll('-', '')
+    const connections = []
+    t.after(() => Promise.all(connections.map(connection => connection.close())))
+    const open = async () => {
+      const connection = await openVault(database.href, vaultScope, schema)
+      connections.push(connection)
+      return connection.repository
+    }
+    writer = await open()
+    reader = await open()
+    const wallet = new NodeManagedWallet()
+    await wallet.provision(owner.organizationReference)
+    vaultArtifacts = gw.createVaultConfidentialArtifactStore({vault: writer, vaultScope, wallet: {
+      protectArtifact: (reference, value) => wallet.protectArtifactBytes(reference, value),
+      unprotectArtifact: (reference, value) => wallet.unprotectArtifactBytes(reference, value),
+    }})
+  }
   const keys = {indexKey: randomBytes(32), encryptionKey: randomBytes(32)}
   let clinicAccess = true
   let ownerAccess = true
@@ -109,10 +139,13 @@ test('reconciles direct payment and reimbursement independently across Gateway c
   let providerReads = 0
   const observedVersionRequests = []
   const invoiceScope = {tenantId: owner.tenantId, organizationReference: owner.organizationReference}
-  const invoiceIndexRepository = gw.createFirestoreInvoiceDocumentIndexRepository(db, prefix, keys)
-  const proofs = gw.createFirestoreInvoiceProofRepository(db, prefix, keys)
+  const invoiceIndexRepository = writer ? gw.createVaultInvoiceDocumentIndexRepository(writer, vaultScope, keys)
+    : gw.createFirestoreInvoiceDocumentIndexRepository(db, prefix, keys)
+  const proofs = writer ? gw.createVaultInvoiceProofRepository(writer, vaultScope, keys)
+    : gw.createFirestoreInvoiceProofRepository(db, prefix, keys)
   const originals = new Map()
   const mediaTypes = new Map()
+  let alteredOriginal
   const invoices = new Map()
   const signer = generateKeyPairSync('ml-dsa-65')
   const key = {...signer.publicKey.export({format: 'jwk'}), kid: 'clinic-signing-key'}
@@ -145,6 +178,10 @@ test('reconciles direct payment and reimbursement independently across Gateway c
     }
     const proof = header + '..' + sign(null, signingInput(manifestBytes), signer.privateKey).toString('base64url')
     for (const {contentId, mediaType} of documents) {
+      if (vaultArtifacts) {
+        await vaultArtifacts.forTenant(invoiceScope.tenantId).put({artifactId: contentId, organizationReference: invoiceScope.organizationReference,
+          mediaType, fileName: mediaType === 'application/pdf' ? 'clinic.pdf' : 'clinic.xml', bytes: originals.get(contentId)})
+      }
       await invoiceIndexRepository.record(invoiceScope, {artifactId: contentId, classification: gw.invoiceClassification,
         indexedAt: '2026-12-29T00:00:00.000Z', origin: 'uploaded', mediaType})
     }
@@ -162,6 +199,8 @@ test('reconciles direct payment and reimbursement independently across Gateway c
     },
     async readOriginal(scope, original) {
       assert.deepEqual(scope, invoiceScope)
+      if (original.artifactId === alteredOriginal) return Buffer.from('changed PDF')
+      if (vaultArtifacts) return (await vaultArtifacts.forTenant(scope.tenantId).get(original.artifactId, scope.organizationReference)).bytes
       return originals.get(original.artifactId)
     },
     async verify({manifestBytes, proof, originals, trustedIssuer}) {
@@ -239,8 +278,11 @@ test('reconciles direct payment and reimbursement independently across Gateway c
   const register = (invoiceReference, receiptReference, payerReference, payeeReference, amountMinor, overrides = {}) =>
     receipts.set(receiptReference, {receiptReference, invoiceReference, invoiceVersion: binding(invoiceReference).invoiceVersion,
       currency: 'USD', adjudicationReference: binding(invoiceReference).adjudicationReference, status: 'settled', payerReference, payeeReference, amountMinor, ...overrides})
-  const ledger = gw.createFirestoreInvoiceSettlements(db, prefix, keys, authority, invoiceEvidence)
-  const reopened = gw.createFirestoreInvoiceSettlements(other, prefix, keys, authority, invoiceEvidence)
+  const settlements = (connection, vault, evidence, payment = authority, scope = vaultScope, firestorePrefix = prefix) => vault
+    ? gw.createVaultInvoiceSettlements(vault, scope, keys, payment, evidence)
+    : gw.createFirestoreInvoiceSettlements(connection, firestorePrefix, keys, payment, evidence)
+  const ledger = settlements(db, writer, invoiceEvidence)
+  const reopened = settlements(other, reader, invoiceEvidence)
 
   const {publicKey, privateKey} = generateKeyPairSync('rsa', {modulusLength: 2048})
   const jwks = {keys: [{...publicKey.export({format: 'jwk'}), kid: 'settlement-fixture', alg: 'RS256'}]}
@@ -258,6 +300,12 @@ test('reconciles direct payment and reimbursement independently across Gateway c
   const staffSession = 'session:professional-fixture'
   const activeSessions = new Set([holderSession, staffSession])
   let withdrawStaffSessionDuringRead = false
+  function withdrawStaffSessionIfRequested() {
+    if (withdrawStaffSessionDuringRead) {
+      withdrawStaffSessionDuringRead = false
+      activeSessions.delete(staffSession)
+    }
+  }
   async function resolveRecipient(reference) {
     if (reference === connection && clinicAccess) return recipient
   }
@@ -344,30 +392,38 @@ test('reconciles direct payment and reimbursement independently across Gateway c
       scope: scopes[subject] ?? 'invoice:settlement:read'})
   }
   const clinicalIntake = clinicDelivery && await clinicDelivery.createClinicIntake({
-    fixtureRoot, firestore: other, prefix, keys, ...clinicInvoice, invoiceReference: reimbursement,
+    fixtureRoot, firestore: other, prefix, keys, vault: writer, vaultScope, vaultArtifacts, ...clinicInvoice, invoiceReference: reimbursement,
     participant: assignment(clinic), recipient: invoiceScope, beneficiary: owner,
     issuerKey: key, proofAuthority: invoiceProofs, registration: proofs, cryptography, now: epoch,
   })
   const environment = {
-    STORAGE_LAYOUT: 'scoped-v2', DEPLOYMENT_ENV: 'dev', NETWORK_MODE: 'test', HOST_STORAGE_SCOPE: 'document-fixture', ANTIFRAUD_RUNTIME: 'documents', ANTIFRAUD_NETWORK_KIND: 'local-network', ANTIFRAUD_TEST_NETWORK_ENABLED: 'true',
+    STORAGE_LAYOUT: 'scoped-v2', DEPLOYMENT_ENV: 'dev', NETWORK_MODE: 'test', HOST_STORAGE_SCOPE: hostScope, ANTIFRAUD_RUNTIME: 'documents', ANTIFRAUD_NETWORK_KIND: 'local-network', ANTIFRAUD_TEST_NETWORK_ENABLED: 'true',
     ANTIFRAUD_DOCUMENT_SOURCE_MODULE: '/run/invoice-settlement-fixture.mjs',
   }
   const source = {
     ...clinicalIntake?.source,
     authentication: {...authentication, ...(clinicalIntake && {invoiceSender: clinicalIntake.invoiceSender})}, invoiceIndexRepository, invoiceProofs: {...invoiceProofs, accountingSupplierIdentity: undefined},
-    invoiceSettlements: {prefix, open: evidence => gw.createFirestoreInvoiceSettlements(other, prefix, keys, authority, evidence)},
-    disclosureRepository: gw.createFirestoreDocumentDisclosureRepository(other, prefix, keys),
+    invoiceSettlements: {prefix, open: evidence => settlements(other, reader, evidence)},
+    disclosureRepository: reader ? gw.createVaultDocumentDisclosureRepository(reader, vaultScope, keys)
+      : gw.createFirestoreDocumentDisclosureRepository(other, prefix, keys),
     resolveDisclosureRecipient: resolveRecipient,
+    ...(vaultArtifacts && {artifactsForTenant(tenantId) {
+      const store = vaultArtifacts.forTenant(tenantId)
+      return {...store, async get(id, organizationReference) {
+        const original = await store.get(id, organizationReference)
+        withdrawStaffSessionIfRequested()
+        return id === alteredOriginal ? {...original, bytes: Buffer.from('changed PDF')} : original
+      }}
+    }}),
     artifacts: {
       async get(id, organizationReference) {
         assert.equal(organizationReference, owner.organizationReference)
         const mediaType = mediaTypes.get(id)
         assert.ok(mediaType)
-        if (withdrawStaffSessionDuringRead) {
-          withdrawStaffSessionDuringRead = false
-          activeSessions.delete(staffSession)
-        }
-        return {bytes: originals.get(id), mediaType, fileName: mediaType === 'application/pdf' ? 'clinic.pdf' : 'clinic.xml'}
+        withdrawStaffSessionIfRequested()
+        if (vaultArtifacts && id !== alteredOriginal) return vaultArtifacts.forTenant(invoiceScope.tenantId).get(id, organizationReference)
+        return {bytes: id === alteredOriginal ? Buffer.from('changed PDF') : originals.get(id), mediaType,
+          fileName: mediaType === 'application/pdf' ? 'clinic.pdf' : 'clinic.xml'}
       },
       async put() {assert.fail('No uploads.')}},
     linkedDocuments: new gw.LinkedDocumentManager({repository: gw.createFirestoreLinkedDocumentRepository(other, prefix, keys),
@@ -443,9 +499,11 @@ test('reconciles direct payment and reimbursement independently across Gateway c
       invoiceReference: reimbursement, manifestVersion, documents: clinicInvoice.documents,
       issuerReference: clinic.organizationReference, assertNotFiled, clinical,
     })
-    assert.equal((await db.collection(prefix + 'addressed_invoice_receipts').get()).size, 2)
+    if (reader) assert.equal((await reader.listContainersInSection(prefix + 'documents', 'addressed_invoice_receipts')).length, 2)
+    else assert.equal((await db.collection(prefix + 'addressed_invoice_receipts').get()).size, 2)
     assert.equal((await request(path + '/file', 'foreign')).status, 404)
-    const reopenedProofs = gw.createFirestoreInvoiceProofRepository(other, prefix, keys)
+    const reopenedProofs = reader ? gw.createVaultInvoiceProofRepository(reader, vaultScope, keys)
+      : gw.createFirestoreInvoiceProofRepository(other, prefix, keys)
     for (const {contentId, bytes} of clinicInvoice.documents) {
       const indexed = await request('/v1/document-index/invoices/' + contentId + '/file', 'owner')
       assert.equal(indexed.status, 200)
@@ -551,10 +609,9 @@ test('reconciles direct payment and reimbursement independently across Gateway c
   }
   candidateOverride = {}
   const pdfId = invoices.get(direct).pdfArtifactId
-  const savedOriginal = originals.get(pdfId)
-  originals.set(pdfId, Buffer.from('changed PDF'))
+  alteredOriginal = pdfId
   assert.equal((await send(direct, 'owner')).status, 404)
-  originals.set(pdfId, savedOriginal)
+  alteredOriginal = undefined
   assert.equal((await reopened.read(clinic, direct)).invoiceBalanceMinor, 10000)
 
   await Promise.all([
@@ -573,7 +630,11 @@ test('reconciles direct payment and reimbursement independently across Gateway c
   const originalReceipt = receipts.get('direct-owner')
   register(deductible, 'direct-owner', owner.organizationReference, clinic.organizationReference, 2000)
   assert.equal((await send(deductible, 'clinic', {receiptReference: 'direct-owner'})).status, 409)
-  await db.recursiveDelete(db.collection(prefix + 'invoice_settlement_receipt_bindings'))
+  if (writer) {
+    const section = 'invoice_settlement_receipt_bindings'
+    const name = prefix + 'documents'
+    for (const row of await writer.listContainersInSection(name, section)) await writer.delete(name, row.id, section)
+  } else await db.recursiveDelete(db.collection(prefix + 'invoice_settlement_receipt_bindings'))
   assert.equal((await send(deductible, 'clinic', {receiptReference: 'direct-owner'})).status, 409)
   assert.deepEqual((await readSettlement(deductible)).receipts, [])
   receipts.set('direct-owner', originalReceipt)
@@ -583,8 +644,8 @@ test('reconciles direct payment and reimbursement independently across Gateway c
     return {...invoice, receiptReference, payerReference: owner.organizationReference,
       payeeReference: clinic.organizationReference, amountMinor: 2000, status: 'settled'}
   }}
-  const raceA = gw.createFirestoreInvoiceSettlements(db, racePrefix, keys, raceAuthority, invoiceEvidence)
-  const raceB = gw.createFirestoreInvoiceSettlements(other, racePrefix, keys, raceAuthority, invoiceEvidence)
+  const raceA = settlements(db, writer, invoiceEvidence, raceAuthority, vaultScope + '-race', racePrefix)
+  const raceB = settlements(other, reader, invoiceEvidence, raceAuthority, vaultScope + '-race', racePrefix)
   const raced = await Promise.allSettled([
     raceA.record(clinic, direct, 'provider-receipt-race'),
     raceB.record(clinic, deductible, 'provider-receipt-race'),
@@ -594,7 +655,7 @@ test('reconciles direct payment and reimbursement independently across Gateway c
   assert.ok(rejected?.reason instanceof gw.InvoiceSettlementConflictError)
   const balances = await Promise.all([raceA.read(owner, direct), raceB.read(owner, deductible)])
   assert.equal(balances.flatMap(result => result.receipts).length, 1)
-  await Promise.all(['invoice_settlements', 'invoice_settlement_receipt_bindings']
+  if (!writer) await Promise.all(['invoice_settlements', 'invoice_settlement_receipt_bindings']
     .map(name => db.recursiveDelete(db.collection(racePrefix + name))))
   assert.deepEqual(await ledger.record(clinic, direct, 'direct-insurer'), directResult)
   register(direct, 'direct-insurer', insurer, clinic.organizationReference, 7999)
@@ -857,12 +918,18 @@ test('reconciles direct payment and reimbursement independently across Gateway c
   assert.deepEqual(await reopened.read(clinic, reimbursement), final)
   activeVersion = 'revised'
   assert.equal(await ledger.record(clinic, reimbursement, 'owner-paid'), undefined)
-  const rows = await db.collection(prefix + 'invoice_settlements').get()
-  assert.equal(rows.size, 4)
-  for (const row of rows.docs) assertProtectedSettlementEnvelope(row.data())
-  const receiptBindingRows = await db.collection(prefix + 'invoice_settlement_receipt_bindings').get()
-  assert.equal(receiptBindingRows.size, 7, 'Six settled transfers and one compatibility marker are protected.')
-  for (const row of receiptBindingRows.docs) assertProtectedSettlementEnvelope(row.data())
+  async function settlementRows(section) {
+    const directRows = await db.collection(prefix + section).get()
+    if (!reader) return directRows.docs.map(row => row.data())
+    assert.equal(directRows.empty, true)
+    return (await reader.listContainersInSection(prefix + 'documents', section)).map(row => row.content)
+  }
+  const rows = await settlementRows('invoice_settlements')
+  assert.equal(rows.length, 4)
+  for (const row of rows) assertProtectedSettlementEnvelope(row)
+  const receiptBindingRows = await settlementRows('invoice_settlement_receipt_bindings')
+  assert.equal(receiptBindingRows.length, 7, 'Six settled transfers and one compatibility marker are protected.')
+  for (const row of receiptBindingRows) assertProtectedSettlementEnvelope(row)
   const admitted = await db.collection(prefix + 'document_token_admissions').get()
   assert.doesNotMatch(JSON.stringify(admitted.docs.map(row => row.data())), /session:holder-fixture|session:professional-fixture/u)
 })

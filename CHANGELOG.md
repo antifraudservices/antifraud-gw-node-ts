@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Run the human emergency invoice delivery, independent proof and settlement readback, and both CH document handlers against the SOS PostgreSQL Vault.
+
 - Reuse the scoped SOS Vault for both document portal BFF session bindings and Gateway admission readback. Preserve Firebase identity verification, current assignment checks and exact sign-out revocation.
 
 - Exercise the mounted Professional licence worker against an empty SOS PostgreSQL Vault and verify an archived ERPNext draft is preserved on a conflicting invoice version.

@@ -3977,6 +3977,28 @@ The composed run passed four tests using Antifraud Node candidate
 The payer and clinical system were synthetic. Partner and Test Network
 acceptance remain open.
 
+The PostgreSQL Vault repeat used the retained emergency Task handoff,
+CH Professional `6bff884d`, CH Personal `d183bc4`, Antifraud Node
+`0.14.0`, SOS Node `0.11.2` and FHIR Data Utils `0.8.8`. The clinical
+worker filed the exact PDF and UBL in the Vault, obtained the issuer's
+registered proof and waited for the recipient's readback. The four
+adjudication scenarios exercised independent Encounter and Claim bindings.
+The configured Gateway recorded payment and reimbursement through encrypted
+Communications. A separate PostgreSQL client recovered the same balances.
+Both CH handlers obtained the original PDF and R4 and R5 projections. An
+unavailable payer withheld the settlement while the original remained
+available. The test also withdrew access during a file read and withheld the
+response, verified that the holder could still read the original, and checked
+that the former direct settlement collections stayed empty.
+
+To repeat, use the SOS PostgreSQL Vault fixture described in
+[Architecture](ARCHITECTURE.md), along with the retained emergency handoff
+and the exact health portal package versions. Set
+`ANTIFRAUD_TEST_HEALTH_REGISTERED_SETTLEMENT=true` and
+`ANTIFRAUD_TEST_HEALTH_SETTLEMENT_WORKER=true` in the settlement composition.
+This repeat uses a synthetic payer and EHR and the real portal server
+handlers. The start-care evidence comes from the retained browser handoff.
+
 The 2026-12-30 UTC recheck with Antifraud Node candidate `57a1a95` reused
 the browser's persisted Task handoff with the synthetic clinical system
 and payer. It recovered the signed PDF and unsigned FHIR R4 and R5 views

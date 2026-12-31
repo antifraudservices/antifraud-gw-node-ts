@@ -407,6 +407,13 @@ Production dependency audits of the current Antifraud Gateway and Node SDK
 lockfiles reported zero advisories at the time of this run. The portal
 registry pins and deployed images need their own audit.
 
+The local PostgreSQL repeat exercised the clinical delivery, detached
+proof, accounting disclosures and settlement through the SOS Vault. It
+recovered the exact signed original and unsigned FHIR projections through
+both CH portal handlers. A protected file read interrupted by withdrawal
+returned no original. The holder retained access during payer outage.
+[Vault settlement composition](../../test/firestore-invoice-settlement.emulator.mjs)
+
 The human emergency matrix exercised four independent clinical and payer
 bindings using the real Professional worker and the configured local
 Gateway. Each case withheld submission until its Encounter was final,
