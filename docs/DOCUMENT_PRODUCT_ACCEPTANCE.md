@@ -4956,3 +4956,21 @@ approved regional membership and channel configuration, including the
 distinct mainland China membership. For each tested deployment, use its
 own enrolled identity to record the committed transaction and confirm
 authoritative readback from the expected channel.
+
+
+#### PostgreSQL prerequisite acceptance
+
+Later on 31 December 2026 UTC, both OVH Antifraud namespaces gained
+independent internal PostgreSQL 17.12 services on retained storage. The
+authenticated database readiness change at `fc1b564` rolled each StatefulSet
+independently. Each replacement pod read back a record committed before
+the rollout from the same volume. The probes removed the records.
+
+A short-lived probe in each profile used its namespace's mounted runtime
+password and CA to connect to the exact Service DNS name with verified
+TLS 1.3. Each confirmed the non-superuser role, committed a synthetic
+write, read it back in a separate connection and removed it. Plaintext,
+the bootstrap login over the network and the opposite namespace's
+database were denied. The probe Jobs were removed. These checks cover the
+database prerequisite. The private document authority, Gateway image,
+registered access and deployed Fabric writes remain release gates.

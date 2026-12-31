@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Record live OVH PostgreSQL prerequisite checks for both document profiles, including TLS, isolation and persisted readback after pod replacement.
+
 - Authenticate OVH document Vault startup and readiness checks over TLS with the profile runtime login.
 
 - Render independent TLS PostgreSQL Vault prerequisites on OVH Test Network and mount the matching Vault enrollment only into each selected document Gateway.
