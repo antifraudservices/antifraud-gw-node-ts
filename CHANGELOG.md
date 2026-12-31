@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Verify a fresh paid licence with the same independently enrolled ERPNext executable used by the CH Professional browser runner, including draft replay, denial of another installation and readback after grant withdrawal.
+
 - Record the OVH Fabric identity and signing-key preflight for the five intended Gateway deployments.
 
 - Open the named document authority with a shared SOS Vault lifecycle and close its owned storage resources on startup failure and shutdown.

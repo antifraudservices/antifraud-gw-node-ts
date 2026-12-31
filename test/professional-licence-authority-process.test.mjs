@@ -1,4 +1,4 @@
-// Flow contract: a separate Node worker loads the mounted invoice authority. Only enrolled methods cross private process IPC. Payment credentials remain in the parent, binary signing input survives, and withdrawing enrollment withholds a second operation.
+// Flow contract: a separate Node worker loads the mounted invoice authority. Only enrolled methods cross private process IPC. Payment credentials remain in the parent, binary signing input survives, and withdrawing enrollment withholds a second operation. The ERP process mounts only seal and verify operations over a separate owner-only socket.
 import assert from 'node:assert/strict'
 import {access, mkdtemp, rm, stat, writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
@@ -88,6 +88,44 @@ test('a separate portal process calls only the mounted invoicing actions through
     {operation: 'checkInvoiceDeliveryReadiness', input: {offerId: 'new-offer'}},
     {operation: 'deliverConfirmedLicenseInvoice', input: {offerId: 'denied'}},
   ])
+  await bridge.close()
+  await assert.rejects(access(bridge.modulePath), {code: 'ENOENT'})
+  await assert.rejects(access(bridge.directory), {code: 'ENOENT'})
+})
+
+test('gives an isolated ERPNext process only encrypted accounting custody and closes the mount', async t => {
+  const {startProfessionalLicenceAccountingBridge} = await import('./helpers/professional-licence-portal-bridge.mjs')
+  const calls = []
+  const bridge = await startProfessionalLicenceAccountingBridge({
+    async seal(message) {
+      calls.push(message)
+      return 'protected-request'
+    },
+    async openVerifiedReply(message) {
+      if (message !== 'protected-reply') throw new Error('private diagnostic')
+      return {status: 'verified'}
+    },
+  })
+  t.after(() => bridge.close())
+  assert.equal((await stat(bridge.directory)).mode & 0o777, 0o700)
+  assert.equal((await stat(bridge.modulePath)).mode & 0o777, 0o600)
+  const run = code => promisify(execFile)(process.execPath, ['--input-type=module', '-e', code, bridge.modulePath])
+  const receipt = await run(`
+    const module = await import(process.argv[1])
+    const custody = await module.openRegisteredInvoiceCommunication()
+    const sealed = await custody.seal({id: 'accounting-request'})
+    const reply = await custody.openVerifiedReply('protected-reply')
+    console.log(JSON.stringify({sealed, reply, actions: Object.keys(custody).sort()}))
+  `)
+  assert.deepEqual(JSON.parse(receipt.stdout), {sealed: 'protected-request', reply: {status: 'verified'},
+    actions: ['openVerifiedReply', 'seal']})
+  assert.deepEqual(calls, [{id: 'accounting-request'}])
+  await assert.rejects(run(`
+    const module = await import(process.argv[1])
+    const custody = await module.openRegisteredInvoiceCommunication()
+    try { await custody.openVerifiedReply('wrong') }
+    catch (error) { console.error(error.message); process.exitCode = 1 }
+  `), {stderr: 'The enrolled invoice service withheld the operation.\n'})
   await bridge.close()
   await assert.rejects(access(bridge.modulePath), {code: 'ENOENT'})
   await assert.rejects(access(bridge.directory), {code: 'ENOENT'})

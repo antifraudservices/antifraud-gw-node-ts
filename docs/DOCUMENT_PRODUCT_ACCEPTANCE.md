@@ -4340,6 +4340,23 @@ exact originals with separate issuer and buyer custody. Independent Vault
 readback verifies the approval, the signed invoice, three delivery receipts
 and the checkout association before the accounting client starts.
 
+The fresh paid PostgreSQL profile also runs the executable selected by the
+CH Professional browser's accounting runner. It mounts the enrolled
+accounting custody through an owner-only test socket and supplies a private
+configuration for the exact buyer source, HTTPS Gateway and ERPNext
+installation. The process uses the pinned SDK and only encrypted POST to the
+Antifraud Gateway. It imports the same paid version twice, checks the exact
+private PDF, UBL and receipt in ERPNext and returns the same draft. A second
+installation is denied. Withdrawing the UBL grant blocks the executable on
+retry, and a separate Vault reader confirms that the PDF grant is still active
+and the UBL grant is revoked.
+
+On 31 December 2026 UTC, this profile passed eight registered HTTPS tests
+using a newly paid CAD 2.50 Stripe Sandbox Checkout and the shared SOS
+PostgreSQL opener. The purchase started at the SOS Offer service and was paid
+in Chromium. The CH Professional browser purchase and return through the
+registered worker with this accounting configuration remain an acceptance gate.
+
 For the archived-draft regression, set
 `ANTIFRAUD_TEST_ARCHIVED_ERP_DRAFT_CONFLICT=true` only for a previously paid
 Order with a known ERPNext draft from another signed version. The test
