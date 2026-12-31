@@ -10,7 +10,8 @@ import {
 import {createFirestoreDocumentUploadQuota} from './document-upload-quota.js'
 import {createVaultDocumentDisclosureRepository} from './vault-document-disclosure-repository.js'
 import {createFirestoreInvoiceCommunicationAdmissions, type InvoiceCommunicationAdmissionAuthority} from './firestore-invoice-communication-admissions.js'
-import {createVaultInvoiceCommunicationJobs} from './vault-invoice-communication-jobs.js'
+import {createInvoiceCommunicationJobRetention, createVaultInvoiceCommunicationJobs,
+  type InvoiceCommunicationJobVault} from './vault-invoice-communication-jobs.js'
 import {createInvoiceOfflineExports} from './invoice-offline-exports.js'
 import {createVaultDocumentPortalSourceSessions} from './firestore-document-portal-source-sessions.js'
 import {createFirestoreInvoiceIntakeProfile, type FirestoreInvoiceIntakeConfiguration} from './firestore-invoice-intake-profile.js'
@@ -50,7 +51,7 @@ export type FirestoreDocumentServiceConfiguration = Omit<FirestoreInvoiceIntakeC
   firestore?: Firestore
   storage?: FirestoreDocumentStorage
   persistence: GatewayPersistenceProfile
-  invoiceVault: ProtectedIndexVault
+  invoiceVault: ProtectedIndexVault & InvoiceCommunicationJobVault
   closeInvoiceVault?: () => Promise<void>
   wallet: ConfidentialArtifactWallet
   limitsFor: Parameters<typeof createFirestoreDocumentUploadQuota>[3]
@@ -105,6 +106,7 @@ export function createFirestoreDocumentServiceSource({
     || typeof invoiceSettlementAuthority.readVerifiedReceipt !== 'function')) {
     throw new Error('Invoice settlements require authoritative adjudication and receipt readback.')
   }
+  const purgeExpiredInvoiceCommunicationJobs = createInvoiceCommunicationJobRetention(invoiceVault, vaultScope)
   const invoiceIndexRepository = createVaultInvoiceDocumentIndexRepository(invoiceVault, vaultScope, keys)
   const receiptRepository = createVaultAddressedInvoiceReceiptRepository(invoiceVault, vaultScope, keys)
   const intake = createFirestoreInvoiceIntakeProfile({
@@ -170,6 +172,7 @@ export function createFirestoreDocumentServiceSource({
       resolveEnrollment: communications.resolveEnrollment,
       resolveDisclosureEnrollment: communications.resolveDisclosureEnrollment,
     },
+    purgeExpiredInvoiceCommunicationJobs,
     async checkStorageReadiness() {
       await Promise.all([
         invoiceVault.get(prefix + 'documents', 'storage-readiness', 'invoice_document_index'),

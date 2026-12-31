@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Remove expired encrypted invoice Communication jobs and their fragments from the scoped PostgreSQL Vault on startup and at bounded intervals.
+
 - Persist the configured Gateway invoice Communication queue in the host-scoped SOS Vault with the same exact-request replay checks, bounded encrypted chunks, lease fencing and reply expiry.
 
 - Prove a fresh paid Stripe Sandbox licence collection through the registered Professional worker, SOS PostgreSQL Vault and real ERPNext import and revocation.

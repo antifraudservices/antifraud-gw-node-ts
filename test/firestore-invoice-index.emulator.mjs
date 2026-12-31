@@ -337,6 +337,38 @@ test('the two Test Network profiles retain separate exact invoice records across
     const parts = rows.filter(row => row.id.includes('-part-'))
     assert.equal(parts.length, 3)
     assert.ok(parts.every(part => part.content === null))
+    const staleRequest = {...request, messageId: 'expired-invoice-job', expiresAt: now - 60}
+    assert.equal(await one.admit(jobScope, staleRequest, now - 120), 'accepted')
+    const activeOtherHost = {...staleRequest, expiresAt: now + 90}
+    assert.equal(await foreign.admit(jobScope, activeOtherHost, now), 'accepted')
+    const vault = vaultFor(reader)
+    const otherSection = 'invoice_history_control'
+    assert.equal(await vault.put(personal.vaultScope + '__documents', [{
+      id: 'preserve-existing-history', retentionGroup: 'preserve-existing-history', retentionExpiresAtSeconds: now - 60,
+    }], otherSection), true)
+    const removed = await Promise.all([
+      reopened.source.purgeExpiredInvoiceCommunicationJobs(now),
+      first.source.purgeExpiredInvoiceCommunicationJobs(now),
+    ])
+    assert.deepEqual(removed.sort(), [0, 4])
+    assert.equal((await vault.listContainersInSection(personal.vaultScope + '__documents', 'invoice_communication_jobs')).length, 4)
+    assert.ok(await vault.get(personal.vaultScope + '__documents', 'preserve-existing-history', otherSection))
+    assert.deepEqual(await one.readReply(jobScope, request, now + 8), reply)
+    assert.ok(await foreign.claim(jobScope, activeOtherHost.messageId, now + 1, 5))
+    const afterRestart = {...staleRequest, messageId: 'purged-on-gateway-start'}
+    assert.equal(await one.admit(jobScope, afterRestart, now - 120), 'accepted')
+    await withRuntime('personal', async () => {
+      await waitForQueueRows(4)
+    })
+
+    async function waitForQueueRows(expected) {
+      for (let attempt = 0; attempt < 30; attempt++) {
+        const records = await vault.listContainersInSection(personal.vaultScope + '__documents', 'invoice_communication_jobs')
+        if (records.length === expected) return
+        await new Promise(resolve => setTimeout(resolve, 50))
+      }
+      assert.fail('The configured Gateway did not remove the expired queue group at startup.')
+    }
   })
   for (const profile of ['personal', 'professional']) {
     await withRuntime(profile, async origin => {

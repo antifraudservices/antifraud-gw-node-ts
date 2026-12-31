@@ -80,10 +80,15 @@ grants including revocations, and standing rule capacity into the approved
 Vault. Verify exact readback before cutover. Quiesce invoice Communication
 submissions and let existing encrypted job leases and replies expire before
 switching a running host from the direct job store to the Vault queue. The
-new queue does not consult the old store. Verify the deployment's Vault
-retention policy for expired jobs and part markers. Request and reply
-authorization expires at the original deadline. Physical cleanup of
-expired Vault rows is a separate deployment control.
+new queue does not consult the old store. The document runtime starts a
+bounded maintenance pass when its listener opens and repeats it every
+minute when the Vault adapter supplies `purgeExpiredDocumentGroups`.
+The PostgreSQL adapter removes up to 32 expired queue groups per pass
+from the resolved host's invoice Communication section. The request and
+reply authorization deadline still applies independently. Verify cleanup
+with the deployed runtime identity. An adapter without this capability
+needs its own physical retention configuration. Untagged records from a
+previous queue revision require an approved cleanup before cutover.
 [Local configured profile test](../../test/firestore-invoice-index.emulator.mjs)
 
 The renderer's paired `--firestore-project` and `--firestore-database`
