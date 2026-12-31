@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Render independent TLS PostgreSQL Vault prerequisites on OVH Test Network and mount the matching Vault enrollment only into each selected document Gateway.
+
 - Compose governed document sections in both configured profiles using the existing catalog approval policy, Vault-backed records and registered encrypted Communications.
 
 - Remove expired encrypted invoice Communication jobs and their fragments from the scoped PostgreSQL Vault on startup and at bounded intervals.

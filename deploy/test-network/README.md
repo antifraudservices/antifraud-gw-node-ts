@@ -20,6 +20,47 @@ signers, storage scopes and credentials according to the environment
 governance. The Kubernetes account names and mounted files alone
 provide no evidence of Fabric membership or transaction authority.
 
+### PostgreSQL Vault prerequisite
+
+Render each database prerequisite with an approved immutable PostgreSQL
+Alpine image digest. The namespace already exists. The database is a
+single StatefulSet with a retained 5 GiB claim and an internal Service.
+Its ingress policy only allows the matched document Gateway selector from
+that namespace. It denies PostgreSQL egress. This is test infrastructure
+for the exact Vault adapter. Gateway rollout and authenticated Fabric
+acceptance have their own gates.
+
+```sh
+node deploy/test-network/render-document-vault.mjs personal "$POSTGRES_IMAGE_BY_DIGEST"
+node deploy/test-network/render-document-vault.mjs professional "$POSTGRES_IMAGE_BY_DIGEST"
+```
+
+Each namespace supplies independently enrolled resources before applying
+the database manifest.
+
+| Resource | Required input |
+| --- | --- |
+| Secret `vault-postgres-bootstrap` | `password` for initialization and local database administration |
+| Secret `vault-postgres-runtime` | Separate `password` for the `vault_runtime` login |
+| Secret `vault-postgres-tls` | Server `tls.crt` and `tls.key` for `vault-postgres.NAMESPACE.svc.cluster.local` |
+| ConfigMap `vault-postgres-ca` | Public `ca.crt` that validates only the intended PostgreSQL endpoint |
+
+Create the enrolled resources using the approved secret custody and never
+pass passwords on command lines. The initialization script creates an
+isolated database owner without server admin privileges. The server allows
+that role over TLS with SCRAM and admits administration only over its
+local socket. Changes to the runtime Secret after first startup require a
+coordinated PostgreSQL password rotation. They do not rerun database init.
+
+Use `--postgres-vault` with the document Gateway renderer to mount the
+runtime password and CA in the Gateway only. The trusted source module
+reads `POSTGRES_PASSWORD_FILE` and `POSTGRES_SSL_CA_FILE`, verifies the
+DNS hostname through TLS and injects the SOS PostgreSQL Vault adapter
+under the specified host scope. The Gateway preflight checks for both
+runtime mounts. For the database check, use its enrolled runtime login
+and the namespace's CA to verify TLS, transactional write and readback.
+Check that plaintext and cross-profile connections are refused.
+
 ### Google Cloud workload identity on OVH
 
 The renderer can use the same Google federation paths as the SOS and UHC
