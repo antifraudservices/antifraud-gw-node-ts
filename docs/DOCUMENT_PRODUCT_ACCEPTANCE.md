@@ -4449,6 +4449,34 @@ new seats. The hosted page did not render payment fields in Chromium.
 The fresh run ended before payment, invoice issuance or accounting import.
 The temporary Sandbox sessions were expired unpaid.
 
+On 31 December 2026 UTC, the retry completed a new CAD 2.50 Stripe Sandbox
+payment for two professional licences. The local SOS Offer and Order
+service from `bb3f92bf` issued the Offer with an in-memory Vault. An
+unrelated controller and an unpaid confirmation were denied. Chromium
+found the card fields and Pay button inside the Stripe-hosted frame.
+Stripe then reported the new session complete and paid. Repeating SOS
+confirmation returned the same Order collection.
+
+That exact, unmodified collection and its Checkout ID fed the registered
+HTTPS acceptance test against Antifraud Gateway `b4ef6e7`. The CH
+Professional delivery worker came from `6bff884d`. Installed packages
+included Antifraud Node SDK 0.14.0, SOS Node SDK 0.11.2 and FHIR Data Utils
+0.8.8. The worker independently matched the paid Stripe session to the SOS
+Order, obtained the organization proof and filed the exact PDF, UBL and
+payment receipt into an empty SOS PostgreSQL Vault. A second connection
+matched the stored bytes and the receipt binding. The accounting worker
+recovered the three originals over registered encrypted HTTPS POST and
+read back one CAD 2.50 draft in the ERPNext sandbox. A retry returned that
+draft. A different installation was denied, and withdrawing the UBL grant
+blocked the receipt and further import. All eight registered HTTPS tests
+passed with zero skips.
+
+The test starts the purchase at the SOS Offer service and exercises the
+real hosted payment page, then hands the exact Order collection to the
+configured delivery worker. The SOS Chain portal purchase and return path,
+and the same journey under the enrolled OVH deployment identities, remain
+release gates.
+
 A later local run used the registered-request dispatcher with a synthetic
 confirmed FHIR collection and the actual invoice intake and signing routes.
 The ERPNext sandbox returned the same CAD 2.50 draft on retry and each of
