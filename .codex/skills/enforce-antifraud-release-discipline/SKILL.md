@@ -29,7 +29,7 @@ These are hard release gates, not recommendations.
   browser cannot select a prefix, retention period or purge operation. Every
   Demo receipt remains labelled as virtual/in-memory ledger evidence even when
   the portal itself is publicly hosted.
-- Do not run `npm publish`, build or publish a service image, merge a consumer,
+- Do not run `npm publish`, publish a service image, merge a consumer,
   or deploy staging/Test Network while any affected local or local-network test
   is skipped, mocked across the boundary under test, pending, accepted as an
   error, or otherwise incomplete.
@@ -81,3 +81,21 @@ These are hard release gates, not recommendations.
 - Preserve unrelated work. End each functional branch with changelog, pushed
   branch, explicit merge to `main`, pushed matching refs and a clean worktree;
   apply package versions only in the later cumulative release closure.
+
+## Promote the locally verified container
+
+1. Pass the affected `test` checks. Build the service image locally from the
+   exact pushed release commit and record the platform and local image ID.
+2. Run the affected `local-network` lifecycle using that image. Gateway flows
+   include their required local Fabric checks.
+3. Push the same image to the configured registry without rebuilding. Record
+   the registry digest and confirm a digest pull returns the tested image ID for
+   the target platform.
+4. Deploy that digest to `test-network`. Verify the running digest, authenticated
+   behavior and authoritative persistence. Inject each environment's settings and
+   secrets at deployment. If the image contents change, test the new candidate
+   again locally before promoting it.
+
+The registry distributes the artifact. For Firebase App Hosting builds from
+GitHub source, record the exact source commit, dependency lockfile and managed
+build revision. A managed source build is a separately built artifact.
