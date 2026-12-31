@@ -23,6 +23,7 @@
 // 21. Prepare one trusted offline file, recover all its exact encrypted chunks and deny an old authority revision or revoked holder.
 // 22. Stage, preview, read exact originals and submit the enrolled issuer proof through registered encrypted POST jobs. After approval withdrawal, withhold sealed reviews and receipts while retaining the committed buyer proof.
 // 23. Check current issuer and buyer enrollment for the exact paid Offer before filing. Refuse another buyer and withdrawn enrollment without sending any invoice. With the Professional worker and its installed candidate, stage the issuance approval from the confirmed paid Order, then sign and read back all three exact originals with separate issuer and buyer authorization before ERPNext import. Independently read the exact paid Stripe Sandbox session and match the SOS Offer, buyer and totals before forwarding that session. Deny further filing after issuer enrollment withdrawal.
+// 25. Discover education booklet versions through registered encrypted POST. Scope discovery to the holder, keep entries private, and withhold previously sealed metadata after access withdrawal.
 // 24. The mounted licence worker starts with an empty buyer Vault. An employee of the verified buyer reads the exact paid collection under a separate assignment and loses access when that assignment is withdrawn. The same executable used by the CH Professional browser runner imports through its enrolled ERPNext installation, then denies a different installation and a withdrawn grant.
 // The archived conflict profile uses an existing invoice with a different ERPNext proof and checks that the draft is unchanged.
 // With the SOS PostgreSQL Vault, reopen the signed PDF, UBL and receipt, import through real ERPNext and read back withdrawal from an independent Vault client. The HTTPS job queue uses the same scoped Vault.
@@ -65,6 +66,7 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
   const verifyUploadPost = process.env.ANTIFRAUD_TEST_VERIFY_UPLOAD_POST === 'true'
   if (verifyUploadPost) assert.ok(!chRoot && process.env.ANTIFRAUD_TEST_NODE_SDK_CANDIDATE)
   const registeredInvoiceIndex = process.env.ANTIFRAUD_TEST_REGISTERED_INVOICE_INDEX === 'true'
+  const registeredEducationList = process.env.ANTIFRAUD_TEST_REGISTERED_EDUCATION_LIST === 'true'
   const registeredInvoiceUpload = process.env.ANTIFRAUD_TEST_REGISTERED_INVOICE_UPLOAD === 'true'
   const registeredInvoiceLinks = process.env.ANTIFRAUD_TEST_REGISTERED_INVOICE_LINKS === 'true'
   const largeOfflinePackage = process.env.ANTIFRAUD_TEST_LARGE_OFFLINE_PACKAGE === 'true'
@@ -151,7 +153,7 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
     async digestString(data, algorithm) {return createHash(algorithm.replace('-', '').toLowerCase()).update(data).digest('hex')}, randomUUID,
   })
   const buyer = {tenantId: 'tenant:buyer', organizationReference: 'org:buyer', employeeReference: 'actor:buyer',
-    assignmentReference: 'assignment:buyer', groupReferences: ['group:billing'], capabilities: ['confidential-artifact:read', 'confidential-artifact:write', 'linked-document:register', 'document-disclosure:manage', ...((registeredInvoiceAnnex || registeredOfflinePackage) ? ['document:export-offline'] : [])], active: true}
+    assignmentReference: 'assignment:buyer', groupReferences: ['group:billing'], capabilities: ['confidential-artifact:read', ...(registeredEducationList ? ['education:export-booklet'] : []), 'confidential-artifact:write', 'linked-document:register', 'document-disclosure:manage', ...((registeredInvoiceAnnex || registeredOfflinePackage) ? ['document:export-offline'] : [])], active: true}
   let current = buyer
   const foreign = {...buyer, tenantId: 'tenant:foreign'}
   const staff = {...buyer, employeeReference: 'actor:buyer-billing-staff', assignmentReference: 'assignment:buyer-billing-staff',
@@ -323,7 +325,7 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
   const gatewayRequests = []
   const tokenIssuer = 'https://issuer.example.invalid/'
   const tokenAudience = 'https://gateway.example.invalid/document-source'
-  const tokenKeys = (registeredInvoiceIssuance || chRoot || registeredInvoiceUpload || registeredInvoiceLinks || registeredInvoiceGrants || registeredInvoiceAnnex || registeredOfflinePackage) && generateKeyPairSync('rsa', {modulusLength: 2048})
+  const tokenKeys = (registeredEducationList || registeredInvoiceIssuance || chRoot || registeredInvoiceUpload || registeredInvoiceLinks || registeredInvoiceGrants || registeredInvoiceAnnex || registeredOfflinePackage) && generateKeyPairSync('rsa', {modulusLength: 2048})
   const supplier = deployedWorker && await createRegisteredInvoiceSupplier(cryptography, {
     senderReference: issuerReference, recipientReference: buyerReference, now,
     isCurrent: () => workerFiling && issuerEnrolled,
@@ -374,6 +376,11 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
   let issuanceApproval = registeredInvoiceIssuance &&
     gateway.createFirestoreInvoiceIssuanceApprovals(db, prefix, disclosureKeys, approvalAuthority)
   let workerReadback
+  const holder = {tenantId: buyer.tenantId, organizationReference: buyer.organizationReference,
+    subjectReference: 'urn:subject:booklet-holder'}
+  const educationItem = {credentialVersion: hash(Buffer.from('synthetic qualification version')),
+    qualificationReference: 'urn:qualification:course', type: 'training', label: 'Synthetic course'}
+  let educationGranted = true
 
   function issueToken(subject, aud = tokenAudience, scope = 'document:read-own document:disclose') {
     if (!tokenKeys) return subject
@@ -388,6 +395,8 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
   const buyerCredential = issueToken('buyer')
   const foreignCredential = issueToken('foreign')
   const staffCredential = issueToken('buyer-billing-staff', tokenAudience, 'document:read-own')
+  const educationCredential = issueToken('buyer', tokenAudience, 'education:export-booklet')
+  const foreignEducationCredential = issueToken('foreign', tokenAudience, 'education:export-booklet')
   const uploadCredential = issueToken('buyer', tokenAudience, 'document:register')
   const foreignUploadCredential = issueToken('foreign', tokenAudience, 'document:register')
   const professionalCredential = issueToken('professional', recipientAudience, 'document:retrieve')
@@ -443,6 +452,8 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
       const durableIntake = deployedWorker
         ? (storage?.delivery ?? gateway.createFirestoreAddressedInvoiceReceiptRepository(database, prefix, disclosureKeys)) : undefined
       const durableProofs = storage?.proofs ?? gateway.createFirestoreInvoiceProofRepository(database, prefix, disclosureKeys)
+      const bookletList = registeredEducationList && gateway.createFirestoreEducationBookletIndex(database, prefix, disclosureKeys)
+      if (bookletList) await bookletList.record(holder, educationItem)
       runtime = await gateway.createConfiguredAntifraudServer({
         STORAGE_LAYOUT: 'scoped-v2', DEPLOYMENT_ENV: 'dev', NETWORK_MODE: 'test', HOST_STORAGE_SCOPE: runVaultAccounting ? hostScope : 'document-fixture', ANTIFRAUD_RUNTIME: 'documents', ANTIFRAUD_NETWORK_KIND: 'local-network',
         ANTIFRAUD_TEST_NETWORK_ENABLED: 'true', ANTIFRAUD_DOCUMENT_SOURCE_MODULE: '/trusted/invoice-communications.mjs',
@@ -470,12 +481,25 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
             ...(storage && {async readOriginal(scope, {artifactId}) {
               return (await artifactsForTenant(scope.tenantId).get(artifactId, scope.organizationReference)).bytes
             }})},
+          ...(bookletList ? {educationBooklets: {
+            async resolveHolder(actor) {
+              if (actor.tenantId === holder.tenantId && actor.assignmentReference === buyer.assignmentReference) return holder
+            },
+            list: bookletList.list,
+            async authorize(scope, version) {
+              return educationGranted && scope.subjectReference === holder.subjectReference && version === educationItem.credentialVersion
+            },
+            async readCredential() {throw new Error('Booklet discovery cannot open credential originals.')},
+            encodeIndex() {throw new Error('Booklet discovery cannot prepare an export.')},
+            async verify() {throw new Error('Booklet discovery cannot verify an export.')},
+          }} : {}),
           ...(issuanceApproval ? {invoiceIssuing: {...invoiceProofs, requests: issuanceApproval.requests,
             repository: durableProofs,
             decodeManifest: bytes => JSON.parse(Buffer.from(bytes).toString()),
             async resolveSignerKey() {return issuer.publicJWKey}}} : {}),
 
           invoiceCommunications: {jobs, prefix, ...(registeredInvoiceIndex ? {indexReads: true} : {}),
+            ...(registeredEducationList ? {educationBookletList: true} : {}),
             ...(registeredInvoiceUpload ? {invoiceUploads: true} : {}),
             ...(registeredInvoiceLinks ? {invoiceLinks: true} : {}),
             ...(registeredInvoiceGrants ? {invoiceGrants: true} : {}),
@@ -1309,6 +1333,39 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
     const issuedAt = Math.floor(Date.now() / 1000)
     return {...structuredClone(payload), iat: issuedAt, exp: issuedAt + 90}
   }
+
+  if (registeredEducationList) await t.test('discovers only the current holder education booklet through encrypted HTTPS', async () => {
+    current = buyer
+    async function list(extra = {}) {
+      const message = freshMessage()
+      message.id = message.jti = randomUUID()
+      message.attachments[0].data.json.data = [{type: 'EducationBooklet', id: 'booklets',
+        meta: {request: {operation: 'list-education-booklets', method: 'GET'}, ...extra}}]
+      return encrypt(await signRequest(message), sender, receiver)
+    }
+    const encrypted = await list()
+    const accepted = await restarted.post(submit, encrypted, educationCredential)
+    assert.deepEqual([accepted.status, accepted.body], [202, ''])
+    const direct = await restarted.wire('/v1/document-index/education-booklets',
+      {method: 'GET', headers: {authorization: 'Bearer ' + educationCredential}})
+    assert.equal(direct.status, 404)
+    const result = await restarted.post(retrieve, encrypted, educationCredential)
+    assert.equal(result.status, 200)
+    assert.equal(result.headers['cache-control'], 'no-store')
+    assert.equal(result.body.includes(educationItem.credentialVersion), false)
+    const sealed = JSON.parse(result.body).response
+    const opened = await cryptography.decryptJwe(sealed, {...sender.publicJWKey, dBytes: sender.secretKeyBytes})
+    const reply = Buffer.from(opened.decryptedBytes).toString()
+    assert.equal(await cryptography.verifyJws(reply, gatewaySigning.publicJWKey), true)
+    assert.deepEqual(cryptography.parseCompactJws(reply).payload.results[0].page, {entries: [educationItem]})
+    assert.equal((await restarted.post(submit, await list({subjectReference: 'urn:subject:other'}), educationCredential)).status, 400)
+    assert.equal((await restarted.post(retrieve, encrypted, foreignEducationCredential)).status, 404)
+    educationGranted = false
+    assert.equal((await restarted.post(retrieve, encrypted, educationCredential)).status, 404)
+    current = {...buyer, active: false}
+    assert.equal((await restarted.post(retrieve, encrypted, educationCredential)).status, 404)
+    current = buyer
+  })
 
   if (registeredInvoiceIndex) await t.test('reads the private invoice list through registered encrypted Communications', async () => {
     current = buyer

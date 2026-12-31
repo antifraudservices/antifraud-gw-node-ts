@@ -1345,6 +1345,7 @@ async function handleGatewayRequest(
       response.setHeader('cache-control', 'no-store')
       const refresh = () => bearerCredential ? input.resolveActor(bearerCredential) : Promise.resolve(undefined)
       if (request.method === 'GET') {
+        if (input.invoiceCommunications?.servesEducationBookletList) throw new EducationBookletExportError('unavailable')
         const after = url.searchParams.get('after')
         if ([...url.searchParams].length !== (after ? 1 : 0)) throw new EducationBookletExportError('invalid')
         writeJson(response, 200, await input.educationBooklets.list(actor, after ?? undefined, refresh))
