@@ -26,6 +26,10 @@ test('renders independent TLS PostgreSQL storage and limits runtime mounts to th
       {'app.kubernetes.io/name': name, 'app.kubernetes.io/component': 'document-gateway'})
     assert.deepEqual(policy.spec.policyTypes, ['Ingress', 'Egress'])
     assert.ok(db.spec.template.spec.containers[0].args.includes('ssl=on'))
+    const readiness = db.spec.template.spec.containers[0].readinessProbe.exec.command.join(' ')
+    assert.match(readiness, /PGSSLMODE=verify-full/u)
+    assert.match(readiness, /-U vault_runtime -d antifraud_vault/u)
+    assert.match(readiness, /SELECT 1/u)
     const {items: rollout} = renderDocumentTestNetwork(profile, {gatewayImage, scannerImage, postgresVault: true})
     const workload = rollout.find(item => item.kind === 'Deployment').spec.template.spec
     const [gateway, scanner] = workload.containers

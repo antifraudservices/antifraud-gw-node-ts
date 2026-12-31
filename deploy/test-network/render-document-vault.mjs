@@ -71,6 +71,17 @@ export function renderDocumentVault(profile, image) {
   const service = {apiVersion: 'v1', kind: 'Service', metadata, spec: {
     type: 'ClusterIP', selector: labels, ports: [{name: 'postgres', port: postgresPort}],
   }}
+  const client = documentVaultClient(gateway.namespace)
+  const caMount = client.mounts.find(mount => mount.name === 'vault-postgres-ca')
+  const caVolume = client.volumes.find(volume => volume.name === caMount.name)
+  const probe = [
+    'export PGPASSWORD="$(cat /run/antifraud/vault/password/password)" && ',
+    'exec env PGCONNECT_TIMEOUT=2 PGSSLMODE=verify-full PGHOSTADDR=127.0.0.1 ',
+    'PGSSLROOTCERT=/run/antifraud/vault/ca/ca.crt psql -X -w -qAt ',
+    '-h ' + serverName + '.' + gateway.namespace + '.svc.cluster.local ',
+    '-U ' + databaseRole + ' -d ' + database + ' -c "SELECT 1"',
+  ].join('')
+  const readiness = {exec: {command: ['sh', '-c', probe]}, timeoutSeconds: 3}
   const deployment = {apiVersion: 'apps/v1', kind: 'StatefulSet', metadata, spec: {
     serviceName: serverName, replicas: 1, selector: {matchLabels: labels},
     volumeClaimTemplates: [{metadata: {name: 'data'}, spec: {
@@ -92,8 +103,8 @@ export function renderDocumentVault(profile, image) {
         POSTGRES_INITDB_ARGS: '--auth-local=scram-sha-256 --auth-host=scram-sha-256',
       }).map(([name, value]) => ({name, value})),
       ports: [{name: 'postgres', containerPort: postgresPort}],
-      startupProbe: {exec: {command: ['pg_isready', '-q', '-h', '127.0.0.1']}, periodSeconds: 2, failureThreshold: 60},
-      readinessProbe: {exec: {command: ['pg_isready', '-q', '-h', '127.0.0.1']}, periodSeconds: 5},
+      startupProbe: {...readiness, periodSeconds: 2, failureThreshold: 60},
+      readinessProbe: {...readiness, periodSeconds: 5},
       volumeMounts: [
         {name: 'data', mountPath: '/var/lib/postgresql/data'},
         {name: 'socket', mountPath: '/var/run/postgresql'},
@@ -102,14 +113,14 @@ export function renderDocumentVault(profile, image) {
         {name: 'config', mountPath: '/docker-entrypoint-initdb.d/10-vault-role.sh', subPath: '10-vault-role.sh', readOnly: true},
         {name: 'bootstrap', mountPath: '/run/vault/bootstrap', readOnly: true},
         {name: 'tls', mountPath: '/run/vault/tls', readOnly: true},
-        passwordMount,
+        passwordMount, caMount,
       ]}],
       volumes: [
         {name: 'socket', emptyDir: {}}, {name: 'tmp', emptyDir: {}},
         {name: 'config', configMap: {name: config.metadata.name}},
         {name: 'bootstrap', secret: {secretName: 'vault-postgres-bootstrap', defaultMode: 0o440}},
         {name: 'tls', secret: {secretName: 'vault-postgres-tls', defaultMode: 0o440}},
-        passwordVolume,
+        passwordVolume, caVolume,
       ],
     }},
   }}

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Authenticate OVH document Vault startup and readiness checks over TLS with the profile runtime login.
+
 - Render independent TLS PostgreSQL Vault prerequisites on OVH Test Network and mount the matching Vault enrollment only into each selected document Gateway.
 
 - Compose governed document sections in both configured profiles using the existing catalog approval policy, Vault-backed records and registered encrypted Communications.
