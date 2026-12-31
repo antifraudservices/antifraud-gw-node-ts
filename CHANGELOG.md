@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Record the local protected invoice index proof through the shared Firestore Vault, including cursor pagination and tenant and profile isolation after reopening.
+
 - Add enrolled education booklet discovery over encrypted DIDComm POST, with holder-scoped readback and withdrawal of sealed responses.
 
 - Limit the OVH document Gateway Vault mounts to the configured password and CA files. Report missing mount keys before deployment without returning their values.
