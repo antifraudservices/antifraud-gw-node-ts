@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Prove local emergency billing from a fresh browser Task handoff through adjudication, reimbursement and signed-original downloads in both CH portals against the SOS PostgreSQL Vault.
+
 - Verify a fresh paid licence with the same independently enrolled ERPNext executable used by the CH Professional browser runner, including draft replay, denial of another installation and readback after grant withdrawal.
 
 - Record the OVH Fabric identity and signing-key preflight for the five intended Gateway deployments.
