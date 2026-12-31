@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Verify the buyer employee can retrieve the exact paid licence originals through independent enrolled custody and loses access when the assignment is withdrawn, while the separate ERPNext installation keeps its granted access.
+
 - Prove local emergency billing from a fresh browser Task handoff through adjudication, reimbursement and signed-original downloads in both CH portals against the SOS PostgreSQL Vault.
 
 - Verify a fresh paid licence with the same independently enrolled ERPNext executable used by the CH Professional browser runner, including draft replay, denial of another installation and readback after grant withdrawal.

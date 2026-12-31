@@ -4377,6 +4377,16 @@ PostgreSQL opener. The purchase started at the SOS Offer service and was paid
 in Chromium. The CH Professional browser purchase and return through the
 registered worker with this accounting configuration remain an acceptance gate.
 
+A second new paid Sandbox order verified that a buyer employee could read the
+exact PDF, UBL and payment receipt from the newly filed version. The employee
+used separate signing and encryption custody and a read-only assignment for
+the buyer's organization. Withdrawing that assignment withheld another read.
+A foreign organization was denied. The separately enrolled ERPNext
+installation still imported all three originals and returned the same draft
+on replay. Its access was then withdrawn independently. The eight local
+registered HTTPS tests passed without skips using the shared SOS PostgreSQL
+Vault. The payment started at the local SOS Offer service.
+
 For the archived-draft regression, set
 `ANTIFRAUD_TEST_ARCHIVED_ERP_DRAFT_CONFLICT=true` only for a previously paid
 Order with a known ERPNext draft from another signed version. The test
