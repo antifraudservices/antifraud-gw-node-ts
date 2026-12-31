@@ -20,6 +20,27 @@ signers, storage scopes and credentials according to the environment
 governance. The Kubernetes account names and mounted files alone
 provide no evidence of Fabric membership or transaction authority.
 
+### Hosted portals and Gateway storage
+
+This deployment applies to the document Gateway service. Firebase App
+Hosting serves the Personal and Professional Next.js portal and its BFF.
+The BFF verifies the Firebase identity and calls the enrolled Gateway over
+HTTPS. The hosted BFF design uses the shared Vault interface with Firestore
+when it needs durable session storage. This Kubernetes renderer has no
+portal database configuration.
+
+The PostgreSQL prerequisite below was prepared for the document Gateway's
+local and OVH validation profile. It is separate from the portal project
+and from the production adapter decision. Use the same approved adapter and
+service boundaries in Test Network as those chosen for each production
+deployment. The published SOS deployment pattern supports a Firestore Vault
+with Google Cloud Storage for encrypted originals. On 31 December 2026 UTC
+the running SOS, human and animal Gateway containers in OVH reported that
+combination. Before selecting that pair for the Antifraud document Gateway,
+prove its ordered cursor reads, atomic document operations, replay and
+authorization withdrawal through the shared adapters. A working portal or
+SOS deployment supplies different evidence from that document contract.
+
 ### PostgreSQL Vault prerequisite
 
 Render each database prerequisite with an approved immutable PostgreSQL

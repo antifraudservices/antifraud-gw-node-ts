@@ -85,6 +85,7 @@ export type DocumentServiceSource = Readonly<{
     invoiceGrants?: true
     invoiceIssuance?: true
     invoiceAnnex?: true
+    educationBookletList?: true
     invoiceOfflinePackages?: RegisteredOfflinePackages['store']
     sectionReads?: true
     sectionUploads?: true
@@ -389,6 +390,30 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
     if (communicationSource?.invoiceIssuance && !invoiceIssuingManager?.hasAddressedRequests) {
       throw new Error('Registered invoice issuance requires the addressed approval workflow.')
     }
+    let educationBooklets = source.educationBooklets
+    if (typeof educationBooklets === 'function') {
+      if (!sectionIndex) throw new Error('Indexed education booklets require governed document sections.')
+      educationBooklets = educationBooklets(sectionIndex)
+    }
+    const educationSource = educationBooklets
+    const scannedEducation = educationSource && scan ? {
+      ...educationSource,
+      async readCredential(...args: Parameters<EducationBookletExportDependencies['readCredential']>) {
+        const evidence = await educationSource.readCredential(...args)
+        if (!evidence || !Array.isArray(evidence.originals) || evidence.originals.length > 2) return undefined
+        const originals = []
+        for (const original of evidence.originals) {
+          const bytes = await inspectSourceOriginal(original?.bytes)
+          if (!bytes) return undefined
+          originals.push({contentId: original.contentId, bytes})
+        }
+        return {...evidence, originals}
+      },
+    } : educationSource
+    const educationBookletManager = scannedEducation && new EducationBookletExportManager(scannedEducation)
+    if (communicationSource?.educationBookletList && (!invoiceProofVerification || !educationBookletManager)) {
+      throw new Error('Registered education booklet discovery requires the configured booklet and Communication source.')
+    }
     const invoiceCommunications = communicationSource && invoiceProofVerification && new EncryptedInvoiceCommunicationExchange({
       jobs: communicationSource.jobs,
       verification: invoiceProofVerification,
@@ -397,6 +422,7 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
         index: invoiceIndex, proofs: invoiceProofVerification,
         store: communicationSource.invoiceOfflinePackages,
       } : undefined,
+      educationBooklets: communicationSource.educationBookletList ? educationBookletManager : undefined,
       invoiceAnnex: communicationSource.invoiceAnnex && invoiceIndex ? {index: invoiceIndex, proofs: invoiceProofVerification} : undefined,
       invoiceIssuance: communicationSource.invoiceIssuance ? invoiceIssuingManager : undefined,
       invoiceGrants: communicationSource.invoiceGrants && invoiceIndex ? {index: invoiceIndex, manager} : undefined,
@@ -412,7 +438,8 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
         if (!authorization || !canUseRegisteredInvoiceSource(authorization.actor,
           communicationSource.settlements === true, communicationSource.receiptRecording === true,
           communicationSource.sectionReads === true, communicationSource.sectionUploads === true, communicationSource.invoiceUploads === true,
-          communicationSource.invoiceLinks === true, communicationSource.invoiceGrants === true, communicationSource.invoiceIssuance === true)) {
+          communicationSource.invoiceLinks === true, communicationSource.invoiceGrants === true, communicationSource.invoiceIssuance === true,
+          communicationSource.educationBookletList === true)) {
           return undefined
         }
         const {actor, binding} = authorization
@@ -457,11 +484,6 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
       if (!sectionIndex) throw new Error('Indexed agreement proofs require governed document sections.')
       agreementProofs = agreementProofs(sectionIndex)
     }
-    let educationBooklets = source.educationBooklets
-    if (typeof educationBooklets === 'function') {
-      if (!sectionIndex) throw new Error('Indexed education booklets require governed document sections.')
-      educationBooklets = educationBooklets(sectionIndex)
-    }
     const agreementSource = agreementProofs
     const scannedAgreement = agreementSource && scan ? {
       ...agreementSource,
@@ -469,21 +491,6 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
         return inspectSourceOriginal(await agreementSource.readOriginal(...args))
       },
     } : agreementSource
-    const educationSource = educationBooklets
-    const scannedEducation = educationSource && scan ? {
-      ...educationSource,
-      async readCredential(...args: Parameters<EducationBookletExportDependencies['readCredential']>) {
-        const evidence = await educationSource.readCredential(...args)
-        if (!evidence || !Array.isArray(evidence.originals) || evidence.originals.length > 2) return undefined
-        const originals = []
-        for (const original of evidence.originals) {
-          const bytes = await inspectSourceOriginal(original?.bytes)
-          if (!bytes) return undefined
-          originals.push({contentId: original.contentId, bytes})
-        }
-        return {...evidence, originals}
-      },
-    } : educationSource
     let scannerReadiness: Promise<boolean> | undefined
     const readinessSample = Buffer.from('Antifraud document scanner readiness probe')
     let storageReadiness: Promise<boolean> | undefined
@@ -521,7 +528,7 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
       fulfillmentRequests: requests,
       fulfillmentSigning: signing && resolveRequest && new FulfillmentSigningManager({...signing, resolveRequest}),
       agreementProofs: scannedAgreement && new AgreementProofManager(scannedAgreement),
-      educationBooklets: scannedEducation && new EducationBookletExportManager(scannedEducation),
+      educationBooklets: educationBookletManager,
       checkDocumentReadiness,
       resolveActor: auth.resolveActor, disclosures: {manager, authenticateRecipient: auth.authenticateRecipient},
     }))

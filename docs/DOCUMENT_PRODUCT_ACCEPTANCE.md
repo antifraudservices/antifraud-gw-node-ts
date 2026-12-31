@@ -908,6 +908,19 @@ package and verified its PDF and structured original against the pinned
 test authority. Verified production issuer and holder enrollment, native scans and Test
 Network remain separate acceptance gates.
 
+The Gateway also supports registered encrypted discovery when the document
+authority enables `educationBookletList`. Submit a Communication to
+`POST /v1/didcomm/communications` and read its sealed result through
+`POST /v1/didcomm/communications/_result`. The single operation selects
+`EducationBooklet/booklets`, `list-education-booklets`, and an optional
+cursor. The holder and its independent education permission come from the
+verified assignment. The registered mode refuses the direct Gateway GET
+and rechecks the result under current disclosure before returning it. A
+local HTTPS and Firestore emulator run verified encrypted discovery, denial
+of a supplied subject or foreign tenant, and denial of an already prepared
+reply after withdrawal. The two portal clients and booklet downloads still
+need their own migration to this channel.
+
 ### Education booklet in Personal and Professional
 
 Both portals use the same collection and selection screen under
