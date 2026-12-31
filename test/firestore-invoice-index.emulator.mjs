@@ -1,6 +1,6 @@
 // Flow contract: tenant-scoped invoice metadata remains encrypted and discoverable after reopening the Firestore index. Concurrent registration is idempotent, a same-named organization in another tenant stays isolated, and pagination neither loses nor repeats references. Personal and Professional preserve independent protected records even with the same tenant, organization and original. The hosted source assigns the same governed profile to metadata, originals, quotas and token admissions and preserves them across independent clients. The named runtime binds a protected approval to the exact clinic assignment and recipient. The clinic reviews canonical invoice bytes and registers its detached proof through encrypted POST. Withdrawal blocks any further issuance while the issued proof stays verifiable. Readiness queries the selected Firestore profile even before any invoice exists. An enrolled accounting workload reads the exact originals through encrypted grants. Another installation is denied, and revoking one grant stops access to its original while the other remains available. Exact originals verify after reopening, fail under another profile, and are withheld when the enrolled key is withdrawn. The named settlement runtime records a provider-verified patient payment and reimbursement over registered encrypted POST, reopens the resulting balance with a new PostgreSQL Vault client, and never exposes it through a direct Gateway route.
 // The Professional licence authority requires the protected recipient enrollment in its own named database and denies an in-flight destination withdrawal.
-// The named runtime opens the SOS PostgreSQL Vault repository for each profile and retains the named Firestore client for admissions. Originals, protected invoice metadata, issuance approvals and signature evidence use that Vault on every restart. Document grants and revocations are recoverable through the same Vault. The superseded direct collections stay empty.
+// The named runtime opens the SOS PostgreSQL Vault repository for each profile and retains the named Firestore client for admissions. Originals, protected invoice metadata, issuance approvals and signature evidence use that Vault on every restart. Document grants and revocations are recoverable through the same Vault. The encrypted Communication queue admits concurrent work in the same Vault, fences expired leases and clears upload parts after committing a reply. The superseded direct collections stay empty.
 import assert from 'node:assert/strict'
 import {once} from 'node:events'
 import {createHash, generateKeyPairSync, randomBytes, randomUUID, sign} from 'node:crypto'
@@ -310,6 +310,34 @@ test('the two Test Network profiles retain separate exact invoice records across
 
   assert.equal(first.source.invoiceCommunications.indexReads, true)
   assert.equal(first.source.invoiceCommunications.prefix, personal.collectionPrefix)
+  await t.test('the configured runtime keeps encrypted invoice jobs in the scoped Vault', async () => {
+    const now = Math.floor(Date.now() / 1000)
+    const jobScope = {...scope, employeeReference: actor.employeeReference,
+      assignmentReference: actor.assignmentReference, clientId: binding.clientId}
+    const request = {messageId: 'vault-invoice-job', enrollmentVersion: 'enrollment:one',
+      ciphertext: 'a.b.c.' + 'e'.repeat(1100 * 1024) + '.f', sectionUpload: true, expiresAt: now + 90}
+    const reply = {ciphertext: 'a.b.c.receipt.f', resultDigest: createHash('sha256').update('synthetic receipt').digest('hex')}
+    const one = first.source.invoiceCommunications.jobs
+    const two = reopened.source.invoiceCommunications.jobs
+    const foreign = second.source.invoiceCommunications.jobs
+    assert.deepEqual((await Promise.all([one.admit(jobScope, request, now), two.admit(jobScope, request, now)])).sort(),
+      ['accepted', 'duplicate'])
+    assert.equal((await writer.client.collection(personal.collectionPrefix + 'invoice_communication_jobs').get()).empty, true)
+    assert.equal(await foreign.claim(jobScope, request.messageId, now + 1, 5), undefined)
+    const stale = await one.claim(jobScope, request.messageId, now + 1, 5)
+    const current = await two.claim(jobScope, request.messageId, now + 6, 5)
+    assert.equal(current.ciphertext, request.ciphertext)
+    assert.equal(await one.complete(jobScope, request.messageId, stale.token, reply, now + 7), false)
+    assert.equal(await two.complete(jobScope, request.messageId, current.token, reply, now + 7), true)
+    assert.deepEqual(await one.readReply(jobScope, request, now + 8), reply)
+    assert.equal(await two.readReply({...jobScope, assignmentReference: 'another-assignment'}, request, now + 8), undefined)
+    assert.equal(await two.readReply(jobScope, request, request.expiresAt), undefined)
+    assert.equal(await two.admit(jobScope, request, now + 8), 'duplicate')
+    const rows = await vaultFor(reader).listContainersInSection(personal.vaultScope + '__documents', 'invoice_communication_jobs')
+    const parts = rows.filter(row => row.id.includes('-part-'))
+    assert.equal(parts.length, 3)
+    assert.ok(parts.every(part => part.content === null))
+  })
   for (const profile of ['personal', 'professional']) {
     await withRuntime(profile, async origin => {
       assert.equal((await fetch(origin + '/readyz')).status, 200)

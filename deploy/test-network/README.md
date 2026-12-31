@@ -62,9 +62,9 @@ The private module can return the `source` from
 `persistence.vaultScope` and pass its repository as `invoiceVault` and its
 pool cleanup as `closeInvoiceVault`. The Vault holds invoice metadata,
 originals, issuance approvals, signing requests, proofs, settlement receipts
-disclosure grants and addressed delivery receipts. The named Firestore client still provides admissions,
-quotas, linked provider
-admissions, workload audit and encrypted Communication jobs.
+disclosure grants, addressed delivery receipts and encrypted invoice
+Communication jobs. The named Firestore client still provides admissions,
+quotas, linked provider admissions and workload audit.
 Supply the tenant wallet, protected storage keys, current
 enrollment, approved issuer decision and key resolvers, registered
 cryptography, provider reader and quota policy from the private module.
@@ -76,8 +76,14 @@ registration and issuance processes. Before switching an existing host,
 verify whether its former stores contain data. If they do, reconcile
 originals, invoice metadata, approvals, requests, proof pairs, settlements
 and their receipt bindings, addressed deliveries and checkout associations,
-grants including revocations, and standing rule
-capacity into the approved Vault. Verify exact readback before cutover.
+grants including revocations, and standing rule capacity into the approved
+Vault. Verify exact readback before cutover. Quiesce invoice Communication
+submissions and let existing encrypted job leases and replies expire before
+switching a running host from the direct job store to the Vault queue. The
+new queue does not consult the old store. Verify the deployment's Vault
+retention policy for expired jobs and part markers. Request and reply
+authorization expires at the original deadline. Physical cleanup of
+expired Vault rows is a separate deployment control.
 [Local configured profile test](../../test/firestore-invoice-index.emulator.mjs)
 
 The renderer's paired `--firestore-project` and `--firestore-database`
