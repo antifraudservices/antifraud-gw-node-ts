@@ -4486,8 +4486,11 @@ originals by encrypted POST, returned the same draft on retry and lost
 access on grant withdrawal. Eight tests passed without skips. The configured
 profile test independently confirmed exact job replay, concurrent lease
 fencing, host and assignment isolation, and an empty former direct Firestore
-job collection. Physical cleanup of expired Vault queue records remains a
-deployment gate.
+job collection. The PostgreSQL test also verified physical cleanup of
+expired multipart jobs using the SOS Vault adapter merged at `7365cf05`.
+It tested cleanup on Gateway startup and concurrent explicit maintenance
+passes. The current reply, another host and a separate history section
+remained available. Repeat the cleanup check under the deployed identity.
 
 A later local run used the registered-request dispatcher with a synthetic
 confirmed FHIR collection and the actual invoice intake and signing routes.

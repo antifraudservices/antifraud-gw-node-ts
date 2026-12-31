@@ -105,6 +105,7 @@ export type DocumentServiceSource = Readonly<{
   educationBooklets?: EducationBookletExportDependencies | ((sections: SectionDocumentIndex) => EducationBookletExportDependencies)
   resolveDisclosureRecipient(reference: string): Promise<DocumentDisclosureRecipient | undefined>
   checkStorageReadiness?(): Promise<void>
+  purgeExpiredInvoiceCommunicationJobs?(atSeconds?: number): Promise<number>
   close(): Promise<void>
 }> & LinkedDocumentSourceConfiguration
 
@@ -524,7 +525,11 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
       checkDocumentReadiness,
       resolveActor: auth.resolveActor, disclosures: {manager, authenticateRecipient: auth.authenticateRecipient},
     }))
-    return {server, runtime: 'documents', close: closeRuntime(server, () => source.close(), async () => undefined)}
+    const stopRetention = scheduleInvoiceCommunicationRetention(server, source)
+    return {server, runtime: 'documents', close: closeRuntime(server, async () => {
+      await stopRetention()
+      await source.close()
+    }, async () => undefined)}
   } catch (error) {
     if (typeof source?.close === 'function') await source.close()
     throw error
@@ -548,6 +553,28 @@ async function openManaged(config: SignerConfig, collectionPrefix: string, proje
     replay: new FirestorePresentationReplayStore(firestore, collectionPrefix),
     signReceipt: signer.signReceipt,
     close: () => firestore.terminate(),
+  }
+}
+
+function scheduleInvoiceCommunicationRetention(server: Server, source: DocumentServiceSource) {
+  let pending: Promise<unknown> | undefined
+  let timer: NodeJS.Timeout | undefined
+  const purge = source.purgeExpiredInvoiceCommunicationJobs?.bind(source)
+  const start = () => {
+    const run = () => {
+      pending ??= Promise.resolve().then(() => purge?.()).catch(() => {
+        process.stderr.write('Invoice Communication Vault retention pass failed.\n')
+      }).finally(() => {pending = undefined})
+    }
+    run()
+    timer = setInterval(run, 60_000)
+    timer.unref()
+  }
+  if (purge) server.once('listening', start)
+  return async () => {
+    server.off('listening', start)
+    clearInterval(timer)
+    await pending
   }
 }
 

@@ -144,8 +144,11 @@ until its expiry. Another host and another assignment could not recover
 the job. Completion cleared the encrypted upload parts in the same Vault
 transaction. The former direct Firestore job collection remained empty.
 This extends local evidence for authorization and expiry at the storage
-boundary under ASVS 5.0.0 V8.2.2 and V8.3.1. Physical expiry cleanup and
-the deployed profile's storage configuration remain open.
+boundary under ASVS 5.0.0 V8.2.2 and V8.3.1. The local PostgreSQL
+maintenance pass physically removed only tagged, expired queue groups
+under the selected host and section. A new Gateway also cleaned up an
+expired group at startup. The deployed retention, database identity and
+storage configuration remain to be verified.
 [Configured profile composition](../../test/firestore-invoice-index.emulator.mjs)
 
 The fresh paid licence composition at Antifraud Gateway `7ac571e` and the
