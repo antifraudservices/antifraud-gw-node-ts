@@ -4974,3 +4974,15 @@ the bootstrap login over the network and the opposite namespace's
 database were denied. The probe Jobs were removed. These checks cover the
 database prerequisite. The private document authority, Gateway image,
 registered access and deployed Fabric writes remain release gates.
+
+
+The SOS PostgreSQL Vault adapter merged at `c2dc064c` opened both OVH
+prerequisite databases through authenticated operator port forwards. The
+probe used each namespace's own password file and private CA. The pool
+verified TLS 1.3 and the exact service hostname, rejected a different
+hostname and the other profile's CA, and read back a committed Vault
+record from a fresh pool. The synthetic schemas were removed. The same
+adapter passed a local run against the pinned PostgreSQL image first.
+This verifies the adapter against the deployed databases. The issuing
+and reading Gateway workloads still require their registered authority
+and authenticated end-to-end acceptance.

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Record the shared SOS PostgreSQL Vault adapter readback against both OVH databases using their mounted role credential and verified CA.
+
 - Record live OVH PostgreSQL prerequisite checks for both document profiles, including TLS, isolation and persisted readback after pod replacement.
 
 - Authenticate OVH document Vault startup and readiness checks over TLS with the profile runtime login.
