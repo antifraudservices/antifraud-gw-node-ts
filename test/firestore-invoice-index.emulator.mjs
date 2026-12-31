@@ -2,7 +2,7 @@
 // The signed section client lists an approved catalog, files an original and an approved link over encrypted POST, then verifies exact bytes after restart. Revocation disables the appropriate access and the other profile cannot see the catalog.
 // Load the private authority through the Gateway module entry point on every restart and use the shared SOS Vault opener with a fresh pool.
 // The Professional licence authority requires the protected recipient enrollment in its own named database and denies an in-flight destination withdrawal.
-// The named runtime opens the SOS PostgreSQL Vault repository for each profile and retains the named Firestore client for admissions. Originals, protected invoice metadata, issuance approvals and signature evidence use that Vault on every restart. Document grants and revocations are recoverable through the same Vault. The encrypted Communication queue admits concurrent work in the same Vault, fences expired leases and clears upload parts after committing a reply. The superseded direct collections stay empty.
+// The named runtime opens the selected SOS Vault repository for each profile and retains the named Firestore client for admissions. Originals, protected invoice metadata, issuance approvals and signature evidence use that Vault on every restart. Document grants and revocations are recoverable through the same Vault. The encrypted Communication queue admits concurrent work in the same Vault, fences expired leases and clears upload parts after committing a reply. The superseded direct collections stay empty.
 import assert from 'node:assert/strict'
 import {once} from 'node:events'
 import {createHash, generateKeyPairSync, randomBytes, randomUUID, sign} from 'node:crypto'
@@ -67,15 +67,24 @@ test('retains protected tenant invoice metadata and paginates after a new client
 })
 
 
-test('the two Test Network profiles retain separate exact invoice records across clients', async t => {
+test('the two local Test Network-shaped profiles retain separate exact invoice records across clients', async t => {
   assert.match(process.env.FIRESTORE_EMULATOR_HOST || '', /^127\.0\.0\.1:[0-9]+$/u)
-  const fixturePath = process.env.ANTIFRAUD_TEST_SOS_POSTGRES_MODULE ?? ''
+  const firestoreFixture = process.env.ANTIFRAUD_TEST_SOS_FIRESTORE_VAULT_MODULE
+  const postgresFixture = process.env.ANTIFRAUD_TEST_SOS_POSTGRES_MODULE
+  assert.ok(!(firestoreFixture && postgresFixture), 'Select one Vault adapter per run.')
+  const fixturePath = firestoreFixture ?? postgresFixture ?? ''
   assert.ok(isAbsolute(fixturePath))
   const {openVault} = await import(pathToFileURL(fixturePath).href)
-  const databaseUrl = new URL(process.env.ANTIFRAUD_TEST_POSTGRES_URL ?? '')
-  assert.equal(databaseUrl.protocol, 'postgresql:')
-  assert.equal(databaseUrl.hostname, '127.0.0.1')
   const schema = 'invoice_runtime_' + randomUUID().replaceAll('-', '')
+  const openConfiguredVault = firestoreFixture
+    ? persistence => openVault(persistence.documentFirestore, persistence.vaultScope)
+    : openPostgresFixture()
+  function openPostgresFixture() {
+    const databaseUrl = new URL(process.env.ANTIFRAUD_TEST_POSTGRES_URL ?? '')
+    assert.equal(databaseUrl.protocol, 'postgresql:')
+    assert.equal(databaseUrl.hostname, '127.0.0.1')
+    return persistence => openVault(databaseUrl.href, persistence.vaultScope, schema)
+  }
   const projectId = 'gudi-isolation-' + randomUUID().slice(0, 8)
   const databaseIds = {personal:'personal-documents-test', professional:'professional-documents-test'}
   const connect = profile => gateway.openFirestoreDocumentStorage({projectId,databaseId:databaseIds[profile]})
@@ -235,8 +244,9 @@ test('the two Test Network profiles retain separate exact invoice records across
       return options
     },
     openInvoiceVault(scope) {
-      assert.ok([personal.vaultScope, professional.vaultScope].includes(scope))
-      return openVault(databaseUrl.href, scope, schema)
+      const persistence = [personal, professional].find(profile => profile.vaultScope === scope)
+      assert.ok(persistence)
+      return openConfiguredVault(persistence)
     },
   })
   const authorityDirectory = await mkdtemp(join(tmpdir(), 'antifraud-document-authority-'))
@@ -253,7 +263,7 @@ test('the two Test Network profiles retain separate exact invoice records across
 
   const vaults = new Map()
   async function openProfileVault(storage, persistence) {
-    const vault = await openVault(databaseUrl.href, persistence.vaultScope, schema)
+    const vault = await openConfiguredVault(persistence)
     vaults.set(storage, vault)
     return vault
   }

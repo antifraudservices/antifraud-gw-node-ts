@@ -47,10 +47,12 @@ used that adapter to recover 27 records in two pages after closing and
 reopening the Firestore client. The run verified idempotent recording,
 isolation from another tenant with the same organization reference, and
 independent Personal and Professional entries for the same original.
-This evidence covers the invoice index. The Firestore and Google Cloud
-Storage original retrieval, expiry of encrypted Communication job data,
-and enrolled access withdrawal still require verification together before
-selecting this adapter profile in Test Network.
+The configured Antifraud Gateway test uses the same journey for the shared
+Firestore and PostgreSQL Vault adapters. It opens independent clients and
+checks exact originals, access withdrawal and physical cleanup of expired
+encrypted Communication groups, including cleanup at Gateway startup.
+Google Cloud Storage readback and the enrolled service identities still
+require evidence in the selected environment before promotion.
 
 ### PostgreSQL Vault prerequisite
 
@@ -180,7 +182,7 @@ switching a running host from the direct job store to the Vault queue. The
 new queue does not consult the old store. The document runtime starts a
 bounded maintenance pass when its listener opens and repeats it every
 minute when the Vault adapter supplies `purgeExpiredDocumentGroups`.
-The PostgreSQL adapter removes up to 32 expired queue groups per pass
+The PostgreSQL and Firestore Vault adapters remove up to 32 expired queue groups per pass
 from the resolved host's invoice Communication section. The request and
 reply authorization deadline still applies independently. Verify cleanup
 with the deployed runtime identity. An adapter without this capability
@@ -188,6 +190,14 @@ needs its own physical retention configuration. Untagged records from a
 previous queue revision require an approved cleanup before cutover.
 [Local configured profile test](../../test/firestore-invoice-index.emulator.mjs)
 
+With a loopback Firestore emulator, set
+`ANTIFRAUD_TEST_SOS_FIRESTORE_VAULT_MODULE` to the absolute path of a local
+fixture that exports `openVault(target, host)`. The fixture creates a
+Firestore client for the supplied named database, opens the shared
+SOS `FirestoreVaultRepository` and returns `{repository, close}`.
+Run `node --test test/firestore-invoice-index.emulator.mjs`. To run the
+same journey against PostgreSQL, use the PostgreSQL fixture and URL
+instead.
 
 For governed sections, supply `documentSectionCatalogAuthority` to the
 same source factory. Its change authorizer checks the organization
