@@ -30,7 +30,10 @@ import {createVaultConfidentialArtifactStore} from './vault-confidential-artifac
 import {createVaultInvoiceDocumentIndexRepository} from './vault-invoice-document-index.js'
 import {createVaultInvoiceIssuanceApprovals} from './vault-invoice-issuance-approvals.js'
 import {createVaultInvoiceProofRepository} from './vault-invoice-proof-repository.js'
-import type {ProtectedIndexVault} from './vault-protected-document-index.js'
+import {createVaultProtectedDocumentIndex, type ProtectedIndexVault} from './vault-protected-document-index.js'
+import {createDocumentSectionCatalog, createDocumentSectionCatalogApprovals, createDocumentSectionPolicyResolver,
+  documentSectionApprovalPolicy, documentSectionCatalogPolicy, type DocumentSectionCatalogAuthority} from './document-section-catalog.js'
+import {sectionDocumentIndexPolicy} from './section-index-storage-policy.js'
 
 type InvoiceProofOptions = Pick<NonNullable<DocumentServiceSource['invoiceProofs']>,
   'fulfillmentAcceptance' | 'accountingSupplierIdentity' | 'readOfflineStatus' | 'readOfflineFulfillmentStatus'>
@@ -63,14 +66,15 @@ export type FirestoreDocumentServiceConfiguration = Omit<FirestoreInvoiceIntakeC
   invoiceIssuanceAuthority?: InvoiceIssuanceAuthority
   invoiceSettlementAuthority?: InvoiceSettlementAuthority
   communicationAuthority: InvoiceCommunicationAdmissionAuthority
+  documentSectionCatalogAuthority?: DocumentSectionCatalogAuthority
   invoiceCommunications?: Omit<NonNullable<DocumentServiceSource['invoiceCommunications']>,
-    'jobs' | 'prefix' | 'invoiceOfflinePackages' | 'indexReads' | 'invoiceGrants' | 'invoiceIssuance' | 'settlements' | 'receiptRecording' | 'resolveEnrollment' | 'resolveDisclosureEnrollment'> & Readonly<{invoiceOfflinePackages?: {keys: Parameters<typeof createInvoiceOfflineExports>[1]}}>
+    'jobs' | 'prefix' | 'invoiceOfflinePackages' | 'indexReads' | 'invoiceGrants' | 'invoiceIssuance' | 'settlements' | 'receiptRecording' | 'resolveEnrollment' | 'resolveDisclosureEnrollment' | 'sectionReads' | 'sectionUploads'> & Readonly<{invoiceOfflinePackages?: {keys: Parameters<typeof createInvoiceOfflineExports>[1]}}>
 }>
 
 /** Compose the durable document adapters under the Gateway's named deployment profile. */
 export function createFirestoreDocumentServiceSource({
   firestore: injectedFirestore, storage, persistence, invoiceVault, closeInvoiceVault, keys, trust, authority, wallet, limitsFor, openLinkedReader, cryptography, invoiceIssuerEnrollment,
-  invoiceProofs, resolveInvoiceIntakeCustody, invoiceIssuanceAuthority, invoiceSettlementAuthority, communicationAuthority, invoiceCommunications,
+  invoiceProofs, resolveInvoiceIntakeCustody, invoiceIssuanceAuthority, invoiceSettlementAuthority, communicationAuthority, invoiceCommunications, documentSectionCatalogAuthority,
 }: FirestoreDocumentServiceConfiguration) {
   const {collectionPrefix: prefix, documentIndexProfile: profile, environment, documentFirestore: target, vaultScope} = persistence
   if (!persistence.enabled || persistence.disposable || environment === 'demo' || !vaultScope || prefix !== vaultScope + '__'
@@ -107,6 +111,20 @@ export function createFirestoreDocumentServiceSource({
     throw new Error('Invoice settlements require authoritative adjudication and receipt readback.')
   }
   const purgeExpiredInvoiceCommunicationJobs = createInvoiceCommunicationJobRetention(invoiceVault, vaultScope)
+  const documentSectionCatalog = documentSectionCatalogAuthority && (() => {
+    const {authorizeChange, isApprovalCurrent} = documentSectionCatalogAuthority
+    if (typeof authorizeChange !== 'function' || typeof isApprovalCurrent !== 'function') {
+      throw new Error('Document sections require a current catalog approval authority.')
+    }
+    const catalog = createDocumentSectionCatalog(createVaultProtectedDocumentIndex(invoiceVault, vaultScope, keys, documentSectionCatalogPolicy))
+    const approvals = createDocumentSectionCatalogApprovals(
+      createVaultProtectedDocumentIndex(invoiceVault, vaultScope, keys, documentSectionApprovalPolicy), {
+        catalog, authorizeChange: authorizeChange.bind(documentSectionCatalogAuthority),
+        isApprovalCurrent: isApprovalCurrent.bind(documentSectionCatalogAuthority),
+      },
+    )
+    return {catalog, approvals}
+  })()
   const invoiceIndexRepository = createVaultInvoiceDocumentIndexRepository(invoiceVault, vaultScope, keys)
   const receiptRepository = createVaultAddressedInvoiceReceiptRepository(invoiceVault, vaultScope, keys)
   const intake = createFirestoreInvoiceIntakeProfile({
@@ -147,6 +165,10 @@ export function createFirestoreDocumentServiceSource({
     recordWorkloadAccess: createFirestoreInvoiceWorkloadAudit(firestore, prefix, keys),
     resolveDisclosureRecipient: authority.tokenAdmissions.resolveDisclosureRecipient.bind(authority.tokenAdmissions),
     linkedDocuments,
+    sectionDocuments: documentSectionCatalog ? {
+      repository: createVaultProtectedDocumentIndex(invoiceVault, vaultScope, keys, sectionDocumentIndexPolicy),
+      resolvePolicy: createDocumentSectionPolicyResolver(documentSectionCatalog.catalog, documentSectionCatalog.approvals.resolveApprovedRevision),
+    } : undefined,
     invoiceProofs: {
       ...invoiceProofs, ...proofAuthority,
       resolveEvidence: proofRepository.get,
@@ -162,7 +184,9 @@ export function createFirestoreDocumentServiceSource({
       ? {prefix, open: evidence => createVaultInvoiceSettlements(invoiceVault, vaultScope, keys, invoiceSettlementAuthority, evidence)}
       : undefined,
     invoiceCommunications: {
-      ...invoiceCommunications, jobs: createVaultInvoiceCommunicationJobs(invoiceVault, vaultScope), prefix, indexReads: true, invoiceGrants: true,
+      ...invoiceCommunications,
+      ...(documentSectionCatalog && {sectionReads: true as const, sectionUploads: true as const}),
+      jobs: createVaultInvoiceCommunicationJobs(invoiceVault, vaultScope), prefix, indexReads: true, invoiceGrants: true,
       invoiceOfflinePackages: invoiceCommunications?.invoiceOfflinePackages
         ? createInvoiceOfflineExports(documents, invoiceCommunications.invoiceOfflinePackages.keys)
         : undefined,
@@ -213,6 +237,6 @@ export function createFirestoreDocumentServiceSource({
     })
   }
 
-  return {source, enrollment: {...intake.enrollment, providers, invoiceIssuers, invoiceIssuanceApprovals, communications,
+  return {source, enrollment: {...intake.enrollment, providers, invoiceIssuers, invoiceIssuanceApprovals, communications, documentSectionCatalog,
     openProfessionalLicenceInvoiceAuthority}, proofRepository}
 }

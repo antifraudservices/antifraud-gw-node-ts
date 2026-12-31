@@ -91,6 +91,21 @@ needs its own physical retention configuration. Untagged records from a
 previous queue revision require an approved cleanup before cutover.
 [Local configured profile test](../../test/firestore-invoice-index.emulator.mjs)
 
+
+For governed sections, supply `documentSectionCatalogAuthority` to the
+same source factory. Its change authorizer checks the organization
+controller or other approved authority. Its current-approval verifier
+rechecks that decision on every catalog read. The trusted source uses
+`enrollment.documentSectionCatalog` to record the reviewed revision and
+activate or withdraw it. The Gateway stores catalog revisions, approval
+selection, section metadata and sealed uploaded originals in its host
+Vault. Registered clients list and file through encrypted Communications.
+Use the existing linked-provider admission for the exact tenant, owner,
+section and provider document. The authority supplies the reviewed catalog
+for its profile. Preserve existing approved records if migrating from a
+custom Firestore section deployment and verify exact readback before
+cutover.
+
 The renderer's paired `--firestore-project` and `--firestore-database`
 flags configure an explicit named cloud database. Use each profile's
 approved resource from the private deployment inventory. The document runtime
