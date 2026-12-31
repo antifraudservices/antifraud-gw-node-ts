@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Limit the OVH document Gateway Vault mounts to the configured password and CA files. Report missing mount keys before deployment without returning their values.
+
 - Verify the buyer employee can retrieve the exact paid licence originals through independent enrolled custody and loses access when the assignment is withdrawn, while the separate ERPNext installation keeps its granted access.
 
 - Prove local emergency billing from a fresh browser Task handoff through adjudication, reimbursement and signed-original downloads in both CH portals against the SOS PostgreSQL Vault.

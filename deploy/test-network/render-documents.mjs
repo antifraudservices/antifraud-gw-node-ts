@@ -171,6 +171,26 @@ export async function preflightDocumentTestNetwork(profile, images, runKubectl) 
     if (!selected) missingConfigMaps.push(name)
     else if (selected !== 'configmap/' + name) throw new Error('Kubernetes returned a different Vault CA reference.')
   }
+  const missingMountKeys = []
+  for (const volume of pod.volumes) {
+    const reference = volume.secret ?? volume.configMap
+    const isSecret = Boolean(volume.secret)
+    const kind = isSecret ? 'Secret' : 'ConfigMap'
+    const name = isSecret ? reference?.secretName : reference?.name
+    if (!reference?.items?.length || (isSecret ? missingSecrets : missingConfigMaps).includes(name)) continue
+    for (const {key} of reference.items) {
+      const keyLiteral = JSON.stringify(key)
+      const data = `{{with .data}}{{if index . ${keyLiteral}}}present{{end}}{{end}}`
+      const binaryData = isSecret ? '' : `{{with .binaryData}}{{if index . ${keyLiteral}}}present{{end}}{{end}}`
+      const indicator = (await runKubectl([
+        '--namespace', namespace, 'get', kind.toLowerCase(), name, '--ignore-not-found',
+        '-o', 'go-template=' + data + binaryData,
+      ])).trim()
+      if (!indicator) missingMountKeys.push({kind, name, key})
+      else if (indicator !== 'present') throw new Error('Kubernetes returned an unexpected mount key indicator.')
+    }
+  }
+
   let serverDryRun = 'accepted'
   try {
     await runKubectl(['--namespace', namespace, 'apply', '--dry-run=server', '--validate=strict', '-f', '-', '-o', 'name'],
@@ -178,8 +198,10 @@ export async function preflightDocumentTestNetwork(profile, images, runKubectl) 
   } catch {
     serverDryRun = 'rejected'
   }
-  return {namespace, missingSecrets, ...(images.postgresVault ? {missingConfigMaps} : {}), serverDryRun,
-    checksPassed: serverDryRun === 'accepted' && missingSecrets.length === 0 && missingConfigMaps.length === 0}
+  return {namespace, missingSecrets, ...(images.postgresVault ? {missingConfigMaps} : {}),
+    ...(missingMountKeys.length ? {missingMountKeys} : {}), serverDryRun,
+    checksPassed: serverDryRun === 'accepted' && missingSecrets.length === 0
+      && missingConfigMaps.length === 0 && missingMountKeys.length === 0}
 }
 
 if (import.meta.main) {
