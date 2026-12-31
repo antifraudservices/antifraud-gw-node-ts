@@ -41,6 +41,17 @@ prove its ordered cursor reads, atomic document operations, replay and
 authorization withdrawal through the shared adapters. A working portal or
 SOS deployment supplies different evidence from that document contract.
 
+SOS Gateway revision `34a440be` passed the Firestore Vault paging contract
+against the local Firestore emulator. The Antifraud protected invoice index
+used that adapter to recover 27 records in two pages after closing and
+reopening the Firestore client. The run verified idempotent recording,
+isolation from another tenant with the same organization reference, and
+independent Personal and Professional entries for the same original.
+This evidence covers the invoice index. The Firestore and Google Cloud
+Storage original retrieval, expiry of encrypted Communication job data,
+and enrolled access withdrawal still require verification together before
+selecting this adapter profile in Test Network.
+
 ### PostgreSQL Vault prerequisite
 
 Render each database prerequisite with an approved immutable PostgreSQL
