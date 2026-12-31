@@ -55,7 +55,7 @@ coordinated PostgreSQL password rotation. They do not rerun database init.
 Use `--postgres-vault` with the document Gateway renderer to mount the
 runtime password and CA in the Gateway only. The trusted source module
 opens its pool with SOS Gateway's `readOperationalPostgresConfig`
-and `createPostgresPool` from `c2dc064c` or an approved successor.
+and the shared `openPostgresVault` entry from SOS Gateway `e677360a` or an approved successor.
 These use `POSTGRES_PASSWORD_FILE` and `POSTGRES_SSL_CA_FILE` and
 verify the configured DNS hostname over TLS. The source injects the
 SOS PostgreSQL Vault adapter under the specified host scope. The Gateway preflight checks for both
@@ -98,6 +98,28 @@ counting the cloud identity as verified.
 [Google Cloud Kubernetes workload federation](https://docs.cloud.google.com/iam/docs/workload-identity-federation-with-kubernetes)
 
 ### Document authority
+
+The private module can export the `createDocumentServiceSource` returned
+by `createDocumentAuthorityRuntime`. For a mounted PostgreSQL profile,
+connect the approved policies and the shared SOS opener as follows.
+
+```js
+const documentAuthority = createDocumentAuthorityRuntime({
+  configure: readReviewedDocumentConfiguration,
+  openInvoiceVault: vaultScope =>
+    openPostgresVault(vaultScope, readOperationalPostgresConfig()),
+})
+export const { createDocumentServiceSource } = documentAuthority
+```
+
+Supply `readReviewedDocumentConfiguration` from the private authority
+bundle. It resolves the verified enrollment and custody for the received
+network and host profile. The runtime opens the named Firestore database
+and the same scoped PostgreSQL Vault. It closes them when assembly fails
+or when the Gateway shuts down. Trusted enrollment tools can open the
+same profile using `documentAuthority.openProfile` and close its source
+after completing their approved changes.
+
 
 The private module can return the `source` from
 `createFirestoreDocumentServiceSource`. Pass through the Gateway's

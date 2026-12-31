@@ -1,11 +1,14 @@
 // Flow contract: tenant-scoped invoice metadata remains encrypted and discoverable after reopening the Firestore index. Concurrent registration is idempotent, a same-named organization in another tenant stays isolated, and pagination neither loses nor repeats references. Personal and Professional preserve independent protected records even with the same tenant, organization and original. The hosted source assigns the same governed profile to metadata, originals, quotas and token admissions and preserves them across independent clients. The named runtime binds a protected approval to the exact clinic assignment and recipient. The clinic reviews canonical invoice bytes and registers its detached proof through encrypted POST. Withdrawal blocks any further issuance while the issued proof stays verifiable. Readiness queries the selected Firestore profile even before any invoice exists. An enrolled accounting workload reads the exact originals through encrypted grants. Another installation is denied, and revoking one grant stops access to its original while the other remains available. Exact originals verify after reopening, fail under another profile, and are withheld when the enrolled key is withdrawn. The named settlement runtime records a provider-verified patient payment and reimbursement over registered encrypted POST, reopens the resulting balance with a new PostgreSQL Vault client, and never exposes it through a direct Gateway route.
 // The signed section client lists an approved catalog, files an original and an approved link over encrypted POST, then verifies exact bytes after restart. Revocation disables the appropriate access and the other profile cannot see the catalog.
+// Load the private authority through the Gateway module entry point on every restart and use the shared SOS Vault opener with a fresh pool.
 // The Professional licence authority requires the protected recipient enrollment in its own named database and denies an in-flight destination withdrawal.
 // The named runtime opens the SOS PostgreSQL Vault repository for each profile and retains the named Firestore client for admissions. Originals, protected invoice metadata, issuance approvals and signature evidence use that Vault on every restart. Document grants and revocations are recoverable through the same Vault. The encrypted Communication queue admits concurrent work in the same Vault, fences expired leases and clears upload parts after committing a reply. The superseded direct collections stay empty.
 import assert from 'node:assert/strict'
 import {once} from 'node:events'
 import {createHash, generateKeyPairSync, randomBytes, randomUUID, sign} from 'node:crypto'
-import {isAbsolute} from 'node:path'
+import {mkdtemp, rm, writeFile} from 'node:fs/promises'
+import {tmpdir} from 'node:os'
+import {isAbsolute, join} from 'node:path'
 import {pathToFileURL} from 'node:url'
 import test from 'node:test'
 import {Firestore} from '@google-cloud/firestore'
@@ -225,6 +228,29 @@ test('the two Test Network profiles retain separate exact invoice records across
       },
     },
   }
+  const authority = gateway.createDocumentAuthorityRuntime({
+    async configure(network, persistence) {
+      assert.equal(network, 'local-network')
+      assert.equal(persistence.documentFirestore.databaseId, databaseIds[persistence.documentIndexProfile])
+      return options
+    },
+    openInvoiceVault(scope) {
+      assert.ok([personal.vaultScope, professional.vaultScope].includes(scope))
+      return openVault(databaseUrl.href, scope, schema)
+    },
+  })
+  const authorityDirectory = await mkdtemp(join(tmpdir(), 'antifraud-document-authority-'))
+  const authorityModule = join(authorityDirectory, 'index.mjs')
+  const authorityReference = Symbol.for('test-document-authority:' + randomUUID())
+  globalThis[authorityReference] = authority.createDocumentServiceSource
+  t.after(async () => {
+    delete globalThis[authorityReference]
+    await rm(authorityDirectory, {recursive: true, force: true})
+  })
+  await writeFile(authorityModule,
+    'export const createDocumentServiceSource = globalThis[Symbol.for(' + JSON.stringify(Symbol.keyFor(authorityReference)) + ')]\n',
+    {mode: 0o600})
+
   const vaults = new Map()
   async function openProfileVault(storage, persistence) {
     const vault = await openVault(databaseUrl.href, persistence.vaultScope, schema)
@@ -461,17 +487,9 @@ test('the two Test Network profiles retain separate exact invoice records across
     const runtime = await gateway.createConfiguredAntifraudServer({
       ...environment, ANTIFRAUD_NETWORK_KIND: 'local-network', HOST_STORAGE_SCOPE: 'document-' + profile,
       ANTIFRAUD_DOCUMENT_INDEX_PROFILE: profile,
-      ANTIFRAUD_DOCUMENT_SOURCE_MODULE: '/trusted/document-authority.mjs',
+      ANTIFRAUD_DOCUMENT_SOURCE_MODULE: authorityModule,
       ANTIFRAUD_DOCUMENT_FIRESTORE_PROJECT_ID: projectId, ANTIFRAUD_DOCUMENT_FIRESTORE_DATABASE_ID: databaseIds[profile],
-    }, {async openDocuments(_path, _network, persistence) {
-      const storage = gateway.openFirestoreDocumentStorage(persistence.documentFirestore)
-      assert.equal(storage.client.databaseId, databaseIds[profile])
-      const vault = await openProfileVault(storage, persistence)
-      return compose(storage, persistence, async () => {
-        vaults.delete(storage)
-        await vault.close()
-      }).source
-    }})
+    })
     try {
       runtime.server.listen(0, '127.0.0.1')
       await once(runtime.server, 'listening')
