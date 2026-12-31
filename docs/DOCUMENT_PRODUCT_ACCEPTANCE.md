@@ -5068,3 +5068,11 @@ changed no memberships. Renewing a certificate on a reused key cannot
 satisfy the independent identity gate. After approved enrollment,
 verify each new creator against a committed transaction and exact
 readback from the expected channel.
+
+On 31 December 2026 UTC, the OVH read-only admission rehearsal checked the
+exact PostgreSQL password and CA mount keys in both Antifraud document
+namespaces. All four checks confirmed a nonempty key without returning
+credentials. Both revised manifests passed Kubernetes server dry run. Each
+namespace still lacked its registry and test enrollment Secrets. The Gateway
+image reference was a deliberate placeholder for admission. This rehearsal
+did not deploy either Gateway or exercise a Fabric transaction.

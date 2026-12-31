@@ -462,11 +462,22 @@ node deploy/test-network/render-documents.mjs --preflight "$OVH_TEST_CONTEXT" \
 ```
 
 Repeat for `professional`. The command reports missing Secret references by
-name and submits only a server dry run. A successful admission check does
+name and submits only a server dry run. With `--postgres-vault`, the
+Gateway mounts only the named PostgreSQL password and trusted CA files.
+Preflight checks that the exact referenced keys exist and are nonempty. The
+Kubernetes query returns a presence marker for each key and the report names
+only missing resources or keys. The PostgreSQL connection and certificate
+verification require separate runtime checks. A successful admission check does
 not confirm that the images can be pulled, that the enrolled credentials are
 valid or that the application can write to Fabric. A missing prerequisite
 or a rejected dry run returns a nonzero status.
 [Kubernetes dry-run behavior](https://kubernetes.io/docs/reference/using-api/api-concepts/#dry-run)
+
+On 31 December 2026 UTC, the OVH admission rehearsal checked both document
+namespaces. Both Vault keys were present and both manifests passed server
+dry run. The registry and test enrollment Secrets for Personal and Professional
+were absent. The rehearsal used a deliberately unpullable Gateway image
+reference and persisted no resources.
 
 After deployment, confirm readiness and run a fresh authorized write through
 each actual Gateway identity. Retain its transaction ID, creator attribution

@@ -13,12 +13,14 @@ export function documentGatewayTarget(profile) {
 }
 
 const passwordVolume = {
-  name: 'vault-postgres-password', secret: {secretName: 'vault-postgres-runtime', defaultMode: 0o440},
+  name: 'vault-postgres-password', secret: {secretName: 'vault-postgres-runtime', defaultMode: 0o440,
+    items: [{key: 'password', path: 'password'}]},
 }
 const passwordMount = {name: passwordVolume.name, mountPath: '/run/antifraud/vault/password', readOnly: true}
 
 export function documentVaultClient(namespace) {
-  const caVolume = {name: 'vault-postgres-ca', configMap: {name: 'vault-postgres-ca'}}
+  const caVolume = {name: 'vault-postgres-ca', configMap: {name: 'vault-postgres-ca',
+    items: [{key: 'ca.crt', path: 'ca.crt'}]}}
   const caMount = {name: caVolume.name, mountPath: '/run/antifraud/vault/ca', readOnly: true}
   return {
     env: Object.entries({
