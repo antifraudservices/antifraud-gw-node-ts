@@ -137,6 +137,17 @@ results remain independent evidence for the versions that ran them.
 
 ## Applying the new local evidence
 
+The configured document Gateway admitted encrypted invoice jobs through
+the host-scoped SOS PostgreSQL Vault. Independent clients reached one
+admission, fenced the expired worker lease and recovered the same reply
+until its expiry. Another host and another assignment could not recover
+the job. Completion cleared the encrypted upload parts in the same Vault
+transaction. The former direct Firestore job collection remained empty.
+This extends local evidence for authorization and expiry at the storage
+boundary under ASVS 5.0.0 V8.2.2 and V8.3.1. Physical expiry cleanup and
+the deployed profile's storage configuration remain open.
+[Configured profile composition](../../test/firestore-invoice-index.emulator.mjs)
+
 The fresh paid licence composition at Antifraud Gateway `7ac571e` and the
 emergency recovery composition at `60fa4b3` provide partial evidence for
 V2.2.3 and V2.3.1. Each exercises context validation and the order of the

@@ -3,7 +3,7 @@ import {createHash} from 'node:crypto'
 import type {DocumentDisclosureManager} from './document-disclosure-manager.js'
 import type {InvoiceDocumentIndex} from './invoice-document-index.js'
 import {InvoiceIndexError} from './invoice-document-index.js'
-import type {InvoiceCommunicationJobScope} from './firestore-invoice-communication-jobs.js'
+import type {InvoiceCommunicationJobScope} from './invoice-communication-jobs.js'
 import type {WorkforceActor} from './index.js'
 import type {AdmittedInvoiceCommunicationBatch} from './invoice-communication-attachment.js'
 

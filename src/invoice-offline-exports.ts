@@ -2,7 +2,7 @@ import {createHash, createHmac, createSecretKey, randomBytes, randomUUID} from '
 import type {NamespacedGatewayDocumentStore} from './demo-persistence.js'
 import {assertSha3_384EvidenceContentId, buildSha3_384EvidenceContentIdFromDigest} from 'antifraud-data-utils-ts'
 import {AesManager, type ProtectedDataAES} from 'antifraud-data-utils-ts/cryptography'
-import type {InvoiceCommunicationJobScope} from './firestore-invoice-communication-jobs.js'
+import type {InvoiceCommunicationJobScope} from './invoice-communication-jobs.js'
 
 export const offlineExportChunkSize = 256 * 1024
 export const maximumOfflineExportBytes = 45 * 1024 * 1024

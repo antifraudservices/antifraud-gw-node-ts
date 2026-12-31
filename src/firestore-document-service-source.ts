@@ -10,7 +10,7 @@ import {
 import {createFirestoreDocumentUploadQuota} from './document-upload-quota.js'
 import {createVaultDocumentDisclosureRepository} from './vault-document-disclosure-repository.js'
 import {createFirestoreInvoiceCommunicationAdmissions, type InvoiceCommunicationAdmissionAuthority} from './firestore-invoice-communication-admissions.js'
-import {FirestoreInvoiceCommunicationJobs} from './firestore-invoice-communication-jobs.js'
+import {createVaultInvoiceCommunicationJobs} from './vault-invoice-communication-jobs.js'
 import {createInvoiceOfflineExports} from './invoice-offline-exports.js'
 import {createVaultDocumentPortalSourceSessions} from './firestore-document-portal-source-sessions.js'
 import {createFirestoreInvoiceIntakeProfile, type FirestoreInvoiceIntakeConfiguration} from './firestore-invoice-intake-profile.js'
@@ -160,7 +160,7 @@ export function createFirestoreDocumentServiceSource({
       ? {prefix, open: evidence => createVaultInvoiceSettlements(invoiceVault, vaultScope, keys, invoiceSettlementAuthority, evidence)}
       : undefined,
     invoiceCommunications: {
-      ...invoiceCommunications, jobs: new FirestoreInvoiceCommunicationJobs(firestore, prefix), prefix, indexReads: true, invoiceGrants: true,
+      ...invoiceCommunications, jobs: createVaultInvoiceCommunicationJobs(invoiceVault, vaultScope), prefix, indexReads: true, invoiceGrants: true,
       invoiceOfflinePackages: invoiceCommunications?.invoiceOfflinePackages
         ? createInvoiceOfflineExports(documents, invoiceCommunications.invoiceOfflinePackages.keys)
         : undefined,

@@ -4477,6 +4477,18 @@ configured delivery worker. The SOS Chain portal purchase and return path,
 and the same journey under the enrolled OVH deployment identities, remain
 release gates.
 
+With the invoice Communication queue moved into the SOS PostgreSQL Vault,
+a separate CAD 2.50 Sandbox collection from the automated Chrome payment
+was read back through the registered Professional worker and ERPNext.
+The worker verified the completed session directly with Stripe, then filed
+the signed PDF, UBL and receipt. ERPNext recovered the three exact private
+originals by encrypted POST, returned the same draft on retry and lost
+access on grant withdrawal. Eight tests passed without skips. The configured
+profile test independently confirmed exact job replay, concurrent lease
+fencing, host and assignment isolation, and an empty former direct Firestore
+job collection. Physical cleanup of expired Vault queue records remains a
+deployment gate.
+
 A later local run used the registered-request dispatcher with a synthetic
 confirmed FHIR collection and the actual invoice intake and signing routes.
 The ERPNext sandbox returned the same CAD 2.50 draft on retry and each of
@@ -4903,6 +4915,7 @@ and the independent settlement authorization.
 This evidence covers the local qualification and global identity adapters.
 Deployed Gateway identities, independent regional peer membership, and
 commercial invoice verification have separate acceptance gates.
+
 
 ### OVH Test Network inventory
 

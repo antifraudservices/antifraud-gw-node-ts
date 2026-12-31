@@ -2,7 +2,7 @@ import {assertSha3_384EvidenceContentId} from 'antifraud-data-utils-ts'
 import {canonicalRequestDigest} from 'antifraud-data-utils-ts/clearing-house'
 import {assertSameActor} from './credential-presentation-verification.js'
 import {maximumInvoiceCommunicationEnvelopeBytes, maximumSectionUploadCommunicationEnvelopeBytes, maximumManualInvoiceUploadEnvelopeBytes,
-  type FirestoreInvoiceCommunicationJobs, type InvoiceCommunicationJobScope} from './firestore-invoice-communication-jobs.js'
+  type InvoiceCommunicationJobs, type InvoiceCommunicationJobScope} from './invoice-communication-jobs.js'
 import type {WorkforceActor} from './index.js'
 import {InvoiceIndexError, type InvoiceDocumentIndex, type IndexedInvoicePage} from './invoice-document-index.js'
 import {communicationChunkSize, encodeCommunicationChunk} from './invoice-communication-attachment.js'
@@ -63,7 +63,7 @@ export class EncryptedInvoiceCommunicationExchange {
   readonly #now: () => number
 
   constructor(private readonly ports: Readonly<{
-    jobs: Pick<FirestoreInvoiceCommunicationJobs, 'admit' | 'claim' | 'complete' | 'readReply'>
+    jobs: Pick<InvoiceCommunicationJobs, 'admit' | 'claim' | 'complete' | 'readReply'>
     verification: VerificationWorker
     invoiceIndex?: Pick<InvoiceDocumentIndex, 'list' | 'read'>
     invoiceUploads?: ManualInvoiceUpload

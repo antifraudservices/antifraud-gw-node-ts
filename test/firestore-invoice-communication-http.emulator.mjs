@@ -25,7 +25,7 @@
 // 23. Check current issuer and buyer enrollment for the exact paid Offer before filing. Refuse another buyer and withdrawn enrollment without sending any invoice. With the Professional worker and its installed candidate, stage the issuance approval from the confirmed paid Order, then sign and read back all three exact originals with separate issuer and buyer authorization before ERPNext import. Independently read the exact paid Stripe Sandbox session and match the SOS Offer, buyer and totals before forwarding that session. Deny further filing after issuer enrollment withdrawal.
 // 24. The mounted licence worker starts with an empty buyer Vault. Exercise real ERPNext against that delivery.
 // The archived conflict profile uses an existing invoice with a different ERPNext proof and checks that the draft is unchanged.
-// With the SOS PostgreSQL Vault, reopen the signed PDF, UBL and receipt, import through real ERPNext and read back withdrawal from an independent Vault client.
+// With the SOS PostgreSQL Vault, reopen the signed PDF, UBL and receipt, import through real ERPNext and read back withdrawal from an independent Vault client. The HTTPS job queue uses the same scoped Vault.
 import {FirestoreGatewayDocumentBackend, NamespacedGatewayDocumentStore} from '../dist/demo-persistence.js'
 import {createInvoiceOfflineExports} from '../dist/invoice-offline-exports.js'
 import assert from 'node:assert/strict'
@@ -401,7 +401,10 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
     async resolveDisclosureRecipient() {},
   }
   async function listen(database, workerVault) {
-    const jobs = new gateway.FirestoreInvoiceCommunicationJobs(database, prefix)
+    const communicationVault = workerVault ?? vaults.get(database)?.repository
+    const jobs = communicationVault
+      ? gateway.createVaultInvoiceCommunicationJobs(communicationVault, vaultScope)
+      : new gateway.FirestoreInvoiceCommunicationJobs(database, prefix)
     const portalAdmissions = gateway.createFirestoreDocumentAccessAdmissions(database, prefix, disclosureKeys, sessionAuthority)
     let runtime
     let handler
