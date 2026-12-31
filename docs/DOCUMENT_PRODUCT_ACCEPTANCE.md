@@ -4997,3 +4997,27 @@ withdrawal. A separate startup test verified that an invalid storage
 profile allocates no Vault and a failed assembly closes its opened Vault.
 The test authority supplies synthetic approved records. Deployed trust
 and custody are separate inputs.
+
+
+#### Independent Fabric signing identity preflight
+
+On 31 December 2026 UTC, a read-only OVH probe inspected each intended
+workload and verified the effective key against its active X.509
+certificate inside the enrolled Gateway process environment. The Fabric
+attribution checker at `1f43883` rejected the five-workload inventory:
+
+| Intended Gateway | Observed result |
+| --- | --- |
+| SOS Chain Professional | Authenticated channel metadata reads on `identity-global`, `identity-na` and `identity-eu`. Its certificate and signing public key match those of the human index. |
+| Foundation UNID human index | The same three authenticated reads and the same signing identity as SOS Chain Professional. |
+| Foundation UNID animal index | Fabric is disabled in the observed animal Gateway. |
+| Antifraud Professional | The document Gateway is absent from its database-ready namespace. |
+| Antifraud Personal | The document Gateway is absent from its database-ready namespace. |
+
+The two active Fabric signers did not return authenticated channel
+metadata for `identity-latam`, `identity-africa`, `identity-apac`,
+`identity-cn` or `identity-wsa`. The check issued no writes and
+changed no memberships. Renewing a certificate on a reused key cannot
+satisfy the independent identity gate. After approved enrollment,
+verify each new creator against a committed transaction and exact
+readback from the expected channel.

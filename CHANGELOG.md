@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Record the OVH Fabric identity and signing-key preflight for the five intended Gateway deployments.
+
 - Open the named document authority with a shared SOS Vault lifecycle and close its owned storage resources on startup failure and shutdown.
 
 - Record the shared SOS PostgreSQL Vault adapter readback against both OVH databases using their mounted role credential and verified CA.
