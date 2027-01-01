@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Check ERPNext accounting read access through the configured worker before a sandbox purchase, without returning ERPNext records or creating a draft.
+
 - Record local Fabric transaction references for qualification and identity readback, and link paid licence withdrawal evidence to the ASVS release register.
 
 - Recheck the exact paid licence Offer before signing and during delivery. Withhold new signing and delivery if its authorization is withdrawn after invoice preparation.

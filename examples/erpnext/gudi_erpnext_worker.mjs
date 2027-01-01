@@ -126,11 +126,31 @@ export function createDisclosedInvoiceSource(invoiceSdk, client, requireCheckout
   }
 }
 
+async function checkDestination(config, credential) {
+  if (!credential) throw new Error('Supply the ERPNext worker credential.')
+  const child = spawn('python3', ['-u', '-B', destination], {
+    stdio: ['pipe', 'pipe', 'ignore'],
+    env: {PATH: process.env.PATH, PYTHONNOUSERSITE: '1'},
+    signal: AbortSignal.timeout(45_000),
+  })
+  const closed = once(child, 'close').then(([code]) => code, () => undefined)
+  child.stdin.on('error', () => {})
+  child.stdin.end(JSON.stringify({checkDestination: true, credential, erpnextOrigin: config.erpnextOrigin,
+    caFile: config.erpnextCaFile, allowLoopbackTest: config.allowLoopbackTest === true}) + '\n')
+  let output = ''
+  for await (const chunk of child.stdout) output += chunk.toString('utf8')
+  if (await closed !== 0 || JSON.parse(output)?.erpnextDestinationReady !== true) {
+    throw new Error('ERPNext did not confirm accounting read access.')
+  }
+  return {erpnextDestinationReady: true}
+}
+
 async function run(configPath, manifestVersion) {
   if (!configPath || manifestVersion === '') throw new Error('Select the worker configuration and optionally an invoice version.')
   const config = JSON.parse(await readFile(configPath, 'utf8'))
   const bearer = process.env.ANTIFRAUD_ACCOUNTING_BEARER
   const credential = process.env.ERPNEXT_ACCOUNTING_CREDENTIAL
+  if (manifestVersion === '--check-destination') return checkDestination(config, credential)
   if (!bearer || !credential) throw new Error('Supply the Gateway and ERPNext worker credentials.')
   if (!sdk.discoverDisclosedInvoicePairs || !sdk.readDisclosedInvoiceForDraft) {
     throw new Error('Install the approved SDK with invoice discovery and draft readback.')

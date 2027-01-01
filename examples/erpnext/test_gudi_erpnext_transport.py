@@ -4,6 +4,8 @@
 # 3. Redirects and off-scope paths disclose neither the credential nor the document to another origin.
 # 4. Oversized or malformed ERP responses do not become successful draft or file readback.
 # 5. The ERP token reaches a TLS endpoint only when its certificate and host match the installed trust policy.
+# 6. Checkout preflight uses the same origin-bound worker to read both destination resources and emits only readiness.
+import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import ssl
@@ -75,6 +77,38 @@ class AccountingTransportTest(unittest.TestCase):
         self.assertEqual(self.transport.read_private("/private/files/exact.pdf"), b"%PDF-exact")
         self.assertEqual(len(self.observed), 3)
         self.assertTrue(all(record[2] == "token accountant-key:synthetic-secret" for record in self.observed))
+
+    def test_worker_destination_preflight_uses_only_bounded_accounting_reads(self):
+        seen = []
+        origin = self.start_server(seen, lambda method, path: (200, {}, b'{"data":[{"name":"private-draft"}]}'))
+        result = self.worker_preflight(origin)
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(json.loads(result.stdout), {"erpnextDestinationReady": True})
+        self.assertEqual([(method, path) for method, path, *_ in seen], [
+            ("GET", "/api/resource/Purchase%20Invoice?fields=%5B%22name%22%5D&limit_page_length=1"),
+            ("GET", "/api/resource/File?fields=%5B%22name%22%5D&limit_page_length=1"),
+        ])
+        self.assertTrue(all(credential == "token accountant-key:synthetic-secret" and not body
+                            for _, _, credential, body in seen))
+
+    def test_worker_destination_preflight_fails_on_denied_file_read(self):
+        def respond(method, path):
+            if path.startswith("/api/resource/File?"):
+                return 403, {}, b'{"exception":"private server details"}'
+            return 200, {}, b'{"data":[]}'
+
+        seen = []
+        result = self.worker_preflight(self.start_server(seen, respond))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(len(seen), 2)
+        self.assertEqual((result.stdout, result.stderr), ("", ""))
+
+    def worker_preflight(self, origin):
+        worker = Path(__file__).with_name("gudi_erpnext_worker.py")
+        return subprocess.run(["python3", "-B", worker], input=json.dumps({
+            "checkDestination": True, "erpnextOrigin": origin, "credential": "accountant-key:synthetic-secret",
+            "allowLoopbackTest": True,
+        }) + "\n", text=True, capture_output=True, timeout=8)
 
     def test_redirect_and_out_of_scope_paths_are_denied(self):
         with self.assertRaisesRegex(RuntimeError, "redirect"):

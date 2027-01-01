@@ -124,6 +124,16 @@ The product candidate provides these calls. The pinned release must
 include them before enabling this worker in the deployed installation. A
 checkout installation also needs `readDisclosedCheckoutReceipt`.
 
+### Check the configured destination before a sandbox purchase
+
+Run the same worker with `--check-destination` after the private JSON
+configuration path and supply the ERPNext credential through the existing
+private environment. It performs a bounded authenticated read of Purchase
+Invoice and File over the configured origin. The result is one readiness
+boolean. It does not require an Antifraud bearer, return records or write to
+ERPNext. This check establishes destination read access; the invoice import
+and authoritative readback still prove the actual accounting permissions.
+
 ## Destination fields
 
 Provision the following optional Data custom fields in the destination
