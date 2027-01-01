@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Recheck the exact paid licence Offer before signing and during delivery. Withhold new signing and delivery if its authorization is withdrawn after invoice preparation.
+
 - Verify registered education booklet listing and downloads through both real portal browsers using the packed SDK, scoped Vault and HTTPS Gateway.
 
 - Prepare education booklet JSON packages in the shared Vault and serve exact encrypted slices only while the holder's per-credential permissions and the package's signed status window remain current.

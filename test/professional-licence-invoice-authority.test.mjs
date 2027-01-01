@@ -1,4 +1,4 @@
-// Flow contract: the same registered seller, delivery custody and buyer enrollment serves quote readiness and addressed invoice approval. Missing custody, a mismatched invoice or Offer, and enrollment changes withhold delivery before consulting the payment provider. A withdrawn Offer stops release during Stripe verification or at the final Checkout handoff. The composed Stripe authority uses the enrolled issuer credential at the open and paid boundaries before releasing the destination or preparing invoice issuance.
+// Flow contract: the same registered seller, delivery custody and buyer enrollment serves quote readiness and addressed invoice approval. Missing custody, a mismatched invoice or Offer, and enrollment changes withhold delivery before consulting the payment provider. A withdrawn Offer stops release during Stripe verification at the final Checkout handoff, or before signing an invoice already prepared for that Offer. The composed Stripe authority uses the enrolled issuer credential at the open and paid boundaries before releasing the destination or preparing invoice issuance.
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
 import test from 'node:test'
@@ -120,6 +120,19 @@ test('blocks changed enrollment, invoice selection or payment offer before prepa
   assert.equal(await authority.resolveLicenseInvoiceDeliveryReadiness(offer), undefined)
   assert.equal(reads.length, 0)
   assert.equal(stages.length, 0)
+})
+
+test('withdraws a prepared signing lease when the exact paid Offer is no longer authorized', async () => {
+  const {authority, stages, signed, withdrawOffer} = fixture()
+  const lease = await authority.resolveLicenseInvoiceDelivery(invoice)
+  assert.equal(await lease.prepareInvoiceIssuance(payment), true)
+  const payload = stages[0].request.manifestBytes
+  const intent = {issuerReference, invoiceReference: invoiceIdentifier, requestId: 'review-1',
+    keyId: 'issuer-signing-key', manifestVersion: digest(payload), payload}
+  withdrawOffer()
+  await assert.rejects(lease.getOrSignInvoiceProof(intent), /approval/u)
+  assert.equal(signed.length, 0)
+  assert.equal(await lease.isCurrent(), false)
 })
 
 test('withholds issuer signing without the exact current approval and after withdrawal during signing', async () => {

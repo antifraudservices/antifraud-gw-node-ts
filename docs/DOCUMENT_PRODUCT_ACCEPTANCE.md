@@ -2211,6 +2211,11 @@ runtime. It requires an active decision before it reads Stripe, checks
 the paid Session against the Offer, purchase organization, amount and
 currency, and rereads the same decision before permitting issuance.
 It returns only the approved decision reference and expiry.
+After preparation, the signing and delivery lease stays bound to that exact
+Offer. The authority rechecks Offer authorization when it reads the signing
+approval and before returning the proof. Withdrawing the Offer at this point
+withholds a new signature and further delivery. The focused authority test
+proves withdrawal after preparation with the issuer enrollment still active.
 [Stripe Checkout Session retrieval](https://docs.stripe.com/api/checkout/sessions/retrieve)
 
 The adapter stores encrypted decision and manifest metadata. The issuer and
