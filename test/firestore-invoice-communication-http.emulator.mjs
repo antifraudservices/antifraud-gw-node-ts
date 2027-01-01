@@ -23,7 +23,7 @@
 // 21. Prepare one trusted offline file, recover all its exact encrypted chunks and deny an old authority revision or revoked holder.
 // 22. Stage, preview, read exact originals and submit the enrolled issuer proof through registered encrypted POST jobs. After approval withdrawal, withhold sealed reviews and receipts while retaining the committed buyer proof.
 // 23. Check current issuer and buyer enrollment for the exact paid Offer before filing. Refuse another buyer and withdrawn enrollment without sending any invoice. With the Professional worker and its installed candidate, stage the issuance approval from the confirmed paid Order, then sign and read back all three exact originals with separate issuer and buyer authorization before ERPNext import. Independently read the exact paid Stripe Sandbox session and match the SOS Offer, buyer and totals before forwarding that session. Deny further filing after issuer enrollment withdrawal.
-// 25. Discover education booklet versions through registered encrypted POST. Scope discovery to the holder, keep entries private, and withhold previously sealed metadata after access withdrawal. Repeat the holder listing through the packed SDK and same-origin BFF without a direct GET.
+// 25. Discover education booklet versions through registered encrypted POST. Scope discovery to the holder, keep entries private, and withhold previously sealed metadata after access withdrawal. With the packed SDK and BFF, download both annex page sizes over encrypted POST and deny a direct file request or a withdrawn holder.
 // 24. The mounted licence worker starts with an empty buyer Vault. An employee of the verified buyer reads the exact paid collection under a separate assignment and loses access when that assignment is withdrawn. The same executable used by the CH Professional browser runner imports through its enrolled ERPNext installation, then denies a different installation and a withdrawn grant.
 // The archived conflict profile uses an existing invoice with a different ERPNext proof and checks that the draft is unchanged.
 // With the SOS PostgreSQL Vault, reopen the signed PDF, UBL and receipt, import through real ERPNext and read back withdrawal from an independent Vault client. The HTTPS job queue uses the same scoped Vault.
@@ -378,7 +378,8 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
   let workerReadback
   const holder = {tenantId: buyer.tenantId, organizationReference: buyer.organizationReference,
     subjectReference: 'urn:subject:booklet-holder'}
-  const educationItem = {credentialVersion: hash(Buffer.from('synthetic qualification version')),
+  const educationManifest = Buffer.from('synthetic qualification version')
+  const educationItem = {credentialVersion: hash(educationManifest),
     qualificationReference: 'urn:qualification:course', type: 'training', label: 'Synthetic course'}
   let educationGranted = true
 
@@ -489,9 +490,18 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
             async authorize(scope, version) {
               return educationGranted && scope.subjectReference === holder.subjectReference && version === educationItem.credentialVersion
             },
-            async readCredential() {throw new Error('Booklet discovery cannot open credential originals.')},
-            encodeIndex() {throw new Error('Booklet discovery cannot prepare an export.')},
-            async verify() {throw new Error('Booklet discovery cannot verify an export.')},
+            async readCredential(scope, version) {
+              assert.equal(scope.subjectReference, holder.subjectReference)
+              assert.equal(version, educationItem.credentialVersion)
+              const bytes = Buffer.from('synthetic qualification original')
+              return {manifest: educationManifest, originals: [{contentId: hash(bytes), bytes}],
+                qrParts: ['pqc:/1/2/1234567', 'pqc:/2/2/2345678'],
+                snapshot: {bytes: Buffer.from('synthetic snapshot'), proof: 'fixture proof'}}
+            },
+            encodeIndex: selection => Buffer.from(JSON.stringify(selection)),
+            async verify({bookletVersion}) {
+              return {status: 'verified', bookletVersion, entries: [{credentialVersion: educationItem.credentialVersion, status: 'verified'}]}
+            },
           }} : {}),
           ...(issuanceApproval ? {invoiceIssuing: {...invoiceProofs, requests: issuanceApproval.requests,
             repository: durableProofs,
@@ -499,7 +509,7 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
             async resolveSignerKey() {return issuer.publicJWKey}}} : {}),
 
           invoiceCommunications: {jobs, prefix, ...(registeredInvoiceIndex ? {indexReads: true} : {}),
-            ...(registeredEducationList ? {educationBookletList: true} : {}),
+            ...(registeredEducationList ? {educationBookletList: true, educationBookletAnnex: true} : {}),
             ...(registeredInvoiceUpload ? {invoiceUploads: true} : {}),
             ...(registeredInvoiceLinks ? {invoiceLinks: true} : {}),
             ...(registeredInvoiceGrants ? {invoiceGrants: true} : {}),
@@ -763,6 +773,36 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
       registeredCustody = false
       assert.equal((await list()).status, 503)
       assert.equal(requests.length, count)
+    })
+    if (registeredEducationList) await sdkTest.test('downloads current education annexes through the packed BFF and HTTPS Gateway', async () => {
+      current = buyer
+      const portalOrigin = 'https://portal.example.invalid'
+      const credentialVersions = [educationItem.credentialVersion]
+      const endpoint = '/v1/document-index/education-booklets'
+      const bff = createEducationBookletRoute({portalOrigin, gatewayEndpoint: restarted.baseUrl, fetch, registeredAnnex: true,
+        resolveSession: async () => ({gatewayAccessToken: educationCredential}),
+        resolveBookletCommunication: async () => invoiceCommunication})
+      const query = paper => '?format=proof-annex&paper=' + paper
+      const body = JSON.stringify({credentialVersions})
+      const download = paper => bff(new Request(portalOrigin + '/api/documents/education-booklets' + query(paper), {
+        method: 'POST', headers: {cookie: 'session=holder', origin: portalOrigin, 'content-type': 'application/json'}, body,
+      }))
+      requests.length = 0
+      try {
+        for (const [paper, size] of [['a4', PageSizes.A4], ['letter', PageSizes.Letter]]) {
+          const direct = await restarted.wire(endpoint + query(paper), {method: 'POST',
+            headers: {authorization: 'Bearer ' + educationCredential, 'content-type': 'application/json'}, body})
+          assert.equal(direct.status, 404)
+          const reply = await download(paper)
+          assert.equal(reply.status, 200)
+          assert.equal(reply.headers.get('content-type'), 'application/pdf')
+          const [page] = (await PDFDocument.load(await reply.arrayBuffer())).getPages()
+          assert.deepEqual([page.getWidth(), page.getHeight()], size)
+        }
+        educationGranted = false
+        assert.equal((await download('a4')).status, 404)
+        assert.ok(requests.every(([method, path]) => method === 'POST' && [submit, retrieve].includes(path)))
+      } finally {educationGranted = true}
     })
     if (registeredInvoiceIndex) await sdkTest.test('lists invoice candidates with registered custody over the real HTTPS Gateway', async () => {
       const expected = await (openInvoiceVault(restartedDb)?.repository ?? repository).list(buyer)

@@ -921,8 +921,17 @@ of a supplied subject or foreign tenant, and denial of an already prepared
 reply after withdrawal. The packed Node SDK candidate and its reusable
 BFF passed the same HTTPS path using registered custody, withheld entries
 from a foreign session and produced no Gateway request when custody was
-missing. The two portal applications still need the published SDK and
-browser acceptance. Booklet downloads have a separate transport migration.
+missing. For the printable annex, `educationBookletAnnex` enables
+`read-education-booklet-annex` through the same encrypted POST routes.
+The request selects an ordered list of exact credential versions, A4 or
+US Letter, and a 32 KiB-aligned offset. Each slice reopens and verifies the
+selection under the current holder. The SDK checks the selection and full
+PDF digest before returning the complete file. Registered annex mode
+refuses a direct printable request. The packaged SDK and Gateway test
+verified both paper sizes and withheld the PDF after a holder withdrawal.
+The two portal applications still need the published SDK and browser
+acceptance. The JSON booklet download remains on its protected attachment
+route pending migration.
 
 ### Education booklet in Personal and Professional
 

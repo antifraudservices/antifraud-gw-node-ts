@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Serve printable education booklet annexes in bounded encrypted slices for a current holder and exact selection. Disable direct printable downloads in the registered annex profile.
+
 - Store configured offline invoice export publications and encrypted parts through the shared host-scoped Vault. Reuse bounded Vault retention for physical expiry.
 
 - Verify registered education booklet listing through the packed Node SDK and reusable BFF against the HTTPS Gateway and Firestore, including foreign and withdrawn holder denial.
