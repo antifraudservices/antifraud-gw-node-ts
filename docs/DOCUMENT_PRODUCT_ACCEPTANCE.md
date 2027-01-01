@@ -938,8 +938,14 @@ The SDK checks the export handle and descriptor on every reply and releases
 the package only after verifying the complete file digest. The packed SDK
 and HTTPS Gateway test recovered an exact multi-slice JSON package through
 the shared Firestore Vault and denied direct, foreign and withdrawn access.
-The two portal applications still need the published SDK and browser
-acceptance.
+Both portal browsers passed local acceptance with the packed Node SDK and the
+shared configured BFF handler temporarily mounted in isolated portal
+checkouts. Each browser listed the holder's education credentials,
+downloaded the exact original in the JSON package and opened the A4 and US
+Letter PDFs. The same route refused a foreign session and a copied selection
+after withdrawal, and Gateway traffic used only the registered POST routes.
+The deployed applications still require the published package and exact
+consumer pins.
 
 ### Education booklet in Personal and Professional
 

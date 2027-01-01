@@ -25,6 +25,7 @@
 // 23. Check current issuer and buyer enrollment for the exact paid Offer before filing. Refuse another buyer and withdrawn enrollment without sending any invoice. With the Professional worker and its installed candidate, stage the issuance approval from the confirmed paid Order, then sign and read back all three exact originals with separate issuer and buyer authorization before ERPNext import. Independently read the exact paid Stripe Sandbox session and match the SOS Offer, buyer and totals before forwarding that session. Deny further filing after issuer enrollment withdrawal.
 // 25. Discover education booklet versions through registered encrypted POST. Scope discovery to the holder, keep entries private, and withhold previously sealed metadata after access withdrawal. With the packed SDK and BFF, download both annex page sizes over encrypted POST and deny a direct file request or a withdrawn holder.
 // 26. Recover the exact JSON booklet from multiple encrypted Vault slices through the packed SDK and BFF. Deny a copied version on a foreign session, a direct download on the registered profile and a package after authorization withdrawal.
+// 27. With the packed SDK in both real portal checkouts, list as the holder and download exact originals and both PDF sizes. Deny a foreign browser and a later withdrawal, and observe only encrypted Gateway POSTs.
 // 24. The mounted licence worker starts with an empty buyer Vault. An employee of the verified buyer reads the exact paid collection under a separate assignment and loses access when that assignment is withdrawn. The same executable used by the CH Professional browser runner imports through its enrolled ERPNext installation, then denies a different installation and a withdrawn grant.
 // The archived conflict profile uses an existing invoice with a different ERPNext proof and checks that the draft is unchanged.
 // With the SOS PostgreSQL Vault, reopen the signed PDF, UBL and receipt, import through real ERPNext and read back withdrawal from an independent Vault client. The HTTPS job queue uses the same scoped Vault.
@@ -70,6 +71,9 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
   const registeredInvoiceIndex = process.env.ANTIFRAUD_TEST_REGISTERED_INVOICE_INDEX === 'true'
   const registeredEducationList = process.env.ANTIFRAUD_TEST_REGISTERED_EDUCATION_LIST === 'true'
   const registeredEducationPackage = process.env.ANTIFRAUD_TEST_REGISTERED_EDUCATION_PACKAGE === 'true'
+  const educationPortals = [process.env.ANTIFRAUD_TEST_EDUCATION_PERSONAL_ROOT, process.env.ANTIFRAUD_TEST_EDUCATION_PROFESSIONAL_ROOT].filter(Boolean)
+  if (educationPortals.length) assert.ok(registeredEducationPackage && educationPortals.length === 2
+    && educationPortals.every(isAbsolute) && isAbsolute(process.env.ANTIFRAUD_TEST_PLAYWRIGHT_MODULE ?? ''))
   const registeredInvoiceUpload = process.env.ANTIFRAUD_TEST_REGISTERED_INVOICE_UPLOAD === 'true'
   const registeredInvoiceLinks = process.env.ANTIFRAUD_TEST_REGISTERED_INVOICE_LINKS === 'true'
   const largeOfflinePackage = process.env.ANTIFRAUD_TEST_LARGE_OFFLINE_PACKAGE === 'true'
@@ -600,7 +604,7 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
     }
     assert.equal(typeof handler, 'function')
     const server = createServer(tls, handler)
-    if (chRoot) server.on('request', req => gatewayRequests.push([req.method, req.url]))
+    if (chRoot || educationPortals.length) server.on('request', req => gatewayRequests.push([req.method, req.url]))
     server.listen(0, '127.0.0.1')
     await once(server, 'listening')
     const close = async () => {
@@ -851,6 +855,24 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
         educationGranted = false
         assert.equal((await download()).status, 404)
       } finally {educationGranted = true}
+    })
+    if (educationPortals.length) await sdkTest.test('both real portal browsers recover registered education booklets', async () => {
+      const {verifyEducationBookletPortal} = await import('./helpers/education-booklet-portal-browser.mjs')
+      for (const root of educationPortals) {
+        current = buyer
+        gatewayRequests.length = 0
+        try {
+          await verifyEducationBookletPortal(root, {
+            playwrightModule: process.env.ANTIFRAUD_TEST_PLAYWRIGHT_MODULE,
+            certificate: chRoot ? process.env.NODE_EXTRA_CA_CERTS : certificateFile, gateway: restarted.baseUrl,
+            holder: educationCredential, foreign: foreignEducationCredential, transport: invoiceCommunication,
+            original: educationOriginal, label: educationItem.label, credentialVersion: educationItem.credentialVersion,
+            withdraw() {educationGranted = false},
+          })
+          assert.ok(gatewayRequests.some(([, path]) => path === retrieve))
+          assert.ok(gatewayRequests.every(([method, path]) => method === 'POST' && [submit, retrieve].includes(path)))
+        } finally {educationGranted = true}
+      }
     })
     if (registeredInvoiceIndex) await sdkTest.test('lists invoice candidates with registered custody over the real HTTPS Gateway', async () => {
       const expected = await (openInvoiceVault(restartedDb)?.repository ?? repository).list(buyer)
