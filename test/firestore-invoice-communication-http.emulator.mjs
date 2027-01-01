@@ -8,7 +8,7 @@
 // 6. Discover the current signed version over encrypted POST without a prior version. A changed receipt binding or foreign organization withholds it. With the packed SDK candidate, use only encrypted POST to recover the complete multi-chunk PDF, UBL and receipt. Revoke during PDF retrieval and verify no partial response.
 // 7. With the configured Gateway, signed OAuth source tokens, CH Personal checkout and packed SOS SDK, exercise the normal portal PDF and FHIR routes with the registered authority.
 // 8. Bind CH Professional and the accounting workload to separate persisted grants and registered custody. Reuse the actual delegated routes and the ERPNext worker, verify that both health projections preserve the invoice total and currency, deny a different installation or withdrawn grant, and keep plaintext originals off the Gateway HTTP transport. Direct legacy proof, file and receipt GETs fail for the same authorized worker.
-// 9. With an exact paid SOS Gateway collection, leave the provider-confirmed PDF, UBL and receipt unchanged through signing, disclosure and ERPNext import. Deny a substituted accounting readback before importing from the verified version.
+// 9. With the exact SOS Order captured at the Professional BFF or a retained paid SOS Gateway collection, leave the provider-confirmed PDF, UBL and receipt unchanged through signing, disclosure and ERPNext import. Deny a substituted accounting readback before importing from the verified version.
 // 10. Repeat with a zero-EUR sandbox Checkout fixture and preserve the no-payment-required receipt through the real ERP.
 // 11. With the Professional licence worker candidate, finish a filed licence order only after the registered buyer reads the exact PDF, UBL and checkout receipt. A withdrawn buyer read withholds confirmation.
 // 12. The clinic emergency worker reads the filed PDF and UBL through registered recipient custody and withholds confirmation on revocation.
@@ -54,6 +54,7 @@ import {verifyPinnedDetachedJws} from 'antifraud-data-utils-ts/clearing-house'
 import {CryptographyService} from 'antifraud-data-utils-ts/cryptography'
 import * as gateway from '../dist/index.js'
 import {createRegisteredInvoiceSupplier} from './helpers/registered-health-invoice-custody.mjs'
+import {readProfessionalLicenceOrderHandoff} from './helpers/professional-licence-order-handoff.mjs'
 import {renderInvoiceProofAnnex} from '../dist/document-proof-annex.js'
 
 test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS and Firestore', {timeout: 240_000}, async t => {
@@ -84,7 +85,9 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
   const registeredInvoiceIssuance = process.env.ANTIFRAUD_TEST_REGISTERED_INVOICE_ISSUANCE === 'true'
   const deployedWorker = process.env.ANTIFRAUD_TEST_REGISTERED_LICENCE_WORKER
   const workerPackages = process.env.ANTIFRAUD_TEST_REGISTERED_LICENCE_PACKAGES
-  if (deployedWorker) assert.ok(registeredInvoiceIssuance && process.env.ANTIFRAUD_TEST_PAID_CHECKOUT_INVOICE_BUNDLE && chRoot && isAbsolute(deployedWorker)
+  const paidCheckoutBundlePath = process.env.ANTIFRAUD_TEST_PAID_CHECKOUT_INVOICE_BUNDLE
+  const portalOrderPath = process.env.ANTIFRAUD_TEST_PAID_CHECKOUT_PORTAL_HANDOFF
+  if (deployedWorker) assert.ok(registeredInvoiceIssuance && (paidCheckoutBundlePath || portalOrderPath) && chRoot && isAbsolute(deployedWorker)
     && workerPackages && isAbsolute(workerPackages), 'The worker requires the paid checkout, trusted HTTPS and its exact package installation.')
   let workerFiling = false
   let postDeliveryAccounting
@@ -101,7 +104,6 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
   }
   const zeroCheckout = process.env.ANTIFRAUD_TEST_ZERO_SANDBOX_CHECKOUT === 'true'
   const checkoutBundlePath = process.env.ANTIFRAUD_TEST_ZERO_CHECKOUT_INVOICE_BUNDLE
-  const paidCheckoutBundlePath = process.env.ANTIFRAUD_TEST_PAID_CHECKOUT_INVOICE_BUNDLE
   const erpEurPayableAccount = process.env.ANTIFRAUD_TEST_ERPNEXT_EUR_PAYABLE_ACCOUNT
   if (zeroCheckout) {
     assert.ok(runAccounting && portals.length === 2 && checkoutBundlePath && isAbsolute(checkoutBundlePath) && erpEurPayableAccount,
@@ -111,12 +113,27 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
     assert.ok(!zeroCheckout && runAccounting && isAbsolute(paidCheckoutBundlePath),
       'The paid sandbox journey requires its exact issued invoice collection and the real ERPNext worker.')
   }
+  const gatewayBaseUrl = process.env.ANTIFRAUD_TEST_PAID_CHECKOUT_ISSUER_ORIGIN || 'https://gw.example.test'
+  const paidCheckout = paidCheckoutBundlePath !== undefined || portalOrderPath !== undefined
+  assert.ok(fixture && isAbsolute(fixture))
+  const load = createRequire(join(fixture, 'package.json'))
+  const issuerReference = paidCheckout
+    ? load('antifraud-data-utils-ts/organization-identity').buildAuthorityDidWeb({authority: gatewayBaseUrl}) : 'org:supplier'
+  let portalOrder
+  if (portalOrderPath !== undefined) {
+    assert.ok(deployedWorker && runVaultAccounting && !zeroCheckout && paidCheckoutBundlePath === undefined
+      && process.env.ANTIFRAUD_TEST_PAID_CHECKOUT_SESSION_ID === undefined,
+    'The private portal handoff is the only source of the paid Order and Checkout ID in the persisted worker test.')
+    const loadWorker = createRequire(join(workerPackages, 'package.json'))
+    portalOrder = await readProfessionalLicenceOrderHandoff(portalOrderPath, {gatewayOrigin: gatewayBaseUrl, issuerReference,
+      readConfirmedSandboxLicenseOrder: loadWorker('sos-sdk-node-ts').readConfirmedSandboxLicenseOrder})
+  }
   const issuedPath = zeroCheckout ? checkoutBundlePath : paidCheckoutBundlePath
-  const issued = issuedPath ? JSON.parse(await readFile(issuedPath, 'utf8')) : undefined
+  const issued = portalOrder?.collection ?? (issuedPath ? JSON.parse(await readFile(issuedPath, 'utf8')) : undefined)
   const total = issued?.entry?.[0]?.resource?.totalGross
-  const currency = zeroCheckout ? 'EUR' : (paidCheckoutBundlePath ? total?.currency : 'CAD')
-  const amountTotalMinor = zeroCheckout ? 0 : (paidCheckoutBundlePath ? Math.round(total?.value * 100) : 250)
-  if (paidCheckoutBundlePath) {
+  const currency = zeroCheckout ? 'EUR' : (paidCheckout ? total?.currency : 'CAD')
+  const amountTotalMinor = zeroCheckout ? 0 : (paidCheckout ? Math.round(total?.value * 100) : 250)
+  if (paidCheckout) {
     assert.equal(currency, 'CAD', 'Use the enrolled CAD payable account for this paid acceptance fixture.')
     assert.ok(Number.isSafeInteger(amountTotalMinor) && amountTotalMinor > 0 && amountTotalMinor / 100 === total.value,
       'The issued collection must state a positive, exact CAD total.')
@@ -125,8 +142,6 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
   const paymentStatus = zeroCheckout ? 'no-payment-required' : 'paid'
   if (professionalRoot || (runAccounting && !runVaultAccounting)) assert.ok(chRoot)
   if (runAccounting) assert.ok(isAbsolute(process.env.ANTIFRAUD_TEST_NODE_SDK_CANDIDATE ?? ''))
-  assert.ok(fixture && isAbsolute(fixture))
-  const load = createRequire(join(fixture, 'package.json'))
   const {openVerifiedDidCommCommunicationBatch} = load('antifraud-data-utils-ts/didcomm-contracts')
   const directory = await mkdtemp(join(tmpdir(), 'invoice-communication-https-'))
   t.after(() => rm(directory, {recursive: true, force: true}))
@@ -186,12 +201,9 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
     typ: 'application/didcomm-encrypted+json', cty: 'JWS', enc: 'A256GCM',
   }, {...sealer.publicJWKey, dBytes: sealer.secretKeyBytes}, recipient.publicJWKey)
   const hash = value => buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update(value).digest())
-  const gatewayBaseUrl = process.env.ANTIFRAUD_TEST_PAID_CHECKOUT_ISSUER_ORIGIN || 'https://gw.example.test'
-  const paidTenantId = issued?.meta?.claims?.['org.schema.Organization.alternateName']
-  const issuerReference = paidCheckoutBundlePath
-    ? load('antifraud-data-utils-ts/organization-identity').buildAuthorityDidWeb({authority: gatewayBaseUrl}) : 'org:supplier'
-  if (paidCheckoutBundlePath) assert.ok(typeof paidTenantId === 'string' && paidTenantId.trim() === paidTenantId && paidTenantId)
-  const buyerReference = paidCheckoutBundlePath ? 'urn:tenant:' + paidTenantId : 'urn:tenant:checkout-fixture'
+  const paidTenantId = portalOrder?.tenantId ?? issued?.meta?.claims?.['org.schema.Organization.alternateName']
+  if (paidCheckout) assert.ok(typeof paidTenantId === 'string' && paidTenantId.trim() === paidTenantId && paidTenantId)
+  const buyerReference = paidCheckout ? 'urn:tenant:' + paidTenantId : 'urn:tenant:checkout-fixture'
   const invoiceReference = issued ? issued.entry[0].resource.identifier[0].value : 'GUDI-SECURE-' + randomUUID().slice(0, 12)
   const exact = issued && load('fhir-data-utils-ts').readIssuedInvoiceCollection({
     invoiceIdentifier: invoiceReference, issuerReference, recipientReference: buyerReference, subjectReference: buyerReference,
@@ -244,7 +256,8 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
   assert.deepEqual({environment: checkout.environment, invoiceReference: checkout.invoiceReference,
     currency: checkout.currency, amountTotalMinor: checkout.amountTotalMinor, paymentStatus: checkout.paymentStatus},
   {environment: 'sandbox', invoiceReference, currency, amountTotalMinor, paymentStatus})
-  const paidCheckoutSessionId = deployedWorker ? process.env.ANTIFRAUD_TEST_PAID_CHECKOUT_SESSION_ID : undefined
+  const paidCheckoutSessionId = portalOrder?.checkoutSessionId
+    ?? (deployedWorker ? process.env.ANTIFRAUD_TEST_PAID_CHECKOUT_SESSION_ID : undefined)
   if (deployedWorker) assert.match(paidCheckoutSessionId ?? '', /^cs_test_[A-Za-z0-9_]{1,200}$/u)
   const checkoutId = hash(checkoutReceipt)
   let checkoutAuthorized = true
@@ -442,7 +455,7 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
     async resolveSourceAssignment() {return current},
     async resolveDisclosureRecipient() {},
   }
-  async function listen(database, workerVault) {
+  async function listen(database, workerVault, port = 0) {
     const communicationVault = workerVault ?? vaults.get(database)?.repository
     const jobs = communicationVault
       ? gateway.createVaultInvoiceCommunicationJobs(communicationVault, vaultScope)
@@ -607,11 +620,16 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
     assert.equal(typeof handler, 'function')
     const server = createServer(tls, handler)
     if (chRoot || educationPortals.length) server.on('request', req => gatewayRequests.push([req.method, req.url]))
-    server.listen(0, '127.0.0.1')
-    await once(server, 'listening')
     const close = async () => {
       if (server.listening) await new Promise(resolve => server.close(resolve))
       await runtime?.close()
+    }
+    try {
+      server.listen(port, '127.0.0.1')
+      await once(server, 'listening')
+    } catch (error) {
+      await close()
+      throw error
     }
     t.after(close)
     const baseUrl = 'https://127.0.0.1:' + server.address().port
@@ -1729,20 +1747,22 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
           assert.deepEqual(await workerReadback.repository.list(scope), {entries: []})
           assert.equal(await workerReadback.proofs.get(scope, documents[0].contentId), undefined)
           issuanceApproval = gateway.createVaultInvoiceIssuanceApprovals(writer.repository, vaultScope, disclosureKeys, approvalAuthority)
-          restarted = await listen(restartedDb, writer.repository)
+          const portalIntakePort = portalOrder ? Number(new URL(portalOrder.invoiceDeliveryTarget.serviceReference).port) : 0
+          restarted = await listen(restartedDb, writer.repository, portalIntakePort)
         }
         const {startProfessionalLicenceAuthorityChild} = await import('./helpers/professional-licence-authority-process.mjs')
         const {startProfessionalLicencePortalBridge} = await import('./helpers/professional-licence-portal-bridge.mjs')
         const load = createRequire(join(workerPackages, 'package.json'))
         const {GatewayResponseEntryTypes} = load('sos-data-utils-ts/gateway-response-contract')
-        const offerId = issued.meta.claims['org.schema.Order.acceptedOffer.identifier']
+        const offerId = portalOrder?.order.offerId ?? issued.meta.claims['org.schema.Order.acceptedOffer.identifier']
         let allowIssuanceApproval = false
         const invoiceDeliveryTarget = {recipientIndexReference: buyerReference,
           recipientScopeDigest: canonicalRequestDigest([scope.tenantId, scope.organizationReference]),
           serviceReference: restarted.baseUrl + '/v1/didcomm/invoice-intake'}
+        if (portalOrder) assert.deepEqual(portalOrder.invoiceDeliveryTarget, invoiceDeliveryTarget)
         let deliveryService = invoiceDeliveryTarget.serviceReference
         let deliveryRecipient = scope
-        const order = {offerId, receipt: {claims: issued.meta.claims}, result: {poll: {body: {data: [{
+        const order = portalOrder?.order ?? {offerId, receipt: {claims: issued.meta.claims}, result: {poll: {body: {data: [{
           type: GatewayResponseEntryTypes.OrganizationOrder, resource: issued, response: {status: '201'},
         }]}}}}
         const registeredCustody = {

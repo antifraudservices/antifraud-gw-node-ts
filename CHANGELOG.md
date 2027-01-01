@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Capture and replay the exact locally confirmed Professional browser Order and sealed buyer scope through the registered licence delivery and ERPNext acceptance fixture.
+
 - Verify the actual invoice manifest and replay-key fields during ERPNext destination preflight. Use the same fields for the import and its readiness check.
 
 - Bind Professional paid Checkout readiness and delivery to the verified recipient tenant and organization, including when the same index address is reassigned.
