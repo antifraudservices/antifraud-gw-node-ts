@@ -24,11 +24,13 @@
 // 22. Stage, preview, read exact originals and submit the enrolled issuer proof through registered encrypted POST jobs. After approval withdrawal, withhold sealed reviews and receipts while retaining the committed buyer proof.
 // 23. Check current issuer and buyer enrollment for the exact paid Offer before filing. Refuse another buyer and withdrawn enrollment without sending any invoice. With the Professional worker and its installed candidate, stage the issuance approval from the confirmed paid Order, then sign and read back all three exact originals with separate issuer and buyer authorization before ERPNext import. Independently read the exact paid Stripe Sandbox session and match the SOS Offer, buyer and totals before forwarding that session. Deny further filing after issuer enrollment withdrawal.
 // 25. Discover education booklet versions through registered encrypted POST. Scope discovery to the holder, keep entries private, and withhold previously sealed metadata after access withdrawal. With the packed SDK and BFF, download both annex page sizes over encrypted POST and deny a direct file request or a withdrawn holder.
+// 26. Recover the exact JSON booklet from multiple encrypted Vault slices through the packed SDK and BFF. Deny a copied version on a foreign session, a direct download on the registered profile and a package after authorization withdrawal.
 // 24. The mounted licence worker starts with an empty buyer Vault. An employee of the verified buyer reads the exact paid collection under a separate assignment and loses access when that assignment is withdrawn. The same executable used by the CH Professional browser runner imports through its enrolled ERPNext installation, then denies a different installation and a withdrawn grant.
 // The archived conflict profile uses an existing invoice with a different ERPNext proof and checks that the draft is unchanged.
 // With the SOS PostgreSQL Vault, reopen the signed PDF, UBL and receipt, import through real ERPNext and read back withdrawal from an independent Vault client. The HTTPS job queue uses the same scoped Vault.
 import {FirestoreGatewayDocumentBackend, NamespacedGatewayDocumentStore} from '../dist/demo-persistence.js'
 import {createInvoiceOfflineExports} from '../dist/invoice-offline-exports.js'
+import {createVaultOfflineExportDocuments} from '../dist/vault-invoice-offline-exports.js'
 import assert from 'node:assert/strict'
 import {execFileSync, spawn} from 'node:child_process'
 import {createServer as createHttpServer} from 'node:http'
@@ -67,6 +69,7 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
   if (verifyUploadPost) assert.ok(!chRoot && process.env.ANTIFRAUD_TEST_NODE_SDK_CANDIDATE)
   const registeredInvoiceIndex = process.env.ANTIFRAUD_TEST_REGISTERED_INVOICE_INDEX === 'true'
   const registeredEducationList = process.env.ANTIFRAUD_TEST_REGISTERED_EDUCATION_LIST === 'true'
+  const registeredEducationPackage = process.env.ANTIFRAUD_TEST_REGISTERED_EDUCATION_PACKAGE === 'true'
   const registeredInvoiceUpload = process.env.ANTIFRAUD_TEST_REGISTERED_INVOICE_UPLOAD === 'true'
   const registeredInvoiceLinks = process.env.ANTIFRAUD_TEST_REGISTERED_INVOICE_LINKS === 'true'
   const largeOfflinePackage = process.env.ANTIFRAUD_TEST_LARGE_OFFLINE_PACKAGE === 'true'
@@ -379,9 +382,20 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
   const holder = {tenantId: buyer.tenantId, organizationReference: buyer.organizationReference,
     subjectReference: 'urn:subject:booklet-holder'}
   const educationManifest = Buffer.from('synthetic qualification version')
+  const educationOriginal = Buffer.alloc(225 * 1024, 65)
   const educationItem = {credentialVersion: hash(educationManifest),
     qualificationReference: 'urn:qualification:course', type: 'training', label: 'Synthetic course'}
   let educationGranted = true
+  let educationPackages
+  if (registeredEducationPackage) {
+    const modulePath = process.env.ANTIFRAUD_TEST_SOS_FIRESTORE_VAULT_MODULE ?? ''
+    assert.ok(registeredEducationList && isAbsolute(modulePath))
+    const {openVault} = await import(pathToFileURL(modulePath).href)
+    const exportVault = await openVault({projectId: 'gudi-invoice-communications'}, 'dev_test_document-fixture')
+    t.after(() => exportVault.close())
+    educationPackages = createInvoiceOfflineExports(createVaultOfflineExportDocuments(exportVault.repository, 'dev_test_document-fixture'),
+      disclosureKeys, 'education_booklet')
+  }
 
   function issueToken(subject, aud = tokenAudience, scope = 'document:read-own document:disclose') {
     if (!tokenKeys) return subject
@@ -493,10 +507,10 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
             async readCredential(scope, version) {
               assert.equal(scope.subjectReference, holder.subjectReference)
               assert.equal(version, educationItem.credentialVersion)
-              const bytes = Buffer.from('synthetic qualification original')
+              const bytes = registeredEducationPackage ? educationOriginal : Buffer.from('synthetic qualification original')
               return {manifest: educationManifest, originals: [{contentId: hash(bytes), bytes}],
                 qrParts: ['pqc:/1/2/1234567', 'pqc:/2/2/2345678'],
-                snapshot: {bytes: Buffer.from('synthetic snapshot'), proof: 'fixture proof'}}
+                snapshot: {bytes: Buffer.from(JSON.stringify({validUntil: (now + 120) * 1000})), proof: 'fixture proof'}}
             },
             encodeIndex: selection => Buffer.from(JSON.stringify(selection)),
             async verify({bookletVersion}) {
@@ -510,6 +524,7 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
 
           invoiceCommunications: {jobs, prefix, ...(registeredInvoiceIndex ? {indexReads: true} : {}),
             ...(registeredEducationList ? {educationBookletList: true, educationBookletAnnex: true} : {}),
+            ...(educationPackages ? {educationBookletPackages: educationPackages} : {}),
             ...(registeredInvoiceUpload ? {invoiceUploads: true} : {}),
             ...(registeredInvoiceLinks ? {invoiceLinks: true} : {}),
             ...(registeredInvoiceGrants ? {invoiceGrants: true} : {}),
@@ -802,6 +817,39 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
         educationGranted = false
         assert.equal((await download('a4')).status, 404)
         assert.ok(requests.every(([method, path]) => method === 'POST' && [submit, retrieve].includes(path)))
+      } finally {educationGranted = true}
+    })
+    if (registeredEducationPackage) await sdkTest.test('downloads the exact education booklet package through Vault and encrypted HTTPS', async () => {
+      current = buyer
+      const portalOrigin = 'https://portal.example.invalid'
+      const endpoint = '/v1/document-index/education-booklets'
+      const credentialVersions = [educationItem.credentialVersion]
+      const body = JSON.stringify({credentialVersions})
+      let credential = educationCredential
+      const bff = createEducationBookletRoute({portalOrigin, gatewayEndpoint: restarted.baseUrl, fetch, registeredPackage: true,
+        resolveSession: async () => ({gatewayAccessToken: credential}),
+        resolveBookletCommunication: async () => invoiceCommunication})
+      const download = () => bff(new Request(portalOrigin + '/api/documents/education-booklets', {
+        method: 'POST', headers: {cookie: 'session=holder', origin: portalOrigin, 'content-type': 'application/json'}, body,
+      }))
+      requests.length = 0
+      try {
+        const direct = await restarted.wire(endpoint, {method: 'POST',
+          headers: {authorization: 'Bearer ' + educationCredential, 'content-type': 'application/json'}, body})
+        assert.equal(direct.status, 404)
+        const reply = await download()
+        assert.equal(reply.status, 200)
+        assert.equal(reply.headers.get('content-type'), 'application/vnd.antifraud.education-booklet+json')
+        const booklet = await reply.json()
+        assert.equal(booklet.bookletVersion, hash(Buffer.from(booklet.index, 'base64')))
+        assert.deepEqual(JSON.parse(Buffer.from(booklet.index, 'base64')), {subjectReference: holder.subjectReference, credentialVersions})
+        assert.deepEqual(Buffer.from(booklet.credentials[0].originals[0].bytes, 'base64'), educationOriginal)
+        assert.deepEqual(requests, Array.from({length: 3}, () => [['POST', submit], ['POST', retrieve]]).flat())
+        credential = foreignEducationCredential
+        assert.equal((await download()).status, 404)
+        credential = educationCredential
+        educationGranted = false
+        assert.equal((await download()).status, 404)
       } finally {educationGranted = true}
     })
     if (registeredInvoiceIndex) await sdkTest.test('lists invoice candidates with registered custody over the real HTTPS Gateway', async () => {

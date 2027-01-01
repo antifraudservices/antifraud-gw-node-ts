@@ -929,9 +929,17 @@ selection under the current holder. The SDK checks the selection and full
 PDF digest before returning the complete file. Registered annex mode
 refuses a direct printable request. The packaged SDK and Gateway test
 verified both paper sizes and withheld the PDF after a holder withdrawal.
+The registered JSON package profile uses `prepare-education-booklet-package`
+and `read-education-booklet-package` through the same encrypted POST endpoints.
+The Gateway stores the protected export and its slices in the host Vault and
+ties them to the holder's assignment, client, enrollment and exact ordered
+credential versions. The export cannot outlive the signed status snapshots.
+The SDK checks the export handle and descriptor on every reply and releases
+the package only after verifying the complete file digest. The packed SDK
+and HTTPS Gateway test recovered an exact multi-slice JSON package through
+the shared Firestore Vault and denied direct, foreign and withdrawn access.
 The two portal applications still need the published SDK and browser
-acceptance. The JSON booklet download remains on its protected attachment
-route pending migration.
+acceptance.
 
 ### Education booklet in Personal and Professional
 

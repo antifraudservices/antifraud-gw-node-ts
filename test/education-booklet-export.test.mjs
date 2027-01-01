@@ -8,6 +8,9 @@ import {buildSha3_384EvidenceContentIdFromDigest} from 'antifraud-data-utils-ts'
 import {PDFDocument} from 'pdf-lib'
 import * as gateway from '../dist/index.js'
 import * as bookletCommunication from '../dist/education-booklet-communication.js'
+import {InMemoryGatewayDocumentBackend, NamespacedGatewayDocumentStore} from '../dist/demo-persistence.js'
+import {createInvoiceOfflineExports, offlineExportChunkSize} from '../dist/invoice-offline-exports.js'
+import {randomBytes} from 'node:crypto'
 
 const cid = bytes => buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update(bytes).digest())
 const actor = {tenantId: 'tenant:my-records', organizationReference: 'org:individual', employeeReference: 'holder:my-account',
@@ -20,6 +23,47 @@ const versions = manifests.map(cid)
 const selected = [versions[1]]
 const index = Buffer.from('synthetic booklet index')
 const summary = {credentialVersion: versions[1], qualificationReference: 'qual:diploma', type: 'degree', label: 'Diploma'}
+
+test('prepares one exact JSON package and stops every further chunk after withdrawal or expiry', async () => {
+  assert.equal(typeof bookletCommunication.executeEducationBookletPackage, 'function')
+  const now = Math.floor(Date.now() / 1000)
+  let clock = now
+  let allowed = true
+  let exports = 0
+  const snapshot = Buffer.from(JSON.stringify({validUntil: (now + 35) * 1000})).toString('base64')
+  const bundle = {bookletVersion: cid(index), credentials: [{snapshot: {bytes: snapshot}, original: 'a'.repeat(270000)}]}
+  const manager = {
+    async authorizePackage() {
+      if (!allowed) throw new gateway.EducationBookletExportError('unavailable')
+      return bundle.bookletVersion
+    },
+    async export() {exports++; return bundle},
+  }
+  const storage = createInvoiceOfflineExports(new NamespacedGatewayDocumentStore(new InMemoryGatewayDocumentBackend(), 'dev_test_booklets__'),
+    {encryptionKey: randomBytes(32), indexKey: randomBytes(32)})
+  const scope = {...actor, clientId: 'client:portal', enrollmentVersion: 'enrollment:current'}
+  const batch = (request, extra = {}) => ({messageId: request.method === 'POST' ? 'prepare' : 'chunk', threadId: 'thread',
+    expiresAt: now + 60, entries: [{communication: {id: 'entry'}, attachments: [], operations: [{type: 'EducationBooklet', id: 'booklets',
+      meta: {request, credentialVersions: selected, ...extra}}]}]})
+  const prepare = batch({operation: 'prepare-education-booklet-package', method: 'POST'})
+  const chunk = offset => batch({operation: 'read-education-booklet-package', method: 'GET'}, {exportHandle: 'prepare', offset})
+  const execute = (input, phase, selectedScope = scope) => bookletCommunication.executeEducationBookletPackage(
+    input, selectedScope, async () => actor, {manager, store: storage}, phase, () => clock)
+  const descriptor = (await execute(prepare, 'submit')).results[0].archive
+  assert.equal(descriptor.expiresAt, now + 35)
+  assert.equal(descriptor.contentId, cid(Buffer.from(JSON.stringify(bundle))))
+  assert.deepEqual((await execute(prepare, 'retrieve')).results[0].archive, descriptor)
+  const parts = await Promise.all([0, offlineExportChunkSize].map(offset => execute(chunk(offset), 'retrieve')))
+  assert.deepEqual(Buffer.concat(parts.map(part => Buffer.from(part.attachments[0].data.base64, 'base64'))),
+    Buffer.from(JSON.stringify(bundle)))
+  assert.equal(exports, 1)
+  await assert.rejects(execute(chunk(0), 'retrieve', {...scope, enrollmentVersion: 'other'}), {code: 'unavailable'})
+  allowed = false
+  await assert.rejects(execute(chunk(0), 'retrieve'), {code: 'unavailable'})
+  allowed = true
+  clock = now + 35
+  await assert.rejects(execute(chunk(0), 'retrieve'), {code: 'unavailable'})
+})
 
 test('returns only the selected registered PDF slice and refuses invalid selection before opening evidence', async () => {
   assert.equal(typeof bookletCommunication.executeEducationBookletAnnex, 'function')

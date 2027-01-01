@@ -1356,6 +1356,7 @@ async function handleGatewayRequest(
         const printable = paper !== null
         if (paper === undefined) throw new EducationBookletExportError('invalid')
         if (printable && input.invoiceCommunications?.servesEducationBookletAnnex) throw new EducationBookletExportError('unavailable')
+        if (!printable && input.invoiceCommunications?.servesEducationBookletPackages) throw new EducationBookletExportError('unavailable')
         const body = await readJsonObject(request, 4096)
         if (Object.keys(body).length !== 1 || !Array.isArray(body.credentialVersions)) throw new EducationBookletExportError('invalid')
         const bytes = paper ? await input.educationBooklets.exportAnnex(actor, body.credentialVersions, refresh, paper)
