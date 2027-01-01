@@ -4459,6 +4459,16 @@ A separate fresh synthetic invoice completed the real ERPNext import.
 Replay returned the same draft and grant withdrawal blocked retrieval of
 its protected originals.
 
+On 1 January 2027, the configured Gateway and shared Firestore Vault
+rechecked the exact open Checkout against Stripe Sandbox. The test refused a
+changed Checkout URL, denied a withdrawal during the provider read and
+expired the session unpaid. ERPNext separately authenticated its sandbox
+accounting credential. CH Professional `059a7df7` requires a mounted
+readiness authority before asking the SOS Gateway to create the paid Offer.
+The combined portal purchase still requires the buyer's enrolled intake
+authority and a separately authorized accounting installation in the same
+local runtime.
+
 The fresh paid licence run on 30 December 2026 used the SOS Gateway Order
 manager at `b261d16e`, the Antifraud Gateway at `d5509de` and the CH
 Professional billing worker at `9b7ed830` on Node.js 26.15.1. It used

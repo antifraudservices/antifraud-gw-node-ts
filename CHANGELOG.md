@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Record the live Stripe Sandbox buyer-readiness rerun with the shared Firestore Vault and verify separate ERPNext sandbox authentication.
+
 - Record the local browser emergency and PostgreSQL Vault settlement proof with the published SOS Node SDK 0.12.0 and a fresh encounter handoff.
 
 - Document promotion of the locally verified container by digest without rebuilding.
