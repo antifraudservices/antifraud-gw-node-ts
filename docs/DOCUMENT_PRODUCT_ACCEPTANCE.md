@@ -955,6 +955,20 @@ withdrawal on `qualification-education-na`, and identity evidence on
 separate boundaries. The ledger test did not provision hosted identities
 or establish Test Network acceptance.
 
+The 23:13 UTC recheck used Gateway `d7e367c7`, Antifraud Fabric
+`1f43883b`, and the isolated network launcher from `fae14eb7`. The
+Gateway used the synthetic `Host1MSP` enrollment, waited for valid commit
+status and read each record back from the peer before retaining these IDs.
+
+| Local channel | Operation | Committed transaction ID |
+| --- | --- | --- |
+| `qualification-education-na` | Employer evidence | `9f9a0ebaeb0698e80046fc84cc84c600da41495b1c39d085b422272b56d780bf` |
+| `qualification-education-na` | Issuer confirmation | `1e3bb2cbd6f9c09d6540dfadb707409514d44cbae733d7f5f59d4a790f6f1be2` |
+| `qualification-education-na` | Revocation | `31f16eb1da70ea5f3572a0a7573e711510b0d98f72ccf072f3df4acdaaf6710d` |
+| `identity-global` | Identity evidence | `6b6a5519b1dd95cf92d07fafe1ec06eb953f2bad1c7ad4fed63b1f5fb0eb0073` |
+
+[Local Gateway journey](../test/qualification-fabric.local-network.mjs)
+
 ### Education booklet in Personal and Professional
 
 Both portals use the same collection and selection screen under
