@@ -8,6 +8,7 @@ from gudi_erpnext_mapping import map_erpnext_invoice_draft
 from gudi_erpnext_transport import ErpNextAccountingTransport
 
 MAX_INPUT = 16 * 1024 * 1024
+READINESS_QUERY = "?fields=%5B%22name%22%5D&limit_page_length=1"
 
 
 def require_approval(step):
@@ -21,12 +22,20 @@ def main():
     if len(payload) > MAX_INPUT or not payload.endswith("\n"):
         raise ValueError("The authorized invoice input exceeds the worker limit.")
     request = json.loads(payload)
-    invoice = request["invoice"]
-    bill = map_erpnext_invoice_draft(request["profile"], request["sourceOrganizationReference"], invoice)
     transport = ErpNextAccountingTransport(
         request["erpnextOrigin"], request["credential"], ca_file=request.get("caFile"),
         allow_loopback_http=request["allowLoopbackTest"],
     )
+    if request.get("checkDestination") is True:
+        for resource in ("Purchase%20Invoice", "File"):
+            status, response = transport.request("/api/resource/" + resource + READINESS_QUERY)
+            rows = response.get("data")
+            if status != 200 or not isinstance(rows, list) or len(rows) > 1:
+                raise RuntimeError("The ERPNext destination could not verify accounting read access.")
+        print(json.dumps({"erpnextDestinationReady": True}), flush=True)
+        return
+    invoice = request["invoice"]
+    bill = map_erpnext_invoice_draft(request["profile"], request["sourceOrganizationReference"], invoice)
     checkout_receipt = request.get("checkoutReceipt")
     result = import_invoice_draft(
         transport.request, transport.read_private, bill, request["manifestVersion"],
