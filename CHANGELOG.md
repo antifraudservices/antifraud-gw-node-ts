@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Verify registered education booklet listing and downloads through both real portal browsers using the packed SDK, scoped Vault and HTTPS Gateway.
+
 - Prepare education booklet JSON packages in the shared Vault and serve exact encrypted slices only while the holder's per-credential permissions and the package's signed status window remain current.
 
 - Serve printable education booklet annexes in bounded encrypted slices for a current holder and exact selection. Disable direct printable downloads in the registered annex profile.
