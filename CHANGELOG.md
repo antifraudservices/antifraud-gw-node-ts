@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Record local Fabric transaction references for qualification and identity readback, and link paid licence withdrawal evidence to the ASVS release register.
+
 - Recheck the exact paid licence Offer before signing and during delivery. Withhold new signing and delivery if its authorization is withdrawn after invoice preparation.
 
 - Verify registered education booklet listing and downloads through both real portal browsers using the packed SDK, scoped Vault and HTTPS Gateway.
