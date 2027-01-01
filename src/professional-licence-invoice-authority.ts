@@ -128,8 +128,12 @@ export function createProfessionalLicenceInvoiceAuthority({
       if (!matches(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/u, invoiceIdentifier)) return
       const current = await openEnrollment({issuerReference, recipientReference})
       if (!current) return
-      const {enrollment, policy, isCurrent} = current
+      const {enrollment, policy} = current
+      let boundOfferId: string | undefined
       let prepared = false
+      const isOfferCurrent = async (offerId: string) =>
+        await authorizeOffer({issuerReference, recipientReference, offerId}) === true && await current.isCurrent()
+      const isCurrent = () => boundOfferId === undefined ? current.isCurrent() : isOfferCurrent(boundOfferId)
       return {
         issuerReference, recipientReference, recipientIndexReference: policy.indexRecipientReference,
         destination: structuredClone(policy.destination), sellerGatewayOrigin: policy.sellerGatewayOrigin, isCurrent,
@@ -165,10 +169,11 @@ export function createProfessionalLicenceInvoiceAuthority({
           const {offerId} = input
           if (input.issuerReference !== issuerReference || input.recipientReference !== recipientReference
             || input.recipientIndexReference !== policy.indexRecipientReference || input.invoiceIdentifier !== invoiceIdentifier
-            || !matches(filingReference, offerId) || !await isCurrent()
-            || await authorizeOffer({issuerReference, recipientReference, offerId}) !== true
-            || !await isCurrent()) return false
-          prepared = await prepare(input, policy) && await isCurrent()
+            || !matches(filingReference, offerId) || !await current.isCurrent()
+            || !await isOfferCurrent(offerId) || (boundOfferId !== undefined && boundOfferId !== offerId)) return false
+          boundOfferId = offerId
+          prepared = false
+          prepared = await prepare(input, policy) && await isOfferCurrent(offerId)
           return prepared
         },
       }
