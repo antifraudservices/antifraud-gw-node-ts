@@ -92,6 +92,10 @@ class DraftReadbackTest(unittest.TestCase):
 
         def request(path, method="GET", payload=None):
             if path.startswith("/api/resource/Purchase%20Invoice?"):
+                query = parse_qs(urlsplit(path).query)
+                fields = json.loads(query["fields"][0])
+                self.assertEqual(fields[0], "name")
+                self.assertIn(fields[1], {"custom_gudi_import_key", "custom_gudi_manifest"})
                 return 200, {"data": []}
             if path == "/api/resource/Purchase%20Invoice" and method == "POST":
                 self.assertEqual(payload["docstatus"], 0)

@@ -4,7 +4,7 @@
 # 3. Redirects and off-scope paths disclose neither the credential nor the document to another origin.
 # 4. Oversized or malformed ERP responses do not become successful draft or file readback.
 # 5. The ERP token reaches a TLS endpoint only when its certificate and host match the installed trust policy.
-# 6. Checkout preflight uses the same origin-bound worker to read both destination resources and emits only readiness.
+# 6. Checkout preflight uses the same origin-bound worker to read both destination resources using the same import fields and emits only readiness.
 import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -12,6 +12,7 @@ import ssl
 import subprocess
 from tempfile import TemporaryDirectory
 from threading import Thread
+from urllib.parse import parse_qs, urlsplit
 import unittest
 
 from gudi_erpnext_transport import ErpNextAccountingTransport
@@ -84,10 +85,18 @@ class AccountingTransportTest(unittest.TestCase):
         result = self.worker_preflight(origin)
         self.assertEqual(result.returncode, 0)
         self.assertEqual(json.loads(result.stdout), {"erpnextDestinationReady": True})
-        self.assertEqual([(method, path) for method, path, *_ in seen], [
-            ("GET", "/api/resource/Purchase%20Invoice?fields=%5B%22name%22%5D&limit_page_length=1"),
-            ("GET", "/api/resource/File?fields=%5B%22name%22%5D&limit_page_length=1"),
-        ])
+        expected = [
+            ("/api/resource/Purchase%20Invoice", "custom_gudi_import_key", ["custom_gudi_manifest"]),
+            ("/api/resource/File", "custom_gudi_attachment_key", []),
+        ]
+        self.assertEqual(len(seen), len(expected))
+        for (method, path, *_), (resource, key_field, fields) in zip(seen, expected):
+            parsed = urlsplit(path)
+            query = parse_qs(parsed.query)
+            self.assertEqual((method, parsed.path), ("GET", resource))
+            self.assertEqual(query["limit_page_length"], ["1"])
+            self.assertEqual(json.loads(query["fields"][0]), ["name", key_field, *fields])
+            self.assertEqual(list(json.loads(query["filters"][0])), [key_field])
         self.assertTrue(all(credential == "token accountant-key:synthetic-secret" and not body
                             for _, _, credential, body in seen))
 
@@ -101,6 +110,18 @@ class AccountingTransportTest(unittest.TestCase):
         result = self.worker_preflight(self.start_server(seen, respond))
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(len(seen), 2)
+        self.assertEqual((result.stdout, result.stderr), ("", ""))
+
+    def test_worker_destination_preflight_detects_a_missing_import_field(self):
+        def respond(method, path):
+            query = parse_qs(urlsplit(path).query)
+            fields = json.loads(query["fields"][0])
+            if "custom_gudi_manifest" in fields:
+                return 417, {}, b'{"exception":"unknown field"}'
+            return 200, {}, b'{"data":[]}'
+
+        result = self.worker_preflight(self.start_server([], respond))
+        self.assertNotEqual(result.returncode, 0)
         self.assertEqual((result.stdout, result.stderr), ("", ""))
 
     def worker_preflight(self, origin):
