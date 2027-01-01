@@ -86,6 +86,7 @@ export type DocumentServiceSource = Readonly<{
     invoiceIssuance?: true
     invoiceAnnex?: true
     educationBookletList?: true
+    educationBookletAnnex?: true
     invoiceOfflinePackages?: RegisteredOfflinePackages['store']
     sectionReads?: true
     sectionUploads?: true
@@ -411,8 +412,9 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
       },
     } : educationSource
     const educationBookletManager = scannedEducation && new EducationBookletExportManager(scannedEducation)
-    if (communicationSource?.educationBookletList && (!invoiceProofVerification || !educationBookletManager)) {
-      throw new Error('Registered education booklet discovery requires the configured booklet and Communication source.')
+    if ((communicationSource?.educationBookletList || communicationSource?.educationBookletAnnex)
+      && (!invoiceProofVerification || !educationBookletManager)) {
+      throw new Error('Registered education booklets require the configured booklet and Communication source.')
     }
     const invoiceCommunications = communicationSource && invoiceProofVerification && new EncryptedInvoiceCommunicationExchange({
       jobs: communicationSource.jobs,
@@ -423,6 +425,7 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
         store: communicationSource.invoiceOfflinePackages,
       } : undefined,
       educationBooklets: communicationSource.educationBookletList ? educationBookletManager : undefined,
+      educationBookletAnnex: communicationSource.educationBookletAnnex ? educationBookletManager : undefined,
       invoiceAnnex: communicationSource.invoiceAnnex && invoiceIndex ? {index: invoiceIndex, proofs: invoiceProofVerification} : undefined,
       invoiceIssuance: communicationSource.invoiceIssuance ? invoiceIssuingManager : undefined,
       invoiceGrants: communicationSource.invoiceGrants && invoiceIndex ? {index: invoiceIndex, manager} : undefined,
@@ -439,7 +442,7 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
           communicationSource.settlements === true, communicationSource.receiptRecording === true,
           communicationSource.sectionReads === true, communicationSource.sectionUploads === true, communicationSource.invoiceUploads === true,
           communicationSource.invoiceLinks === true, communicationSource.invoiceGrants === true, communicationSource.invoiceIssuance === true,
-          communicationSource.educationBookletList === true)) {
+          communicationSource.educationBookletList === true || communicationSource.educationBookletAnnex === true)) {
           return undefined
         }
         const {actor, binding} = authorization

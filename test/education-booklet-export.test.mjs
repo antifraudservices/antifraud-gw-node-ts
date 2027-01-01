@@ -1,4 +1,4 @@
-// Flow contract: a verified holder can select exact education versions from their private collection. Export requires current holder and per-item permission before and after shared verification. Unselected, private and unverified originals do not leave the Gateway. The same protections apply to the printable annex, which has one page for each selected credential.
+// Flow contract: a verified holder can select exact education versions from their private collection. Export requires current holder and per-item permission before and after shared verification. Unselected, private and unverified originals do not leave the Gateway. The printable annex has one page for each selected credential and the registered operation returns only bounded, correlated PDF slices.
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
 import {once} from 'node:events'
@@ -7,6 +7,7 @@ import test from 'node:test'
 import {buildSha3_384EvidenceContentIdFromDigest} from 'antifraud-data-utils-ts'
 import {PDFDocument} from 'pdf-lib'
 import * as gateway from '../dist/index.js'
+import * as bookletCommunication from '../dist/education-booklet-communication.js'
 
 const cid = bytes => buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update(bytes).digest())
 const actor = {tenantId: 'tenant:my-records', organizationReference: 'org:individual', employeeReference: 'holder:my-account',
@@ -19,6 +20,33 @@ const versions = manifests.map(cid)
 const selected = [versions[1]]
 const index = Buffer.from('synthetic booklet index')
 const summary = {credentialVersion: versions[1], qualificationReference: 'qual:diploma', type: 'degree', label: 'Diploma'}
+
+test('returns only the selected registered PDF slice and refuses invalid selection before opening evidence', async () => {
+  assert.equal(typeof bookletCommunication.executeEducationBookletAnnex, 'function')
+  const pdf = Buffer.concat([Buffer.from('%PDF-1.4\n'), Buffer.alloc(33000, 10)])
+  const calls = []
+  const batch = (extra = {}) => ({messageId: 'message', threadId: 'thread', entries: [{
+    communication: {id: 'entry'}, attachments: [], operations: [{type: 'EducationBooklet', id: 'booklets',
+      meta: {request: {method: 'GET', operation: 'read-education-booklet-annex'}, credentialVersions: selected,
+        paper: 'letter', offset: 32768, ...extra}}],
+  }]})
+  const execute = input => bookletCommunication.executeEducationBookletAnnex(input, {async exportAnnex(holderActor, selection, reacquire, paper) {
+    assert.equal(await reacquire(), actor)
+    calls.push({holderActor, selection, paper})
+    return pdf
+  }}, async () => actor)
+  await assert.rejects(execute(batch({subjectReference: 'another-subject'})), {code: 'invalid'})
+  await assert.rejects(execute(batch({credentialVersions: [...selected, ...selected]})), {code: 'invalid'})
+  assert.deepEqual(calls, [])
+  const result = await execute(batch())
+  assert.deepEqual(calls, [{holderActor: actor, selection: selected, paper: 'letter'}])
+  assert.deepEqual(result.results, [{communicationId: 'entry', annex: {credentialVersions: selected, paper: 'letter',
+    mediaType: 'application/pdf', annexContentId: cid(pdf)}}])
+  assert.equal(result.inReplyTo, 'message')
+  assert.equal(result.body.data[0].meta.totalBytes, pdf.length)
+  assert.equal(result.attachments.length, 1)
+  assert.deepEqual(Buffer.from(result.attachments[0].data.base64, 'base64'), pdf.subarray(32768))
+})
 
 test('exports only the authorized holder selection and rechecks after verification', async t => {
   let available = true

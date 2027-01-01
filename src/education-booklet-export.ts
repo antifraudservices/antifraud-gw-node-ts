@@ -47,6 +47,19 @@ export class EducationBookletExportError extends Error {
   }
 }
 
+export function requireEducationBookletSelection(value: unknown): readonly string[] {
+  if (!Array.isArray(value) || !value.length || value.length > 16 || new Set(value).size !== value.length) {
+    throw new EducationBookletExportError('invalid')
+  }
+  try {
+    for (const version of value) {
+      if (typeof version !== 'string') throw new TypeError('An exact credential version is required.')
+      assertSha3_384EvidenceContentId(version)
+    }
+  } catch {throw new EducationBookletExportError('invalid')}
+  return [...value]
+}
+
 export function projectEducationBookletItem(item: EducationBookletItem): EducationBookletItem {
   const {credentialVersion, qualificationReference, type, label} = item
   try {
@@ -104,17 +117,7 @@ export class EducationBookletExportManager {
   }
 
   async #prepare(actor: WorkforceActor, credentialVersions: readonly string[]) {
-    if (!Array.isArray(credentialVersions) || credentialVersions.length === 0 || credentialVersions.length > 16
-      || new Set(credentialVersions).size !== credentialVersions.length) throw new EducationBookletExportError('invalid')
-    const selected = [...credentialVersions]
-    try {
-      selected.forEach(version => {
-        if (typeof version !== 'string') throw new EducationBookletExportError('invalid')
-        assertSha3_384EvidenceContentId(version)
-      })
-    } catch {
-      throw new EducationBookletExportError('invalid')
-    }
+    const selected = requireEducationBookletSelection(credentialVersions)
     const holder = await this.#holder(actor)
     await this.#authorizeSelection(holder, selected)
     const credentials: CredentialEvidence[] = []
