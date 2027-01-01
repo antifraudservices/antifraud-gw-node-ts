@@ -65,10 +65,10 @@ export async function startProfessionalLicenceAuthorityChild({directory, worker,
     if (enrollmentMethods.has(operation) && handle === undefined) {
       const approved = await authority[operation](input)
       if (!approved) return
-      const {issuerReference, recipientReference, recipientIndexReference, destination, sellerGatewayOrigin} = approved
+      const {issuerReference, recipientReference, recipientIndexReference, recipientScopeDigest, destination, sellerGatewayOrigin} = approved
       const key = randomUUID()
       enrollments.set(key, {permission: operation, approved})
-      return {handle: key, properties: {issuerReference, recipientReference, recipientIndexReference, destination, sellerGatewayOrigin}}
+      return {handle: key, properties: {issuerReference, recipientReference, recipientIndexReference, recipientScopeDigest, destination, sellerGatewayOrigin}}
     }
     const enrolled = enrollments.get(handle)
     const path = Object.hasOwn(custodyMethods, operation) && custodyMethods[operation]

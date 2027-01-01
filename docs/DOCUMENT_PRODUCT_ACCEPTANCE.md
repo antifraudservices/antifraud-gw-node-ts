@@ -4249,6 +4249,15 @@ EHR and recipient enrollment need a full deployed acceptance journey.
 
 ### Professional licence purchase and accounting retrieval
 
+The readiness authority returns an opaque digest of the verified recipient
+organization and tenant. The Professional BFF seals it with the index and
+HTTPS intake address. The worker compares all three fields before requesting
+approval or sending originals. A new organization at the same address is
+refused. Rotation of custody for the same organization and tenant preserves
+the digest and still requires live enrollment. A paid order whose Checkout
+reference lacks this binding remains confirmed with invoice delivery pending.
+[Authority contract](../test/professional-licence-invoice-authority.test.mjs)
+
 A separate worker readback test starts from an already filed invoice
 and its registered proof. Set
 `ANTIFRAUD_TEST_PROFESSIONAL_LICENCE_WORKER` to the absolute path of

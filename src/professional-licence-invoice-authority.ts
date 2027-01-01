@@ -1,5 +1,6 @@
 import {createHash} from 'node:crypto'
 import {buildSha3_384EvidenceContentIdFromDigest} from 'antifraud-data-utils-ts'
+import {canonicalRequestDigest} from 'antifraud-data-utils-ts/clearing-house'
 import {isDeepStrictEqual} from 'node:util'
 import type {InvoiceIssuanceReview, RegisteredInvoiceCommunication} from 'antifraud-sdk-node-ts'
 import {
@@ -43,6 +44,7 @@ type AuthorityDependencies = Parameters<typeof createProfessionalLicenceInvoiceP
 
 type LicenceInvoiceReady = LicenceParties & Readonly<{
   recipientIndexReference: string
+  recipientScopeDigest: string
   destination: DeliveryPolicy['destination']
   isCurrent(): Promise<boolean>
 }>
@@ -95,7 +97,9 @@ export function createProfessionalLicenceInvoiceAuthority({
     }
     const initial = await read()
     if (!initial) return
-    return {...initial, async isCurrent() {
+    const {tenantId, organizationReference} = initial.policy.recipient
+    const recipientScopeDigest = canonicalRequestDigest([tenantId, organizationReference])
+    return {...initial, recipientScopeDigest, async isCurrent() {
       return isDeepStrictEqual((await read())?.policy, initial.policy)
     }}
   }
@@ -120,7 +124,7 @@ export function createProfessionalLicenceInvoiceAuthority({
       }
       return {
         issuerReference, recipientReference, recipientIndexReference: current.policy.indexRecipientReference,
-        destination: structuredClone(current.policy.destination), isCurrent,
+        recipientScopeDigest: current.recipientScopeDigest, destination: structuredClone(current.policy.destination), isCurrent,
       }
     },
 
@@ -136,7 +140,8 @@ export function createProfessionalLicenceInvoiceAuthority({
       const isCurrent = () => boundOfferId === undefined ? current.isCurrent() : isOfferCurrent(boundOfferId)
       return {
         issuerReference, recipientReference, recipientIndexReference: policy.indexRecipientReference,
-        destination: structuredClone(policy.destination), sellerGatewayOrigin: policy.sellerGatewayOrigin, isCurrent,
+        recipientScopeDigest: current.recipientScopeDigest, destination: structuredClone(policy.destination),
+        sellerGatewayOrigin: policy.sellerGatewayOrigin, isCurrent,
         sellerInvoiceCommunication: enrollment.sellerInvoiceCommunication,
         buyerInvoiceCommunication: enrollment.buyerInvoiceCommunication,
         deliveryInvoiceCommunication: enrollment.deliveryInvoiceCommunication,
