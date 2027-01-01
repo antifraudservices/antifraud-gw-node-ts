@@ -947,6 +947,14 @@ after withdrawal, and Gateway traffic used only the registered POST routes.
 The deployed applications still require the published package and exact
 consumer pins.
 
+On 1 January 2027 the independent qualification lifecycle gate passed on a
+real, isolated Fabric Local Network. It checked committed transaction
+references and authoritative readback for creation, confirmation and
+withdrawal on `qualification-education-na`, and identity evidence on
+`identity-global`. The browser fixture and the ledger test exercised
+separate boundaries. The ledger test did not provision hosted identities
+or establish Test Network acceptance.
+
 ### Education booklet in Personal and Professional
 
 Both portals use the same collection and selection screen under
