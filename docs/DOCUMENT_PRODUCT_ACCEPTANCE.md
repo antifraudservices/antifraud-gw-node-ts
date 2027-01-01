@@ -2526,15 +2526,21 @@ A local HTTPS comparison used a synthetic verification package of about
 replies in 27.4 seconds to 10 in 6.8 seconds. The same run verified the
 complete archive digest and blocked stale authority and withdrawn access.
 
-The runtime configuration supplies Firestore and independent encryption and
-blind-index keys. It must enable `deleteAfter` expiration for the
-`invoice_offline_exports` and `invoice_offline_export_parts` collections
-under its document source prefix. A committed pointer exposes one immutable
-encrypted export after all parts are durable. The owner assignment, enrolled
-client and key revision bind every read. A retry returns the same package.
+The configured Gateway supplies the host's Confidential Storage Vault and
+independent encryption and blind-index keys. It stores the publication and
+parts in the `invoice_offline_exports` and `invoice_offline_export_parts`
+Vault sections. A committed pointer exposes one immutable encrypted export
+after all parts are durable. The owner assignment, enrolled client and key
+revision bind every read. A retry returns the same package. Each export
+expires independently and the Vault retention pass removes expired rows.
 Requests recheck current issuer and fulfillment authority and reject stale
 policy revisions before returning any sealed result. An authorized download
 can then be read offline until its signed trust policy expires.
+
+The named-runtime integration reopened the same archive through independent
+Firestore Vault and PostgreSQL Vault clients. A foreign host and a different
+assignment could not recover it. The run checked physical expiry in each
+Vault section and verified that the old direct collections stayed empty.
 
 The local HTTPS and Firestore runs verified exact reconstruction across
 independent clients, denied changed enrollment and expired exports, and

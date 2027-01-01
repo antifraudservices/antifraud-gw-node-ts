@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Store configured offline invoice export publications and encrypted parts through the shared host-scoped Vault. Reuse bounded Vault retention for physical expiry.
+
 - Verify registered education booklet listing through the packed Node SDK and reusable BFF against the HTTPS Gateway and Firestore, including foreign and withdrawn holder denial.
 
 - Record the live Stripe Sandbox buyer-readiness rerun with the shared Firestore Vault and verify separate ERPNext sandbox authentication.

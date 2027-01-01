@@ -3,6 +3,7 @@
 // Load the private authority through the Gateway module entry point on every restart and use the shared SOS Vault opener with a fresh pool.
 // The Professional licence authority requires the protected recipient enrollment in its own named database and denies an in-flight destination withdrawal.
 // The named runtime opens the selected SOS Vault repository for each profile and retains the named Firestore client for admissions. Originals, protected invoice metadata, issuance approvals and signature evidence use that Vault on every restart. Document grants and revocations are recoverable through the same Vault. The encrypted Communication queue admits concurrent work in the same Vault, fences expired leases and clears upload parts after committing a reply. The superseded direct collections stay empty.
+// A named runtime writes offline export publications and encrypted parts through its Vault, recovers exact bytes from another client and physically purges expired rows in that scope.
 import assert from 'node:assert/strict'
 import {once} from 'node:events'
 import {createHash, generateKeyPairSync, randomBytes, randomUUID, sign} from 'node:crypto'
@@ -166,6 +167,7 @@ test('the two local Test Network-shaped profiles retain separate exact invoice r
   }
   const options = {
     invoiceSettlementAuthority,
+    invoiceCommunications: {invoiceOfflinePackages: {keys}},
     invoiceProofs: {
       fulfillmentAcceptance: {
         async resolveRequirements(owner, manifest) {
@@ -287,6 +289,36 @@ test('the two local Test Network-shaped profiles retain separate exact invoice r
   const first = compose(writer, personal)
   const second = compose(professionalClient, professional)
   const reopened = compose(reader, personal)
+  await t.test('the configured runtime recovers offline exports only through the scoped Vault', async () => {
+    const now = Math.floor(Date.now() / 1000)
+    const idFor = input => buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update(input).digest())
+    const actorScope = {...scope, employeeReference: actor.employeeReference, assignmentReference: actor.assignmentReference,
+      clientId: binding.clientId, enrollmentVersion: 'enrollment:offline'}
+    const selection = {handle: 'invoice-export', artifactId, manifestVersion: idFor('signed version')}
+    const bytes = Buffer.concat([Buffer.from('%PDF-1.4\n'), Buffer.alloc(256 * 1024, 97)])
+    const prepare = (selection, at, expiration) => first.source.invoiceCommunications.invoiceOfflinePackages.prepare(
+      actorScope, selection, at, expiration, async () => ({bytes, authorityDigest: idFor('current proof'), validUntil: expiration}))
+    const saved = await prepare(selection, now, now + 90)
+    const store = reopened.source.invoiceCommunications.invoiceOfflinePackages
+    assert.equal(saved.contentId, idFor(bytes))
+    const parts = await Promise.all([0, 256 * 1024].map(offset => store.readChunk(actorScope, selection, offset, now)))
+    assert.deepEqual(Buffer.concat(parts.map(part => part.bytes)), bytes)
+    assert.equal(await second.source.invoiceCommunications.invoiceOfflinePackages.describe(actorScope, selection, now), undefined)
+    assert.equal(await store.describe({...actorScope, assignmentReference: 'assignment:other'}, selection, now), undefined)
+    const vault = vaultFor(reader)
+    const rows = section => vault.listContainersInSection(personal.vaultScope + '__documents', section)
+    for (const [section, count] of [['invoice_offline_exports', 1], ['invoice_offline_export_parts', 2]]) {
+      assert.equal((await rows(section)).length, count)
+      assert.equal((await reader.client.collection(personal.collectionPrefix + section).get()).empty, true)
+    }
+    const expired = {...selection, handle: 'expired-export'}
+    await prepare(expired, now - 90, now - 30)
+    assert.equal(await store.describe(actorScope, expired, now), undefined)
+    assert.equal(await reopened.source.purgeExpiredInvoiceCommunicationJobs(now), 3)
+    assert.equal((await rows('invoice_offline_exports')).length, 1)
+    assert.equal((await rows('invoice_offline_export_parts')).length, 2)
+    assert.deepEqual(await store.describe(actorScope, selection, now), saved)
+  })
   const buyerGatewayOrigin = 'https://professional.example'
   const licenceRecipient = 'urn:tenant:' + scope.tenantId
   const licenceOffer = {issuerReference, recipientReference: licenceRecipient, offerId: 'synthetic-licence-' + randomUUID()}

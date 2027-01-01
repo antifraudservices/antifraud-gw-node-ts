@@ -441,21 +441,23 @@ inputs to every session authorization.
 
 Confidential Storage owns the protected originals and indexed metadata.
 The Gateway opens its document authority under the configured host scope.
-The deployment source opens the named Firestore database for enrollment,
-jobs and offline exports. The same source
+The deployment source opens the named Firestore database for enrollment. The same source
 must supply an invoice Vault repository for the configured host. The
 Gateway passes its own derived host scope to the Vault-backed originals,
-invoice index, issuance approvals, signing requests, issuer proofs, settlements
-disclosure grants, addressed delivery receipts and checkout associations.
+invoice index, issuance approvals, signing requests, issuer proofs, settlements,
+disclosure grants, addressed delivery receipts, checkout associations, encrypted
+Communication jobs and offline export publications and parts.
 The repository must support transactional writes across declared documents
 and ordered cursor reads over protected search attributes. The readiness
 probe checks both the Vault and the named Firestore connection.
-SOS Gateway's Vault transaction is the reference for atomic publication. The
-offline export uses an equivalent single-document conditional commit through
-the Antifraud document store. The storage address remains bound to the
-configured host and the encrypted publication to the tenant, assignment and
-invoice version. The temporary exports and their expiration policy are
-specific to the document service.
+Temporary offline exports use the SOS Vault's declared transactions for
+protected part batches and the conditional publication. The storage address
+remains bound to the configured host and the encrypted publication to the
+tenant, assignment and invoice version. Each read enforces expiry. The
+configured runtime uses the Vault's bounded retention pass to remove expired
+publications and parts. If an older deployment used direct collections, let
+its short-lived export handles expire before switching. New requests open
+fresh exports through the configured Vault.
 For durable originals, `createVaultConfidentialArtifactStore` connects the
 existing wallet-sealed artifact format to the sectional read and declared
 document transaction of the SOS Vault. A protected manifest and its

@@ -4,7 +4,7 @@ import {decodeInvoiceDocumentManifest, verifyInvoiceDocumentManifest} from 'anti
 import type {ICryptography} from 'antifraud-data-utils-ts/cryptography'
 import type {DocumentServiceSource} from './configured-server.js'
 import {
-  FirestoreGatewayDocumentBackend, NamespacedGatewayDocumentStore, isScopedVaultPrefix,
+  isScopedVaultPrefix,
   type ConfidentialArtifactWallet, type GatewayPersistenceProfile,
 } from './demo-persistence.js'
 import {createFirestoreDocumentUploadQuota} from './document-upload-quota.js'
@@ -13,6 +13,7 @@ import {createFirestoreInvoiceCommunicationAdmissions, type InvoiceCommunication
 import {createInvoiceCommunicationJobRetention, createVaultInvoiceCommunicationJobs,
   type InvoiceCommunicationJobVault} from './vault-invoice-communication-jobs.js'
 import {createInvoiceOfflineExports} from './invoice-offline-exports.js'
+import {createVaultOfflineExportDocuments} from './vault-invoice-offline-exports.js'
 import {createVaultDocumentPortalSourceSessions} from './firestore-document-portal-source-sessions.js'
 import {createFirestoreInvoiceIntakeProfile, type FirestoreInvoiceIntakeConfiguration} from './firestore-invoice-intake-profile.js'
 import {createFirestoreInvoiceIssuerTrust, type InvoiceIssuerEnrollmentAuthority} from './firestore-invoice-issuer-trust.js'
@@ -110,7 +111,12 @@ export function createFirestoreDocumentServiceSource({
     || typeof invoiceSettlementAuthority.readVerifiedReceipt !== 'function')) {
     throw new Error('Invoice settlements require authoritative adjudication and receipt readback.')
   }
-  const purgeExpiredInvoiceCommunicationJobs = createInvoiceCommunicationJobRetention(invoiceVault, vaultScope)
+  const purgeJobs = createInvoiceCommunicationJobRetention(invoiceVault, vaultScope)
+  const offlineDocuments = invoiceCommunications?.invoiceOfflinePackages
+    ? createVaultOfflineExportDocuments(invoiceVault, vaultScope) : undefined
+  const purgeOffline = offlineDocuments?.purgeExpired
+  const purgeExpiredInvoiceCommunicationJobs = purgeJobs && (async (atSeconds?: number) =>
+    await purgeJobs(atSeconds) + (await purgeOffline?.(atSeconds) ?? 0))
   const documentSectionCatalog = documentSectionCatalogAuthority && (() => {
     const {authorizeChange, isApprovalCurrent} = documentSectionCatalogAuthority
     if (typeof authorizeChange !== 'function' || typeof isApprovalCurrent !== 'function') {
@@ -139,7 +145,6 @@ export function createFirestoreDocumentServiceSource({
     repository: createFirestoreLinkedDocumentRepository(firestore, prefix, keys),
     resolveProvider: createAdmittedLinkedProviderResolver(providers, openLinkedReader),
   })
-  const documents = new NamespacedGatewayDocumentStore(new FirestoreGatewayDocumentBackend(firestore), prefix)
   const artifacts = createVaultConfidentialArtifactStore({vault: invoiceVault, vaultScope, wallet})
   const proofAuthority = {
     resolveTrustedIssuer: invoiceIssuers.resolveTrustedIssuer,
@@ -187,8 +192,8 @@ export function createFirestoreDocumentServiceSource({
       ...invoiceCommunications,
       ...(documentSectionCatalog && {sectionReads: true as const, sectionUploads: true as const}),
       jobs: createVaultInvoiceCommunicationJobs(invoiceVault, vaultScope), prefix, indexReads: true, invoiceGrants: true,
-      invoiceOfflinePackages: invoiceCommunications?.invoiceOfflinePackages
-        ? createInvoiceOfflineExports(documents, invoiceCommunications.invoiceOfflinePackages.keys)
+      invoiceOfflinePackages: offlineDocuments && invoiceCommunications?.invoiceOfflinePackages
+        ? createInvoiceOfflineExports(offlineDocuments, invoiceCommunications.invoiceOfflinePackages.keys)
         : undefined,
       invoiceIssuance: invoiceIssuanceApprovals ? true : undefined,
       settlements: invoiceSettlementAuthority ? true : undefined,
