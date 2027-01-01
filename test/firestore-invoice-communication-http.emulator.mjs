@@ -23,7 +23,7 @@
 // 21. Prepare one trusted offline file, recover all its exact encrypted chunks and deny an old authority revision or revoked holder.
 // 22. Stage, preview, read exact originals and submit the enrolled issuer proof through registered encrypted POST jobs. After approval withdrawal, withhold sealed reviews and receipts while retaining the committed buyer proof.
 // 23. Check current issuer and buyer enrollment for the exact paid Offer before filing. Refuse another buyer and withdrawn enrollment without sending any invoice. With the Professional worker and its installed candidate, stage the issuance approval from the confirmed paid Order, then sign and read back all three exact originals with separate issuer and buyer authorization before ERPNext import. Independently read the exact paid Stripe Sandbox session and match the SOS Offer, buyer and totals before forwarding that session. Deny further filing after issuer enrollment withdrawal.
-// 25. Discover education booklet versions through registered encrypted POST. Scope discovery to the holder, keep entries private, and withhold previously sealed metadata after access withdrawal.
+// 25. Discover education booklet versions through registered encrypted POST. Scope discovery to the holder, keep entries private, and withhold previously sealed metadata after access withdrawal. Repeat the holder listing through the packed SDK and same-origin BFF without a direct GET.
 // 24. The mounted licence worker starts with an empty buyer Vault. An employee of the verified buyer reads the exact paid collection under a separate assignment and loses access when that assignment is withdrawn. The same executable used by the CH Professional browser runner imports through its enrolled ERPNext installation, then denies a different installation and a withdrawn grant.
 // The archived conflict profile uses an existing invoice with a different ERPNext proof and checks that the draft is unchanged.
 // With the SOS PostgreSQL Vault, reopen the signed PDF, UBL and receipt, import through real ERPNext and read back withdrawal from an independent Vault client. The HTTPS job queue uses the same scoped Vault.
@@ -698,7 +698,7 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
   if (sdkFixture !== undefined) await t.test('packed SDK and reusable BFF recover the exact PDF through the HTTPS Gateway', async sdkTest => {
     assert.ok(isAbsolute(sdkFixture))
     const loadSdk = createRequire(join(sdkFixture, 'package.json'))
-    const {AntifraudGatewayClient, createVerifiedInvoicePdfRoute, serveRegisteredIndexedInvoiceRead} = loadSdk('antifraud-sdk-node-ts')
+    const {AntifraudGatewayClient, createEducationBookletRoute, createVerifiedInvoicePdfRoute, serveRegisteredIndexedInvoiceRead} = loadSdk('antifraud-sdk-node-ts')
     withdrawDuringSealing = false
     function invoiceTransport({identity = from, encryption = sender, signing = senderSigning} = {}) {
       return {
@@ -737,6 +737,33 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
     }
     assert.equal((await prepared.readReply()).checkoutReceiptArtifactId, checkoutId)
     assert.equal(seals, 4)
+    if (registeredEducationList) await sdkTest.test('lists education booklets through the packed BFF and HTTPS Gateway', async () => {
+      const portalOrigin = 'https://portal.example.invalid'
+      let credential = educationCredential
+      let registeredCustody = true
+      const bff = createEducationBookletRoute({portalOrigin, gatewayEndpoint: restarted.baseUrl, fetch,
+        resolveSession: async cookie => cookie === 'session=holder' ? {gatewayAccessToken: credential} : undefined,
+        resolveBookletCommunication: async () => registeredCustody ? invoiceCommunication : undefined,
+      })
+      const list = () => bff(new Request(portalOrigin + '/api/documents/education-booklets', {
+        headers: {cookie: 'session=holder', 'sec-fetch-site': 'same-origin'},
+      }))
+      requests.length = 0
+      const reply = await list()
+      assert.equal(reply.status, 200)
+      assert.equal(reply.headers.get('cache-control'), 'no-store')
+      assert.deepEqual(await reply.json(), {entries: [educationItem]})
+      assert.deepEqual(requests, [['POST', submit], ['POST', retrieve]])
+      credential = foreignEducationCredential
+      const denied = await list()
+      assert.equal(denied.status, 404)
+      assert.equal((await denied.text()).includes(educationItem.credentialVersion), false)
+      assert.ok(requests.every(([method, path]) => method === 'POST' && [submit, retrieve].includes(path)))
+      const count = requests.length
+      registeredCustody = false
+      assert.equal((await list()).status, 503)
+      assert.equal(requests.length, count)
+    })
     if (registeredInvoiceIndex) await sdkTest.test('lists invoice candidates with registered custody over the real HTTPS Gateway', async () => {
       const expected = await (openInvoiceVault(restartedDb)?.repository ?? repository).list(buyer)
       assert.ok(expected.entries.some(entry => entry.mediaType === 'application/pdf'))

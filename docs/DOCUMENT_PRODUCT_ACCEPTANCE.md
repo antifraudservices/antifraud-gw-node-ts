@@ -918,8 +918,11 @@ verified assignment. The registered mode refuses the direct Gateway GET
 and rechecks the result under current disclosure before returning it. A
 local HTTPS and Firestore emulator run verified encrypted discovery, denial
 of a supplied subject or foreign tenant, and denial of an already prepared
-reply after withdrawal. The two portal clients and booklet downloads still
-need their own migration to this channel.
+reply after withdrawal. The packed Node SDK candidate and its reusable
+BFF passed the same HTTPS path using registered custody, withheld entries
+from a foreign session and produced no Gateway request when custody was
+missing. The two portal applications still need the published SDK and
+browser acceptance. Booklet downloads have a separate transport migration.
 
 ### Education booklet in Personal and Professional
 
