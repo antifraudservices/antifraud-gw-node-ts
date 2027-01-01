@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Bind Professional paid Checkout readiness and delivery to the verified recipient tenant and organization, including when the same index address is reassigned.
+
 - Check ERPNext accounting read access through the configured worker before a sandbox purchase, without returning ERPNext records or creating a draft.
 
 - Record local Fabric transaction references for qualification and identity readback, and link paid licence withdrawal evidence to the ASVS release register.

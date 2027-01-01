@@ -1,4 +1,5 @@
 // Flow contract:
+// A paid checkout keeps the exact buyer scope even if the destination index and its URL are reused.
 // 1. A registered accounting client seals an invoice-verification Communication to the Gateway.
 // 2. HTTPS submission acknowledges the admitted request without disclosing invoice data. Direct GET cannot disclose proof, originals or receipt references to the same buyer, including via generic artifact and disclosure routes.
 // 3. The actual invoice proof manager verifies the signed manifest and exact indexed originals.
@@ -47,6 +48,7 @@ import {fileURLToPath, pathToFileURL} from 'node:url'
 import {NodeManagedWallet} from 'antifraud-sdk-node-ts'
 import {Firestore} from '@google-cloud/firestore'
 import {PDFDocument, PageSizes} from 'pdf-lib'
+import {canonicalRequestDigest} from 'antifraud-data-utils-ts/clearing-house'
 import {buildDidCommInlineBinaryAttachment, buildSha3_384EvidenceContentIdFromDigest, encodeInvoiceDocumentManifest} from 'antifraud-data-utils-ts'
 import {verifyPinnedDetachedJws} from 'antifraud-data-utils-ts/clearing-house'
 import {CryptographyService} from 'antifraud-data-utils-ts/cryptography'
@@ -957,7 +959,7 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
           }})}
         },
         async resolveLicenseInvoiceDelivery(identity) {
-          return {...identity, recipientIndexReference: buyerReference,
+          return {...identity, recipientIndexReference: buyerReference, recipientScopeDigest: canonicalRequestDigest([buyer.tenantId, buyer.organizationReference]),
             destination: {recipientReference: buyerReference, serviceReference: restarted.baseUrl + '/v1/didcomm/invoice-intake'},
             sellerGatewayOrigin: restarted.baseUrl, sellerInvoiceCommunication: invoiceCommunication,
             async isCurrent() {return current.active},
@@ -977,7 +979,10 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
       })
       current = buyer
       const purchase = {gatewayBaseUrl: restarted.baseUrl, tenantId: 'verified-buyer',
-        checkoutSessionId: 'cs_test_synthetic_readback', order: {offerId: 'confirmed-order'}}
+        checkoutSessionId: 'cs_test_synthetic_readback', order: {offerId: 'confirmed-order'},
+        invoiceDeliveryTarget: {recipientIndexReference: buyerReference,
+          recipientScopeDigest: canonicalRequestDigest([buyer.tenantId, buyer.organizationReference]),
+          serviceReference: restarted.baseUrl + '/v1/didcomm/invoice-intake'}}
       requests.length = 0
       assert.deepEqual(await worker(purchase), {status: 'registered', invoiceReference, manifestVersion: version})
       assert.deepEqual(requests, [...secureRead, ...Array.from({length: 2}, () => [['POST', submit], ['POST', retrieve]]).flat()])
@@ -1733,8 +1738,10 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
         const offerId = issued.meta.claims['org.schema.Order.acceptedOffer.identifier']
         let allowIssuanceApproval = false
         const invoiceDeliveryTarget = {recipientIndexReference: buyerReference,
+          recipientScopeDigest: canonicalRequestDigest([scope.tenantId, scope.organizationReference]),
           serviceReference: restarted.baseUrl + '/v1/didcomm/invoice-intake'}
         let deliveryService = invoiceDeliveryTarget.serviceReference
+        let deliveryRecipient = scope
         const order = {offerId, receipt: {claims: issued.meta.claims}, result: {poll: {body: {data: [{
           type: GatewayResponseEntryTypes.OrganizationOrder, resource: issued, response: {status: '201'},
         }]}}}}
@@ -1788,7 +1795,7 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
           async readActiveEnrollment(identity) {
             if (identity.issuerReference !== issuerReference || identity.recipientReference !== buyerReference
               || !await buyerAndIssuerAreCurrent()) return undefined
-            return {revision: 'registered-licence-enrollment-v1', participant, recipient: scope,
+            return {revision: 'registered-licence-enrollment-v1', participant, recipient: deliveryRecipient,
               purchaseRecipientReference: buyerReference, indexRecipientReference: buyerReference,
               destination: {senderReference: issuerReference, recipientReference: buyerReference,
                 serviceReference: deliveryService},
@@ -1840,6 +1847,11 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
           assert.equal(stripeReads, 0, 'Neither an unauthorized nor a retargeted approval may contact Stripe.')
           assert.equal(await issuanceApproval.requests.resolveInvoice(participant, invoiceReference), undefined)
           deliveryService = invoiceDeliveryTarget.serviceReference
+          deliveryRecipient = {...scope, organizationReference: 'org:replacement-buyer'}
+          await assert.rejects(deliver(input), /withheld the operation/u)
+          assert.equal(gatewayRequests.length, 0, 'A different buyer at the same address must not receive the invoice.')
+          assert.equal(stripeReads, 0)
+          deliveryRecipient = scope
           const result = {status: 'registered', invoiceReference, manifestVersion: version}
           assert.deepEqual(await deliver(input), result)
           assert.deepEqual(await deliver(input), result)

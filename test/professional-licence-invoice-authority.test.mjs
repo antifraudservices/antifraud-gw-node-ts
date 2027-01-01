@@ -1,4 +1,4 @@
-// Flow contract: the same registered seller, delivery custody and buyer enrollment serves quote readiness and addressed invoice approval. Missing custody, a mismatched invoice or Offer, and enrollment changes withhold delivery before consulting the payment provider. A withdrawn Offer stops release during Stripe verification at the final Checkout handoff, or before signing an invoice already prepared for that Offer. The composed Stripe authority uses the enrolled issuer credential at the open and paid boundaries before releasing the destination or preparing invoice issuance.
+// Flow contract: the same registered seller, delivery custody and buyer enrollment serves quote readiness and addressed invoice approval. Missing custody, a mismatched invoice or Offer, and enrollment changes withhold delivery before consulting the payment provider. A withdrawn Offer stops release during Stripe verification at the final Checkout handoff, or before signing an invoice already prepared for that Offer. The composed Stripe authority uses the enrolled issuer credential at the open and paid boundaries before releasing the destination or preparing invoice issuance. The buyer scope stays stable across custody revisions and changes if the organization at the same index address changes.
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
 import test from 'node:test'
@@ -86,6 +86,19 @@ test('resolves a scoped offer and authors one exact paid-invoice approval for it
   assert.deepEqual(stages[0].request.participant, enrollment.participant)
   assert.deepEqual(stages[0].request.recipient, enrollment.recipient)
   assert.equal(stages[0].request.invoiceReference, invoiceIdentifier)
+})
+
+test('distinguishes buyer organizations even when the index address stays the same', async () => {
+  const {authority, enrollment} = fixture()
+  const quote = await authority.resolveLicenseInvoiceDeliveryReadiness(offer)
+  assert.match(quote.recipientScopeDigest, /^[a-f0-9]{64}$/u)
+  enrollment.revision = 'rotated-custody'
+  const delivery = await authority.resolveLicenseInvoiceDelivery(invoice)
+  assert.equal(delivery.recipientScopeDigest, quote.recipientScopeDigest)
+  enrollment.recipient.organizationReference = 'urn:org:replacement-buyer'
+  const replacement = await authority.resolveLicenseInvoiceDelivery(invoice)
+  assert.deepEqual(replacement.destination, quote.destination)
+  assert.notEqual(replacement.recipientScopeDigest, quote.recipientScopeDigest)
 })
 
 test('rejects missing custody, another buyer and unavailable or withdrawn enrollment', async () => {
