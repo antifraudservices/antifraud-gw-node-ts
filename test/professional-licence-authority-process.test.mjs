@@ -1,6 +1,6 @@
-// Flow contract: a separate Node worker loads the mounted invoice authority. Only enrolled methods cross private process IPC. Payment credentials remain in the parent, binary signing input survives, and withdrawing enrollment withholds a second operation. The ERP process mounts only seal and verify operations over a separate owner-only socket.
+// Flow contract: a separate Node worker loads the mounted invoice authority. Only enrolled methods cross private process IPC. Payment credentials remain in the parent, binary signing input survives, an opt-in private handoff contains only the confirmed Order fields, and withdrawing enrollment withholds a second operation. The ERP process mounts only seal and verify operations over a separate owner-only socket.
 import assert from 'node:assert/strict'
-import {access, mkdtemp, rm, stat, writeFile} from 'node:fs/promises'
+import {access, mkdtemp, readFile, rm, stat, writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {execFile} from 'node:child_process'
@@ -129,4 +129,35 @@ test('gives an isolated ERPNext process only encrypted accounting custody and cl
   await bridge.close()
   await assert.rejects(access(bridge.modulePath), {code: 'ENOENT'})
   await assert.rejects(access(bridge.directory), {code: 'ENOENT'})
+})
+
+
+test('captures the exact BFF Order across the private bridge without serializing credentials', async t => {
+  const {startProfessionalLicencePortalBridge} = await import('./helpers/professional-licence-portal-bridge.mjs')
+  const directory = await mkdtemp(join(tmpdir(), 'licensed-portal-handoff-'))
+  t.after(() => rm(directory, {recursive: true, force: true}))
+  const orderPath = join(directory, 'confirmed-order.json')
+  const bridge = await startProfessionalLicencePortalBridge({directory, captureOrderPath: orderPath,
+    async call() {return {status: 'registered'}}})
+  t.after(() => bridge.close())
+  const request = {
+    gatewayBaseUrl: 'https://127.0.0.1:24443', tenantId: 'buyer', checkoutSessionId: 'cs_test_confirmed',
+    invoiceDeliveryTarget: {recipientIndexReference: 'urn:tenant:buyer', recipientScopeDigest: 'a'.repeat(64),
+      serviceReference: 'https://127.0.0.1:24444/v1/didcomm/invoice-intake'},
+    order: {offerId: 'offer', receipt: {claims: {}}, result: {poll: {body: {data: ['fixture-original']}},
+      submit: {body: 'synthetic-irrelevant-metadata'}}},
+    bearerCredential: 'synthetic-private-credential',
+  }
+  const call = async input => promisify(execFile)(process.execPath, ['-e',
+    "require(process.argv[1]).deliverConfirmedLicenseInvoice(JSON.parse(process.argv[2])).then(x=>console.log(JSON.stringify(x))).catch(()=>process.exitCode=1)",
+    bridge.modulePath, JSON.stringify(input)])
+  await call(request)
+  const retained = JSON.parse(await readFile(orderPath, 'utf8'))
+  assert.equal((await stat(orderPath)).mode & 0o777, 0o600)
+  assert.deepEqual(retained, {gatewayBaseUrl: request.gatewayBaseUrl, tenantId: request.tenantId,
+    checkoutSessionId: request.checkoutSessionId, invoiceDeliveryTarget: request.invoiceDeliveryTarget,
+    order: {offerId: request.order.offerId, receipt: request.order.receipt, result: {poll: request.order.result.poll}}})
+  await call(request)
+  await assert.rejects(call({...request, checkoutSessionId: 'cs_test_other'}))
+  assert.deepEqual(JSON.parse(await readFile(orderPath, 'utf8')), retained)
 })

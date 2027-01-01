@@ -4393,6 +4393,27 @@ returned the same ERPNext draft, and a different accounting installation
 or withdrawn grant could not recover them. The CH handlers returned the
 exact PDF and linked unsigned R4 and R5 projections.
 
+For a fresh browser purchase, the local `startProfessionalLicencePortalBridge`
+can take an absolute `captureOrderPath`. Launch the existing Professional
+browser runner with that bridge as `LOCAL_STRIPE_INVOICE_DELIVERY_MODULE` and
+with its actual enrolled authority. The bridge records the confirmed Order,
+Checkout session and sealed buyer destination in a private file. It keeps
+the first exact handoff and refuses to replace it with a different one. The
+capture does not include browser credentials or the submit response.
+
+Pass that file as `ANTIFRAUD_TEST_PAID_CHECKOUT_PORTAL_HANDOFF` for the
+persisted registered-worker and ERPNext test. Configure the exact local SOS
+issuer origin in `ANTIFRAUD_TEST_PAID_CHECKOUT_ISSUER_ORIGIN`. The pinned SOS
+SDK checks the unchanged Order and extracts its issued collection. This mode
+uses the sealed buyer intake port and scope and the exact Checkout ID from
+the handoff, so keep that isolated intake port available for this fixture.
+Enroll the synthetic buyer with the tenant and organization used by the
+registered HTTPS test so the independently resolved buyer scope matches.
+Use the handoff alone as the input for the Order and Checkout session. The
+full browser run requires a mounted issuer and enrolled buyer, staff and
+ERPNext custody. The handoff contract and a replay of that handoff are not
+by themselves browser or Test Network acceptance.
+
 Set `ANTIFRAUD_TEST_PAID_CHECKOUT_INVOICE_BUNDLE` to the absolute path of
 the original, unmodified SOS order collection. Use the isolated
 `ANTIFRAUD_TEST_COMMUNICATION_CANDIDATE` with FHIR Data Utils 0.8.8 and
