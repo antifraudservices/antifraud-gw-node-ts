@@ -4010,6 +4010,16 @@ The composed run passed four tests using Antifraud Node candidate
 The payer and clinical system were synthetic. Partner and Test Network
 acceptance remain open.
 
+On 1 January 2027, CH Professional `a00f14be` and CH Personal
+`431f114` ran the registered emergency browser journey with the published
+SOS Node SDK `0.12.0` and SOS Gateway `4b3e0fff`. Care started while the
+eligibility request was still pending and the Gateway returned the persisted
+task during the simulated payer outage. The PostgreSQL Vault settlement run
+consumed the fresh browser handoff, passed four tests without skips and
+exercised direct payment, reimbursement and authorized review in both
+portals. It verified the exact signed PDF and the separately linked unsigned
+FHIR R4 and R5 projections. The payer and clinical fixtures were synthetic.
+
 The PostgreSQL Vault repeat used the retained emergency Task handoff,
 CH Professional `6bff884d`, CH Personal `d183bc4`, Antifraud Node
 `0.14.0`, SOS Node `0.11.2` and FHIR Data Utils `0.8.8`. The clinical
