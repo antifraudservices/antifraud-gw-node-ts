@@ -9,7 +9,6 @@ export const maximumOfflineExportBytes = 45 * 1024 * 1024
 const storagePartSize = offlineExportChunkSize
 const partsPerBatch = 10
 const maximumLifetimeSeconds = 120
-const domain = 'antifraud.invoice-offline-export.v1'
 const referenceShape = /^[^\s\p{Cc}]{1,256}$/u
 const handleShape = /^[A-Za-z0-9_.:-]{1,128}$/u
 
@@ -22,7 +21,8 @@ type ProtectedRow = ProtectedDataAES & Readonly<{deleteAfter: Date}>
 
 export type OfflineExportDocumentStore = Pick<NamespacedGatewayDocumentStore, 'collectionPrefix' | 'createBatch' | 'read' | 'update'>
 
-export function createInvoiceOfflineExports(documents: OfflineExportDocumentStore, keys: ProtectionKeys) {
+export function createInvoiceOfflineExports(documents: OfflineExportDocumentStore, keys: ProtectionKeys,
+  family: 'invoice' | 'education_booklet' = 'invoice') {
   if (keys.encryptionKey.byteLength !== 32 || keys.indexKey.byteLength !== 32
     || Buffer.from(keys.encryptionKey).equals(Buffer.from(keys.indexKey))) {
     throw new TypeError('Offline exports require separate 32-byte protection keys.')
@@ -30,8 +30,9 @@ export function createInvoiceOfflineExports(documents: OfflineExportDocumentStor
   const encryptionKey = new Uint8Array(keys.encryptionKey)
   const indexKey = createSecretKey(keys.indexKey)
   const aes = new AesManager({getRandomBytes: async size => randomBytes(size)})
-  const publications = 'invoice_offline_exports'
-  const parts = 'invoice_offline_export_parts'
+  const domain = family === 'invoice' ? 'antifraud.invoice-offline-export.v1' : 'antifraud.education-booklet-offline-export.v1'
+  const publications = family + '_offline_exports'
+  const parts = family + '_offline_export_parts'
   const publicationPath = documents.collectionPrefix + publications
   const partPath = documents.collectionPrefix + parts
 

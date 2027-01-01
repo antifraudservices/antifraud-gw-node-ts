@@ -87,6 +87,7 @@ export type DocumentServiceSource = Readonly<{
     invoiceAnnex?: true
     educationBookletList?: true
     educationBookletAnnex?: true
+    educationBookletPackages?: RegisteredOfflinePackages['store']
     invoiceOfflinePackages?: RegisteredOfflinePackages['store']
     sectionReads?: true
     sectionUploads?: true
@@ -412,7 +413,7 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
       },
     } : educationSource
     const educationBookletManager = scannedEducation && new EducationBookletExportManager(scannedEducation)
-    if ((communicationSource?.educationBookletList || communicationSource?.educationBookletAnnex)
+    if ((communicationSource?.educationBookletList || communicationSource?.educationBookletAnnex || communicationSource?.educationBookletPackages)
       && (!invoiceProofVerification || !educationBookletManager)) {
       throw new Error('Registered education booklets require the configured booklet and Communication source.')
     }
@@ -426,6 +427,8 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
       } : undefined,
       educationBooklets: communicationSource.educationBookletList ? educationBookletManager : undefined,
       educationBookletAnnex: communicationSource.educationBookletAnnex ? educationBookletManager : undefined,
+      educationBookletPackages: communicationSource.educationBookletPackages && educationBookletManager
+        ? {manager: educationBookletManager, store: communicationSource.educationBookletPackages} : undefined,
       invoiceAnnex: communicationSource.invoiceAnnex && invoiceIndex ? {index: invoiceIndex, proofs: invoiceProofVerification} : undefined,
       invoiceIssuance: communicationSource.invoiceIssuance ? invoiceIssuingManager : undefined,
       invoiceGrants: communicationSource.invoiceGrants && invoiceIndex ? {index: invoiceIndex, manager} : undefined,
@@ -442,7 +445,8 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
           communicationSource.settlements === true, communicationSource.receiptRecording === true,
           communicationSource.sectionReads === true, communicationSource.sectionUploads === true, communicationSource.invoiceUploads === true,
           communicationSource.invoiceLinks === true, communicationSource.invoiceGrants === true, communicationSource.invoiceIssuance === true,
-          communicationSource.educationBookletList === true || communicationSource.educationBookletAnnex === true)) {
+          communicationSource.educationBookletList === true || communicationSource.educationBookletAnnex === true
+          || communicationSource.educationBookletPackages !== undefined)) {
           return undefined
         }
         const {actor, binding} = authorization

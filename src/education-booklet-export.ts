@@ -105,6 +105,16 @@ export class EducationBookletExportManager {
       }))}
   }
 
+  async authorizePackage(actor: WorkforceActor, credentialVersions: readonly string[], refresh: () => Promise<WorkforceActor>) {
+    const selected = requireEducationBookletSelection(credentialVersions)
+    const holder = await this.#holder(actor)
+    await this.#authorizeSelection(holder, selected)
+    await this.#assertCurrent(actor, holder, refresh)
+    const index = this.deps.encodeIndex({subjectReference: holder.subjectReference, credentialVersions: selected})
+    if (!isBytes(index, 16384)) throw new EducationBookletExportError('unavailable')
+    return contentId(index)
+  }
+
   async exportAnnex(actor: WorkforceActor, credentialVersions: readonly string[],
     refresh?: () => Promise<WorkforceActor | undefined>, paper?: ProofAnnexPaper) {
     const {holder, selected, credentials, bookletVersion} = await this.#prepare(actor, credentialVersions)

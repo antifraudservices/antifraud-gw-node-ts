@@ -69,7 +69,10 @@ export type FirestoreDocumentServiceConfiguration = Omit<FirestoreInvoiceIntakeC
   communicationAuthority: InvoiceCommunicationAdmissionAuthority
   documentSectionCatalogAuthority?: DocumentSectionCatalogAuthority
   invoiceCommunications?: Omit<NonNullable<DocumentServiceSource['invoiceCommunications']>,
-    'jobs' | 'prefix' | 'invoiceOfflinePackages' | 'indexReads' | 'invoiceGrants' | 'invoiceIssuance' | 'settlements' | 'receiptRecording' | 'resolveEnrollment' | 'resolveDisclosureEnrollment' | 'sectionReads' | 'sectionUploads'> & Readonly<{invoiceOfflinePackages?: {keys: Parameters<typeof createInvoiceOfflineExports>[1]}}>
+    'jobs' | 'prefix' | 'invoiceOfflinePackages' | 'educationBookletPackages' | 'indexReads' | 'invoiceGrants' | 'invoiceIssuance' | 'settlements' | 'receiptRecording' | 'resolveEnrollment' | 'resolveDisclosureEnrollment' | 'sectionReads' | 'sectionUploads'> & Readonly<{
+      invoiceOfflinePackages?: {keys: Parameters<typeof createInvoiceOfflineExports>[1]}
+      educationBookletPackages?: {keys: Parameters<typeof createInvoiceOfflineExports>[1]}
+    }>
 }>
 
 /** Compose the durable document adapters under the Gateway's named deployment profile. */
@@ -112,7 +115,7 @@ export function createFirestoreDocumentServiceSource({
     throw new Error('Invoice settlements require authoritative adjudication and receipt readback.')
   }
   const purgeJobs = createInvoiceCommunicationJobRetention(invoiceVault, vaultScope)
-  const offlineDocuments = invoiceCommunications?.invoiceOfflinePackages
+  const offlineDocuments = invoiceCommunications?.invoiceOfflinePackages || invoiceCommunications?.educationBookletPackages
     ? createVaultOfflineExportDocuments(invoiceVault, vaultScope) : undefined
   const purgeOffline = offlineDocuments?.purgeExpired
   const purgeExpiredInvoiceCommunicationJobs = purgeJobs && (async (atSeconds?: number) =>
@@ -194,6 +197,9 @@ export function createFirestoreDocumentServiceSource({
       jobs: createVaultInvoiceCommunicationJobs(invoiceVault, vaultScope), prefix, indexReads: true, invoiceGrants: true,
       invoiceOfflinePackages: offlineDocuments && invoiceCommunications?.invoiceOfflinePackages
         ? createInvoiceOfflineExports(offlineDocuments, invoiceCommunications.invoiceOfflinePackages.keys)
+        : undefined,
+      educationBookletPackages: offlineDocuments && invoiceCommunications?.educationBookletPackages
+        ? createInvoiceOfflineExports(offlineDocuments, invoiceCommunications.educationBookletPackages.keys, 'education_booklet')
         : undefined,
       invoiceIssuance: invoiceIssuanceApprovals ? true : undefined,
       settlements: invoiceSettlementAuthority ? true : undefined,
