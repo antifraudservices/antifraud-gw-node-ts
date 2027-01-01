@@ -2,13 +2,14 @@
 from base64 import b64decode
 import json
 import sys
+from urllib.parse import urlencode
 
-from gudi_erpnext_import import import_invoice_draft
+from gudi_erpnext_import import (ATTACHMENT_IMPORT_KEY, FILES, INVOICE_IMPORT_KEY, INVOICE_MANIFEST,
+                                  PURCHASE_INVOICES, import_invoice_draft)
 from gudi_erpnext_mapping import map_erpnext_invoice_draft
 from gudi_erpnext_transport import ErpNextAccountingTransport
 
 MAX_INPUT = 16 * 1024 * 1024
-READINESS_QUERY = "?fields=%5B%22name%22%5D&limit_page_length=1"
 
 
 def require_approval(step):
@@ -27,8 +28,14 @@ def main():
         allow_loopback_http=request["allowLoopbackTest"],
     )
     if request.get("checkDestination") is True:
-        for resource in ("Purchase%20Invoice", "File"):
-            status, response = transport.request("/api/resource/" + resource + READINESS_QUERY)
+        for resource, key_field, extra_fields in (
+            (PURCHASE_INVOICES, INVOICE_IMPORT_KEY, [INVOICE_MANIFEST]),
+            (FILES, ATTACHMENT_IMPORT_KEY, []),
+        ):
+            query = urlencode({"fields": json.dumps(["name", key_field, *extra_fields]),
+                               "filters": json.dumps({key_field: "gudi-destination-readiness"}),
+                               "limit_page_length": 1})
+            status, response = transport.request(resource + "?" + query)
             rows = response.get("data")
             if status != 200 or not isinstance(rows, list) or len(rows) > 1:
                 raise RuntimeError("The ERPNext destination could not verify accounting read access.")

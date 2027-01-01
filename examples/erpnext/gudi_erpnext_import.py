@@ -7,6 +7,13 @@ import json
 from urllib.parse import urlencode, quote
 
 
+PURCHASE_INVOICES = "/api/resource/Purchase%20Invoice"
+FILES = "/api/resource/File"
+INVOICE_IMPORT_KEY = "custom_gudi_import_key"
+INVOICE_MANIFEST = "custom_gudi_manifest"
+ATTACHMENT_IMPORT_KEY = "custom_gudi_attachment_key"
+
+
 def import_key(*parts):
     return sha256(json.dumps(parts, separators=(",", ":")).encode()).hexdigest()
 
@@ -100,31 +107,29 @@ def import_invoice_draft(request, read_private, bill, manifest_version, pdf, bef
     if any(not {"item_code", "qty", "rate"}.issubset(row) for row in items):
         raise ValueError("Approved invoice items must include the item, quantity and rate.")
     key = import_key(bill["company"], bill["supplier"], bill["bill_no"])
-    purchase_invoices = "/api/resource/Purchase%20Invoice"
-    version_field = "custom_gudi_manifest"
-    incoming = {**bill, "docstatus": 0, "is_paid": 0, "custom_gudi_import_key": key, version_field: manifest_version}
+    incoming = {**bill, "docstatus": 0, "is_paid": 0, INVOICE_IMPORT_KEY: key, INVOICE_MANIFEST: manifest_version}
     supplier_scope = {field: bill[field] for field in ("company", "supplier", "bill_no")}
-    query = urlencode({"filters": json.dumps(supplier_scope), "fields": '["name","custom_gudi_import_key"]'})
-    lookup_status, response = request(purchase_invoices + "?" + query)
+    query = urlencode({"filters": json.dumps(supplier_scope), "fields": json.dumps(["name", INVOICE_IMPORT_KEY])})
+    lookup_status, response = request(PURCHASE_INVOICES + "?" + query)
     if lookup_status != 200 or not isinstance(response.get("data"), list):
         raise RuntimeError("ERPNext could not review existing bills in the destination scope.")
     existing_bills = response["data"]
-    if len(existing_bills) > 1 or any(row.get("custom_gudi_import_key") != key for row in existing_bills):
+    if len(existing_bills) > 1 or any(row.get(INVOICE_IMPORT_KEY) != key for row in existing_bills):
         raise RuntimeError("Existing unbound ERPNext bills require operator reconciliation.")
     header_fields = HEADER_FIELDS + ("posting_date",) if bill.get("set_posting_time") else HEADER_FIELDS
-    saved = recover_or_create(request, purchase_invoices, {"custom_gudi_import_key": key},
-                              ["name", version_field], incoming, lambda: before_create("draft"))
+    saved = recover_or_create(request, PURCHASE_INVOICES, {INVOICE_IMPORT_KEY: key},
+                              ["name", INVOICE_MANIFEST], incoming, lambda: before_create("draft"))
     def read_approved_draft():
-        status, result = request(purchase_invoices + "/" + quote(saved["name"], safe=""))
+        status, result = request(PURCHASE_INVOICES + "/" + quote(saved["name"], safe=""))
         draft = result.get("data", {})
         if (status != 200 or draft.get("name") != saved["name"] or draft.get("docstatus") != 0
-                or draft.get(version_field) != manifest_version):
+                or draft.get(INVOICE_MANIFEST) != manifest_version):
             raise RuntimeError("A different verified invoice version or a finalized record already exists.")
         if draft.get("is_paid") not in (0, "0"):
             raise RuntimeError("The ERPNext invoice is outside the draft-only accounting workflow.")
         rounded = decimal_value(draft.get("rounded_total"))
         rounding_adjustment = decimal_value(draft.get("rounding_adjustment"))
-        if (draft.get("custom_gudi_import_key") != key
+        if (draft.get(INVOICE_IMPORT_KEY) != key
                 or not matches_mapping(draft, bill, header_fields, HEADER_NUMBERS)
                 or not matches_rows(draft.get("items"), items, ITEM_FIELDS, ITEM_NUMBERS)
                 or ("taxes" in bill and not matches_rows(draft.get("taxes"), bill["taxes"], TAX_FIELDS, TAX_NUMBERS))
@@ -150,9 +155,9 @@ def import_invoice_draft(request, read_private, bill, manifest_version, pdf, bef
             "file_name": "invoice-" + key[:16] + "." + extension,
             "content": b64encode(content).decode(), "decode": 1,
             "attached_to_doctype": "Purchase Invoice", "attached_to_name": draft_name, "is_private": 1,
-            "custom_gudi_attachment_key": attachment_key,
+            ATTACHMENT_IMPORT_KEY: attachment_key,
         }
-        stored = recover_or_create(request, "/api/resource/File", {"custom_gudi_attachment_key": attachment_key},
+        stored = recover_or_create(request, FILES, {ATTACHMENT_IMPORT_KEY: attachment_key},
                                    ["name", "file_url", "is_private", "attached_to_doctype", "attached_to_name"],
                                    payload, before_attachment)
         path = stored.get("file_url")

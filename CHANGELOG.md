@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Verify the actual invoice manifest and replay-key fields during ERPNext destination preflight. Use the same fields for the import and its readiness check.
+
 - Bind Professional paid Checkout readiness and delivery to the verified recipient tenant and organization, including when the same index address is reassigned.
 
 - Check ERPNext accounting read access through the configured worker before a sandbox purchase, without returning ERPNext records or creating a draft.

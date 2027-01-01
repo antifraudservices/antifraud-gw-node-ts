@@ -128,11 +128,16 @@ checkout installation also needs `readDisclosedCheckoutReceipt`.
 
 Run the same worker with `--check-destination` after the private JSON
 configuration path and supply the ERPNext credential through the existing
-private environment. It performs a bounded authenticated read of Purchase
-Invoice and File over the configured origin. The result is one readiness
-boolean. It does not require an Antifraud bearer, return records or write to
-ERPNext. This check establishes destination read access; the invoice import
-and authoritative readback still prove the actual accounting permissions.
+private environment. It makes a bounded authenticated read of the two
+import-key fields and the invoice manifest field from Purchase Invoice and
+File over the configured origin. The result is one readiness boolean. It
+does not require an Antifraud bearer, return records or write to ERPNext.
+Check the database uniqueness constraints separately during installation.
+On 1 January 2027 UTC the local sandbox accepted the fields under the
+registered worker credential and denied an invalid credential. Read-only
+database metadata confirmed a single-column unique index for each import
+key. The invoice import and authoritative readback remain the acceptance
+checks for accounting writes.
 
 ## Destination fields
 
