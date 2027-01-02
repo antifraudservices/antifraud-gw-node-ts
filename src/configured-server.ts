@@ -212,6 +212,9 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
     if (!reserveUpload && network.networkKind !== 'local-network') {
       throw new Error('Hosted document processing requires a configured upload quota.')
     }
+    if (network.networkKind !== 'local-network' && typeof source.checkStorageReadiness !== 'function') {
+      throw new Error('Hosted document processing requires a scoped storage readiness check.')
+    }
     const communicationSource = source.invoiceCommunications
     if (communicationSource?.employmentEvidence && (!source.invoiceProofs
       || typeof communicationSource.employmentEvidence.resolveSelection !== 'function'

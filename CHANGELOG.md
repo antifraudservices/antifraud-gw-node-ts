@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Require the scoped storage readiness check before starting a hosted document Gateway.
+
 - Bound Stripe Sandbox Checkout response reads before approving the professional licence invoice.
 
 - Require the exact reviewed enrollment files in paired OVH document preflight and mount them only on their intended Gateway.
