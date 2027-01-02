@@ -139,7 +139,28 @@ export function createReviewedEmploymentIssuer(
     if (approved) return {request, approved}
   }
 
+  async function readApprovedOffline(input: EmploymentIssuanceRequest, version: string) {
+    if (!offlineStatus || !statusKey) return undefined
+    const current = await openRequest(input)
+    if (!current || current.approved.version !== version) return undefined
+    const {request, approved} = current
+    const revision = Number(approved.revision)
+    if (!Number.isSafeInteger(revision) || revision < 1 || String(revision) !== approved.revision) return undefined
+    const {approvalDigest} = approved
+    const committed = await authority.readCommittedIfCurrent({request, approvalDigest})
+    const retainedProof = await confirmProof(request, approved, committed)
+    if (!retainedProof) return undefined
+    const authorityDigest = buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update(
+      canonicalRequestDigest({approvalDigest, scope: offlineStatus.scope, statusKey, validForMs: offlineStatus.validForMs}),
+    ).digest())
+    return {request, approved, revision, retainedProof, authorityDigest}
+  }
+
   return {
+    async authorizeOffline(input: EmploymentIssuanceRequest, version: string) {
+      return (await readApprovedOffline(input, version))?.authorityDigest
+    },
+
     async issue(input: EmploymentIssuanceRequest) {
       const current = await openRequest(input)
       if (!current) return undefined
@@ -161,15 +182,10 @@ export function createReviewedEmploymentIssuer(
 
     async exportOffline(input: EmploymentIssuanceRequest, version: string, paper: ProofAnnexPaper = 'a4') {
       if (!offlineStatus || !statusKey || (paper !== 'a4' && paper !== 'letter')) return undefined
-      const current = await openRequest(input)
-      if (!current || current.approved.version !== version) return undefined
-      const {request, approved} = current
-      const revision = Number(approved.revision)
-      if (!Number.isSafeInteger(revision) || revision < 1 || String(revision) !== approved.revision) return undefined
+      const current = await readApprovedOffline(input, version)
+      if (!current) return undefined
+      const {request, approved, revision, retainedProof, authorityDigest} = current
       const {approvalDigest, attestation, key} = approved
-      const committed = await authority.readCommittedIfCurrent({request, approvalDigest})
-      const retainedProof = await confirmProof(request, approved, committed)
-      if (!retainedProof) return undefined
       const now = offlineStatus.now ?? Date.now
       const issuedAt = now()
       const validUntil = issuedAt + offlineStatus.validForMs
@@ -190,7 +206,7 @@ export function createReviewedEmploymentIssuer(
         if ((await resolve(request))?.approvalDigest !== approvalDigest) return undefined
         const finishedAt = now()
         if (!Number.isSafeInteger(finishedAt) || finishedAt < issuedAt || finishedAt >= validUntil) return undefined
-        return {version, attestation, qrParts, snapshot: {bytes, proof}, annex}
+        return {version, attestation, qrParts, snapshot: {bytes, proof}, annex, authorityDigest, validUntil}
       } catch {
         return undefined
       }

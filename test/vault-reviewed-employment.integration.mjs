@@ -6,17 +6,27 @@
 // 5. After reopening, export the issued proof with a separately signed status.
 // 6. With printed verification enabled, decode both A4 and Letter faces at 203 dpi
 //    and verify the scanned proof and status in a process with network denied.
+// 7. Retrieve the exact package through the registered encrypted POST exchange.
+//    Reject an unapproved wallet and cached replies or chunks after withdrawal.
 import assert from 'node:assert/strict'
-import {createHash, randomBytes, randomUUID} from 'node:crypto'
+import {createHash, generateKeyPairSync, randomBytes, randomUUID, sign as signJwt} from 'node:crypto'
 import {execFileSync, spawnSync} from 'node:child_process'
-import {mkdtemp, rm, writeFile} from 'node:fs/promises'
+import {mkdtemp, readFile, rm, writeFile} from 'node:fs/promises'
+import {once} from 'node:events'
+import {createServer, request as httpsRequest} from 'node:https'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import test from 'node:test'
 import {fileURLToPath, pathToFileURL} from 'node:url'
+import {buildSha3_384EvidenceContentIdFromDigest} from 'antifraud-data-utils-ts'
 import {CryptographyService} from 'antifraud-data-utils-ts/cryptography'
 import * as gateway from '../dist/index.js'
 import {prepareApprovedEmployment} from '../dist/reviewed-employment-issuance.js'
+import {createHealthInvoiceCustody} from './helpers/registered-health-invoice-custody.mjs'
+import {EncryptedInvoiceCommunicationExchange} from '../dist/encrypted-invoice-communication-exchange.js'
+import {createInvoiceOfflineExports, offlineExportChunkSize} from '../dist/invoice-offline-exports.js'
+import {createVaultOfflineExportDocuments} from '../dist/vault-invoice-offline-exports.js'
+import {createVaultInvoiceCommunicationJobs} from '../dist/vault-invoice-communication-jobs.js'
 
 test('reopens the exact committed employment proof and rejects a concurrent correction', {timeout: 180000}, async t => {
   const firestore = process.env.ANTIFRAUD_TEST_SOS_FIRESTORE_VAULT_MODULE
@@ -121,6 +131,8 @@ test('reopens the exact committed employment proof and rejects a concurrent corr
     await verifyPrintedEmployment(contractEntry, request.subjectReference, trust,
       [['a4', 210, 297, exported], ['letter', 215.9, 279.4, letter]])
   }
+  const delivery = await exerciseRegisteredDelivery(t, {vault: reopened.vault, hostScope, keys, crypto,
+    issuer: reopened.issuer, request, version, verify})
   signingOnline = true
 
   let resume
@@ -146,6 +158,7 @@ test('reopens the exact committed employment proof and rejects a concurrent corr
   const corrected = await reopened.issuer.issue(request)
   assert.notEqual(corrected.version, version)
   assert.equal(await reopened.issuer.exportOffline(request, version), undefined)
+  await delivery.expectWithdrawal()
   assert.equal(JSON.parse(Buffer.from(corrected.attestation)).endDate, '2024-04-01')
   assert.equal(await correctionWriter.records.replaceReview(2, {state: 'withdrawn',
     relationshipReference: request.relationshipReference}), 3)
@@ -211,4 +224,128 @@ async function verifyPrintedEmployment(contractEntry, subjectReference, trust, l
   } finally {
     await rm(directory, {recursive: true, force: true})
   }
+}
+
+
+async function exerciseRegisteredDelivery(t, {vault, hostScope, keys, crypto, issuer, request, version, verify}) {
+  const capability = 'employment:export-evidence'
+  const actor = {tenantId: 'tenant:holder', organizationReference: 'org:holder', employeeReference: 'holder:controller',
+    assignmentReference: 'assignment:personal', active: true, groupReferences: ['group:personal'], capabilities: [capability]}
+  const foreign = {...actor, tenantId: 'tenant:foreign'}
+  const clientId = 'wallet-personal'
+  const bindings = await createHealthInvoiceCustody(crypto)
+  const wallet = await bindings({subject: 'holder-employment', clientId})
+  const foreignWallet = await bindings({subject: 'foreign-employment', clientId})
+  const tokenKeys = generateKeyPairSync('rsa', {modulusLength: 2048})
+  const now = Math.floor(Date.now() / 1000)
+  const tokenIssuer = 'https://example.invalid/holder-token-authority'
+  const audience = 'urn:example:antifraud-personal'
+  const token = (subject, scope = capability) => {
+    const unsigned = [{alg: 'RS256', typ: 'at+jwt', kid: 'wallet-token-authority'},
+      {iss: tokenIssuer, aud: audience, sub: subject, jti: 'session:' + subject, client_id: clientId, scope, iat: now, exp: now + 120}]
+      .map(value => Buffer.from(JSON.stringify(value)).toString('base64url')).join('.')
+    return unsigned + '.' + signJwt('sha256', Buffer.from(unsigned), tokenKeys.privateKey).toString('base64url')
+  }
+  const jwks = {keys: [{...tokenKeys.publicKey.export({format: 'jwk'}), kid: 'wallet-token-authority', alg: 'RS256'}]}
+  const auth = gateway.createDocumentAccessTokenResolvers({
+    source: {issuer: tokenIssuer, audience, clients: [clientId], jwks},
+    recipient: {issuer: tokenIssuer, audience: 'urn:example:recipient', clients: ['recipient-client'], jwks},
+    async resolveRecipient() {return undefined},
+    now: () => now,
+    async resolveSource(binding) {return binding.subject === 'holder' ? actor : binding.subject === 'foreign' ? foreign : undefined},
+  })
+  const store = createInvoiceOfflineExports(createVaultOfflineExportDocuments(vault, hostScope), keys, 'employment')
+  const exchange = new EncryptedInvoiceCommunicationExchange({
+    jobs: createVaultInvoiceCommunicationJobs(vault, hostScope),
+    verification: {async executeCommunicationBatch() {assert.fail('Employment evidence must not use invoice verification.')}},
+    employmentEvidence: {
+      store,
+      async resolveSelection(principal, binding, selected) {
+        if (principal.tenantId === actor.tenantId && binding.clientId === clientId
+          && binding.enrollmentVersion === wallet.enrollment.enrollmentVersion && selected === version) return {request, issuer}
+      },
+    },
+    async authenticate(credential) {
+      const admitted = await auth.resolveSourceAuthorization(credential)
+      if (!admitted) return
+      return {...(admitted.actor.tenantId === actor.tenantId ? wallet.enrollment : foreignWallet.enrollment),
+        actor: admitted.actor, clientId}
+    },
+  })
+
+  const directory = await mkdtemp(join(tmpdir(), 'employment-registered-transport-'))
+  t.after(() => rm(directory, {recursive: true, force: true}))
+  const cert = join(directory, 'cert.pem')
+  const key = join(directory, 'key.pem')
+  execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=127.0.0.1',
+    '-addext', 'subjectAltName=IP:127.0.0.1', '-keyout', key, '-out', cert], {stdio: 'ignore'})
+  const ca = await readFile(cert)
+  const server = createServer({cert: ca, key: await readFile(key)},
+    gateway.createAntifraudGatewayHttpHandler({invoiceCommunications: exchange, resolveActor: auth.resolveActor}))
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve())))
+  const send = (credential, envelope, result = false) => new Promise((resolve, reject) => {
+    const outbound = httpsRequest({hostname: '127.0.0.1', port: server.address().port, ca, method: 'POST',
+      path: '/v1/didcomm/communications' + (result ? '/_result' : ''),
+      headers: {authorization: 'Bearer ' + credential, 'content-type': 'application/json'}}, response => {
+      const body = []
+      response.on('data', bytes => body.push(bytes))
+      response.on('end', () => resolve({status: response.statusCode, text: Buffer.concat(body).toString()}))
+    })
+    outbound.on('error', reject)
+    outbound.end(JSON.stringify({request: envelope}))
+  })
+  const envelope = (transport, meta, selected = version) => {
+    const id = randomUUID()
+    const attachment = randomUUID()
+    return transport.seal({id, thid: id, body: {data: [{type: 'Communication', id: randomUUID(),
+      relationships: {operationDocument: {data: {type: 'Attachment', id: attachment}}}}]},
+    attachments: [{id: attachment, media_type: 'application/vnd.api+json', data: {json: {data: [
+      {type: 'EmploymentAttestation', id: selected, meta},
+    ]}}}]})
+  }
+  const access = token('holder')
+  const prepare = {request: {method: 'POST', operation: 'prepare-employment-evidence'}, paper: 'a4'}
+  const invalid = await envelope(wallet.transport, {...prepare, holderKeyId: 'other-device'})
+  assert.equal((await send(access, invalid)).status, 400)
+  const requestEnvelope = await envelope(wallet.transport, prepare)
+  assert.equal((await send(token('holder', 'document:read-own'), requestEnvelope)).status, 404)
+  assert.equal((await send(token('foreign'), await envelope(foreignWallet.transport, prepare))).status, 404)
+  assert.equal((await send(access, requestEnvelope)).status, 202)
+  const read = await send(access, requestEnvelope, true)
+  assert.equal(read.status, 200)
+  assert.ok(!read.text.includes(request.subjectReference))
+  const sealed = JSON.parse(read.text).response
+  const {archive} = (await wallet.transport.openVerifiedReply(sealed)).results[0]
+  assert.equal(archive.version, version)
+  assert.equal(archive.paper, 'a4')
+  assert.equal((await send(access, requestEnvelope)).status, 202)
+  assert.equal(JSON.parse((await send(access, requestEnvelope, true)).text).response, sealed)
+
+  const chunks = []
+  let lastChunk
+  for (let offset = 0; offset < archive.totalBytes; offset += offlineExportChunkSize) {
+    lastChunk = await envelope(wallet.transport, {request: {method: 'GET', operation: 'read-employment-evidence'},
+      paper: 'a4', exportHandle: archive.handle, offset})
+    assert.equal((await send(access, lastChunk)).status, 202)
+    const received = await send(access, lastChunk, true)
+    assert.equal(received.status, 200)
+    const opened = await wallet.transport.openVerifiedReply(JSON.parse(received.text).response)
+    const data = opened.body.data[0].meta
+    assert.equal(data.artifactId, archive.contentId)
+    assert.equal(data.offset, offset)
+    chunks.push(Buffer.from(opened.attachments[0].data.base64, 'base64url'))
+  }
+  const bytes = Buffer.concat(chunks)
+  assert.equal(buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update(bytes).digest()), archive.contentId)
+  const exported = JSON.parse(bytes)
+  assert.equal(Buffer.from(exported.annex, 'base64').subarray(0, 5).toString(), '%PDF-')
+  const evidence = {attestation: Buffer.from(exported.attestation, 'base64'), qrParts: exported.qrParts,
+    snapshot: {bytes: Buffer.from(exported.snapshot.bytes, 'base64'), proof: exported.snapshot.proof}}
+  assert.equal((await verify(evidence, Date.parse('2027-01-02T12:00:00Z'))).status, 'verified')
+  return {async expectWithdrawal() {
+    assert.equal((await send(access, requestEnvelope, true)).status, 404)
+    assert.equal((await send(access, lastChunk, true)).status, 404)
+  }}
 }

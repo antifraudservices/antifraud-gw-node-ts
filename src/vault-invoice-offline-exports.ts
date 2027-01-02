@@ -11,7 +11,8 @@ type ExportRow = RecordBase & Readonly<{
 
 const sections = ['invoice_offline_exports', 'invoice_offline_export_parts',
   'education_booklet_offline_exports', 'education_booklet_offline_export_parts',
-  'agreement_offline_exports', 'agreement_offline_export_parts'] as const
+  'agreement_offline_exports', 'agreement_offline_export_parts',
+  'employment_offline_exports', 'employment_offline_export_parts'] as const
 
 /** Persist already sealed temporary exports through the shared, host-scoped Vault. */
 export function createVaultOfflineExportDocuments(vault: InvoiceCommunicationJobVault, vaultScope: string):

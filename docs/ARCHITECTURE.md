@@ -410,6 +410,28 @@ reopens the approval before returning the evidence and two-QR PDF annex.
 A corrected or withdrawn review blocks this export. The saved snapshot's
 expiry and the verifier's trusted minimum revision bound offline use.
 
+The Personal document Gateway can deliver issued employment evidence
+through `POST /v1/didcomm/communications` and its asynchronous
+`POST /v1/didcomm/communications/_result` endpoint. A registered wallet
+requires the `employment:export-evidence` token scope and active assignment
+capability. Its JSON:API operation document refers to the exact
+`EmploymentAttestation` version and paper size. The configured authority
+resolves the employer, relationship and holder key using the active
+assignment and the device enrollment. The client supplies none of these
+bindings. Each Communication carries one operation.
+`prepare-employment-evidence` returns the export handle, content ID, size
+and expiry inside the encrypted result. `read-employment-evidence` returns
+each chunk in a DIDComm attachment. The inner `GET` describes a read and
+both HTTP calls use POST.
+
+The temporary package contains the exact attestation, the pair of QR
+parts, the separately signed status snapshot, and the A4 or Letter PDF
+annex. Its encrypted Vault entries are scoped to the registered client and
+enrollment and expire within 120 seconds or at the signed status deadline,
+whichever comes first. The Gateway rechecks the approval before releasing
+a result, including cached replies and chunks. A previously downloaded
+offline copy remains subject to the verifier's trusted status window.
+
 The local composition used synthetic approved records and key custody with
 the packed shared verifier from `ea2a4ee`. The Gateway suite passed 209
 tests. It exercised incorrect employer and wallet
@@ -435,8 +457,8 @@ Vault fix at `64f201af` also passed a cold bootstrap with eight same-schema
 openers and rolled back a partially initialized schema before retry.
 Antifraud repeated employment readback and seven invoice-index storage
 checks through that corrected PostgreSQL adapter. The enrolled employer
-source, deployed status authority, wallet delivery and OVH rollout remain
-in the cross-product acceptance work.
+source, deployed status authority, wallet portal integration and OVH rollout
+remain in the cross-product acceptance work.
 
 ## Source evaluation
 
