@@ -47,7 +47,7 @@ function renderGoogleFederation(metadata, {provider, serviceAccount} = {}) {
 
 /** Render only. An operator applies the output after the local and deployment gates pass. */
 export function renderDocumentTestNetwork(profile, {
-  gatewayImage, scannerImage, sourceModule = documentSourceEntry, googleFederation, firestore, postgresVault,
+  gatewayImage, scannerImage, sourceModule = documentSourceEntry, googleFederation, firestore, postgresVault, enrollmentFiles,
 }) {
   const metadata = documentGatewayTarget(profile)
   const {name, namespace, labels} = metadata
@@ -64,6 +64,12 @@ export function renderDocumentTestNetwork(profile, {
     throw new TypeError('An explicit project and named Firestore database are required.')
   }
 
+  if (enrollmentFiles !== undefined && (!Array.isArray(enrollmentFiles) || !enrollmentFiles.length
+    || enrollmentFiles.some(file => typeof file !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u.test(file))
+    || new Set(enrollmentFiles).size !== enrollmentFiles.length)) {
+    throw new TypeError('Provide unique reviewed enrollment files with simple names.')
+  }
+  const enrollmentItems = enrollmentFiles?.map(file => ({key: file, path: file}))
   const vaultClient = postgresVault ? documentVaultClient(namespace) : undefined
   const federation = googleFederation === undefined ? undefined : renderGoogleFederation(metadata, googleFederation ?? undefined)
   const scannerConfig = name + '-scanner'
@@ -133,7 +139,8 @@ export function renderDocumentTestNetwork(profile, {
               {name: 'scanner-config', mountPath: '/etc/antifraud-scanner', readOnly: true}]},
         ],
         volumes: [
-          {name: 'enrollment', secret: {secretName: name + '-test-enrollment', optional: false, defaultMode: 0o440}},
+          {name: 'enrollment', secret: {secretName: name + '-test-enrollment', optional: false, defaultMode: 0o440,
+            ...(enrollmentItems && {items: enrollmentItems})}},
           {name: 'scanner-socket', emptyDir: {}},
           {name: 'scanner-tmp', emptyDir: {}},
           {name: 'scanner-config', configMap: {name: scannerConfig}},
@@ -159,6 +166,7 @@ export async function preflightDocumentTestNetworkPair(profiles, runKubectl) {
   for (const options of [personal, professional]) {
     if (!options.firestore) throw new TypeError('Each OVH Gateway requires a named Firestore database.')
     if (options.postgresVault !== true) throw new TypeError('Each OVH Gateway requires its own PostgreSQL Vault.')
+    if (options.enrollmentFiles === undefined) throw new TypeError('Each OVH Gateway requires reviewed enrollment files.')
     if (!options.googleFederation?.serviceAccount) throw new TypeError('Each OVH Gateway requires a Google service account.')
   }
   const personalManifest = renderDocumentTestNetwork('personal', personal)
@@ -215,9 +223,10 @@ async function preflightRenderedDocumentTestNetwork(manifest, runKubectl) {
     invalidImagePullSecrets.push(name)
   }
 
-  const enrollmentSecret = pod.volumes.find(volume => volume.name === 'enrollment').secret.secretName
+  const enrollment = pod.volumes.find(volume => volume.name === 'enrollment').secret
+  const enrollmentSecret = enrollment.secretName
   const invalidEnrollmentSecrets = []
-  if (!missingSecrets.includes(enrollmentSecret)) {
+  if (!enrollment.items && !missingSecrets.includes(enrollmentSecret)) {
     const enrollmentCheck = '{{range .data}}{{if .}}present{{break}}{{end}}{{end}}'
     const indicator = (await runKubectl([
       '--namespace', namespace, 'get', 'secret', enrollmentSecret, '--ignore-not-found',
@@ -280,6 +289,7 @@ if (import.meta.main) {
     'firestore-project': {type: 'string'},
     'firestore-database': {type: 'string'},
     'postgres-vault': {type: 'boolean'},
+    'enrollment-file': {type: 'string', multiple: true},
   }})
   const context = values.preflight
   const preflight = context !== undefined
@@ -293,6 +303,7 @@ if (import.meta.main) {
     throw new TypeError('Use a single PROFILE configuration, or --preflight CONTEXT --pair PROFILE_CONFIG.json.')
   }
   const images = {gatewayImage, scannerImage, sourceModule, postgresVault: values['postgres-vault'],
+    enrollmentFiles: values['enrollment-file'],
     ...(provider === undefined ? {} : {googleFederation: {provider, serviceAccount}}),
     ...(values['firestore-project'] === undefined && values['firestore-database'] === undefined ? {}
       : {firestore: {projectId: values['firestore-project'], databaseId: values['firestore-database']}})}

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Require the exact reviewed enrollment files in paired OVH document preflight and mount them only on their intended Gateway.
+
 - Preserve the verified individual on employment corrections and withdrawals so another holder cannot inherit the relationship reference.
 
 - Cover the registered Personal browser download of employer evidence and its printable annex.
