@@ -1,6 +1,10 @@
 // Flow contract: render the two isolated document gateways with immutable inputs. Pass the exact named Firestore project and database to the Gateway alone. Project a Google federation token only to the selected Gateway, using its own service account and a matching code-only ADC configuration. Verify the prerequisites in their exact namespaces and submit only a server dry run. A successful dry run with missing enrollment stays incomplete. Rendering and preflight persist no cluster resources.
+// The composed image imports the private entry point without network or enrollment, verifies the expected factory, and leaves the factory untouched until runtime.
 import assert from 'node:assert/strict'
-import {readFile} from 'node:fs/promises'
+import {spawnSync} from 'node:child_process'
+import {mkdtemp, readFile, rm, writeFile} from 'node:fs/promises'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
 import test from 'node:test'
 
 const gatewayImage = 'registry.example/antifraud/documents@sha256:' + 'a'.repeat(64)
@@ -181,12 +185,45 @@ test('pins the Gateway and private authority images and selects the installed so
     const entry = deployment.spec.template.spec.containers[0].env
       .find(({name}) => name === 'ANTIFRAUD_DOCUMENT_SOURCE_MODULE').value
     assert.equal(entry, '/app/document-authority/index.mjs')
-    assert.ok(dockerfile.includes('RUN node --check ' + entry + '\n'))
+    assert.ok(dockerfile.includes(JSON.stringify(entry)))
   }
   for (const key of ['gatewayImage', 'privateAuthorityImage']) {
     assert.throws(() => renderDocumentImage({gatewayImage, privateAuthorityImage,
       [key]: 'registry.example/image:latest'}), /digest/u)
   }
+})
+
+test('executes the network-free image check against the actual authority module export', async t => {
+  const {renderDocumentImage} = await import('../deploy/test-network/render-document-image.mjs')
+  const privateAuthorityImage = 'registry.example/private/document-authority@sha256:' + 'c'.repeat(64)
+  const dockerfile = renderDocumentImage({gatewayImage, privateAuthorityImage})
+  const run = dockerfile.match(/^RUN --network=none (\[.*\])$/mu)
+  assert.ok(run, 'The image must import the authority with build networking disabled.')
+  const [node, ...args] = JSON.parse(run[1])
+  assert.equal(node, 'node')
+  assert.equal(args.pop(), '/app/document-authority/index.mjs')
+  const bundle = await mkdtemp(join(tmpdir(), 'gudi-authority-bundle-'))
+  t.after(() => rm(bundle, {recursive: true, force: true}))
+  const entry = join(bundle, 'index.mjs')
+  const check = () => spawnSync(process.execPath, [...args, entry], {encoding: 'utf8', env: {}})
+
+  await writeFile(entry, 'export const createDocumentServiceSource = true\n')
+  const missingFactory = check()
+  assert.equal(missingFactory.status, 1)
+  assert.match(missingFactory.stderr, /must export createDocumentServiceSource/u)
+
+  await writeFile(entry, "export {createDocumentServiceSource} from './authority.mjs'\n")
+  const missingDependency = check()
+  assert.equal(missingDependency.status, 1)
+  assert.match(missingDependency.stderr, /ERR_MODULE_NOT_FOUND/u)
+
+  await writeFile(join(bundle, 'authority.mjs'), [
+    'export function createDocumentServiceSource() {',
+    "  throw new Error('Runtime enrollment is required.')",
+    '}',
+  ].join('\n'))
+  const valid = check()
+  assert.equal(valid.status, 0, valid.stderr)
 })
 
 test('pins the scanner base and uses the refreshed signature database in the non-root image', async () => {

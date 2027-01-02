@@ -362,9 +362,12 @@ node deploy/test-network/render-document-image.mjs \
   "$BASE_GATEWAY_IMAGE_BY_DIGEST" "$PRIVATE_AUTHORITY_IMAGE_BY_DIGEST" > DocumentGateway.Dockerfile
 ```
 
-The recipe copies the private bundle into `/app/document-authority/`, checks
-the syntax of its entry point and inherits the Gateway's runtime user and
-command. The manifest uses that entry point by default. Runtime startup
+The recipe copies the private bundle into `/app/document-authority/` and uses
+BuildKit to import the module without build-time network access. It checks that
+the module and its imports load under the Gateway's runtime user and that it
+exports `createDocumentServiceSource` as a function. Open enrollment files,
+storage and managed services inside that function at runtime. The manifest
+selects this entry point by default. Runtime startup
 checks the authority export and adapters, including registered encrypted
 Communications with `invoiceCommunications.indexReads` enabled for a hosted
 invoice index. If the authority enables invoice settlements, it must enable
