@@ -553,6 +553,18 @@ the original and two-code proof pairs and withheld an existing export
 after withdrawal of the download grant or a signer key.
 [Registered agreement export](../../test/firestore-invoice-index.emulator.mjs)
 
+The hosted startup tests reject a contract authority without registered
+signing and invitations. A verified offline package builder also requires
+registered download storage. The fully configured profile starts without
+executing an agreement operation. The exact A4 and US Letter PDFs downloaded
+through the BFF were rasterized at 203 and 300 dpi. The verifier decoded all
+four QR faces with network access denied and rejected a repeated face.
+The raster measurements matched the 78.5 mm symbol with its quiet zone at
+both resolutions and paper sizes. Physical paper and phone camera acceptance
+remains open.
+[Hosted startup](../../test/document-access-token-resolver.test.mjs) ·
+[Print evidence generation](../../test/firestore-invoice-index.emulator.mjs)
+
 The offline export manager uses the existing host-scoped document store in
 memory and Firestore. The local checks verify that concurrent preparations
 yield one complete archive, that an independent reader receives the exact

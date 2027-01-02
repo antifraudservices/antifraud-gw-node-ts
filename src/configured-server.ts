@@ -435,6 +435,14 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
         return inspectSourceOriginal(await agreementSource.readOriginal(...args))
       },
     } : agreementSource
+    if (scannedAgreement && network.networkKind !== 'local-network') {
+      if (communicationSource?.agreementSigning !== true) {
+        throw new Error('Hosted agreements require registered signing and invitations.')
+      }
+      if (scannedAgreement.buildVerifiedOfflinePackage && !communicationSource.agreementOfflinePackages) {
+        throw new Error('Hosted agreement exports require registered downloads.')
+      }
+    }
     const agreementProofManager = scannedAgreement && new AgreementProofManager(scannedAgreement)
     if ((communicationSource?.agreementSigning || communicationSource?.agreementOfflinePackages) && !agreementProofManager) {
       throw new Error('Registered agreement signing requires an authoritative agreement source.')

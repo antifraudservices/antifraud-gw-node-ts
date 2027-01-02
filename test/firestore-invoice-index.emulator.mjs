@@ -879,14 +879,36 @@ test('the two local Test Network-shaped profiles retain separate exact invoice r
         }))
         assert.equal(offline.status, 200)
         assert.equal(offline.headers.get('content-type'), gateway.agreementOfflineMediaType)
+        const offlineBytes = new Uint8Array(await offline.arrayBuffer())
+        const offlinePolicy = policy()
         assert.equal((await verifyOfflineAgreementProof(
-          decodeOfflineAgreementPackage(new Uint8Array(await offline.arrayBuffer())), policy(), cryptography)).status, 'verified')
+          decodeOfflineAgreementPackage(offlineBytes), offlinePolicy, cryptography)).status, 'verified')
         const annex = await handler(new Request(endpoint + '?version=' + version + '&offline=1&format=proof-annex&paper=a4', {
           headers: {...headers, cookie: 'session=download'},
         }))
         assert.equal(annex.status, 200)
         assert.equal(annex.headers.get('content-type'), 'application/pdf')
-        assert.match(Buffer.from(await annex.arrayBuffer()).subarray(0, 8).toString(), /^%PDF-/u)
+        const annexBytes = Buffer.from(await annex.arrayBuffer())
+        assert.match(annexBytes.subarray(0, 8).toString(), /^%PDF-/u)
+        const printEvidence = process.env.ANTIFRAUD_TEST_AGREEMENT_PRINT_EVIDENCE
+        if (printEvidence) {
+          assert.ok(isAbsolute(printEvidence), 'Provide an absolute output directory for synthetic print evidence.')
+          const stamp = new Date(offlinePolicy.now).toISOString().slice(2, 19).replace(/[-:]/gu, '').replace('T', '-utc-')
+          const letter = await handler(new Request(endpoint + '?version=' + version + '&offline=1&format=proof-annex&paper=letter', {
+            headers: {...headers, cookie: 'session=download'},
+          }))
+          assert.equal(letter.status, 200)
+          const letterBytes = Buffer.from(await letter.arrayBuffer())
+          assert.match(letterBytes.subarray(0, 8).toString(), /^%PDF-/u)
+          const files = [
+            ['synthetic-agreement-annex-a4', 'pdf', annexBytes],
+            ['synthetic-agreement-annex-letter', 'pdf', letterBytes],
+            ['synthetic-agreement-package', 'json', offlineBytes],
+            ['synthetic-agreement-verifier-policy', 'json', JSON.stringify(offlinePolicy, null, 2) + '\n'],
+          ]
+          await Promise.all(files.map(([name, extension, data]) =>
+            writeFile(join(printEvidence, name + '-' + stamp + '.' + extension), data, {mode: 0o600, flag: 'wx'})))
+        }
         const publication = await handler(new Request(endpoint + '?action=publish-invitations', {
           method: 'POST', headers: {...headers, cookie: 'session=publisher', origin: portal, 'content-type': 'application/json'},
           body: JSON.stringify({manifestVersion: bffVersion}),

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Reject hosted agreement profiles that would expose direct signing, invitation or enabled offline export endpoints.
+
 - Serve verified offline agreement packages and printable annexes through registered encrypted Communications with scoped Vault storage and current authorization checks.
 
 - List and publish agreement invitations over registered encrypted Communications and confirm publication from the exact stored roster on result lookup.

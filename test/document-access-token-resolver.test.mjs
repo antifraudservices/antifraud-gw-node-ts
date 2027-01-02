@@ -2,6 +2,7 @@
 // Document startup accepts durable job operations from the storage adapter without a database client.
 // A named Firestore runtime uses the exact client created at startup and closes the authority on a mismatched store.
 // Hosted invoice settlement keeps reads and receipt recording in the same registered encrypted transport. Startup rejects a partial registration before opening the settlement manager.
+// A hosted Gateway refuses agreement sources that would expose direct signing, invitation or offline export routes. A configured registered signing and export profile opens without making a request or touching its storage.
 import assert from 'node:assert/strict'
 import {createHash, generateKeyPairSync, sign} from 'node:crypto'
 import {NodeManagedWallet} from 'antifraud-sdk-node-ts'
@@ -695,7 +696,7 @@ test('requires a quota reservation before hosted document upload routes can open
   }
 })
 
-test('fails closed when a hosted invoice, settlement, document section or ERP workload lacks registered custody', async () => {
+test('fails closed when a hosted invoice, settlement, agreement, document section or ERP workload lacks registered custody', async () => {
   const {config} = fixture()
   const artifacts = {async get() {}, async put() {}}
   const environment = {STORAGE_LAYOUT: 'scoped-v2', DEPLOYMENT_ENV: 'dev', NETWORK_MODE: 'test-network', HOST_STORAGE_SCOPE: 'document-fixture', ANTIFRAUD_RUNTIME: 'documents', ANTIFRAUD_NETWORK_KIND: 'test-network',
@@ -721,6 +722,13 @@ test('fails closed when a hosted invoice, settlement, document section or ERP wo
     invoiceProofs,
     invoiceCommunications: {...invoiceCommunications, indexReads: true},
   }
+  const agreementProofs = {async buildVerifiedOfflinePackage() {assert.fail('Startup must not prepare an agreement export.')}}
+  const agreementSigning = {...invoiceProfile.invoiceCommunications, agreementSigning: true}
+  const agreementOfflinePackages = {
+    async prepare() {assert.fail('Startup must not prepare an export.')},
+    async describe() {assert.fail('Startup must not read an export.')},
+    async readChunk() {assert.fail('Startup must not read an export chunk.')},
+  }
   const start = profile => createConfiguredAntifraudServer(environment, {async openDocuments() {
     return {
       authentication: config, artifacts, artifactsForTenant: () => artifacts,
@@ -740,16 +748,22 @@ test('fails closed when a hosted invoice, settlement, document section or ERP wo
       /Hosted invoice settlements require registered reads and receipt recording/u],
     [{...invoiceProfile, invoiceSettlements, invoiceCommunications: {...invoiceProfile.invoiceCommunications, receiptRecording: true}},
       /Hosted invoice settlements require registered reads and receipt recording/u],
+    [{...invoiceProfile, agreementProofs}, /Hosted agreements require registered signing and invitations/u],
+    [{...invoiceProfile, agreementProofs, invoiceCommunications: agreementSigning}, /Hosted agreement exports require registered downloads/u],
     [{sectionDocuments: {repository: {}, async resolvePolicy() {return []}}}, /Hosted document sections require registered/u],
     [{authentication: {...config, workload: config.recipient}}, /Hosted accounting workloads require registered/u],
   ]) {
     await assert.rejects(start(profile), failure)
   }
-  assert.equal(closed, 7)
+  assert.equal(closed, 9)
   const runtime = await start(invoiceProfile)
   assert.equal(runtime.runtime, 'documents')
   await runtime.close()
-  assert.equal(closed, 8)
+  const agreementRuntime = await start({...invoiceProfile, agreementProofs,
+    invoiceCommunications: {...agreementSigning, agreementOfflinePackages}})
+  assert.equal(agreementRuntime.runtime, 'documents')
+  await agreementRuntime.close()
+  assert.equal(closed, 11)
 })
 
 test('scans exact education originals supplied by the configured source before export', async t => {

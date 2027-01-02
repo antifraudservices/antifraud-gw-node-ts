@@ -200,8 +200,8 @@ the recorded sequence against the original storage and verify exact readback
 from the target Vault. The Vault reads its own records only.
 [Shared Vault proof test](../../test/vault-agreement-proofs.integration.mjs)
 
-Set `invoiceCommunications.agreementSigning` only with the enrolled
-agreement signing client. It enables registered encrypted invitation
+Hosted agreement profiles require `invoiceCommunications.agreementSigning`
+and an enrolled agreement signing client. It enables registered encrypted invitation
 listing and publication, review, original retrieval and proof submission.
 The corresponding direct Gateway endpoints are closed.
 The logical reads and submission all use POST on the DIDComm transport.
@@ -211,7 +211,9 @@ Registered invitation publication requires an authority with exact roster
 readback. The result lookup checks the current approval and the addressed
 rows without creating any invitation. Configure
 `invoiceCommunications.agreementOfflinePackages` with the protected export
-keys to enable the package and printable annex. The Vault keeps short-lived
+keys when the agreement authority supplies a verified offline package builder.
+The hosted Gateway refuses to start with a builder and no registered download
+store. The Vault keeps short-lived
 copies bound to the session, format and paper size. Reads require current
 offline export permission and signer status. The registered export profile
 closes the direct Gateway download.
@@ -220,6 +222,11 @@ the trusted server-side session. Use the released SDK carrying that capability
 before activating the profile. The local composition accepts an absolute
 `ANTIFRAUD_TEST_REGISTERED_AGREEMENT_SDK` entry from an isolated packed
 candidate to verify the BFF against the configured Gateway.
+For a physical print check, set `ANTIFRAUD_TEST_AGREEMENT_PRINT_EVIDENCE`
+to an existing absolute output directory during that synthetic composition.
+It writes the downloaded A4 and US Letter annexes, the exact agreement
+package and a separate synthetic verifier policy, with UTC timestamps at
+the end of each filename.
 
 With a loopback Firestore emulator, set
 `ANTIFRAUD_TEST_SOS_FIRESTORE_VAULT_MODULE` to the absolute path of a local
