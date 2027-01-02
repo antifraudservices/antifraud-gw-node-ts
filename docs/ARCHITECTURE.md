@@ -490,8 +490,8 @@ the required capabilities before enabling it for a document profile.
 
 ### Portal BFF storage adoption
 
-All six portal BFFs use the shared Vault contract and reusable adapters
-for protected state they persist themselves. Each deployment selects its
+All six portal BFFs must use the shared Vault contract and reusable
+adapters for protected state they persist themselves. Each deployment selects its
 adapter and owns its storage scope, service identity, authorization policy
 and protection keys. The same adapter can target separate Firestore databases.
 When a portal and its Gateway need to validate the same session, give both
@@ -499,12 +499,12 @@ services scoped access to the session records for that portal profile.
 
 | Portal BFF | Evidence and remaining acceptance |
 | --- | --- |
-| Connect Health Personal | Uses a transactional Firebase server Vault repository in portal routes. Verify the shared adapter migration and the deployed profile. |
-| Connect Health Professional | Uses a transactional server Vault repository in portal routes. Verify the shared adapter migration and the deployed profile. |
+| Connect Health Personal | Uses the neutral `IVaultRepository` with a portal-owned transactional Firebase implementation. Shared adapter migration and hosted readback remain open. |
+| Connect Health Professional | Uses the neutral `IVaultRepository` with a portal-owned transactional server implementation. Shared adapter migration and hosted readback remain open. |
 | Antifraud Personal | Its session route delegates to the configured authority. Local tests exercise that authority with the shared Vault and a separate Personal scope. Verify the hosted authority and profile. |
 | Antifraud Professional | Its session route delegates to the configured authority. Local tests exercise that authority with the shared Vault and a separate Professional scope. Verify the hosted authority and profile. |
-| Antifraud Controller | The reviewed administration routes use the Gateway client for canonical records. Apply the shared Vault adapter to protected state that the Controller BFF itself needs to persist. Verify that adoption separately. |
-| Connect Health APIs | The durable storage branch wires the shared transactional Firestore adapter into the BFF. Verify merge and hosted operation. |
+| Antifraud Controller | Uses the Gateway for canonical records. The host admission and catalogue publication policy stores write directly to Firestore. Move BFF-owned policy state behind the shared Vault and prove restart readback and scope isolation. |
+| Connect Health APIs | `main` uses a memory Vault for local preview. The pushed `feat/durable-api-vault` branch selects the existing shared transactional Firestore adapter. Merge, deployment and hosted readback remain open. |
 
 The Gateway remains authoritative for indexed originals. A portal reads
 them through the authorized SDK and encrypted Communication path. Portal
