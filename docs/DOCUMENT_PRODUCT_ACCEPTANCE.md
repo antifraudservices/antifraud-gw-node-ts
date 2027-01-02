@@ -4938,8 +4938,15 @@ and read back its purchase draft and exact original. The buyer reloaded the
 portal, reopened the same reference invoice and withdrew the active rule.
 The same ERP installation then lost access to both originals. The
 supplier, accounting installation and buyer logins were isolated
-fixtures. The packages require cumulative release and registry pinning
-before portal integration into main.
+fixtures.
+
+On 2 January 2027 UTC both portals repeated authorization and withdrawal
+through the registered BFF with the exact Antifraud Node SDK 0.16.1
+candidate from `a05094a`. The local browser fixture accepted only encrypted
+POST to the Gateway, read the same enrolled connection and invoice reference
+from the Firestore Vault, and confirmed that the persisted rule was withdrawn.
+The seven configured Gateway checks passed. Hosted portal custody and
+Test Network authority remain separate acceptance steps.
 
 ### Tenant-scoped originals in the configured document Gateway
 
@@ -5145,8 +5152,16 @@ read the revoked state and rejected reconfirmation.
 This tests qualification eligibility for an offer. The cross-product
 wallet acquisition and employment history demonstration remain in SP-17.
 Commercial invoices use the configured confidential document adapter and
-were verified independently through ERPNext. Registry publication,
-consumer pins and Test Network acceptance remain open.
+were verified independently through ERPNext.
+
+On 2 January 2027 UTC the Gateway and both Antifraud portals verified a
+clean installation of the published Node SDK 0.16.1. The Gateway passed
+207 local tests. The isolated Fabric run with that pin committed three
+qualification lifecycle transactions in `qualification-education-na`
+and one identity anchor in `identity-global`. The peer and orderer agreed
+on all four transaction identifiers and the peer reported validation
+code 0. This exercise uses synthetic enrollment. Independent deployed
+identities and authenticated Test Network readback remain open.
 
 #### Repeat the isolated Fabric gate
 

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Pin the verified Antifraud Node SDK 0.16.1 for registered encrypted invoice and document access.
+
 - Record local SDK and paired portal browser evidence for reviewed emergency PAS submission and one-use payer readback while the Gateway Task remains in progress.
 
 - Manage standing invoice authorizations through registered encrypted Communications. Recover the same protected rule on exact replay, preserve withdrawal after loss of seed proof, and retire direct standing-rule routes.
