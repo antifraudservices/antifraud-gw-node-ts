@@ -504,7 +504,7 @@ services scoped access to the session records for that portal profile.
 | Antifraud Personal | Its session route delegates to the configured authority. Local tests exercise that authority with the shared Vault and a separate Personal scope. Verify the hosted authority and profile. |
 | Antifraud Professional | Its session route delegates to the configured authority. Local tests exercise that authority with the shared Vault and a separate Professional scope. Verify the hosted authority and profile. |
 | Antifraud Controller | Uses the Gateway for canonical records. The host admission and catalogue publication policy stores write directly to Firestore. Move BFF-owned policy state behind the shared Vault and prove restart readback and scope isolation. |
-| Connect Health APIs | `main` uses a memory Vault for local preview. The pushed `feat/durable-api-vault` branch selects the existing shared transactional Firestore adapter. Merge, deployment and hosted readback remain open. |
+| Connect Health APIs | `main` at `f8fff77` pins published SOS Node SDK 0.12.1 and selects its shared transactional Firestore adapter for hosted use. The local Firestore emulator and browser proved independent client readback, key revocation, correct quota, duplicate suppression and denial of direct anonymous reads. Verify deployment and hosted readback. |
 
 The Gateway remains authoritative for indexed originals. A portal reads
 them through the authorized SDK and encrypted Communication path. Portal
