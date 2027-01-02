@@ -286,8 +286,9 @@ This is partial local evidence for V8.2.2, V8.3.1 and V8.3.2. The run
 invoked the actual BFF handlers and used synthetic sessions. Hosted
 authentication, deployment configuration and authorization from the live
 portals remain pending.
-[Settlement emulator test](../../test/firestore-invoice-settlement.emulator.mjs) ·
-[SOS Node SDK authorization tests](https://github.com/soschain/sos-sdk-node-ts/blob/1f61fd12f0089233f32ecd6956fad78a9b332ef8/tests/authorized-invoice-documents.test.mjs)
+The SDK authorization regression is in
+`tests/authorized-invoice-documents.test.mjs` at the cited SDK revision.
+[Settlement emulator test](../../test/firestore-invoice-settlement.emulator.mjs)
 
 ### Payer decision bound to the original invoice
 

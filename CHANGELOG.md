@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Pin the verified registry release of Antifraud Node SDK 0.16.0.
+
+- Pin the paid licence Offer, Checkout Session and original artifact bindings before checking issuance authorization.
+
 - Record local ASVS evidence for Connect Health invoice export with mandatory encrypted Gateway reads and revocation.
 
 - Reject missing registry credential keys and unsupported pull Secret types in the OVH document deployment preflight without printing credential values.

@@ -1,4 +1,4 @@
-// Flow contract: the same registered seller, delivery custody and buyer enrollment serves quote readiness and addressed invoice approval. Missing custody, a mismatched invoice or Offer, and enrollment changes withhold delivery before consulting the payment provider. A withdrawn Offer stops release during Stripe verification at the final Checkout handoff, or before signing an invoice already prepared for that Offer. The composed Stripe authority uses the enrolled issuer credential at the open and paid boundaries before releasing the destination or preparing invoice issuance. The buyer scope stays stable across custody revisions and changes if the organization at the same index address changes.
+// Flow contract: the same registered seller, delivery custody and buyer enrollment serves quote readiness and addressed invoice approval. Missing custody, a mismatched invoice or Offer, and enrollment changes withhold delivery before consulting the payment provider. A withdrawn Offer stops release during Stripe verification at the final Checkout handoff, or before signing an invoice already prepared for that Offer. The composed Stripe authority uses the enrolled issuer credential at the open and paid boundaries before releasing the destination or preparing invoice issuance. A pending approval pins the Offer, Stripe Checkout and original artifact bindings before authorization can yield. The buyer scope stays stable across custody revisions and changes if the organization at the same index address changes.
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
 import test from 'node:test'
@@ -133,6 +133,23 @@ test('blocks changed enrollment, invoice selection or payment offer before prepa
   assert.equal(await authority.resolveLicenseInvoiceDeliveryReadiness(offer), undefined)
   assert.equal(reads.length, 0)
   assert.equal(stages.length, 0)
+})
+
+test('pins the paid Offer, provider session and original evidence before checking current authority', async () => {
+  const {authority, reads, stages} = fixture()
+  const lease = await authority.resolveLicenseInvoiceDelivery(invoice)
+  const submitted = structuredClone(payment)
+
+  const pending = lease.prepareInvoiceIssuance(submitted)
+  submitted.offerId = 'different-offer'
+  submitted.checkoutSessionId = 'cs_test_different_checkout'
+  submitted.binding.pdfContentId = digest('different PDF')
+  submitted.binding.checkoutReceiptContentId = digest('different receipt')
+
+  assert.equal(await pending, true)
+  assert.deepEqual(reads, [payment])
+  assert.equal(stages.length, 1)
+  assert.equal(stages[0].request.originals[0].artifactId, payment.binding.pdfContentId)
 })
 
 test('withdraws a prepared signing lease when the exact paid Offer is no longer authorized', async () => {
