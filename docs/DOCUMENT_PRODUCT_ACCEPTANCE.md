@@ -4076,6 +4076,16 @@ the professional disclosure withholds the original and projection while a
 separate finance permission can still read the balance. Closing either
 portal session withholds its corresponding reads.
 
+On 2 January 2027 UTC the local Chromium composition opened **Clinic
+invoices** in CH Personal before opening the invoice. The configured
+Gateway checked the holder's registered custody for the page and every PDF.
+The browser showed the authorized signed version, omitted the unsigned
+draft and withheld the list from another session and after holder
+withdrawal. It then reopened the exact original and reimbursement from the
+same emergency handoff. The trace contained only encrypted Communication
+POSTs from the BFF to the Gateway. This adds local evidence for the
+authorization checks in the document release security register.
+
 To repeat the composition, set `NODE_ENV=test` and `FIRESTORE_EMULATOR_HOST`
 for an isolated loopback emulator. Set `ANTIFRAUD_TEST_HEALTH_PORTAL_PACKAGES`
 to the absolute fixture directory with exact installed health Node,

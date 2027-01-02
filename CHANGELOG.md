@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Exercise Personal's registered clinic invoice listing, exact-version selection and denial after withdrawal through the real browser and Gateway.
+
 - Require encrypted listing, package downloads and printable annex downloads for hosted education booklets.
 
 - Pin the verified registry release of Antifraud Node SDK 0.16.0.
