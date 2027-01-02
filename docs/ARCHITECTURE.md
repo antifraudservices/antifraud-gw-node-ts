@@ -583,6 +583,10 @@ Readback and exact retries still recover the original revocation. A standing
 rule reserves its per-issuer capacity with a revision guard, then grants PDF
 and UBL as one transaction while the active rule is locked. PostgreSQL tests
 cover competing reservations, expired rules and cross-client recovery.
+The same two registered encrypted POST endpoints handle rule creation,
+listing and withdrawal. An admitted job determines the rule ID, and the
+result lookup reopens the protected rule. The historical seed binding
+allows the owner to withdraw access during an issuer outage.
 
 The commercial document runtime enables scoped exact-version access. An authenticated application reads
 through the gateway that serves the exact source index. Personal and

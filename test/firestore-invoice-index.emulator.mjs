@@ -11,6 +11,9 @@
 // A completed signer retrieves the exact verified package and printable two-QR annex over encrypted POST. A withdrawn export grant denies a previously prepared chunk.
 // The supplier addresses a service acceptance and the receiver signs the approved original. Reopen the Gateway between issue and signature, then verify the exact linked acceptance through the invoice authority from another scoped Vault connection. Another profile and a withdrawn receiver cannot complete the flow.
 // When fulfillment is registered, supplier and receiver use their distinct encrypted custody. The direct request, review and proof endpoints are closed.
+// 1. Issue a verified seed invoice. 2. Enroll the buyer to authorize future PDF and UBL access for the exact accounting connection.
+// 3. Submit and replay a registered authorization. Read the same protected rule after restart and deny the other hosted profile.
+// 4. Withdraw the issuer trust and confirm rule withdrawal and committed readback. All Gateway grant operations use encrypted POST.
 import assert from 'node:assert/strict'
 import {once} from 'node:events'
 import {createHash, generateKeyPairSync, randomBytes, randomUUID, sign} from 'node:crypto'
@@ -31,6 +34,7 @@ import * as gateway from '../dist/index.js'
 import {createHealthInvoiceCustody} from './helpers/registered-health-invoice-custody.mjs'
 import {verifyFulfillmentPortal} from './helpers/fulfillment-portal-browser.mjs'
 import {verifyAgreementPortal} from './helpers/agreement-portal-browser.mjs'
+import {withRegisteredDocumentPortal} from './helpers/registered-document-portal-browser.mjs'
 const {createFirestoreInvoiceDocumentIndexRepository, invoiceClassification, resolveGatewayPersistenceProfile} = gateway
 
 test('retains protected tenant invoice metadata and paginates after a new client connects', async t => {
@@ -111,7 +115,7 @@ test('the two local Test Network-shaped profiles retain separate exact invoice r
   const scope = {tenantId: 'synthetic-tenant', organizationReference: 'synthetic-org'}
   const licenceDestination = 'did:web:synthetic.example:buyer-index'
   const actor = {...scope, employeeReference: 'employee:synthetic', assignmentReference: 'assignment:synthetic',
-    active: true, groupReferences: ['group:billing'], capabilities: ['invoice:settlement:read', 'invoice:settlement:record', 'confidential-artifact:read', 'document-disclosure:manage', 'confidential-artifact:write', 'document-section:read', 'document-section:write', 'linked-document:register']}
+    active: true, groupReferences: ['group:billing'], capabilities: ['invoice:settlement:read', 'invoice:settlement:record', 'confidential-artifact:read', 'document-disclosure:manage', 'document-disclosure:authorize-future', 'confidential-artifact:write', 'document-section:read', 'document-section:write', 'linked-document:register']}
   const sectionProvider = {...scope, section: 'agreements', providerReference: 'approved:test-library', documentReference: 'agreement-17'}
   const linkedOriginal = Buffer.from('%PDF-1.4\nIndependent library agreement\n%%EOF')
   const bytes = Buffer.from('%PDF-1.4\nSame synthetic original\n%%EOF')
@@ -1549,6 +1553,74 @@ test('the two local Test Network-shaped profiles retain separate exact invoice r
   assert.equal((await reopened.source.disclosureRepository.get(ublGrant.id)).revoked, false)
   const accountingAudit = await reader.client.collection(personal.collectionPrefix + 'invoice_workload_audit').get()
   assert.ok(accountingAudit.size > 0)
+  const standingScopes = ['document:read-own', 'document:disclose', 'document:disclose-future']
+  const standingToken = accessToken(binding, standingScopes)
+  const standingPortals = [process.env.ANTIFRAUD_TEST_STANDING_PERSONAL_ROOT, process.env.ANTIFRAUD_TEST_STANDING_PROFESSIONAL_ROOT].filter(Boolean)
+  for (const root of standingPortals) {
+    assert.ok(isAbsolute(root))
+    await withRuntime('personal', async origin => {
+      const documentRecipients = [{reference: 'erpnext', label: 'ERPNext accounting'}]
+      let ruleId
+      await withRegisteredDocumentPortal(root, {
+        actors: {buyer: {credential: () => accessToken(binding, standingScopes), custody: {transport}, documentRecipients}},
+        gateway: origin, playwrightModule: process.env.ANTIFRAUD_TEST_PLAYWRIGHT_MODULE,
+      }, '/api/documents/standing-invoices', async ({open}) => {
+        const page = await open('buyer')
+        await page.getByRole('button', {name: 'View saved invoices'}).click()
+        await page.getByRole('listitem').filter({hasText: artifactId}).getByRole('button', {name: 'Manage access', exact: true}).click()
+        await page.getByRole('button', {name: 'Manage future invoice access', exact: true}).click()
+        await page.getByLabel('Future invoice accounting connection', {exact: true}).selectOption('erpnext')
+        await page.getByLabel('Future invoice access duration', {exact: true}).selectOption('1')
+        await page.getByRole('checkbox', {name: /Allow this connection to read only new verified invoices/u}).check()
+        const submitted = page.waitForResponse(response => new URL(response.url()).pathname === '/api/documents/standing-invoices'
+          && response.request().method() === 'POST' && response.request().postDataJSON()?.action === 'authorize', {timeout: 15_000})
+        await page.getByRole('button', {name: 'Authorize future invoices', exact: true}).click()
+        assert.equal((await submitted).status(), 201)
+        await page.getByText('Future invoices authorized.', {exact: true}).waitFor()
+        const rules = await reopened.source.disclosureRepository.listStandingInvoiceRules(scope, issuerReference)
+        assert.equal(rules.length, 1)
+        const [rule] = rules
+        assert.equal(rule.recipientReference, 'erpnext')
+        assert.equal(rule.entry.artifactId, artifactId)
+        ruleId = rule.entry.id
+        const withdrawal = page.waitForResponse(response => new URL(response.url()).pathname === '/api/documents/standing-invoices'
+          && response.request().method() === 'POST' && response.request().postDataJSON()?.action === 'withdraw', {timeout: 15_000})
+        await page.getByRole('button', {name: 'Withdraw future invoice access for ERPNext accounting', exact: true}).click()
+        assert.equal((await withdrawal).status(), 204)
+        await page.getByText('No active future invoice permissions.', {exact: true}).waitFor()
+      })
+      assert.equal((await reopened.source.disclosureRepository.get(ruleId)).revoked, true)
+    })
+  }
+  const standing = (origin, operation, method, fields, id) => exchangeCommand(origin,
+    {id: artifactId, type: 'InvoiceIndex', meta: {request: {operation, method}, ...fields}}, {token: standingToken, id})
+  const expiresAt = Date.now() + 240000
+  const standingCommand = {recipientReference: 'erpnext', expiresAt}
+  const standingJob = randomUUID()
+  let standingRule
+  await withRuntime('personal', async origin => {
+    const legacy = origin + '/v1/document-index/invoices/' + artifactId + '/standing-disclosures'
+    for (const method of ['GET', 'POST', 'DELETE']) {
+      const url = method === 'DELETE' ? legacy + '/' + randomUUID() : legacy
+      assert.equal((await fetch(url, {method, headers: {authorization: 'Bearer ' + standingToken}})).status, 404)
+    }
+    const create = () => standing(origin, 'create-standing-invoice-grant', 'POST', standingCommand, standingJob)
+    const created = await create()
+    assert.equal(created.status, 200)
+    standingRule = created.entry
+    assert.equal(standingRule.issuerReference, issuerReference)
+    assert.equal(standingRule.artifactId, artifactId)
+    const directRevoke = await fetch(origin + '/v1/document-disclosures/' + standingRule.id, {
+      method: 'DELETE', headers: {authorization: 'Bearer ' + standingToken},
+    })
+    assert.equal(directRevoke.status, 404)
+    assert.deepEqual(await create(), created)
+  })
+  await withRuntime('professional', async origin => {
+    assert.deepEqual((await standing(origin, 'list-standing-invoice-grants', 'GET', {})).page, {entries: []})
+    const withdraw = await standing(origin, 'revoke-standing-invoice-grant', 'DELETE', {grantId: standingRule.id})
+    assert.equal(withdraw.status, 404)
+  })
   const rotated = await first.enrollment.invoiceIssuers.change({...admission, keyId: replacementKey.kid,
     expectedRevision: revision})
   assert.ok(rotated)
@@ -1557,6 +1629,14 @@ test('the two local Test Network-shaped profiles retain separate exact invoice r
   assert.ok(await first.enrollment.invoiceIssuers.change({...admission, expectedRevision: rotated,
     operation: 'revoke', decisionReference: 'approved:revoke'}))
   assert.equal((await verifier.checkForGrant(scope, artifactId, 'uploaded')).status, 'unavailable')
+  await withRuntime('personal', async origin => {
+    const listed = await standing(origin, 'list-standing-invoice-grants', 'GET', {})
+    assert.deepEqual(listed.page, {entries: [{...standingRule, recipientReference: 'erpnext'}]})
+    const {revocation} = await standing(origin, 'revoke-standing-invoice-grant', 'DELETE', {grantId: standingRule.id})
+    assert.deepEqual(revocation, {artifactId, grantId: standingRule.id, revoked: true})
+    assert.deepEqual((await standing(origin, 'list-standing-invoice-grants', 'GET', {})).page, {entries: []})
+  })
+  assert.equal((await reopened.source.disclosureRepository.get(standingRule.id)).revoked, true)
 
   const settlementVault = personal.collectionPrefix + 'documents'
   const settled = await vaultFor(reader).listContainersInSection(settlementVault, 'invoice_settlements')

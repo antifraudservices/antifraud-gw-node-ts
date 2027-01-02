@@ -64,7 +64,13 @@ test('applies and withdraws standing access without granting unrelated or alread
   await assert.rejects(create({...owner, capabilities: ['document-disclosure:manage']}), {code: 'forbidden'})
   await assert.rejects(create({...owner, capabilities: owner.capabilities.slice(1)}), {code: 'forbidden'})
   assert.equal(seedReads, 0)
-  const rule = await create(owner)
+  const command = {artifactId: seed.artifactId, recipientReference: 'connection:erp', expiresAt: fixedNow + 60000}
+  const id = 'e86ee307-04cc-45bb-8dd5-7bb8e8c72210'
+  const refreshed = async () => owner
+  const write = () => manager.createStandingInvoiceRule(owner, command, refreshed, id)
+  const [rule, replayed] = await Promise.all([write(), write()])
+  assert.equal(rule.id, id)
+  assert.deepEqual(rule, replayed)
   assert.equal(rule.issuerReference, approvedIssuer)
   seedTrust = false
   assert.deepEqual(await manager.listStandingInvoiceRules(owner, seed.artifactId), [{...rule, recipientReference: 'connection:erp'}])
@@ -98,6 +104,7 @@ test('applies and withdraws standing access without granting unrelated or alread
   await assert.rejects(manager.read(recipient, grants[0].id), {code: 'unavailable'})
   issuer = approvedIssuer
   await assert.rejects(manager.revoke({...owner, tenantId: 'tenant:other'}, rule.id), {code: 'unavailable'})
+  await assert.rejects(manager.revoke(owner, rule.id), {code: 'unavailable'})
   duringProof = async id => {
     if (id === xml.artifactId) await manager.revokeStandingInvoiceRule(owner, seed.artifactId, rule.id)
   }

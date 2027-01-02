@@ -1227,34 +1227,6 @@ async function handleGatewayRequest(
       }
     }
 
-    const standingDisclosure = url.pathname.match(/^\/v1\/document-index\/invoices\/([^/]+)\/standing-disclosures(?:\/([a-f0-9-]{36}))?$/u)
-    if (input.invoiceIndex && input.disclosures && standingDisclosure) {
-      response.setHeader('cache-control', 'no-store')
-      if (url.search) throw new DocumentDisclosureError('invalid')
-      const artifactId = decodeURIComponent(standingDisclosure[1])
-      const ruleId = standingDisclosure[2]
-      const manager = input.disclosures.manager
-      if (request.method === 'GET' && !ruleId) {
-        writeJson(response, 200, {entries: await manager.listStandingInvoiceRules(actor, artifactId)})
-        return
-      }
-      if (request.method === 'DELETE' && ruleId) {
-        await manager.revokeStandingInvoiceRule(actor, artifactId, ruleId)
-        response.writeHead(204).end()
-        return
-      }
-      if (request.method === 'POST' && !ruleId) {
-        const body = await readJsonObject(request, 4096)
-        const {recipientReference, expiresAt} = body
-        if (Object.keys(body).length !== 2 || typeof recipientReference !== 'string' || typeof expiresAt !== 'number') {
-          throw new DocumentDisclosureError('invalid')
-        }
-        writeJson(response, 201, await manager.createStandingInvoiceRule(actor, {artifactId, recipientReference, expiresAt},
-          () => resolveCurrentDocumentActor(input.resolveActor, bearerCredential, actor)))
-        return
-      }
-    }
-
     const indexedDisclosure = url.pathname.match(/^\/v1\/document-index\/invoices\/([^/]+)\/disclosures(?:\/([a-f0-9-]{36}))?$/u)
     if (input.invoiceIndex && input.disclosures && indexedDisclosure) {
       response.setHeader('cache-control', 'no-store')

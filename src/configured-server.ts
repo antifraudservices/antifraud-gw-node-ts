@@ -364,10 +364,10 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
     if ((communicationSource?.settlements || communicationSource?.receiptRecording) && !invoiceSettlements) {
       throw new Error('Registered settlement Communications require the authoritative settlement manager.')
     }
-    if (source.standingInvoiceDisclosures && (!source.invoiceIndexRepository || !invoiceProofVerification
+    if (source.standingInvoiceDisclosures && (!communicationSource?.invoiceGrants || !source.invoiceIndexRepository || !invoiceProofVerification
       || !source.invoiceIssuing || !source.disclosureRepository.createStandingInvoiceRule || !source.disclosureRepository.listStandingInvoiceRules
       || !source.disclosureRepository.createStandingInvoicePair)) {
-      throw new Error('Standing invoice access requires proof, protected rule storage and trusted issuance.')
+      throw new Error('Standing invoice access requires registered Communications, proof, protected rule storage and trusted issuance.')
     }
     if (source.authentication.workload && (!invoiceProofVerification || typeof source.recordWorkloadAccess !== 'function')) {
       throw new Error('Invoice workload access requires current proof verification and protected audit.')

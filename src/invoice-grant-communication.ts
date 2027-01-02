@@ -10,12 +10,19 @@ import type {AdmittedInvoiceCommunicationBatch} from './invoice-communication-at
 export const invoiceGrantReadOperation = 'list-indexed-invoice-grants'
 export const invoiceGrantCreateOperation = 'create-indexed-invoice-grant'
 export const invoiceGrantRevokeOperation = 'revoke-indexed-invoice-grant'
+const standingInvoiceGrantReadOperation = 'list-standing-invoice-grants'
+const standingInvoiceGrantCreateOperation = 'create-standing-invoice-grant'
+const standingInvoiceGrantRevokeOperation = 'revoke-standing-invoice-grant'
+export const invoiceGrantOperations = new Set([invoiceGrantReadOperation, invoiceGrantCreateOperation, invoiceGrantRevokeOperation,
+  standingInvoiceGrantReadOperation, standingInvoiceGrantCreateOperation, standingInvoiceGrantRevokeOperation])
 export const invoiceGrantCapability = 'document-disclosure:manage'
 
 export type RegisteredInvoiceGrants = Readonly<{
   index: Pick<InvoiceDocumentIndex, 'exactEntry'>
   manager: Pick<DocumentDisclosureManager, 'createRegisteredInvoiceGrant' | 'confirmRegisteredInvoiceGrant'
-    | 'listForInvoice' | 'revokeForInvoice' | 'confirmInvoiceGrantRevocation'>
+    | 'listForInvoice' | 'revokeForInvoice' | 'confirmInvoiceGrantRevocation'
+    | 'listStandingInvoiceRules' | 'createStandingInvoiceRule' | 'confirmRegisteredStandingInvoiceRule'
+    | 'revokeStandingInvoiceRule' | 'confirmStandingInvoiceRuleRevocation'>
 }>
 
 export async function executeInvoiceGrant(
@@ -32,6 +39,32 @@ export async function executeInvoiceGrant(
   const {communication} = entry
   const link = {inReplyTo: batch.messageId, threadId: batch.threadId}
   const actor = await refresh()
+  // A previously granted rule can be withdrawn using its protected seed binding
+  // even when the seed proof can no longer be checked.
+  if (request.operation === standingInvoiceGrantReadOperation && request.method === 'GET'
+    && Object.keys(job.meta).length === 1) {
+    const entries = await manager.listStandingInvoiceRules(actor, artifactId)
+    await refresh()
+    return {...link, results: [{communicationId: communication.id, page: {entries}}]}
+  }
+  if (request.operation === standingInvoiceGrantCreateOperation && request.method === 'POST'
+    && typeof recipientReference === 'string' && typeof expiresAt === 'number'
+    && Object.keys(job.meta).every(key => ['request', 'recipientReference', 'expiresAt'].includes(key))) {
+    const selection = {artifactId, recipientReference, expiresAt}
+    const id = stableGrantId(scope, batch.messageId)
+    const filed = phase === 'submit'
+      ? await manager.createStandingInvoiceRule(actor, selection, refresh, id)
+      : await manager.confirmRegisteredStandingInvoiceRule(actor, id, selection, refresh)
+    await refresh()
+    return {...link, results: [{communicationId: communication.id, entry: filed}]}
+  }
+  if (request.operation === standingInvoiceGrantRevokeOperation && request.method === 'DELETE'
+    && typeof grantId === 'string' && Object.keys(job.meta).every(key => ['request', 'grantId'].includes(key))) {
+    if (phase === 'submit') await manager.revokeStandingInvoiceRule(actor, artifactId, grantId, refresh)
+    else await manager.confirmStandingInvoiceRuleRevocation(actor, artifactId, grantId)
+    await refresh()
+    return {...link, results: [{communicationId: communication.id, revocation: {grantId, artifactId, revoked: true as const}}]}
+  }
   const invoice = await index.exactEntry(actor, artifactId)
   if (request.operation === invoiceGrantReadOperation && request.method === 'GET'
     && (cursor === undefined || (typeof cursor === 'string' && /^[A-Za-z0-9_-]{1,100}$/u.test(cursor)))

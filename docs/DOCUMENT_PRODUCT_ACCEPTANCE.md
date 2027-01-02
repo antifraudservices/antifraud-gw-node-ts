@@ -1453,9 +1453,33 @@ The ERPNext lab uses in-memory grants and synthetic identity resolution. A separ
 
 ### Authorize future invoices from a verified supplier
 
-The opt-in document Gateway can authorize one accounting installation to retrieve new invoices from the issuer of a verified invoice already in the source organization's index. The source requires a current workforce assignment, original read and disclosure management permissions, and the separate `document:disclose-future` scope. Send the registered accounting connection and expiration in Unix milliseconds to `POST /v1/document-index/invoices/{artifactId}/standing-disclosures`. The server derives the issuer from the checked invoice, limits the rule to 30 days and returns the rule ID.
+A source organization can authorize one accounting installation to retrieve
+new invoices from the issuer of a verified invoice already in its index.
+Creation requires an active workforce assignment, read and disclosure
+management permissions, and the separate `document:disclose-future` scope.
+The portal BFF uses its enrolled SDK custody to submit and retrieve the
+job at `POST /v1/didcomm/communications` and
+`POST /v1/didcomm/communications/_result`. The browser receives the issuer,
+expiration and approved accounting connection for the selected invoice.
 
-After authorized supplier issuance, the Gateway binds the signed PDF and XML together if both versions joined the recipient's invoice index after authorization. Accounting discovery shows the pair only after current verification confirms both originals and any required recipient acceptance. Existing invoices and other suppliers require separate authorization. The source can recover active rules via `GET /v1/document-index/invoices/{artifactId}/standing-disclosures` and revoke one via `DELETE /v1/document-index/invoices/{artifactId}/standing-disclosures/{ruleId}`. Management uses the historical protected issuer binding, so a failed live verification of the reference invoice does not prevent withdrawal. Withdrawing the rule at `DELETE /v1/document-disclosures/{id}` closes future reads on both originals even for the previously authorized connection. Both portal candidates use the same shared management screen and server adapter. The browser evidence below covers the local candidate. The published dependency pins and live enrollment have separate acceptance gates.
+The encrypted Communication carries one `InvoiceIndex` operation with the
+seed invoice's exact artifact ID. Use `create-standing-invoice-grant` with
+the approved recipient reference and expiry in Unix milliseconds,
+`list-standing-invoice-grants` to recover current rules for the seed, and
+`revoke-standing-invoice-grant` with the specific rule ID to withdraw it.
+The Gateway derives the issuer from the verified seed and caps the rule
+at 30 days. An exact signed job replay recovers the same rule after
+checking the original authorization and current recipient. A historical
+protected issuer binding supports listing and withdrawal even when the
+seed proof can no longer be verified. The previous direct HTTP endpoints
+for these rules are retired.
+
+After authorized supplier issuance, the Gateway binds the signed PDF and
+XML together if both versions joined the recipient's invoice index after
+authorization. Accounting discovery presents the pair after verifying both
+originals and required recipient acceptance. Existing invoices and other
+suppliers require separate authorization. Withdrawing the rule closes
+future reads on both originals for the previously authorized connection.
 
 At the end of accounting discovery, the Gateway reads the eligible grants
 and their standing rules together from protected storage. A withdrawn
@@ -1466,6 +1490,22 @@ installation session after the final proof lookup and check persisted
 withdrawal before returning the result. Both browser portals withdrew
 the standing rule while the same ERP installation's discovery waited
 for its final Firestore read. The request returned neither representation.
+
+The registered management run used the Personal and Professional browsers
+with the packed Node SDK candidate and an isolated Firestore-backed SOS
+Vault. Both browsers authorized and withdrew a rule against the signed
+seed invoice. A separate Vault client read back each decision. The Gateway
+also refused the former direct routes and a direct general disclosure
+withdrawal of a standing rule. Exact replay returned the same rule, and a
+restarted Gateway reopened it from the Vault. Another profile could neither discover nor revoke it.
+Retiring the seed issuer trust left the authorized historical withdrawal
+available through the encrypted request. The suite passed seven tests
+without skips.
+
+Repeat with `ANTIFRAUD_TEST_STANDING_PERSONAL_ROOT` and
+`ANTIFRAUD_TEST_STANDING_PROFESSIONAL_ROOT` pointing to isolated portal
+checkouts containing the same packed SDK candidate. Use the shared
+Vault fixture and provide `ANTIFRAUD_TEST_PLAYWRIGHT_MODULE`.
 
 ## Private invoice index
 
