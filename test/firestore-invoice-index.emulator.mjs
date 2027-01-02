@@ -284,7 +284,7 @@ test('the two local Test Network-shaped profiles retain separate exact invoice r
       },
     },
   }
-  const authority = gateway.createDocumentAuthorityRuntime({
+  const runtimeOptions = {
     async configure(network, persistence) {
       assert.equal(network, 'local-network')
       assert.equal(persistence.documentFirestore.databaseId, databaseIds[persistence.documentIndexProfile])
@@ -295,7 +295,8 @@ test('the two local Test Network-shaped profiles retain separate exact invoice r
       assert.ok(persistence)
       return openConfiguredVault(persistence)
     },
-  })
+  }
+  const authority = gateway.createDocumentAuthorityRuntime(runtimeOptions)
   const authorityDirectory = await mkdtemp(join(tmpdir(), 'antifraud-document-authority-'))
   const authorityModule = join(authorityDirectory, 'index.mjs')
   const authorityReference = Symbol.for('test-document-authority:' + randomUUID())
@@ -534,6 +535,70 @@ test('the two local Test Network-shaped profiles retain separate exact invoice r
   assert.deepEqual(await reopened.source.invoiceIndexRepository.list({...scope, tenantId: 'different-tenant'}), {entries: []})
   await assert.rejects(reopened.source.artifacts.forTenant('different-tenant').get(artifactId, scope.organizationReference),
     gateway.ConfidentialArtifactMissingError)
+  const sealedRequests = new Map()
+  const hostedSessionFixture = process.env.ANTIFRAUD_TEST_SOS_FIRESTORE_PORTAL_VAULT_MODULE
+  if (hostedSessionFixture) {
+    await t.test('a hosted portal session authorizes exact encrypted PostgreSQL originals across independent Firestore Vault clients', async child => {
+      assert.ok(postgresFixture && isAbsolute(hostedSessionFixture))
+      const {openPortalVault} = await import(pathToFileURL(hostedSessionFixture).href)
+      const sessionKeys = {encryptionKey: randomBytes(32), indexKey: randomBytes(32)}
+      const login = {...binding, tokenId: 'hosted-portal-session'}
+      const session = {clientId: login.clientId, subject: login.subject, sessionReference: 'exact-hosted-session', identity: actor,
+        scopes: ['document:read-own'], expiresAt: Math.floor(Date.now() / 1000) + 240}
+      const sessionAuthority = {
+        async verifyBrowserSession(cookie, clientId) {
+          if (cookie === 'browser=authorized' && clientId === session.clientId) return session
+        },
+        async authorizeSession(current) {return current.subject === session.subject},
+        async authorizeWithdrawal() {return false},
+      }
+      const hosted = gateway.createDocumentAuthorityRuntime({
+        ...runtimeOptions,
+        async configure(network, profile) {
+          const configuration = await runtimeOptions.configure(network, profile)
+          return {...configuration, authority: {...configuration.authority, portalSourceSessions: sessionAuthority}}
+        },
+        async openPortalSessionStorage(storage, host) {
+          return {vault: openPortalVault(storage.client, host), keys: sessionKeys}
+        },
+      })
+      globalThis[authorityReference] = hosted.createDocumentServiceSource
+      // Import a unique entry so the currently selected private source is read again.
+      const modulePath = join(authorityDirectory, 'hosted.mjs')
+      await writeFile(modulePath, 'export const createDocumentServiceSource = globalThis[Symbol.for('
+        + JSON.stringify(Symbol.keyFor(authorityReference)) + ')]\n', {mode: 0o600})
+      child.after(() => {globalThis[authorityReference] = authority.createDocumentServiceSource})
+      const portalVault = openPortalVault(writer.client, personal.vaultScope)
+      const browserSessions = gateway.createVaultDocumentPortalSourceSessions(portalVault, personal.vaultScope, sessionKeys, sessionAuthority)
+      assert.equal(await browserSessions.admit(session), true)
+      const reopenedAuthority = await hosted.openProfile('local-network', personal)
+      try {
+        assert.ok(await reopenedAuthority.enrollment.portalSourceSessions.resolveSession('browser=authorized', login.clientId))
+        assert.equal(await reopenedAuthority.enrollment.admissions.admitPortalSource({
+          binding: login, identity: actor, expiresAt: Math.floor(Date.now() / 1000) + 180, sessionReference: session.sessionReference,
+        }), true)
+        assert.ok(await reopenedAuthority.enrollment.communications.change({
+          selection: {binding: login, principal: {kind: 'source', actor}}, custodyReference: 'registered-source-custody',
+          expectedRevision: null, decisionReference: 'approved:communication',
+        }))
+      } finally {
+        await reopenedAuthority.source.close()
+      }
+      const credential = accessToken(login, session.scopes)
+      const read = origin => exchangeCommand(origin, {type: 'InvoiceIndex', id: artifactId,
+        meta: {request: {operation: 'read-indexed-invoice-original', method: 'GET'}, offset: 0}}, {token: credential})
+      await withRuntime('personal', async origin => {
+        const reply = await read(origin)
+        assert.equal(reply.status, 200)
+        assert.deepEqual(Buffer.from(reply.attachments[0].data.base64, 'base64url'), bytes)
+      }, modulePath)
+      await withRuntime('professional', async origin => assert.deepEqual(await read(origin), {status: 404}), modulePath)
+      assert.equal((await vaultFor(reader).listContainersInSection(personal.vaultScope + '__documents',
+        'document_portal_source_sessions')).length, 0)
+      assert.equal(await browserSessions.endSession(login.clientId, session), true)
+      await withRuntime('personal', async origin => assert.deepEqual(await read(origin), {status: 404}), modulePath)
+    })
+  }
   const keyId = signing.publicJWKey.kid
   const admission = {
     scope, issuerReference, keyId, operation: 'activate', decisionReference: 'approved:activate', expectedRevision: null,
@@ -570,12 +635,11 @@ test('the two local Test Network-shaped profiles retain separate exact invoice r
   }
   const token = accessToken(binding, ['invoice:settlement:read', 'invoice:settlement:record', 'document:read-own', 'document:disclose'])
   const issuerToken = accessToken(issuerBinding, issuerActor.capabilities)
-  const sealedRequests = new Map()
-  async function withRuntime(profile, run) {
+  async function withRuntime(profile, run, sourceModule = authorityModule) {
     const runtime = await gateway.createConfiguredAntifraudServer({
       ...environment, ANTIFRAUD_NETWORK_KIND: 'local-network', HOST_STORAGE_SCOPE: 'document-' + profile,
       ANTIFRAUD_DOCUMENT_INDEX_PROFILE: profile,
-      ANTIFRAUD_DOCUMENT_SOURCE_MODULE: authorityModule,
+      ANTIFRAUD_DOCUMENT_SOURCE_MODULE: sourceModule,
       ANTIFRAUD_DOCUMENT_FIRESTORE_PROJECT_ID: projectId, ANTIFRAUD_DOCUMENT_FIRESTORE_DATABASE_ID: databaseIds[profile],
     })
     try {

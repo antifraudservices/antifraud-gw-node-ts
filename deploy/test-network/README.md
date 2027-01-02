@@ -382,13 +382,47 @@ Communication custody in the deployment's trusted authority.
 directory to the browser enrollment and protected session records in the
 Vault. In both Next BFFs, the private session module exports its exchange
 and end handlers. It passes `portalSourceSessionAuthority` as
-`authority.portalSourceSessions` to the document Gateway source. Open the
-same profile's authorized Vault scope with its protection keys in both
-processes. Personal and Professional use separate host scopes. The Gateway
-independently reopens the original admission and checks the current assignment
+`authority.portalSourceSessions` to the document Gateway source.
+
+When a Firebase-hosted BFF and a Gateway on OVH need to share browser
+enrollment, the private Gateway module can supply
+`openPortalSessionStorage(storage, vaultScope)` to
+`createDocumentAuthorityRuntime`. Open the shared SOS Firestore Vault with
+the provided `storage.client` and exact `vaultScope`. Return the repository
+as `vault` with the portal session protection `keys`. The BFF opens its own
+Vault client for the same named database and host scope and uses the same
+session keys in `createVaultFirebaseDocumentPortalSessions`. Configure
+independent named databases and keys for Personal and Professional.
+The BFF only needs the keys for sessions and its assignment authority.
+The Gateway can keep invoices and their originals in its PostgreSQL Vault.
+If the private module omits the separate adapter, the Gateway continues
+to open sessions through its document Vault.
+
+```js
+// Add this to the document authority options for the hosted portal profile.
+async openPortalSessionStorage({client}, vaultScope) {
+  return {
+    vault: new FirestoreVaultRepository(client, vaultScope),
+    keys: await readReviewedPortalSessionKeys(vaultScope),
+  }
+}
+```
+
+Import `FirestoreVaultRepository` from the reviewed SOS Vault bundle.
+The private authority supplies `readReviewedPortalSessionKeys` from its
+approved session key custody.
+
+The Gateway independently reopens the original admission and checks the current assignment
 revision before issuing a token or serving an invoice. Configure the trusted
 operator verifier, managed source issuer and registered encrypted
 Communication custody separately for each portal.
+
+For local acceptance with the shared SOS Firestore Vault, set
+`ANTIFRAUD_TEST_SOS_FIRESTORE_PORTAL_VAULT_MODULE` to an absolute fixture
+entry exporting `openPortalVault(client, vaultScope)`. Use it with the
+PostgreSQL document fixture in the configured Gateway test. Run the
+Firebase portal-session emulator test with the Firestore fixture alone
+to exercise sign-in and sign-out through both BFFs.
 
 Both backends check the session expiration on read. PostgreSQL needs an
 operator-approved expiry cleanup policy for the three protected session

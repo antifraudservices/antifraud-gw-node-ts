@@ -450,6 +450,14 @@ Communication jobs and offline export publications and parts.
 The repository must support transactional writes across declared documents
 and ordered cursor reads over protected search attributes. The readiness
 probe checks both the Vault and the named Firestore connection.
+For a hosted portal whose BFF and Gateway use different infrastructure,
+the private authority may select the shared SOS Firestore Vault for
+browser session references. The Gateway opens that adapter with the
+profile's own named database and host scope. The portal opens its own
+client for the same session records and uses dedicated session protection
+keys. The Gateway still reads the exact document originals and applies
+its authorization policy through the configured document Vault. Scope,
+assignment checks and session withdrawal apply on every access.
 Temporary offline exports use the SOS Vault's declared transactions for
 protected part batches and the conditional publication. The storage address
 remains bound to the configured host and the encrypted publication to the

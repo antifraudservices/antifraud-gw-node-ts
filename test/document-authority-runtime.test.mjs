@@ -1,4 +1,4 @@
-// Flow contract: 1. Open a configured private authority for a named document profile. 2. Refuse the wrong network or an incomplete named storage binding before opening the Vault. 3. Close the single owned Vault when assembly fails before the runtime can receive traffic.
+// Flow contract: 1. Open a configured private authority for a named document profile. 2. Refuse the wrong network or an incomplete named storage binding before opening the Vault. 3. Pass the exact named database and host scope to an explicitly selected portal session adapter. 4. Close owned storage if assembly fails before the runtime can receive traffic.
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {createDocumentAuthorityRuntime, resolveGatewayPersistenceProfile} from '../dist/index.js'
@@ -34,5 +34,24 @@ test('the private authority closes its owned Vault after a failed source assembl
     },
   })
   await assert.rejects(runtime.createDocumentServiceSource('test-network', persistence), /configured invoice Vault/u)
+  assert.equal(closes, 1)
+})
+
+test('the hosted session adapter receives only the configured Firestore client and host scope', async () => {
+  const initializationFailure = new Error('portal session storage unavailable')
+  let closes = 0
+  const runtime = createDocumentAuthorityRuntime({
+    async configure() {return {}},
+    async openInvoiceVault() {
+      return {repository: {}, async close() {closes++}}
+    },
+    async openPortalSessionStorage(storage, scope) {
+      assert.deepEqual(storage.target, persistence.documentFirestore)
+      assert.equal(storage.client.databaseId, 'personal-documents')
+      assert.equal(scope, persistence.vaultScope)
+      throw initializationFailure
+    },
+  })
+  await assert.rejects(runtime.createDocumentServiceSource('test-network', persistence), error => error === initializationFailure)
   assert.equal(closes, 1)
 })

@@ -3,7 +3,7 @@
 // 2. Construct a new portal/Gateway instance and resolve both browser session and admission without shared process state.
 // 3. Withdraw and reapprove through the independent operator, then verify the original session stays denied.
 // 4. End a newly enrolled session through the independent instance and reject its old admission.
-// 5. With PostgreSQL, each portal uses the SOS Vault for cookie bindings and sessions. A new process
+// 5. With PostgreSQL or a named Firestore database, each portal uses the SOS Vault for cookie bindings and sessions. A new process
 // reads the same Vault, an independent host remains isolated and the superseded direct collections stay empty.
 // Session start and end cross each Next BFF's normal server handler before the Vault-backed authority.
 import assert from 'node:assert/strict'
@@ -30,12 +30,15 @@ async function readInIndependentProcess(config, cookie, admission) {
     const {initializeApp,deleteApp} = loadAdmin('firebase-admin/app')
     const {getAuth} = loadAdmin('firebase-admin/auth')
     const gateway = await import(moduleUrl)
-    const firestore = new Firestore({projectId:config.projectId})
+    const firestore = new Firestore({projectId:config.projectId,databaseId:config.databaseId})
     const app = initializeApp({projectId:config.projectId})
     const keys = {encryptionKey:new Uint8Array(config.keys.encryptionKey),indexKey:new Uint8Array(config.keys.indexKey)}
     let connection
     try {
-      if (config.vaultScope) {
+      if (config.databaseId) {
+        const {openPortalVault} = await import(pathToFileURL(process.env.ANTIFRAUD_TEST_SOS_FIRESTORE_PORTAL_VAULT_MODULE).href)
+        connection = {repository:openPortalVault(firestore,config.vaultScope)}
+      } else if (config.vaultScope) {
         const {openVault} = await import(pathToFileURL(process.env.ANTIFRAUD_TEST_SOS_POSTGRES_MODULE).href)
         connection = await openVault(process.env.ANTIFRAUD_TEST_POSTGRES_URL,config.vaultScope,config.schema)
       }
@@ -54,7 +57,7 @@ async function readInIndependentProcess(config, cookie, admission) {
       const admitted = await portalSourceSessions.confirmAdmission(admission)
       process.stdout.write(JSON.stringify({resolved:session?.sessionReference ?? null,admitted}))
     } finally {
-      await Promise.all([firestore.terminate(),deleteApp(app),connection?.close()])
+      await Promise.all([firestore.terminate(),deleteApp(app),connection?.close?.()])
     }
   `
   const child = spawn(process.execPath,['--input-type=module','-e',program],{stdio:['pipe','pipe','ignore']})
@@ -75,7 +78,9 @@ async function readInIndependentProcess(config, cookie, admission) {
 }
 
 const fixturePath = process.env.ANTIFRAUD_TEST_SOS_POSTGRES_MODULE
-const profiles = fixturePath ? ['personal','professional'] : ['professional']
+const hostedFixture = process.env.ANTIFRAUD_TEST_SOS_FIRESTORE_PORTAL_VAULT_MODULE
+assert.ok(!(fixturePath && hostedFixture), 'Select one Firebase session Vault adapter per run.')
+const profiles = fixturePath || hostedFixture ? ['personal','professional'] : ['professional']
 profiles.forEach(profile => test('recovers the '+profile+' Firebase cookie and assignment-revision bindings after a process restart', {timeout:30000}, async t => {
   const emulator = process.env.FIREBASE_AUTH_EMULATOR_HOST
   assert.match(emulator ?? '',/^127\.0\.0\.1:[0-9]+$/u)
@@ -84,10 +89,11 @@ profiles.forEach(profile => test('recovers the '+profile+' Firebase cookie and a
   const {initializeApp,deleteApp} = loadAdmin('firebase-admin/app')
   const {getAuth} = loadAdmin('firebase-admin/auth')
   const projectId = 'demo-gudi-auth'
+  const databaseId = hostedFixture ? profile + '-documents' : undefined
   const prefix = 'test_durable_portal_' + randomUUID().replaceAll('-','') + '_'
   const keys = {encryptionKey:randomBytes(32),indexKey:randomBytes(32)}
-  const firstDb = new Firestore({projectId})
-  const secondDb = new Firestore({projectId})
+  const firstDb = new Firestore({projectId,databaseId})
+  const secondDb = new Firestore({projectId,databaseId})
   const firstApp = initializeApp({projectId},randomUUID())
   const secondApp = initializeApp({projectId},randomUUID())
   t.after(async () => {await Promise.all([firstDb.terminate(),secondDb.terminate(),deleteApp(firstApp),deleteApp(secondApp)])})
@@ -104,7 +110,7 @@ profiles.forEach(profile => test('recovers the '+profile+' Firebase cookie and a
   const clientId = 'document-'+profile
   const portalOrigin = 'http://127.0.0.1:48980'
   const config = {projectId,clientId,portalOrigin,provider:'password',cookieName:'__Host-antifraud-documents',
-    allowLocalEmulator:true,sessionLifetimeSeconds:300,prefix,keys}
+    allowLocalEmulator:true,sessionLifetimeSeconds:300,prefix,keys,databaseId}
   const authority = {
     async authorizeChange(input) {return input.login.uid === uid && input.login.clientId === clientId},
     async verifyAssignment(input) {return input.uid === uid && input.clientId === clientId},
@@ -120,18 +126,27 @@ profiles.forEach(profile => test('recovers the '+profile+' Firebase cookie and a
     const {openVault} = await import(pathToFileURL(fixturePath).href)
     config.vaultScope = 'dev_test_document-'+profile
     config.schema = 'portal_session_'+randomUUID().replaceAll('-','')
-    connectVault = async scope => {
+    connectVault = async (_db, scope) => {
       const connection = await openVault(databaseUrl.href,scope,config.schema)
       connections.push(connection)
       return connection.repository
     }
     t.after(() => Promise.all(connections.map(connection => connection.close())))
+  } else if (hostedFixture) {
+    assert.ok(isAbsolute(hostedFixture))
+    const {openPortalVault} = await import(pathToFileURL(hostedFixture).href)
+    config.vaultScope = 'dev_test_document-'+profile+'-'+randomUUID().slice(0,8)
+    connectVault = async (db, scope) => {
+      const repository = openPortalVault(db,scope)
+      connections.push({repository})
+      return repository
+    }
   }
   const open = async (db, app, vaultScope = config.vaultScope) => {
     const settings = {...config,auth:getAuth(app),
       assignments:gateway.createFirestoreFirebaseDocumentAssignments(db,prefix,keys,authority)}
     return connectVault
-      ? gateway.createVaultFirebaseDocumentPortalSessions({...settings,vaultScope,vault:await connectVault(vaultScope)})
+      ? gateway.createVaultFirebaseDocumentPortalSessions({...settings,vaultScope,vault:await connectVault(db,vaultScope)})
       : gateway.createFirestoreFirebaseDocumentPortalSessions({...settings,firestore:db})
   }
   const first = await open(firstDb,firstApp)
