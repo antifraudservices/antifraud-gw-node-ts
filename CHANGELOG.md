@@ -4,6 +4,7 @@
 
 - Store fulfillment requests and detached receiver proofs in the configured Vault and read the same acceptance during invoice verification.
 - Require hosted fulfillment to use registered encrypted Communications for request, original review and proof submission.
+- Exercise supplier issuance, receiver download and signature, and invoice readback with both real portal browsers and the packed SDK.
 
 - Reject hosted agreement profiles that would expose direct signing, invitation or enabled offline export endpoints.
 
