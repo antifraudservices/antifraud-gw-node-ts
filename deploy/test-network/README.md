@@ -200,6 +200,19 @@ the recorded sequence against the original storage and verify exact readback
 from the target Vault. The Vault reads its own records only.
 [Shared Vault proof test](../../test/vault-agreement-proofs.integration.mjs)
 
+Set `invoiceCommunications.agreementSigning` only with the enrolled
+agreement signing client. It enables the registered encrypted review,
+original and submission commands and closes the direct signing endpoints.
+The logical reads and submission all use POST on the DIDComm transport.
+The original travels in bounded attachments. Result retrieval recomputes
+the exact review or checks the stored proof under current authorization.
+Invitation management and offline exports retain their existing contracts.
+The shared portal agreement handler accepts `agreementCommunication` from
+the trusted server-side session. Use the released SDK carrying that capability
+before activating the profile. The local composition accepts an absolute
+`ANTIFRAUD_TEST_REGISTERED_AGREEMENT_SDK` entry from an isolated packed
+candidate to verify the BFF against the configured Gateway.
+
 With a loopback Firestore emulator, set
 `ANTIFRAUD_TEST_SOS_FIRESTORE_VAULT_MODULE` to the absolute path of a local
 fixture that exports `openVault(target, host)`. The fixture creates a

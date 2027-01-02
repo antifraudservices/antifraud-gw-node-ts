@@ -1295,8 +1295,11 @@ and the independent signers could submit in reverse order. The restarted
 Gateway runtime recovered the predecessor payload. The host retained both
 exact proofs and rejected a replay under a withdrawn assignment or a token
 bound to the other profile. The direct Firestore proof collection stayed empty.
-This run used the existing private agreement endpoints. Registered encrypted
-Communication for agreements still requires separate acceptance.
+The configured PostgreSQL run also verified registered review, original read
+and ordered proof submission over encrypted Communication. It denied the
+direct signing endpoints while the registered profile was active and denied
+the registered job from another profile or after assignment withdrawal.
+Invitation management and offline downloads still use their existing routes.
 [Configured agreement acceptance](../test/firestore-invoice-index.emulator.mjs)
 
 Personal and Professional both use the shared agreement panel. The inbox

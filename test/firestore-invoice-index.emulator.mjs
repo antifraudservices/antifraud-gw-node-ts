@@ -5,6 +5,8 @@
 // The named runtime opens the selected SOS Vault repository for each profile and retains the named Firestore client for admissions. Originals, protected invoice metadata, issuance approvals and signature evidence use that Vault on every restart. Document grants and revocations are recoverable through the same Vault. The encrypted Communication queue admits concurrent work in the same Vault, fences expired leases and clears upload parts after committing a reply. The superseded direct collections stay empty.
 // A named runtime writes offline export publications and encrypted parts through its Vault, recovers exact bytes from another client and physically purges expired rows in that scope.
 // The contract signer reviews the exact original through the SDK. The ordered second signer must wait for the first signature. Independent signatures can arrive in either order. Reopen the configured Gateway between submissions, verify exact proof readback, and deny the same credential on the other profile and after assignment withdrawal.
+// In the registered agreement profile, review and signature submission use only the two encrypted POST endpoints. The former direct signing routes are closed.
+// With the packed SDK candidate, exercise the same registered review and proof through the shared production BFF handler and a current session signer.
 import assert from 'node:assert/strict'
 import {once} from 'node:events'
 import {createHash, generateKeyPairSync, randomBytes, randomUUID, sign} from 'node:crypto'
@@ -153,6 +155,7 @@ test('the two local Test Network-shaped profiles retain separate exact invoice r
   const insurerReference = 'insurer:synthetic'
   const agreementActors = new Map()
   const agreementKeys = new Map()
+  const agreementCustodies = new Map()
   const approvedAgreements = new Map()
   const invoiceSettlementAuthority = {
     async resolveAuthorizedInvoice(current, reference) {
@@ -253,6 +256,9 @@ test('the two local Test Network-shaped profiles retain separate exact invoice r
     communicationAuthority: {
       async authorizeChange(command) {return command.decisionReference === 'approved:communication'},
       async openCustody(selection, reference) {
+        if (selection.principal.kind === 'source' && reference === 'agreement-custody') {
+          return agreementCustodies.get(selection.binding.subject)?.enrollment
+        }
         if (selection.principal.kind === 'disclosed' && reference === 'registered-accounting-custody') {
           return accountingClients.get(selection.binding.subject)?.enrollment
         }
@@ -549,6 +555,7 @@ test('the two local Test Network-shaped profiles retain separate exact invoice r
   }
   const token = accessToken(binding, ['invoice:settlement:read', 'invoice:settlement:record', 'document:read-own', 'document:disclose'])
   const issuerToken = accessToken(issuerBinding, issuerActor.capabilities)
+  const sealedRequests = new Map()
   async function withRuntime(profile, run) {
     const runtime = await gateway.createConfiguredAntifraudServer({
       ...environment, ANTIFRAUD_NETWORK_KIND: 'local-network', HOST_STORAGE_SCOPE: 'document-' + profile,
@@ -575,10 +582,16 @@ test('the two local Test Network-shaped profiles retain separate exact invoice r
       child.after(() => key.secretKeyBytes.fill(0))
       agreementKeys.set(identity.assignmentReference, key.publicJWKey)
       agreementActors.set(identity.assignmentReference, assignment)
+      const custody = await enrollCustody(login)
+      agreementCustodies.set(login.subject, custody)
       assert.equal(await first.enrollment.admissions.admitSource({
         binding: login, identity, expiresAt: Math.floor(Date.now() / 1000) + 300,
       }), true)
-      return {identity, login, key}
+      assert.ok(await first.enrollment.communications.change({
+        selection: {binding: login, principal: {kind: 'source', actor: assignment}}, custodyReference: 'agreement-custody',
+        expectedRevision: null, decisionReference: 'approved:communication',
+      }))
+      return {identity, login, key, custody}
     }))
     const [firstSigner, secondSigner] = enrolledSigners
     const client = (origin, signer) => new AntifraudGatewayClient({baseUrl: origin, allowLocalTestEndpoint: true,
@@ -590,7 +603,7 @@ test('the two local Test Network-shaped profiles retain separate exact invoice r
         signer.key.secretKeyBytes, 'ML-DSA-65')
       return protectedHeader + '..' + Buffer.from(signature).toString('base64url')
     }
-    for (const policy of ['ordered', 'independent']) {
+    for (const policy of ['independent', 'ordered']) {
       const manifest = Buffer.from(encodeAgreementManifest({
         agreementReference: 'agreement:vault-' + policy, documentContentId: artifactId,
         signing: policy, requiredSigners: enrolledSigners.map(({identity}) => identity.organizationReference),
@@ -633,9 +646,118 @@ test('the two local Test Network-shaped profiles retain separate exact invoice r
         }
       })
     }
+    options.invoiceCommunications.agreementSigning = true
+    child.after(() => {delete options.invoiceCommunications.agreementSigning})
+    const manifest = Buffer.from(encodeAgreementManifest({
+      agreementReference: 'agreement:registered-signing', documentContentId: artifactId, signing: 'ordered',
+      requiredSigners: enrolledSigners.map(({identity}) => identity.organizationReference),
+    }))
+    const version = hash(manifest)
+    approvedAgreements.set(version, {manifestBytes: manifest, original: scope,
+      participants: enrolledSigners.map(({identity}) => identity)})
+    const agreementCommand = (origin, signer, operation, method, fields = {}, id) => exchangeCommand(origin, {
+      type: 'Agreement', id: version, meta: {request: {method, operation}, ...fields},
+    }, {token: accessToken(signer.login, ['agreement:sign']), custody: signer.custody.transport, id})
+    let firstProof
+    await withRuntime('personal', async origin => {
+      assert.equal((await agreementCommand(origin, secondSigner, 'prepare-agreement-signature', 'GET')).status, 409)
+      const draft = await agreementCommand(origin, firstSigner, 'prepare-agreement-signature', 'GET')
+      assert.equal(draft.status, 200)
+      assert.deepEqual(Buffer.from(draft.review.payload, 'base64'), manifest)
+      assert.equal(draft.review.documentContentId, artifactId)
+      const original = await agreementCommand(origin, firstSigner, 'read-agreement-signing-original', 'GET', {offset: 0})
+      assert.equal(original.status, 200)
+      const [part] = original.attachments
+      assert.deepEqual(Buffer.from(part.data.base64, 'base64url'), bytes)
+      assert.equal((await agreementCommand(origin, firstSigner, 'read-agreement-signing-original', 'GET',
+        {offset: 32768})).status, 400)
+      await assert.rejects(client(origin, firstSigner).prepareAgreementApproval(version), {status: 404})
+      firstProof = await makeProof(firstSigner, Buffer.from(draft.review.payload, 'base64'))
+      await assert.rejects(client(origin, firstSigner).submitAgreementProof(version, firstProof), {status: 404})
+      const id = randomUUID()
+      const accepted = await agreementCommand(origin, firstSigner, 'submit-agreement-signature', 'POST', {proof: firstProof}, id)
+      assert.equal(accepted.receipt.signedCount, 1)
+      assert.deepEqual(await agreementCommand(origin, firstSigner, 'submit-agreement-signature', 'POST', {proof: firstProof}, id), accepted)
+    })
+    await withRuntime('professional', async origin => {
+      assert.equal((await agreementCommand(origin, secondSigner, 'prepare-agreement-signature', 'GET')).status, 404)
+    })
+    await withRuntime('personal', async origin => {
+      const draft = await agreementCommand(origin, secondSigner, 'prepare-agreement-signature', 'GET')
+      assert.equal(draft.status, 200)
+      assert.deepEqual(Buffer.from(draft.review.payload, 'base64'),
+        Buffer.from(buildDocumentCountersignaturePayload(manifest, firstProof)))
+      const proof = await makeProof(secondSigner, Buffer.from(draft.review.payload, 'base64'))
+      const id = randomUUID()
+      const accepted = await agreementCommand(origin, secondSigner, 'submit-agreement-signature', 'POST', {proof}, id)
+      assert.deepEqual(accepted.receipt, {manifestVersion: version, status: 'complete', signedCount: 2, requiredCount: 2})
+      const assignment = agreementActors.get(secondSigner.identity.assignmentReference)
+      agreementActors.set(secondSigner.identity.assignmentReference, undefined)
+      try {
+        assert.deepEqual(await agreementCommand(origin, secondSigner, 'submit-agreement-signature', 'POST', {proof}, id),
+          {status: 404})
+      } finally {
+        agreementActors.set(secondSigner.identity.assignmentReference, assignment)
+      }
+    })
+    const candidate = process.env.ANTIFRAUD_TEST_REGISTERED_AGREEMENT_SDK
+    if (candidate) {
+      assert.ok(isAbsolute(candidate))
+      const {createAgreementApprovalRoute} = await import(pathToFileURL(candidate).href)
+      const bffManifest = Buffer.from(encodeAgreementManifest({
+        agreementReference: 'agreement:registered-bff', documentContentId: artifactId, signing: 'ordered',
+        requiredSigners: enrolledSigners.map(({identity}) => identity.organizationReference),
+      }))
+      const bffVersion = hash(bffManifest)
+      approvedAgreements.set(bffVersion, {manifestBytes: bffManifest, original: scope,
+        participants: enrolledSigners.map(({identity}) => identity)})
+      const portal = 'https://portal.example.invalid'
+      await withRuntime('personal', async origin => {
+        let signings = 0
+        const requests = []
+        const handler = createAgreementApprovalRoute({
+          portalOrigin: portal, gatewayEndpoint: origin, allowLoopbackTest: true,
+          async resolveSession(cookie) {
+            if (cookie !== 'session=registered') return
+            return {
+              gatewayAccessToken: accessToken(firstSigner.login, ['agreement:sign']),
+              agreementCommunication: firstSigner.custody.transport,
+              async signReviewedAgreement(intent) {
+                signings++
+                assert.equal(intent.manifestVersion, bffVersion)
+                assert.deepEqual(Buffer.from(intent.payload), bffManifest)
+                return makeProof(firstSigner, intent.payload)
+              },
+            }
+          },
+          fetch(target, options) {
+            requests.push([options.method, new URL(target).pathname])
+            return fetch(target, options)
+          },
+        })
+        const endpoint = portal + '/api/documents/agreements'
+        const headers = {cookie: 'session=registered', 'sec-fetch-site': 'same-origin'}
+        const file = await handler(new Request(endpoint + '?version=' + bffVersion + '&original=1', {headers}))
+        assert.equal(file.status, 200)
+        assert.deepEqual(Buffer.from(await file.arrayBuffer()), bytes)
+        const review = await handler(new Request(endpoint + '?version=' + bffVersion, {headers}))
+        assert.equal(review.status, 200)
+        const {reviewBinding} = await review.json()
+        const submit = await handler(new Request(endpoint, {
+          method: 'POST', headers: {...headers, origin: portal, 'content-type': 'application/json'},
+          body: JSON.stringify({manifestVersion: bffVersion, reviewBinding}),
+        }))
+        assert.equal(submit.status, 200)
+        assert.deepEqual(await submit.json(), {
+          manifestVersion: bffVersion, status: 'awaiting-signatures', signedCount: 1, requiredCount: 2,
+        })
+        assert.equal(signings, 1)
+        assert.ok(requests.length > 5 && requests.every(([method, path]) => method === 'POST'
+          && /^\/v1\/didcomm\/communications(?:\/_result)?$/u.test(path)))
+      })
+    }
     assert.equal((await writer.client.collection(personal.collectionPrefix + 'agreement_proofs').get()).empty, true)
   })
-  const sealedRequests = new Map()
   async function exchangeCommand(origin, command, {token: selectedToken = token, custody = transport, id = randomUUID()} = {}) {
     const envelope = sealedRequests.get(id) ?? await custody.seal({id, thid: id, body: {
       data: [{id: 'invoice-command', type: 'Communication', relationships: {

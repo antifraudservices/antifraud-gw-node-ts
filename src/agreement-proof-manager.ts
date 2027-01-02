@@ -209,8 +209,22 @@ export class AgreementProofManager {
       originalBytes: context.originalBytes, signingPayload, keyId: current.key.kid!, signing: current.manifest.signing}
   }
 
-  async submit(
+  submit(
     actor: WorkforceActor, version: string, proof: string,
+    reauthenticate?: () => Promise<WorkforceActor | undefined>,
+  ) {
+    return this.#submit(actor, version, proof, false, reauthenticate)
+  }
+
+  confirmSubmission(
+    actor: WorkforceActor, version: string, proof: string,
+    reauthenticate?: () => Promise<WorkforceActor | undefined>,
+  ) {
+    return this.#submit(actor, version, proof, true, reauthenticate)
+  }
+
+  async #submit(
+    actor: WorkforceActor, version: string, proof: string, confirmationOnly: boolean,
     reauthenticate?: () => Promise<WorkforceActor | undefined>,
   ) {
     if (typeof proof !== 'string' || !proof || proof.length > 16384) throw new AgreementProofError('invalid')
@@ -224,6 +238,7 @@ export class AgreementProofManager {
       if (recorded?.proof !== proof) throw new AgreementProofError('conflict')
       return this.#receipt(current, version, current.records.length)
     }
+    if (confirmationOnly) throw new AgreementProofError('unavailable')
 
     try {
       const header = protectedHeader(proof)
