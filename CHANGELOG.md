@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Reconcile the payer's settlement amount and currency against the exact
+  issuer-signed UBL payable total before returning balances or obtaining
+  provider receipts. Preserve independent access to the signed invoice.
+
 - Record the Controller catalogue policy migration to the shared Vault, local Firestore evidence and the remaining hosted and host admission work.
 
 - Fail the OVH document Gateway preflight when a named enrollment Secret has no nonempty file. Report the Secret name without exposing credentials.

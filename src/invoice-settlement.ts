@@ -126,9 +126,9 @@ export function createInvoiceSettlements({index, receiptBindings, commitReceipt}
     const indexed = await evidence.invoiceIndexRepository.get(binding.owner, pdfArtifactId)
     if (indexed?.artifactId !== pdfArtifactId || indexed.mediaType !== 'application/pdf') return undefined
     const proof = await evidence.verification.checkForSettlement(binding.owner, pdfArtifactId, indexed.origin)
-    if (proof.status !== 'verified' || proof.representation !== 'invoice-pdf' ||
-      proof.invoiceReference !== binding.invoiceReference || proof.issuerReference !== binding.clinicReference ||
-      proof.manifestVersion !== binding.invoiceVersion) return undefined
+    if (!proof || proof.invoiceReference !== binding.invoiceReference || proof.issuerReference !== binding.clinicReference
+      || proof.manifestVersion !== binding.invoiceVersion || proof.payable.currency !== binding.currency
+      || proof.payable.amountMinor !== binding.invoiceTotalMinor) return undefined
     return binding
   }
 

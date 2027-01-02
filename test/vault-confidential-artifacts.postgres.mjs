@@ -192,7 +192,7 @@ test('persists exact originals and a protected, paginated invoice index through 
     async checkForSettlement(_owner, pdfArtifactId) {
       const [reference, version] = [...claimVersions].find(([, record]) => record.pdfArtifactId === pdfArtifactId)
       return {status: 'verified', representation: 'invoice-pdf', invoiceReference: reference,
-        issuerReference: clinicReference, manifestVersion: version.invoiceVersion}
+        issuerReference: clinicReference, manifestVersion: version.invoiceVersion, payable: {currency: 'USD', amountMinor: 1000}}
     },
   }}
   const payers = [peer, independent].map(vault =>
