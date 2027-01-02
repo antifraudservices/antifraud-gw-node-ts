@@ -867,9 +867,9 @@ enrollment and the packed shared data contract from `ea2a4ee`. The local
 registered-wallet fixture also retrieved the package over HTTPS with
 asynchronous encrypted POST requests. It verified exact reconstructed
 bytes, replayed the same ciphertext result, and denied unscoped tokens,
-a foreign wallet and reads after a correction. The Firestore gate also
-installed the packed Node SDK and exercised its same-origin BFF route over
-the same authenticated HTTPS exchange. It verified that the package
+a foreign wallet and reads after a correction. The Firestore and PostgreSQL
+gates also installed the packed Node SDK 0.17.0 candidate and exercised
+its same-origin BFF route over the authenticated HTTPS exchange. It verified that the package
 contained the issued bytes and checked that a fresh BFF request was denied
 after a correction. Run the integration with
 `ANTIFRAUD_TEST_EMPLOYMENT_SDK_ENTRY` set to the absolute path to the installed
