@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Record local SDK evidence for reviewed emergency PAS submission and keep portal and deployed acceptance separate from invoice adjudication.
+- Record local SDK and paired portal browser evidence for reviewed emergency PAS submission and one-use payer readback while the Gateway Task remains in progress.
 
 - Manage standing invoice authorizations through registered encrypted Communications. Recover the same protected rule on exact replay, preserve withdrawal after loss of seed proof, and retire direct standing-rule routes.
 
