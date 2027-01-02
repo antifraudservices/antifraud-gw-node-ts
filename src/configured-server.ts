@@ -589,6 +589,7 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
       fulfillmentSigning,
       agreementProofs: agreementProofManager,
       educationBooklets: network.networkKind === 'local-network' ? educationBookletManager : undefined,
+      registeredDocumentIndexOnly: network.networkKind === 'local-network' ? undefined : true,
       checkDocumentReadiness,
       resolveActor: auth.resolveActor, disclosures: {manager, authenticateRecipient: auth.authenticateRecipient},
     }))

@@ -829,6 +829,7 @@ type AntifraudGatewayHttpDependencies = {
   fulfillmentSigning?: FulfillmentSigningManager
   fulfillmentRequests?: FulfillmentRequestManager
   educationBooklets?: EducationBookletExportManager
+  registeredDocumentIndexOnly?: true
   checkDocumentReadiness?(): Promise<boolean>
   resolveActor: (bearerCredential: string) => Promise<WorkforceActor | undefined>
 }
@@ -854,6 +855,12 @@ async function handleGatewayRequest(
       response.setHeader('cache-control', 'no-store')
       const ready = await input.checkDocumentReadiness()
       writeJson(response, ready ? 200 : 503, {status: ready ? 'ok' : 'unavailable'})
+      return
+    }
+    if (input.registeredDocumentIndexOnly
+      && (url.pathname === '/v1/document-index' || url.pathname.startsWith('/v1/document-index/'))) {
+      response.setHeader('cache-control', 'no-store')
+      writeJson(response, 404, {error: 'Route not found.'})
       return
     }
     if (request.method === 'GET' && isPublicOrganizationCredentialRoute(url.pathname)) {
@@ -1568,8 +1575,9 @@ async function handleGatewayRequest(
         throw new GatewayRequestError('PDF verification is computed by the server.')
       }
       const parsed = parseConfidentialArtifactInput(body)
-      const invoiceIndex = parsed.classification === invoiceClassification ? input.invoiceIndex : undefined
-      if (invoiceIndex && input.invoiceCommunications?.servesInvoiceUploads) {
+      const isInvoice = parsed.classification === invoiceClassification
+      const invoiceIndex = isInvoice ? input.invoiceIndex : undefined
+      if (isInvoice && (input.registeredDocumentIndexOnly || (invoiceIndex && input.invoiceCommunications?.servesInvoiceUploads))) {
         response.setHeader('cache-control', 'no-store')
         throw new InvoiceIndexError('unavailable')
       }
