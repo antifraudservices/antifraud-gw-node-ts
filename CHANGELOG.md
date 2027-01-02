@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Record local Chromium evidence for the Personal and Professional document portal response headers.
+
 - Keep document grant withdrawals in an independent authority Vault. Check
   current withdrawals when reopening an older document snapshot, retrying
   a grant or applying a standing rule.
