@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Record the Controller catalogue policy migration to the shared Vault, local Firestore evidence and the remaining hosted and host admission work.
+
 - Fail the OVH document Gateway preflight when a named enrollment Secret has no nonempty file. Report the Secret name without exposing credentials.
 
 - Record the local PAS browser handoff through clinical settlement and both invoice browsers, the archived Stripe and ERPNext replay, and the current OVH readiness boundary.
