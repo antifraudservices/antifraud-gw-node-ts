@@ -831,15 +831,15 @@ allow the holder to present just the dates and organization when the
 verifier only needs that information. An employment contract and
 evidence of actual employment represent distinct facts.
 
-Historical issuance and verification need separate policy. The
-existing workforce wallet approval checks active employment. A future
-historical credential needs an issuer path for verified past
-relationships, independent of the person's current employment or
-clinical permissions. A genuine departure closes the period. A
-correction or revocation can change what a verifier accepts about
-the historical statement. Test a holder with two past employers and
-two devices, a replaced legal document, a revoked device key, and a
-corrected employment period before enabling a combined history view.
+Historical issuance and verification use a reviewed employment record.
+The separate workforce wallet approval checks active employment. The
+employment issuer accepts a verified past relationship independently of
+current employment or clinical permissions. A genuine departure closes
+the period. A correction or withdrawal prevents new offline exports for the
+old approval. An earlier status snapshot has its own signed validity
+window. Acceptance of the combined history across production employer and
+personal identity directories still requires verified multi-employer records,
+wallet rotation and legal document replacement.
 
 The shared verifier at `ea2a4ee` checked selected employment attestations
 from two synthetic employers using both ML-DSA-65 QR parts and a signed
@@ -848,9 +848,24 @@ altered dates, duplicate versions, a forged status signature, stale or
 revoked status, and two versions of the same employer relationship.
 An ended period retains its end date. An open period records the date
 the employer observed it. The shared verifier returns only the employer,
-period and verification timestamps. Portal issuance from authoritative
-employer records, authentic wallet retrieval, rendered and scanned
-annexes, and the cross-product employment journey remain open.
+period and verification timestamps.
+
+The Gateway's local employment export recovers the exact committed proof
+under the current employer, holder and device binding. It uses a separately
+pinned status authority to sign a time-bounded snapshot for that version,
+then checks the approval again before releasing the proof and PDF annex.
+It can recover an issued proof without the employer signing service. It
+refuses unsigned versions, a different wallet key, a superseded review or
+an expired snapshot.
+
+The shared SOS Firestore and PostgreSQL Vault adapters both reopened the
+issued proof and verified the status. The Firestore run rendered A4 and
+Letter annexes, decoded the two rasterized faces at 203 dpi and verified
+the employment facts in a process with network access denied. One face
+alone failed verification. Both runs used synthetic employer and wallet
+enrollment and the packed shared data contract from `ea2a4ee`. The
+cross-product portal issuance and authenticated wallet delivery, and
+physical print and camera acceptance, remain open.
 [Shared employment history contract](https://github.com/antifraudservices/antifraud-data-utils-ts/blob/ea2a4ee/README.md#employment-history-evidence)
 
 [JSON Web Key Thumbprint, RFC 7638](https://www.rfc-editor.org/rfc/rfc7638.html)

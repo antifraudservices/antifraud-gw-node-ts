@@ -75,34 +75,43 @@ export function createVaultReviewedEmploymentSource(
         || !Buffer.from(approved.attestation).equals(input.attestation)) throw new Error('The employment approval is unavailable.')
       return sign(input)
     },
-    async commitIfCurrent({request, approvalDigest, artifact}) {
-      if (!validRequest(request) || !approvalId.test(approvalDigest)) return undefined
-      const review = reviewAddress(request.relationshipReference)
-      const proofId = 'proof:' + approvalDigest
-      const proof = address(proofId)
-      return vault.transactVaultDocuments<Row, Awaited<ReturnType<ReviewedEmploymentSource['commitIfCurrent']>>>(
-        vaultName, [review, proof], async tx => {
-          const record = await read(tx.read(review), review.documentId)
-          const approved = prepareApprovedEmployment(request, resolve(request, record), encodeAttestation)
-          if (approved?.approvalDigest !== approvalDigest || artifact.version !== approved.version
-            || !Buffer.from(approved.attestation).equals(artifact.attestation)
-            || typeof artifact.detachedProof !== 'string' || artifact.detachedProof.length > 16384) return undefined
-          const saved = await read(tx.read(proof), proof.documentId)
-          if (saved) {
-            if (saved.kind !== 'proof' || saved.version !== approved.version || saved.approvalDigest !== approvalDigest
-              || !Buffer.from(approved.attestation).equals(Buffer.from(saved.attestation, 'base64'))) {
-              throw new Error('The protected employment proof has an invalid binding.')
-            }
-            return {version: saved.version, approvalDigest, attestation: approved.attestation, detachedProof: saved.detachedProof}
-          }
-          tx.write(proof, await seal({
-            kind: 'proof', id: proofId, version: artifact.version, approvalDigest,
-            attestation: Buffer.from(artifact.attestation).toString('base64'), detachedProof: artifact.detachedProof,
-          }, proof.documentId))
-          return {...artifact, approvalDigest}
-        },
-      )
+    async readCommittedIfCurrent({request, approvalDigest}) {
+      return transactProof(request, approvalDigest)
     },
+    async commitIfCurrent({request, approvalDigest, artifact}) {
+      return transactProof(request, approvalDigest, artifact)
+    },
+  }
+
+  async function transactProof(request: EmploymentIssuanceRequest, approvalDigest: string,
+    artifact?: Parameters<ReviewedEmploymentSource['commitIfCurrent']>[0]['artifact']) {
+    if (!validRequest(request) || !approvalId.test(approvalDigest)) return undefined
+    const review = reviewAddress(request.relationshipReference)
+    const proofId = 'proof:' + approvalDigest
+    const proof = address(proofId)
+    return vault.transactVaultDocuments<Row, Awaited<ReturnType<ReviewedEmploymentSource['commitIfCurrent']>>>(
+      vaultName, [review, proof], async tx => {
+        const record = await read(tx.read(review), review.documentId)
+        const approved = prepareApprovedEmployment(request, resolve(request, record), encodeAttestation)
+        if (approved?.approvalDigest !== approvalDigest || (artifact && (artifact.version !== approved.version
+          || !(artifact.attestation instanceof Uint8Array) || !Buffer.from(approved.attestation).equals(artifact.attestation)
+          || typeof artifact.detachedProof !== 'string' || artifact.detachedProof.length > 16384))) return undefined
+        const saved = await read(tx.read(proof), proof.documentId)
+        if (saved) {
+          if (saved.kind !== 'proof' || saved.version !== approved.version || saved.approvalDigest !== approvalDigest
+            || !Buffer.from(approved.attestation).equals(Buffer.from(saved.attestation, 'base64'))) {
+            throw new Error('The protected employment proof has an invalid binding.')
+          }
+          return {version: saved.version, approvalDigest, attestation: approved.attestation, detachedProof: saved.detachedProof}
+        }
+        if (!artifact) return undefined
+        tx.write(proof, await seal({
+          kind: 'proof', id: proofId, version: artifact.version, approvalDigest,
+          attestation: Buffer.from(artifact.attestation).toString('base64'), detachedProof: artifact.detachedProof,
+        }, proof.documentId))
+        return {...artifact, approvalDigest}
+      },
+    )
   }
 
   return {

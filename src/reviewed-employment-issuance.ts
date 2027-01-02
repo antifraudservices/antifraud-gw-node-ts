@@ -1,7 +1,9 @@
 import {createHash} from 'node:crypto'
 import {buildSha3_384EvidenceContentIdFromDigest, verifyDocumentProofSet} from 'antifraud-data-utils-ts'
-import {canonicalRequestDigest} from 'antifraud-data-utils-ts/clearing-house'
+import {decodeProtectedHeader} from 'jose'
+import {canonicalRequestDigest, verifyPinnedDetachedJws, type PinnedVerificationKey} from 'antifraud-data-utils-ts/clearing-house'
 import {encodePostQuantumDetachedProofQr, type ICryptography, type MldsaPublicJwk} from 'antifraud-data-utils-ts/cryptography'
+import {renderEmploymentProofAnnex, type ProofAnnexPaper} from './document-proof-annex.js'
 
 /** The caller supplies these bindings from enrolled issuer and wallet sessions. */
 export type EmploymentIssuanceRequest = Readonly<{
@@ -26,6 +28,26 @@ export type ReviewedEmployment = EmploymentIssuanceRequest & EmploymentClaims & 
 }>
 
 type EmploymentArtifact = Readonly<{version: string; attestation: Uint8Array; detachedProof: string}>
+type CommittedEmployment = EmploymentArtifact & Readonly<{approvalDigest: string}>
+type EmploymentApproval = Readonly<{request: EmploymentIssuanceRequest; approvalDigest: string}>
+type EmploymentStatusClaims = Readonly<{
+  scope: string
+  issuerReference: string
+  key: MldsaPublicJwk & {kid: string}
+  status: 'active'
+  revision: number
+  issuedAt: number
+  validUntil: number
+}>
+
+export type EmploymentOfflineStatusAuthority = Readonly<{
+  scope: string
+  key: PinnedVerificationKey & {kid: string}
+  validForMs: number
+  encodeStatus(version: string, claims: EmploymentStatusClaims): Uint8Array
+  signStatus(bytes: Uint8Array): Promise<string>
+  now?(): number
+}>
 
 export interface ReviewedEmploymentSource {
   /** Resolve the same employer, historical relationship, holder and current wallet enrollment. */
@@ -36,12 +58,10 @@ export interface ReviewedEmploymentSource {
     signingKeyId: string
     attestation: Uint8Array
   }>): Promise<string>
+  /** Read the previously committed proof only while the exact approval remains current. */
+  readCommittedIfCurrent(approval: EmploymentApproval): Promise<CommittedEmployment | undefined>
   /** Atomically check this approval and retain or recover the exact proof for this approved version. */
-  commitIfCurrent(input: Readonly<{
-    request: EmploymentIssuanceRequest
-    approvalDigest: string
-    artifact: EmploymentArtifact
-  }>): Promise<(EmploymentArtifact & Readonly<{approvalDigest: string}>) | undefined>
+  commitIfCurrent(input: EmploymentApproval & Readonly<{artifact: EmploymentArtifact}>): Promise<CommittedEmployment | undefined>
 }
 
 const forbiddenReferenceCharacters = /[\s\p{Cc}]/u
@@ -72,14 +92,21 @@ export function prepareApprovedEmployment(
   const approvalDigest = canonicalRequestDigest({
     request, revision: review.revision, authorizationReference: review.authorizationReference, key, version,
   })
-  return {key, version, attestation, approvalDigest}
+  return {key, version, attestation, approvalDigest, revision: review.revision, observedOn}
 }
 
 export function createReviewedEmploymentIssuer(
   authority: ReviewedEmploymentSource,
   encodeAttestation: (claims: EmploymentClaims) => Uint8Array,
   cryptography: ICryptography,
+  offlineStatus?: EmploymentOfflineStatusAuthority,
 ) {
+  const statusKey = offlineStatus && structuredClone(offlineStatus.key)
+  if (offlineStatus && (!isReference(offlineStatus.scope) || !isReference(statusKey?.kid)
+    || !Number.isSafeInteger(offlineStatus.validForMs) || offlineStatus.validForMs <= 0)) {
+    throw new TypeError('Employment offline status requires a governed scope, trust key and lifetime.')
+  }
+
   async function resolve(request: EmploymentIssuanceRequest) {
     return prepareApprovedEmployment(request, await authority.readAuthorizedReview(request), encodeAttestation)
   }
@@ -95,27 +122,78 @@ export function createReviewedEmploymentIssuer(
     }
   }
 
+  async function confirmProof(request: EmploymentIssuanceRequest, approved: NonNullable<Awaited<ReturnType<typeof resolve>>>,
+    committed: CommittedEmployment | undefined) {
+    const {version, attestation, approvalDigest, key} = approved
+    if (committed?.version !== version || committed.approvalDigest !== approvalDigest
+      || !(committed.attestation instanceof Uint8Array) || !Buffer.from(attestation).equals(committed.attestation)) return undefined
+    const {detachedProof} = committed
+    if (await verify(attestation, detachedProof, key) && (await resolve(request))?.approvalDigest === approvalDigest) return detachedProof
+  }
+
+  async function openRequest(input: EmploymentIssuanceRequest) {
+    const {issuerReference, subjectReference, relationshipReference, holderKeyId} = input
+    if (![issuerReference, subjectReference, relationshipReference, holderKeyId].every(value => isReference(value))) return undefined
+    const request = Object.freeze({issuerReference, subjectReference, relationshipReference, holderKeyId})
+    const approved = await resolve(request)
+    if (approved) return {request, approved}
+  }
+
   return {
-    async issue({issuerReference, subjectReference, relationshipReference, holderKeyId}: EmploymentIssuanceRequest) {
-      if (![issuerReference, subjectReference, relationshipReference, holderKeyId].every(value => isReference(value))) return undefined
-      const request = Object.freeze({issuerReference, subjectReference, relationshipReference, holderKeyId})
-      const approved = await resolve(request)
-      if (!approved) return undefined
+    async issue(input: EmploymentIssuanceRequest) {
+      const current = await openRequest(input)
+      if (!current) return undefined
+      const {request, approved} = current
       const {key, version, attestation, approvalDigest} = approved
-      const detachedProof = await authority.signApprovedEmployment({
-        request, approvalDigest, signingKeyId: key.kid, attestation: new Uint8Array(attestation),
-      })
-      if (!await verify(attestation, detachedProof, key) || (await resolve(request))?.approvalDigest !== approvalDigest) return undefined
-      const committed = await authority.commitIfCurrent({
-        request, approvalDigest, artifact: {version, attestation: new Uint8Array(attestation), detachedProof},
-      })
-      if (committed?.version !== version || committed.approvalDigest !== approvalDigest
-        || !(committed.attestation instanceof Uint8Array) || !Buffer.from(attestation).equals(committed.attestation)) return undefined
-      const retainedProof = committed.detachedProof
-      if (!await verify(attestation, retainedProof, key) || (await resolve(request))?.approvalDigest !== approvalDigest) {
+      let committed = await authority.readCommittedIfCurrent({request, approvalDigest})
+      if (!committed) {
+        const detachedProof = await authority.signApprovedEmployment({
+          request, approvalDigest, signingKeyId: key.kid, attestation: new Uint8Array(attestation),
+        })
+        if (!await verify(attestation, detachedProof, key) || (await resolve(request))?.approvalDigest !== approvalDigest) return undefined
+        committed = await authority.commitIfCurrent({
+          request, approvalDigest, artifact: {version, attestation: new Uint8Array(attestation), detachedProof},
+        })
+      }
+      const proof = await confirmProof(request, approved, committed)
+      if (proof) return {version, attestation, qrParts: encodePostQuantumDetachedProofQr(proof)}
+    },
+
+    async exportOffline(input: EmploymentIssuanceRequest, version: string, paper: ProofAnnexPaper = 'a4') {
+      if (!offlineStatus || !statusKey || (paper !== 'a4' && paper !== 'letter')) return undefined
+      const current = await openRequest(input)
+      if (!current || current.approved.version !== version) return undefined
+      const {request, approved} = current
+      const revision = Number(approved.revision)
+      if (!Number.isSafeInteger(revision) || revision < 1 || String(revision) !== approved.revision) return undefined
+      const {approvalDigest, attestation, key} = approved
+      const committed = await authority.readCommittedIfCurrent({request, approvalDigest})
+      const retainedProof = await confirmProof(request, approved, committed)
+      if (!retainedProof) return undefined
+      const now = offlineStatus.now ?? Date.now
+      const issuedAt = now()
+      const validUntil = issuedAt + offlineStatus.validForMs
+      if (!Number.isSafeInteger(issuedAt) || issuedAt < 0 || !Number.isSafeInteger(validUntil)
+        || Date.parse(approved.observedOn) > issuedAt) return undefined
+
+      const {scope} = offlineStatus
+      const claims: EmploymentStatusClaims = {scope, issuerReference: request.issuerReference, key: {...key},
+        status: 'active', revision, issuedAt, validUntil}
+      try {
+        const bytes = new Uint8Array(offlineStatus.encodeStatus(version, claims))
+        if (!bytes.length || bytes.length > 16384) return undefined
+        const proof = await offlineStatus.signStatus(new Uint8Array(bytes))
+        if (typeof proof !== 'string' || proof.length > 16384 || decodeProtectedHeader(proof).kid !== statusKey.kid) return undefined
+        await verifyPinnedDetachedJws(bytes, proof, statusKey, cryptography)
+        const qrParts = encodePostQuantumDetachedProofQr(retainedProof)
+        const annex = await renderEmploymentProofAnnex(version, qrParts, paper)
+        if ((await resolve(request))?.approvalDigest !== approvalDigest) return undefined
+        const finishedAt = now()
+        if (!Number.isSafeInteger(finishedAt) || finishedAt < issuedAt || finishedAt >= validUntil) return undefined
+        return {version, attestation, qrParts, snapshot: {bytes, proof}, annex}
+      } catch {
         return undefined
       }
-      return {version, attestation, qrParts: encodePostQuantumDetachedProofQr(retainedProof)}
     },
   }
 }
