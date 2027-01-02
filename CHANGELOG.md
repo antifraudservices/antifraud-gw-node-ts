@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Cover the registered Personal browser download of employer evidence and its printable annex.
+
 - Record local Chromium evidence for the Personal and Professional document portal response headers.
 
 - Keep document grant withdrawals in an independent authority Vault. Check

@@ -10,12 +10,15 @@
 //    Reject an unapproved wallet and cached replies or chunks after withdrawal.
 // 8. With the exact Node SDK package installed, retrieve and verify the package
 //    through its same-origin Personal BFF, then deny a fresh request after correction.
+// 9. In the real Personal portal, download the Letter annex and signed package
+//    over the same registered POST transport. A foreign wallet cannot download.
 import assert from 'node:assert/strict'
 import {createHash, generateKeyPairSync, randomBytes, randomUUID, sign as signJwt} from 'node:crypto'
 import {execFileSync, spawnSync} from 'node:child_process'
 import {mkdtemp, readFile, rm, writeFile} from 'node:fs/promises'
 import {once} from 'node:events'
 import {createServer, request as httpsRequest} from 'node:https'
+import {createServer as createHttpServer} from 'node:http'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import test from 'node:test'
@@ -25,6 +28,7 @@ import {CryptographyService} from 'antifraud-data-utils-ts/cryptography'
 import * as gateway from '../dist/index.js'
 import {prepareApprovedEmployment} from '../dist/reviewed-employment-issuance.js'
 import {createHealthInvoiceCustody} from './helpers/registered-health-invoice-custody.mjs'
+import {withRegisteredDocumentPortal} from './helpers/registered-document-portal-browser.mjs'
 import {EncryptedInvoiceCommunicationExchange} from '../dist/encrypted-invoice-communication-exchange.js'
 import {createInvoiceOfflineExports, offlineExportChunkSize} from '../dist/invoice-offline-exports.js'
 import {createVaultOfflineExportDocuments} from '../dist/vault-invoice-offline-exports.js'
@@ -282,8 +286,8 @@ async function exerciseRegisteredDelivery(t, {vault, hostScope, keys, crypto, is
   execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=127.0.0.1',
     '-addext', 'subjectAltName=IP:127.0.0.1', '-keyout', key, '-out', cert], {stdio: 'ignore'})
   const ca = await readFile(cert)
-  const server = createServer({cert: ca, key: await readFile(key)},
-    gateway.createAntifraudGatewayHttpHandler({invoiceCommunications: exchange, resolveActor: auth.resolveActor}))
+  const handler = gateway.createAntifraudGatewayHttpHandler({invoiceCommunications: exchange, resolveActor: auth.resolveActor})
+  const server = createServer({cert: ca, key: await readFile(key)}, handler)
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   t.after(() => new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve())))
@@ -354,7 +358,7 @@ async function exerciseRegisteredDelivery(t, {vault, hostScope, keys, crypto, is
     const gatewayEndpoint = 'https://127.0.0.1:' + server.address().port
     const route = createEmploymentEvidenceRoute({portalOrigin, gatewayEndpoint,
       async resolveSession(cookie) {if (cookie === 'session=holder') return {gatewayAccessToken: access}},
-      async resolveCommunication(cookie) {if (cookie === 'session=holder') return wallet.transport},
+      async resolveCommunication(cookie, credential) {if (cookie === 'session=holder' && credential === access) return wallet.transport},
       async fetch(input, init) {
         const url = new URL(input)
         assert.equal(url.origin, gatewayEndpoint)
@@ -378,6 +382,48 @@ async function exerciseRegisteredDelivery(t, {vault, hostScope, keys, crypto, is
     assert.equal((await verify({attestation: Buffer.from(bundle.attestation, 'base64'), qrParts: bundle.qrParts,
       snapshot: {bytes: Buffer.from(bundle.snapshot.bytes, 'base64'), proof: bundle.snapshot.proof}},
     Date.parse('2027-01-02T12:00:00Z'))).status, 'verified')
+  }
+  const portalRoot = process.env.ANTIFRAUD_TEST_EMPLOYMENT_PORTAL_ROOT
+  if (portalRoot) {
+    const playwrightModule = process.env.ANTIFRAUD_TEST_PLAYWRIGHT_MODULE
+    assert.ok(playwrightModule, 'Set the Playwright entry point for the registered browser journey.')
+    const localGateway = createHttpServer(handler).listen(0, '127.0.0.1')
+    await once(localGateway, 'listening')
+    try {
+      const fixture = {playwrightModule, gateway: 'http://127.0.0.1:' + localGateway.address().port, actors: {
+        holder: {credential: () => access, custody: wallet},
+        foreign: {credential: () => token('foreign'), custody: foreignWallet},
+      }}
+      const route = '/api/documents/employment'
+      await withRegisteredDocumentPortal(portalRoot, fixture, route, async ({open, act, download}) => {
+        const page = await open('holder')
+        await page.getByLabel('Credential reference').fill(version)
+        await page.getByLabel('Paper size').selectOption('letter')
+        const bundle = JSON.parse(await download(page, page.getByRole('button', {name: 'Download employment evidence'})))
+        assert.equal(bundle.version, version)
+        assert.deepEqual(Buffer.from(bundle.attestation, 'base64'), evidence.attestation)
+        assert.equal((await verify({attestation: Buffer.from(bundle.attestation, 'base64'), qrParts: bundle.qrParts,
+          snapshot: {bytes: Buffer.from(bundle.snapshot.bytes, 'base64'), proof: bundle.snapshot.proof}},
+        Date.parse('2027-01-02T12:00:00Z'))).status, 'verified')
+        const [annexResponse, annex] = await Promise.all([
+          page.waitForResponse(response => new URL(response.url()).pathname === route && response.request().method() === 'POST'),
+          download(page, page.getByRole('button', {name: 'Download printable annex'})),
+        ])
+        assert.deepEqual(annexResponse.request().postDataJSON(), {version, paper: 'letter'})
+        assert.equal(annexResponse.headers()['cache-control'], 'no-store')
+        assert.deepEqual(annex, Buffer.from((await annexResponse.json()).annex, 'base64'))
+        assert.equal(annex.subarray(0, 5).toString(), '%PDF-')
+        const denied = await open('foreign')
+        await denied.getByLabel('Credential reference').fill(version)
+        await act(denied, 'Download employment evidence', 'POST', 404)
+        await denied.getByRole('alert').filter({hasText: 'Employment evidence could not be downloaded.'}).waitFor()
+      })
+    } finally {
+      const closed = once(localGateway, 'close')
+      localGateway.close()
+      localGateway.closeAllConnections()
+      await closed
+    }
   }
   return {async expectWithdrawal() {
     assert.equal((await send(access, requestEnvelope, true)).status, 404)
