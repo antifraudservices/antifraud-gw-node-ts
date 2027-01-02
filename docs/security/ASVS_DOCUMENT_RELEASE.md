@@ -43,13 +43,25 @@ An unrelated tenant and incorrect keys could not recover the originals.
 Inspection of the backup data found none of the selected plaintext
 document markers, owner reference, receipt content ID or key material.
 
-This is local storage-layer evidence for object and tenant isolation
-under ASVS V8.2.2 and V8.4.1. Hosted backup encryption and retention,
-restoration by the approved operator, and reconciliation of authority
-changes after the backup's recovery point still require acceptance.
-Keep a restored index unavailable to callers until its current policy
-and revocations have been reconciled.
-[PostgreSQL cold-restore test](../../test/vault-confidential-artifacts.postgres.mjs) · [OWASP ASVS authorization](https://github.com/OWASP/ASVS/blob/v5.0.0/5.0/en/0x17-V8-Authorization.md)
+The separate authority Vault now records the protected address of each
+explicit grant withdrawal before the document Vault updates its indexes.
+A local PostgreSQL snapshot taken before withdrawal reopened against
+the current Firestore authority Vault. It rejected the withdrawn file in
+discovery, direct retrieval and grant replay while preserving the
+installation's separate grant. A standing rule withdrawn after the
+snapshot could not issue further grants. The current access decision
+also held when updating the working document Vault failed. Reads failed
+closed when the withdrawal Vault was unavailable. The configured Gateway
+also exercised invoice and settlement readback through encrypted POST.
+Both local portal browsers used Node SDK 0.16.1 to create and withdraw
+future accounting access. Independent Firestore Vault readback confirmed
+the protected withdrawal markers after those browser requests.
+
+This is local evidence for object and tenant isolation and current grant
+withdrawals under ASVS V8.2.2, V8.3.2 and V8.4.1. Hosted backup protection,
+retention, operator restoration and reconciliation of custody or
+authority changes still require acceptance.
+[PostgreSQL cold-restore test](../../test/vault-confidential-artifacts.postgres.mjs) · [Withdrawal after snapshot](../../test/vault-disclosure-revocation-recovery.integration.mjs) · [OWASP ASVS authorization](https://github.com/OWASP/ASVS/blob/v5.0.0/5.0/en/0x17-V8-Authorization.md)
 
 ## Evidence from shared components
 

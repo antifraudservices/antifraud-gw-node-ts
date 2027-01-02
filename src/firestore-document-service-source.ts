@@ -7,6 +7,8 @@ import {
   isScopedVaultPrefix,
   type ConfidentialArtifactWallet, type GatewayPersistenceProfile,
 } from './demo-persistence.js'
+import {createVaultDisclosureRevocations} from './vault-disclosure-revocations.js'
+import type {SectionalDocumentVault} from './sectional-document-vault.js'
 import {createFirestoreDocumentUploadQuota} from './document-upload-quota.js'
 import {createVaultDocumentDisclosureRepository} from './vault-document-disclosure-repository.js'
 import {createFirestoreInvoiceCommunicationAdmissions, type InvoiceCommunicationAdmissionAuthority} from './firestore-invoice-communication-admissions.js'
@@ -73,6 +75,7 @@ export type FirestoreDocumentServiceConfiguration = Omit<FirestoreInvoiceIntakeC
   invoiceVault: ProtectedIndexVault & InvoiceCommunicationJobVault
   closeInvoiceVault?: () => Promise<void>
   portalSessionStorage?: PortalSessionStorage
+  disclosureRevocationVault?: SectionalDocumentVault
   wallet: ConfidentialArtifactWallet
   limitsFor: Parameters<typeof createFirestoreDocumentUploadQuota>[3]
   openLinkedReader: NonNullable<DocumentServiceSource['linkedProviderAuthority']>['openReader']
@@ -98,7 +101,7 @@ export type FirestoreDocumentServiceConfiguration = Omit<FirestoreInvoiceIntakeC
 
 /** Compose the durable document adapters under the Gateway's named deployment profile. */
 export function createFirestoreDocumentServiceSource({
-  firestore: injectedFirestore, storage, persistence, invoiceVault, closeInvoiceVault, portalSessionStorage, keys, trust, authority, wallet, limitsFor, openLinkedReader, cryptography, invoiceIssuerEnrollment,
+  firestore: injectedFirestore, storage, persistence, invoiceVault, closeInvoiceVault, portalSessionStorage, disclosureRevocationVault, keys, trust, authority, wallet, limitsFor, openLinkedReader, cryptography, invoiceIssuerEnrollment,
   invoiceProofs, resolveInvoiceIntakeCustody, invoiceIssuanceAuthority, invoiceSettlementAuthority, communicationAuthority, invoiceCommunications, documentSectionCatalogAuthority, agreementProofAuthority, fulfillmentAuthority,
 }: FirestoreDocumentServiceConfiguration) {
   const {collectionPrefix: prefix, documentIndexProfile: profile, environment, documentFirestore: target, vaultScope} = persistence
@@ -113,6 +116,11 @@ export function createFirestoreDocumentServiceSource({
   if (portalSessionStorage && (!authority.portalSourceSessions || typeof portalSessionStorage.vault?.get !== 'function'
     || typeof portalSessionStorage.vault.transactVaultDocuments !== 'function')) {
     throw new Error('Separate portal session storage requires an authoritative portal session Vault.')
+  }
+  const revocationVault = disclosureRevocationVault ?? portalSessionStorage?.vault
+  if (revocationVault && (revocationVault === invoiceVault || typeof revocationVault.get !== 'function'
+    || typeof revocationVault.transactVaultDocuments !== 'function')) {
+    throw new Error('Disclosure withdrawals require an independent authority Vault.')
   }
   const sessionStorage = portalSessionStorage ?? {vault: invoiceVault, keys}
   const firestore = storage?.client ?? injectedFirestore
@@ -213,7 +221,8 @@ export function createFirestoreDocumentServiceSource({
     documentStorageTarget: storage?.target,
     resolveInvoiceIntakeCustody,
     artifacts,
-    disclosureRepository: createVaultDocumentDisclosureRepository(invoiceVault, vaultScope, keys),
+    disclosureRepository: createVaultDocumentDisclosureRepository(invoiceVault, vaultScope, keys,
+      revocationVault && createVaultDisclosureRevocations(revocationVault, vaultScope)),
     reserveDocumentUpload: createFirestoreDocumentUploadQuota(firestore, prefix, keys, limitsFor),
     recordWorkloadAccess: createFirestoreInvoiceWorkloadAudit(firestore, prefix, keys),
     resolveDisclosureRecipient: authority.tokenAdmissions.resolveDisclosureRecipient.bind(authority.tokenAdmissions),
@@ -278,6 +287,7 @@ export function createFirestoreDocumentServiceSource({
       await Promise.all([
         invoiceVault.get(prefix + 'documents', 'storage-readiness', 'invoice_document_index'),
         portalSessionStorage?.vault.get(prefix + 'documents', 'storage-readiness', 'document_portal_source_sessions'),
+        revocationVault?.get(prefix + 'documents', 'storage-readiness', 'document_disclosure_revocations'),
         firestore.collection(prefix + 'invoice_communication_admissions').select().limit(1).get(),
       ])
     },

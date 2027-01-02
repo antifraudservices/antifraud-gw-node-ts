@@ -5,7 +5,7 @@ import {createFirestoreDocumentServiceSource, openFirestoreDocumentStorage,
 
 const environmentForNetwork = {'local-network': 'test-network', 'test-network': 'test-network', network: 'production'} as const
 type AuthorityConfiguration = Omit<FirestoreDocumentServiceConfiguration,
-  'persistence' | 'storage' | 'firestore' | 'invoiceVault' | 'closeInvoiceVault' | 'portalSessionStorage'>
+  'persistence' | 'storage' | 'firestore' | 'invoiceVault' | 'closeInvoiceVault' | 'portalSessionStorage' | 'disclosureRevocationVault'>
 
 type DocumentAuthorityDependencies = Readonly<{
   configure(network: AuthorityNetwork, profile: GatewayPersistenceProfile): Promise<AuthorityConfiguration>
@@ -16,10 +16,13 @@ type DocumentAuthorityDependencies = Readonly<{
   /** The portal session adapter borrows the named Firestore client owned by this runtime. */
   openPortalSessionStorage?(storage: ReturnType<typeof openFirestoreDocumentStorage>, vaultScope: string):
     Promise<NonNullable<FirestoreDocumentServiceConfiguration['portalSessionStorage']>>
+  /** If omitted, the separately configured portal authority Vault holds withdrawals. */
+  openDisclosureRevocationVault?(storage: ReturnType<typeof openFirestoreDocumentStorage>, vaultScope: string):
+    Promise<NonNullable<FirestoreDocumentServiceConfiguration['disclosureRevocationVault']>>
 }>
 
 /** Compose the reviewed private policies with the Gateway's own named storage adapters. */
-export function createDocumentAuthorityRuntime({configure, openInvoiceVault, openPortalSessionStorage}: DocumentAuthorityDependencies) {
+export function createDocumentAuthorityRuntime({configure, openInvoiceVault, openPortalSessionStorage, openDisclosureRevocationVault}: DocumentAuthorityDependencies) {
   async function openProfile(network: AuthorityNetwork, persistence: GatewayPersistenceProfile) {
     const {vaultScope, collectionPrefix, documentIndexProfile, documentFirestore} = persistence
     if (!persistence.enabled || persistence.disposable || !vaultScope || !isScopedVaultPrefix(collectionPrefix)
@@ -36,8 +39,13 @@ export function createDocumentAuthorityRuntime({configure, openInvoiceVault, ope
       storage = openFirestoreDocumentStorage(documentFirestore)
       const portalSessionStorage = openPortalSessionStorage && await openPortalSessionStorage(storage, vaultScope)
       if (openPortalSessionStorage && !portalSessionStorage) throw new Error('The configured portal session Vault did not open.')
+      const disclosureRevocationVault = openDisclosureRevocationVault
+        ? await openDisclosureRevocationVault(storage, vaultScope) : portalSessionStorage?.vault
+      if (!disclosureRevocationVault && (network !== 'local-network' || openDisclosureRevocationVault)) {
+        throw new Error('The hosted document authority requires an independent disclosure revocation Vault.')
+      }
       return createFirestoreDocumentServiceSource({
-        ...configuration, persistence, storage, invoiceVault: vault.repository, portalSessionStorage,
+        ...configuration, persistence, storage, invoiceVault: vault.repository, portalSessionStorage, disclosureRevocationVault,
         closeInvoiceVault: () => vault.close(),
       })
     } catch (error) {

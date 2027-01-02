@@ -1,4 +1,4 @@
-// Flow contract: 1. Open a configured private authority for a named document profile. 2. Refuse the wrong network or an incomplete named storage binding before opening the Vault. 3. Pass the exact named database and host scope to an explicitly selected portal session adapter. 4. Close owned storage if assembly fails before the runtime can receive traffic.
+// Flow contract: 1. Open a configured private authority for a named document profile. 2. Refuse the wrong network or an incomplete named storage binding before opening the Vault. 3. Pass the exact named database and host scope to an explicitly selected portal session adapter. 4. Require a separate hosted withdrawal Vault and close owned storage if assembly fails before the runtime can receive traffic.
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {createDocumentAuthorityRuntime, resolveGatewayPersistenceProfile} from '../dist/index.js'
@@ -20,7 +20,7 @@ test('the private authority opener refuses incomplete or inconsistent profile bi
   await assert.rejects(runtime.createDocumentServiceSource('test-network', {...persistence, collectionPrefix: 'another_'}), /storage profile/u)
 })
 
-test('the private authority closes its owned Vault after a failed source assembly', async () => {
+test('the private authority rejects missing hosted withdrawal storage and closes its owned Vault', async () => {
   let closes = 0
   const runtime = createDocumentAuthorityRuntime({
     async configure(network, scope) {
@@ -33,7 +33,7 @@ test('the private authority closes its owned Vault after a failed source assembl
       return {repository: {}, async close() {closes++}}
     },
   })
-  await assert.rejects(runtime.createDocumentServiceSource('test-network', persistence), /configured invoice Vault/u)
+  await assert.rejects(runtime.createDocumentServiceSource('test-network', persistence), /independent disclosure revocation Vault/u)
   assert.equal(closes, 1)
 })
 

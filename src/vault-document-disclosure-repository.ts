@@ -2,7 +2,7 @@ import type {RecordBase} from 'antifraud-data-utils-ts/vault-repository'
 import {isScopedVaultPrefix} from './demo-persistence.js'
 import {standingInvoiceRuleLimit} from './document-disclosure-manager.js'
 import {createDocumentDisclosureRepository, type DisclosureIndex, type DisclosureProtectionKeys,
-  type DisclosureTransaction, type ProtectedDisclosure, type ProtectedDisclosureRow} from './document-disclosure-repository.js'
+  type DisclosureTransaction, type DisclosureRevocations, type ProtectedDisclosure, type ProtectedDisclosureRow} from './document-disclosure-repository.js'
 import type {ProtectedIndexVault} from './vault-protected-document-index.js'
 import type {VaultDocumentTransaction} from './sectional-document-vault.js'
 
@@ -12,7 +12,8 @@ type DisclosureRow = RecordBase & Readonly<{
 }>
 type GuardRow = RecordBase & Readonly<{revision: number}>
 
-export function createVaultDocumentDisclosureRepository(vault: ProtectedIndexVault, vaultScope: string, keys: DisclosureProtectionKeys) {
+export function createVaultDocumentDisclosureRepository(vault: ProtectedIndexVault, vaultScope: string, keys: DisclosureProtectionKeys,
+  revocations?: DisclosureRevocations) {
   const prefix = vaultScope + '__'
   if (!isScopedVaultPrefix(prefix)) throw new TypeError('A governed Vault host scope is required for disclosures.')
   const vaultName = prefix + 'documents'
@@ -89,5 +90,5 @@ export function createVaultDocumentDisclosureRepository(vault: ProtectedIndexVau
       }
       throw new Error('Standing document disclosure capacity changed during reservation.')
     },
-  }, keys)
+  }, keys, revocations)
 }
