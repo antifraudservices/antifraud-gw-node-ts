@@ -1531,6 +1531,7 @@ async function handleGatewayRequest(
         throw new AgreementProofError('unavailable')
       }
       const offlineDownload = request.method === 'GET' && action === 'offline-package'
+      if (offlineDownload && input.invoiceCommunications?.servesAgreementOfflinePackages) throw new AgreementProofError('unavailable')
       const paper = offlineDownload ? proofAnnexPaper(url) : null
       if (paper === undefined || (!offlineDownload && url.search)) throw new AgreementProofError('invalid')
       const printable = paper !== null

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Serve verified offline agreement packages and printable annexes through registered encrypted Communications with scoped Vault storage and current authorization checks.
+
 - List and publish agreement invitations over registered encrypted Communications and confirm publication from the exact stored roster on result lookup.
 
 - Add registered encrypted agreement review, original read and detached proof submission. Disable the direct signing endpoints when the agreement signing profile is registered.

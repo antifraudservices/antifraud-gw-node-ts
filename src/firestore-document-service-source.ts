@@ -74,9 +74,10 @@ export type FirestoreDocumentServiceConfiguration = Omit<FirestoreInvoiceIntakeC
   documentSectionCatalogAuthority?: DocumentSectionCatalogAuthority
   agreementProofAuthority?: AgreementProofAuthority | ((sections: SectionDocumentIndex) => AgreementProofAuthority)
   invoiceCommunications?: Omit<NonNullable<DocumentServiceSource['invoiceCommunications']>,
-    'jobs' | 'prefix' | 'invoiceOfflinePackages' | 'educationBookletPackages' | 'indexReads' | 'invoiceGrants' | 'invoiceIssuance' | 'settlements' | 'receiptRecording' | 'resolveEnrollment' | 'resolveDisclosureEnrollment' | 'sectionReads' | 'sectionUploads'> & Readonly<{
+    'jobs' | 'prefix' | 'invoiceOfflinePackages' | 'educationBookletPackages' | 'agreementOfflinePackages' | 'indexReads' | 'invoiceGrants' | 'invoiceIssuance' | 'settlements' | 'receiptRecording' | 'resolveEnrollment' | 'resolveDisclosureEnrollment' | 'sectionReads' | 'sectionUploads'> & Readonly<{
       invoiceOfflinePackages?: {keys: Parameters<typeof createInvoiceOfflineExports>[1]}
       educationBookletPackages?: {keys: Parameters<typeof createInvoiceOfflineExports>[1]}
+      agreementOfflinePackages?: {keys: Parameters<typeof createInvoiceOfflineExports>[1]}
     }>
 }>
 
@@ -121,6 +122,7 @@ export function createFirestoreDocumentServiceSource({
   }
   const purgeJobs = createInvoiceCommunicationJobRetention(invoiceVault, vaultScope)
   const offlineDocuments = invoiceCommunications?.invoiceOfflinePackages || invoiceCommunications?.educationBookletPackages
+    || invoiceCommunications?.agreementOfflinePackages
     ? createVaultOfflineExportDocuments(invoiceVault, vaultScope) : undefined
   const purgeOffline = offlineDocuments?.purgeExpired
   const purgeExpiredInvoiceCommunicationJobs = purgeJobs && (async (atSeconds?: number) =>
@@ -213,6 +215,9 @@ export function createFirestoreDocumentServiceSource({
         : undefined,
       educationBookletPackages: offlineDocuments && invoiceCommunications?.educationBookletPackages
         ? createInvoiceOfflineExports(offlineDocuments, invoiceCommunications.educationBookletPackages.keys, 'education_booklet')
+        : undefined,
+      agreementOfflinePackages: offlineDocuments && invoiceCommunications?.agreementOfflinePackages
+        ? createInvoiceOfflineExports(offlineDocuments, invoiceCommunications.agreementOfflinePackages.keys, 'agreement')
         : undefined,
       invoiceIssuance: invoiceIssuanceApprovals ? true : undefined,
       settlements: invoiceSettlementAuthority ? true : undefined,

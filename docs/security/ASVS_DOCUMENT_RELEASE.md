@@ -543,6 +543,16 @@ result lookup withheld its receipt when approval was withdrawn or an
 addressed row was missing. The lookup did not restore the missing row.
 [Registered invitation journey](../../test/firestore-invoice-index.emulator.mjs)
 
+Registered agreement exports use short-lived publications in the shared
+Vault. The encrypted operation binds the requested version, format and
+paper selection. Each fragment requires current authorization and current
+signed trust evidence. The SDK checks the exact assembled length and digest
+before returning the download. The local run used the shared portal BFF
+and the packed SDK against the PostgreSQL Vault composition. It verified
+the original and two-code proof pairs and withheld an existing export
+after withdrawal of the download grant or a signer key.
+[Registered agreement export](../../test/firestore-invoice-index.emulator.mjs)
+
 The offline export manager uses the existing host-scoped document store in
 memory and Firestore. The local checks verify that concurrent preparations
 yield one complete archive, that an independent reader receives the exact

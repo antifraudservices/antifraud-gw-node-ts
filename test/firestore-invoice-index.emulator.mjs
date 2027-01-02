@@ -8,6 +8,7 @@
 // In the registered agreement profile, review and signature submission use only the two encrypted POST endpoints. The former direct signing routes are closed.
 // With the packed SDK candidate, exercise the same registered review and proof through the shared production BFF handler and a current session signer.
 // The enrolled filing owner publishes invitations over encrypted POST. Only addressed active signers list the invitations. A result lookup cannot publish an invitation after publisher approval is withdrawn or the saved invitation is missing.
+// A completed signer retrieves the exact verified package and printable two-QR annex over encrypted POST. A withdrawn export grant denies a previously prepared chunk.
 import assert from 'node:assert/strict'
 import {once} from 'node:events'
 import {createHash, generateKeyPairSync, randomBytes, randomUUID, sign} from 'node:crypto'
@@ -20,7 +21,8 @@ import {Firestore} from '@google-cloud/firestore'
 import {AntifraudGatewayClient, NodeManagedWallet} from 'antifraud-sdk-node-ts'
 import {CryptographyService} from 'antifraud-data-utils-ts/cryptography'
 import {buildDidCommInlineBinaryAttachment, buildDocumentCountersignaturePayload, buildSha3_384EvidenceContentIdFromDigest,
-  decodeAgreementManifest, encodeAgreementManifest, encodeInvoiceDocumentManifest} from 'antifraud-data-utils-ts'
+  decodeAgreementManifest, decodeOfflineAgreementPackage, encodeAgreementManifest, encodeInvoiceDocumentManifest,
+  encodeOfflineAgreementPackage, encodeOfflineAgreementSignerStatus, verifyOfflineAgreementProof} from 'antifraud-data-utils-ts'
 import * as gateway from '../dist/index.js'
 import {createHealthInvoiceCustody} from './helpers/registered-health-invoice-custody.mjs'
 const {createFirestoreInvoiceDocumentIndexRepository, invoiceClassification, resolveGatewayPersistenceProfile} = gateway
@@ -577,7 +579,8 @@ test('the two local Test Network-shaped profiles retain separate exact invoice r
     const enrolledSigners = await Promise.all(['first', 'second'].map(async party => {
       const identity = {tenantId: 'tenant:agreement-' + party, organizationReference: 'org:agreement-' + party,
         employeeReference: 'employee:agreement-' + party, assignmentReference: 'assignment:agreement-' + party}
-      const assignment = {...identity, active: true, groupReferences: ['group:contracts'], capabilities: ['agreement:sign']}
+      const assignment = {...identity, active: true, groupReferences: ['group:contracts'],
+        capabilities: ['agreement:sign', 'agreement:export-offline']}
       const login = {...binding, subject: 'agreement-' + party, tokenId: 'agreement-session-' + party}
       const key = await cryptography.generateKeyPairMlDsa(undefined, 'ML-DSA-65')
       child.after(() => key.secretKeyBytes.fill(0))
@@ -754,6 +757,77 @@ test('the two local Test Network-shaped profiles retain separate exact invoice r
         agreementActors.set(secondSigner.identity.assignmentReference, assignment)
       }
     })
+    options.invoiceCommunications.agreementOfflinePackages = {keys}
+    const statusScope = 'synthetic:agreement-offline'
+    const expectedSigners = enrolledSigners.map(({identity, key}) => ({
+      reference: identity.organizationReference,
+      trust: {scope: statusScope, key: key.publicJWKey, minimumRevision: 1, maxAgeMs: 120_000},
+    }))
+    const policy = () => ({
+      agreementReference: 'agreement:registered-signing', manifestVersion: version, signing: 'ordered',
+      now: Date.now(), requiredSigners: expectedSigners,
+    })
+    options.agreementProofAuthority.buildVerifiedOfflinePackage = async evidence => {
+      const issuedAt = Date.now()
+      const signerStatus = await Promise.all(enrolledSigners.map(async signer => {
+        const snapshot = encodeOfflineAgreementSignerStatus({scope: statusScope, revision: 1, issuedAt,
+          validUntil: issuedAt + 120_000, issuerReference: signer.identity.organizationReference, status: 'active',
+          key: signer.key.publicJWKey})
+        return {bytes: snapshot, proof: await makeProof(signer, snapshot)}
+      }))
+      const input = {manifestBytes: evidence.manifestBytes, original: evidence.original, qrSets: evidence.qrSets, signerStatus}
+      return (await verifyOfflineAgreementProof(input, policy(), cryptography)).status === 'verified'
+        ? encodeOfflineAgreementPackage(input) : undefined
+    }
+    child.after(() => {
+      delete options.invoiceCommunications.agreementOfflinePackages
+      delete options.agreementProofAuthority.buildVerifiedOfflinePackage
+    })
+    await withRuntime('personal', async origin => {
+      const token = accessToken(secondSigner.login, ['agreement:sign', 'agreement:export-offline'])
+      const send = (operation, method, fields, id) => exchangeCommand(origin, {
+        type: 'Agreement', id: version, meta: {request: {method, operation}, ...fields},
+      }, {token, custody: secondSigner.custody.transport, id})
+      for (const format of ['package', 'proof-annex']) {
+        const handle = randomUUID()
+        const selection = {format, ...(format === 'proof-annex' ? {paper: 'a4'} : {})}
+        const prepared = await send('prepare-agreement-offline', 'POST', selection, handle)
+        assert.equal(prepared.status, 200)
+        const {archive} = prepared
+        assert.equal(archive.handle, handle)
+        const chunks = []
+        for (let offset = 0; offset < archive.totalBytes; offset += archive.chunkBytes) {
+          const chunk = await send('read-agreement-offline', 'GET', {...selection, exportHandle: handle, offset})
+          assert.deepEqual(chunk.archive, archive)
+          chunks.push(Buffer.from(chunk.attachments[0].data.base64, 'base64url'))
+        }
+        const file = Buffer.concat(chunks)
+        assert.equal(hash(file), archive.contentId)
+        if (format === 'package') {
+          const evidence = decodeOfflineAgreementPackage(file)
+          assert.equal((await verifyOfflineAgreementProof(evidence, policy(), cryptography)).status, 'verified')
+          assert.deepEqual(evidence.qrSets.map(pair => pair.length), [2, 2])
+        } else assert.match(file.subarray(0, 8).toString(), /^%PDF-/u)
+        const previous = agreementActors.get(secondSigner.identity.assignmentReference)
+        agreementActors.set(secondSigner.identity.assignmentReference,
+          {...previous, capabilities: ['agreement:sign']})
+        try {
+          assert.equal((await send('read-agreement-offline', 'GET', {...selection, exportHandle: handle, offset: 0})).status, 404)
+        } finally {
+          agreementActors.set(secondSigner.identity.assignmentReference, previous)
+        }
+        const otherAssignment = firstSigner.identity.assignmentReference
+        const enrolledKey = agreementKeys.get(otherAssignment)
+        agreementKeys.delete(otherAssignment)
+        try {
+          assert.equal((await send('read-agreement-offline', 'GET', {...selection, exportHandle: handle, offset: 0})).status, 404)
+        } finally {
+          agreementKeys.set(otherAssignment, enrolledKey)
+        }
+      }
+      assert.equal((await fetch(origin + '/v1/document-index/agreements/' + version + '/offline-package',
+        {headers: {authorization: 'Bearer ' + token}})).status, 404)
+    })
     const candidate = process.env.ANTIFRAUD_TEST_REGISTERED_AGREEMENT_SDK
     if (candidate) {
       assert.ok(isAbsolute(candidate))
@@ -773,6 +847,10 @@ test('the two local Test Network-shaped profiles retain separate exact invoice r
         const handler = createAgreementApprovalRoute({
           portalOrigin: portal, gatewayEndpoint: origin, allowLoopbackTest: true,
           async resolveSession(cookie) {
+            if (cookie === 'session=download') return {
+              gatewayAccessToken: accessToken(secondSigner.login, ['agreement:sign', 'agreement:export-offline']),
+              agreementCommunication: secondSigner.custody.transport,
+            }
             if (cookie === 'session=publisher') return {
               gatewayAccessToken: accessToken(publisherLogin, ['agreement:invite']),
               agreementCommunication: publisherCustody.transport,
@@ -796,6 +874,19 @@ test('the two local Test Network-shaped profiles retain separate exact invoice r
         })
         const endpoint = portal + '/api/documents/agreements'
         const headers = {cookie: 'session=registered', 'sec-fetch-site': 'same-origin'}
+        const offline = await handler(new Request(endpoint + '?version=' + version + '&offline=1', {
+          headers: {...headers, cookie: 'session=download'},
+        }))
+        assert.equal(offline.status, 200)
+        assert.equal(offline.headers.get('content-type'), gateway.agreementOfflineMediaType)
+        assert.equal((await verifyOfflineAgreementProof(
+          decodeOfflineAgreementPackage(new Uint8Array(await offline.arrayBuffer())), policy(), cryptography)).status, 'verified')
+        const annex = await handler(new Request(endpoint + '?version=' + version + '&offline=1&format=proof-annex&paper=a4', {
+          headers: {...headers, cookie: 'session=download'},
+        }))
+        assert.equal(annex.status, 200)
+        assert.equal(annex.headers.get('content-type'), 'application/pdf')
+        assert.match(Buffer.from(await annex.arrayBuffer()).subarray(0, 8).toString(), /^%PDF-/u)
         const publication = await handler(new Request(endpoint + '?action=publish-invitations', {
           method: 'POST', headers: {...headers, cookie: 'session=publisher', origin: portal, 'content-type': 'application/json'},
           body: JSON.stringify({manifestVersion: bffVersion}),

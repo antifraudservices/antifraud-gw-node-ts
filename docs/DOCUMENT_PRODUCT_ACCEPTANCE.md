@@ -1303,8 +1303,11 @@ The registered profile also lists addressed invitations and lets the
 authorized filing owner publish them through the same encrypted transport.
 Result lookup verifies that every addressed invitation was committed and
 that the publication approval is current. It withholds the receipt after
-withdrawal or a missing invitation. Offline downloads retain their
-existing route.
+withdrawal or a missing invitation. The registered export profile also
+serves the verified agreement package and printable signature annex through
+encrypted Communications. Exact bounded chunks come from one scoped Vault
+publication. Their release requires a current assignment and the same signer
+status. The SDK verifies the assembled digest before delivering the file.
 [Configured agreement acceptance](../test/firestore-invoice-index.emulator.mjs)
 
 Personal and Professional both use the shared agreement panel. The inbox

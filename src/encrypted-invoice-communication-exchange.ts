@@ -36,7 +36,8 @@ import {executeInvoiceGrant, invoiceGrantCapability, invoiceGrantCreateOperation
 import {invoiceIssueProofCapability, type InvoiceIssuingManager} from './invoice-issuing-manager.js'
 import {executeInvoiceIssuance, invoiceIssuanceOperations} from './invoice-issuance-communication.js'
 import {agreementOperationCapability, agreementSigningOperations, executeAgreementSigning} from './agreement-signing-communication.js'
-import {agreementInviteCapability, agreementSignCapability, type AgreementProofManager} from './agreement-proof-manager.js'
+import {agreementInviteCapability, agreementOfflineExportCapability, agreementSignCapability, type AgreementProofManager} from './agreement-proof-manager.js'
+import {executeAgreementOffline, prepareAgreementOfflineOperation, readAgreementOfflineOperation, type RegisteredAgreementExports} from './agreement-offline-communication.js'
 
 export const invoiceCommunicationPath = '/v1/didcomm/communications'
 export const invoiceCommunicationResultPath = invoiceCommunicationPath + '/_result'
@@ -51,7 +52,7 @@ type InvoicePageReply = Readonly<{inReplyTo: string; threadId: string;
   results: readonly Readonly<{communicationId: string; page: IndexedInvoicePage}>[]}>
 type Reply = InvoicePageReply | Awaited<ReturnType<typeof readIndexedInvoiceOriginalChunk>> | Awaited<ReturnType<VerificationWorker['executeCommunicationBatch']
   | DisclosedWorker['executeInvoiceCommunicationBatch'] | typeof executeInvoiceSettlementBatch | typeof executeInvoiceSettlementReceipt
-  | typeof executeSectionReadBatch | typeof executeSectionOriginalRead | typeof executeSectionLink | typeof executeSectionUpload | typeof executeManualInvoiceUpload | typeof executeInvoiceLink | typeof executeInvoiceGrant | typeof executeInvoiceAnnex | typeof executeInvoiceOfflinePackage | typeof executeInvoiceIssuance | typeof executeEducationBookletList | typeof executeEducationBookletAnnex | typeof executeEducationBookletPackage | typeof executeAgreementSigning>>
+  | typeof executeSectionReadBatch | typeof executeSectionOriginalRead | typeof executeSectionLink | typeof executeSectionUpload | typeof executeManualInvoiceUpload | typeof executeInvoiceLink | typeof executeInvoiceGrant | typeof executeInvoiceAnnex | typeof executeInvoiceOfflinePackage | typeof executeInvoiceIssuance | typeof executeEducationBookletList | typeof executeEducationBookletAnnex | typeof executeEducationBookletPackage | typeof executeAgreementSigning | typeof executeAgreementOffline>>
 export type RegisteredInvoiceCommunicationEnrollment = Readonly<{
   /** Changes with registered keys or enrollment authority. */
   enrollmentVersion: string
@@ -76,6 +77,7 @@ export class EncryptedInvoiceCommunicationExchange {
     invoiceGrants?: RegisteredInvoiceGrants
     invoiceIssuance?: InvoiceIssuingManager
     agreementSigning?: AgreementProofManager
+    agreementOfflinePackages?: {manager: AgreementProofManager; store: RegisteredAgreementExports}
     invoiceAnnex?: RegisteredInvoiceAnnex
     educationBooklets?: Pick<EducationBookletExportManager, 'list'>
     educationBookletAnnex?: Pick<EducationBookletExportManager, 'exportAnnex'>
@@ -123,6 +125,10 @@ export class EncryptedInvoiceCommunicationExchange {
 
   get servesAgreementSigning(): boolean {
     return this.ports.agreementSigning !== undefined
+  }
+
+  get servesAgreementOfflinePackages(): boolean {
+    return this.ports.agreementOfflinePackages !== undefined
   }
 
   get servesInvoiceGrants(): boolean {
@@ -195,7 +201,8 @@ export class EncryptedInvoiceCommunicationExchange {
     if (source?.actor.active && source.actor.assignmentReference && source.actor.groupReferences.length
       && canUseRegisteredInvoiceSource(source.actor, this.servesInvoiceSettlements, this.servesInvoiceSettlementRecording,
         this.servesDocumentSectionReads, this.ports.sectionUploads !== undefined, this.servesInvoiceUploads, this.servesInvoiceLinks, this.servesInvoiceGrants, this.servesInvoiceIssuance,
-        this.servesEducationBookletList || this.servesEducationBookletAnnex || this.servesEducationBookletPackages, this.servesAgreementSigning)
+        this.servesEducationBookletList || this.servesEducationBookletAnnex || this.servesEducationBookletPackages,
+        this.servesAgreementSigning, this.servesAgreementOfflinePackages)
       && source.clientId && source.enrollmentVersion) return source
     const disclosed = plane === 'source' ? undefined : await this.ports.disclosures?.authenticate(credential)
     if (disclosed?.clientId && disclosed.enrollmentVersion && canPerformInvoiceOperation(disclosed.recipient, 'verify')) return disclosed
@@ -221,6 +228,9 @@ export class EncryptedInvoiceCommunicationExchange {
     if (ciphertext.length > limit) throw new InvoiceIndexError('invalid')
     const batch = await enrolled.open(ciphertext, this.#now(), limit).catch(() => {throw new InvoiceIndexError('invalid')})
     const operations = new Set(batch.entries.flatMap(entry => entry.operations.map(job => job.meta.request.operation)))
+    const agreementOfflinePackages = this.ports.agreementOfflinePackages
+    const exportAgreement = operations.has(prepareAgreementOfflineOperation) || operations.has(readAgreementOfflineOperation)
+    if (exportAgreement && (!agreementOfflinePackages || !('actor' in enrolled))) throw new InvoiceIndexError('unavailable')
     const offline = this.ports.invoiceOfflinePackages
     const offlinePackage = operations.has(prepareOfflinePackageOperation) || operations.has(readOfflinePackageOperation)
     if (offlinePackage && (!offline || !('actor' in enrolled))) throw new InvoiceIndexError('unavailable')
@@ -251,7 +261,8 @@ export class EncryptedInvoiceCommunicationExchange {
     const invoiceFile = uploadInvoice ? parseManualInvoiceUpload(batch) : undefined
     const request = {messageId: batch.messageId, ciphertext, expiresAt: batch.expiresAt, enrollmentVersion,
       ...(uploadSection ? {sectionUpload: true} : {}), ...(uploadInvoice ? {invoiceUpload: true} : {}),
-      ...(operations.has(readOfflinePackageOperation) || operations.has(readBookletPackageOperation) ? {offlineChunk: true} : {})}
+      ...(operations.has(readOfflinePackageOperation) || operations.has(readBookletPackageOperation)
+        || operations.has(readAgreementOfflineOperation) ? {offlineChunk: true} : {})}
     const recordReceipt = operations.has(invoiceSettlementRecordOperation)
     const readSettlement = operations.has(invoiceSettlementReadOperation)
     const readSectionOriginal = operations.has(sectionOriginalOperation)
@@ -270,7 +281,7 @@ export class EncryptedInvoiceCommunicationExchange {
       || operations.has(invoiceGrantRevokeOperation)
     if (manageGrant && (!invoiceGrants || !('actor' in enrolled))) throw new InvoiceIndexError('unavailable')
     const linkSections = operations.has(sectionLinkPreviewOperation) || operations.has(sectionLinkRegistrationOperation)
-    const sourceCapability = listEducationBooklets || readBookletAnnex || bookletPackage ? educationExportCapability : issueInvoice ? invoiceIssueProofCapability : readAnnex || offlinePackage ? invoiceOfflineCapability : manageGrant ? invoiceGrantCapability : linkInvoice ? invoiceLinkCapability : uploadInvoice ? manualInvoiceUploadCapability : recordReceipt ? invoiceSettlementRecordCapability
+    const sourceCapability = exportAgreement ? agreementOfflineExportCapability : listEducationBooklets || readBookletAnnex || bookletPackage ? educationExportCapability : issueInvoice ? invoiceIssueProofCapability : readAnnex || offlinePackage ? invoiceOfflineCapability : manageGrant ? invoiceGrantCapability : linkInvoice ? invoiceLinkCapability : uploadInvoice ? manualInvoiceUploadCapability : recordReceipt ? invoiceSettlementRecordCapability
       : readSettlement ? invoiceSettlementReadCapability : (linkSections || uploadSection) ? sectionWriteCapability
       : readSections ? sectionReadCapability : signAgreement ? agreementOperationCapability(operations, 'actor' in enrolled ? enrolled.actor : undefined) : 'confidential-artifact:read'
     const {settlements, settlementRecording, sections, sectionUploads} = this.ports
@@ -308,6 +319,10 @@ export class EncryptedInvoiceCommunicationExchange {
           requireCurrentActor, educationBookletPackages, phase, this.#now)
         if (issueInvoice && issuance) return executeInvoiceIssuance(batch, issuance, requireCurrentActor, phase)
         if (signAgreement && agreementSigning) return executeAgreementSigning(batch, agreementSigning, requireCurrentActor, phase)
+        if (exportAgreement && agreementOfflinePackages) {
+          return executeAgreementOffline(batch, {...scope, enrollmentVersion}, requireCurrentActor,
+            agreementOfflinePackages.manager, agreementOfflinePackages.store, phase, this.#now)
+        }
         if (offlinePackage && offline) return executeInvoiceOfflinePackage(batch, {...scope, enrollmentVersion},
           requireCurrentActor, offline, phase, this.#now)
         if (readAnnex && invoiceAnnex) return executeInvoiceAnnex(batch, requireCurrentActor, invoiceAnnex)
@@ -388,8 +403,9 @@ function readInvoicePageRequest(batch: Batch) {
   return {communicationId: entry.communication.id, cursor}
 }
 
-export function canUseRegisteredInvoiceSource(actor: WorkforceActor, readSettlement: boolean, recordReceipt: boolean, readSections = false, uploadSections = false, uploadInvoices = false, linkInvoices = false, manageGrants = false, issueInvoices = false, useEducationBooklets = false, signAgreements = false) {
+export function canUseRegisteredInvoiceSource(actor: WorkforceActor, readSettlement: boolean, recordReceipt: boolean, readSections = false, uploadSections = false, uploadInvoices = false, linkInvoices = false, manageGrants = false, issueInvoices = false, useEducationBooklets = false, signAgreements = false, exportAgreements = false) {
   return actor.capabilities.includes('confidential-artifact:read')
+    || (exportAgreements && actor.capabilities.includes(agreementOfflineExportCapability))
     || (signAgreements && (actor.capabilities.includes(agreementSignCapability) || actor.capabilities.includes(agreementInviteCapability)))
     || (useEducationBooklets && actor.capabilities.includes(educationExportCapability))
     || (uploadInvoices && actor.capabilities.includes(manualInvoiceUploadCapability))
