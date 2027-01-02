@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Record local invoice and employment acceptance against the shared PostgreSQL Vault bootstrap fix.
+
 - Store reviewed employment and exact proofs in the scoped Vault with atomic issuance, correction and withdrawal verified on local Firestore and PostgreSQL.
 
 - Add the reviewed employment issuer with distinct holder and historical relationship binding, exact managed proof verification, conditional commit and rechecks before release.

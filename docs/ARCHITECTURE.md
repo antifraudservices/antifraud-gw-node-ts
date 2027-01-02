@@ -421,11 +421,13 @@ The same integration test exercised Firestore and PostgreSQL with synthetic
 reviews and the packed canonical encoder. Both adapters recovered the
 same receipt through independently opened clients after closing the
 writers. A correction between signing and commit prevented the stale write,
-and another tenant and a withdrawn wallet were denied. The PostgreSQL
-fixture initialized the empty schema before opening competing clients.
-This evidence covers locally authorized record persistence. The enrolled
-employer source, deployed status authority and wallet delivery remain in
-the cross-product employment scenario.
+and another tenant and a withdrawn wallet were denied. The shared SOS
+Vault fix at `64f201af` also passed a cold bootstrap with eight same-schema
+openers and rolled back a partially initialized schema before retry.
+Antifraud repeated employment readback and seven invoice-index storage
+checks through that corrected PostgreSQL adapter. The enrolled employer
+source, deployed status authority, wallet delivery and OVH rollout remain
+in the cross-product acceptance work.
 
 ## Source evaluation
 
