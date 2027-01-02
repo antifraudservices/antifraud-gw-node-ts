@@ -863,9 +863,13 @@ issued proof and verified the status. The Firestore run rendered A4 and
 Letter annexes, decoded the two rasterized faces at 203 dpi and verified
 the employment facts in a process with network access denied. One face
 alone failed verification. Both runs used synthetic employer and wallet
-enrollment and the packed shared data contract from `ea2a4ee`. The
-cross-product portal issuance and authenticated wallet delivery, and
-physical print and camera acceptance, remain open.
+enrollment and the packed shared data contract from `ea2a4ee`. The local
+registered-wallet fixture also retrieved the package over HTTPS with
+asynchronous encrypted POST requests. It verified exact reconstructed
+bytes, replayed the same ciphertext result, and denied unscoped tokens,
+a foreign wallet and reads after a correction. Cross-product portal
+issuance, a real wallet UI, hosted authority and physical print and
+camera acceptance remain open.
 [Shared employment history contract](https://github.com/antifraudservices/antifraud-data-utils-ts/blob/ea2a4ee/README.md#employment-history-evidence)
 
 [JSON Web Key Thumbprint, RFC 7638](https://www.rfc-editor.org/rfc/rfc7638.html)

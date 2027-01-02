@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Deliver issued employment evidence to a registered Personal wallet
+  through the asynchronous encrypted POST exchange. Retain temporary
+  exports in the scoped Vault and recheck the exact approval on result
+  and chunk retrieval.
+
 - Recover an issued employment proof without signing it again. Export
   its current independently signed status and printable A4 or Letter
   two-QR annex while the reviewed employer and wallet binding remains valid.

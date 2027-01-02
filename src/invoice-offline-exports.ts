@@ -22,7 +22,7 @@ type ProtectedRow = ProtectedDataAES & Readonly<{deleteAfter: Date}>
 export type OfflineExportDocumentStore = Pick<NamespacedGatewayDocumentStore, 'collectionPrefix' | 'createBatch' | 'read' | 'update'>
 
 export function createInvoiceOfflineExports(documents: OfflineExportDocumentStore, keys: ProtectionKeys,
-  family: 'invoice' | 'education_booklet' | 'agreement' = 'invoice') {
+  family: 'invoice' | 'education_booklet' | 'agreement' | 'employment' = 'invoice') {
   if (keys.encryptionKey.byteLength !== 32 || keys.indexKey.byteLength !== 32
     || Buffer.from(keys.encryptionKey).equals(Buffer.from(keys.indexKey))) {
     throw new TypeError('Offline exports require separate 32-byte protection keys.')

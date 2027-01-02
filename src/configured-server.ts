@@ -75,6 +75,7 @@ export type DocumentServiceSource = Readonly<{
     & Partial<Pick<SectionIndexDependencies, 'artifactsForTenant'>>
   invoiceProofs?: InvoiceProofDependencies
   invoiceCommunications?: Readonly<{
+    employmentEvidence?: import('./employment-evidence-communication.js').RegisteredEmploymentEvidence
     jobs: InvoiceCommunicationJobs
     prefix: string
     settlements?: true
@@ -212,6 +213,14 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
       throw new Error('Hosted document processing requires a configured upload quota.')
     }
     const communicationSource = source.invoiceCommunications
+    if (communicationSource?.employmentEvidence && (!source.invoiceProofs
+      || typeof communicationSource.employmentEvidence.resolveSelection !== 'function'
+      || typeof communicationSource.employmentEvidence.store?.prepare !== 'function'
+      || typeof communicationSource.employmentEvidence.store?.describe !== 'function'
+      || typeof communicationSource.employmentEvidence.store?.readChunk !== 'function'
+      || (network.networkKind !== 'local-network' && persistence.documentIndexProfile !== 'personal'))) {
+      throw new Error('Registered employment evidence requires the Personal document Gateway and an authority-bound export store.')
+    }
     if (network.networkKind !== 'local-network') {
       if (source.invoiceIndexRepository && communicationSource?.indexReads !== true) {
         throw new Error('Hosted invoice indices require registered Communications with invoice index reads.')
@@ -483,6 +492,7 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
     }
     const invoiceCommunications = communicationSource && invoiceProofVerification && new EncryptedInvoiceCommunicationExchange({
       jobs: communicationSource.jobs,
+      employmentEvidence: communicationSource.employmentEvidence,
       verification: invoiceProofVerification,
       invoiceIndex: communicationSource.indexReads ? invoiceIndex : undefined,
       invoiceOfflinePackages: communicationSource.invoiceOfflinePackages && invoiceIndex ? {
@@ -515,7 +525,8 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
           communicationSource.invoiceLinks === true, communicationSource.invoiceGrants === true, communicationSource.invoiceIssuance === true,
           communicationSource.educationBookletList === true || communicationSource.educationBookletAnnex === true
           || communicationSource.educationBookletPackages !== undefined, communicationSource.agreementSigning === true,
-          communicationSource.agreementOfflinePackages !== undefined, communicationSource.fulfillment === true)) {
+          communicationSource.agreementOfflinePackages !== undefined, communicationSource.fulfillment === true,
+          communicationSource.employmentEvidence !== undefined)) {
           return undefined
         }
         const {actor, binding} = authorization

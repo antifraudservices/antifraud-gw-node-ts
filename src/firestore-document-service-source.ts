@@ -87,10 +87,12 @@ export type FirestoreDocumentServiceConfiguration = Omit<FirestoreInvoiceIntakeC
   agreementProofAuthority?: AgreementProofAuthority | ((sections: SectionDocumentIndex) => AgreementProofAuthority)
   fulfillmentAuthority?: FulfillmentAuthority
   invoiceCommunications?: Omit<NonNullable<DocumentServiceSource['invoiceCommunications']>,
-    'jobs' | 'prefix' | 'invoiceOfflinePackages' | 'educationBookletPackages' | 'agreementOfflinePackages' | 'indexReads' | 'invoiceGrants' | 'invoiceIssuance' | 'settlements' | 'receiptRecording' | 'resolveEnrollment' | 'resolveDisclosureEnrollment' | 'sectionReads' | 'sectionUploads'> & Readonly<{
+    'jobs' | 'prefix' | 'employmentEvidence' | 'invoiceOfflinePackages' | 'educationBookletPackages' | 'agreementOfflinePackages' | 'indexReads' | 'invoiceGrants' | 'invoiceIssuance' | 'settlements' | 'receiptRecording' | 'resolveEnrollment' | 'resolveDisclosureEnrollment' | 'sectionReads' | 'sectionUploads'> & Readonly<{
       invoiceOfflinePackages?: {keys: Parameters<typeof createInvoiceOfflineExports>[1]}
       educationBookletPackages?: {keys: Parameters<typeof createInvoiceOfflineExports>[1]}
       agreementOfflinePackages?: {keys: Parameters<typeof createInvoiceOfflineExports>[1]}
+      employmentEvidence?: Omit<import('./employment-evidence-communication.js').RegisteredEmploymentEvidence, 'store'>
+        & {keys: Parameters<typeof createInvoiceOfflineExports>[1]}
     }>
 }>
 
@@ -150,7 +152,7 @@ export function createFirestoreDocumentServiceSource({
   }
   const purgeJobs = createInvoiceCommunicationJobRetention(invoiceVault, vaultScope)
   const offlineDocuments = invoiceCommunications?.invoiceOfflinePackages || invoiceCommunications?.educationBookletPackages
-    || invoiceCommunications?.agreementOfflinePackages
+    || invoiceCommunications?.agreementOfflinePackages || invoiceCommunications?.employmentEvidence
     ? createVaultOfflineExportDocuments(invoiceVault, vaultScope) : undefined
   const purgeOffline = offlineDocuments?.purgeExpired
   const purgeExpiredInvoiceCommunicationJobs = purgeJobs && (async (atSeconds?: number) =>
@@ -261,6 +263,10 @@ export function createFirestoreDocumentServiceSource({
       agreementOfflinePackages: offlineDocuments && invoiceCommunications?.agreementOfflinePackages
         ? createInvoiceOfflineExports(offlineDocuments, invoiceCommunications.agreementOfflinePackages.keys, 'agreement')
         : undefined,
+      employmentEvidence: offlineDocuments && invoiceCommunications?.employmentEvidence ? {
+        resolveSelection: invoiceCommunications.employmentEvidence.resolveSelection,
+        store: createInvoiceOfflineExports(offlineDocuments, invoiceCommunications.employmentEvidence.keys, 'employment'),
+      } : undefined,
       invoiceIssuance: invoiceIssuanceApprovals ? true : undefined,
       settlements: invoiceSettlementAuthority ? true : undefined,
       receiptRecording: invoiceSettlementAuthority ? true : undefined,

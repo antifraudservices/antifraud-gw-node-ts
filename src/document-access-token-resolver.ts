@@ -4,6 +4,7 @@ import {createPublicKey, randomUUID, type JsonWebKey} from 'node:crypto'
 import type {createFirestoreDocumentAccessAdmissions} from './firestore-document-access-admissions.js'
 import {verifyPinnedJwt, type PinnedVerificationKeySet} from 'antifraud-data-utils-ts/clearing-house'
 import {agreementInviteCapability, agreementOfflineExportCapability} from './agreement-proof-manager.js'
+import {employmentEvidenceCapability} from './employment-evidence-communication.js'
 import {standingInvoiceCapability} from './document-disclosure-manager.js'
 import {normalizeDocumentRecipient, type DocumentDisclosureRecipient, type InvoiceWorkloadOperation} from './document-disclosure-principal.js'
 import type {WorkforceActor} from './index.js'
@@ -61,6 +62,7 @@ type SourceTokenClaims = Readonly<{
 }>
 
 const capabilitiesByScope: ReadonlyMap<string, readonly string[]> = new Map([
+  [employmentEvidenceCapability, [employmentEvidenceCapability]],
   ['education:export-booklet', ['education:export-booklet']],
   ['agreement:sign', ['agreement:sign']],
   [agreementInviteCapability, [agreementInviteCapability]],
