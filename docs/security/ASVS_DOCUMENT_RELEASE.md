@@ -492,6 +492,11 @@ adds local ASVS 5.0.0 V8.2.2 and V8.3.1 evidence for the registered
 recording boundary.
 [Registered receipt composition](../../test/firestore-invoice-settlement.emulator.mjs)
 
+The hosted startup contract rejects a settlement adapter unless both the
+registered read and receipt recording operations are configured. Startup
+tests cover missing and one-sided enrollment and confirm that the settlement
+storage stays unopened. [Configured runtime](../../test/document-access-token-resolver.test.mjs)
+
 The macOS verifier also tested the image-input path with networking denied.
 It verified the same authorized proof packages from rasterized A4 and US
 Letter annexes at 203 and 300 dpi. Missing, repeated and cross-document faces

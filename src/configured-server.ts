@@ -213,6 +213,10 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
       if (source.invoiceIndexRepository && communicationSource?.indexReads !== true) {
         throw new Error('Hosted invoice indices require registered Communications with invoice index reads.')
       }
+      if (source.invoiceSettlements
+        && (communicationSource?.settlements !== true || communicationSource.receiptRecording !== true)) {
+        throw new Error('Hosted invoice settlements require registered reads and receipt recording.')
+      }
       if (source.sectionDocuments && (communicationSource?.sectionReads !== true || communicationSource.sectionUploads !== true)) {
         throw new Error('Hosted document sections require registered reads and uploads.')
       }

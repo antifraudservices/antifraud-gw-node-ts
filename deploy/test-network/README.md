@@ -367,7 +367,11 @@ the syntax of its entry point and inherits the Gateway's runtime user and
 command. The manifest uses that entry point by default. Runtime startup
 checks the authority export and adapters, including registered encrypted
 Communications with `invoiceCommunications.indexReads` enabled for a hosted
-invoice index. Render one manifest per profile
+invoice index. If the authority enables invoice settlements, it must enable
+both `invoiceCommunications.settlements` and
+`invoiceCommunications.receiptRecording` before the hosted Gateway will start.
+Both operations use the registered encrypted Communication exchange.
+Render one manifest per profile
 with the applicable digest of the **composed** Gateway image. The same image
 can serve both profiles when the approved authority bundle supports both and
 their runtime enrollment remains separate.
