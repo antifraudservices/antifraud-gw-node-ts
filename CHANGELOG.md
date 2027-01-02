@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Recover an issued employment proof without signing it again. Export
+  its current independently signed status and printable A4 or Letter
+  two-QR annex while the reviewed employer and wallet binding remains valid.
+
 - Render a disposable OVH connectivity Job for each PostgreSQL Vault.
   Verify the PostgreSQL certificate from the Gateway network, the TLS
   session, the runtime role, rollback-only write and readback, and

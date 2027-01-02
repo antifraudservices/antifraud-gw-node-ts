@@ -133,3 +133,9 @@ export async function renderEducationBookletAnnex(
       qrSet: qrParts,
     })), paper)
 }
+
+/** Render the already authorized proof pair of a single employment attestation. */
+export function renderEmploymentProofAnnex(version: string, qrParts: readonly string[], paper: ProofAnnexPaper = 'a4') {
+  return renderProofAnnex('Employment signature annex', 'employment', 'Employment attestation ' + version,
+    [{label: 'Employer signature', qrSet: qrParts}], paper)
+}

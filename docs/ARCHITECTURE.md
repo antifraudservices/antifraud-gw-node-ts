@@ -399,7 +399,16 @@ contract, checks the detached ML-DSA-65 proof against the selected employer
 key, and rereads the approval. The source's conditional commit must check the
 same approval and persist or recover the exact proof atomically. The manager
 confirms the committed version, bytes, signature and current approval before
-returning the attestation and its two printable proof parts.
+returning the attestation and its two printable proof parts. A replay
+reopens the committed proof before calling the employer signer.
+
+The optional offline export independently selects the exact previously
+issued version, checks the live employer and wallet approval, and asks the
+configured status authority to sign its bounded validity window. It
+verifies the status signature against the configured status key and
+reopens the approval before returning the evidence and two-QR PDF annex.
+A corrected or withdrawn review blocks this export. The saved snapshot's
+expiry and the verifier's trusted minimum revision bound offline use.
 
 The local composition used synthetic approved records and key custody with
 the packed shared verifier from `ea2a4ee`. The Gateway suite passed 209
