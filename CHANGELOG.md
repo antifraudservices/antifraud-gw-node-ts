@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Prove reviewed training issuance from local Fabric through Antifraud's registered authority and the real SOS Chain wallet routes. Revoking the qualification blocks redemption of an outstanding offer.
+
 - Wait for each browser session to open the Documents workspace before exercising registered agreement and fulfillment actions.
 
 - Exercise registered section filing, exact PDF readback and withdrawal through both document portal browsers alongside booklet exports.

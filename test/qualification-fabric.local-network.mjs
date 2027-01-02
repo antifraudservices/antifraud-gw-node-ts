@@ -1,4 +1,5 @@
 // Flow contract and journey: 1) enroll the loopback Gateway in a real local Fabric network; 2) record employer evidence through the SDK; 3) allow only the addressed issuer to read and confirm; 4) require its verified ML-DSA-65 proof for wallet eligibility; 5) revoke through the SDK and deny new and existing wallet bindings; 6) prove terminal readback and commit the identity anchor. Authorization and persistence invariants: actors come from the authenticated session, the channel is server-derived, confidential claims stay outside Fabric, and all successful ledger writes have authoritative readback and orderer transaction evidence.
+// With the SOS composition enabled, verify the signed review receipt and redeem an OpenID4VCI offer with the enrolled holder key. Pending evidence, an unverified issuer proof and an unrelated employee cannot produce a receipt. A different wallet key and a committed revocation block redemption.
 import assert from 'node:assert/strict'
 import {createHash, randomBytes, randomUUID} from 'node:crypto'
 import {once} from 'node:events'
@@ -7,12 +8,15 @@ import {writeFile} from 'node:fs/promises'
 import test from 'node:test'
 
 import {CryptographyService, SyntheticConfidentialDocumentFixture} from 'antifraud-data-utils-ts'
+import {QualificationAuthorityKind, QualificationLifecycleStatus, QualificationType, QualificationVerificationStatus}
+  from 'antifraud-data-utils-ts/identity-assurance'
 import {AntifraudGatewayClient} from 'antifraud-sdk-node-ts'
 import {
   connectFabricGateway, createAntifraudGatewayHttpHandler, digestReviewedQualificationEvidenceSource,
   EducationQualificationGateway, FabricIdentityEvidenceLedger, FabricQualificationLedger,
   InMemoryAddressedReferenceIndex, InMemoryConfidentialEvidenceVault, StaticIssuerDirectory,
 } from '../dist/index.js'
+import {openSosQualificationHandoff} from './helpers/sos-reviewed-qualification-handoff.mjs'
 
 const crypto = new CryptographyService({
   async getRandomBytes(count) {return randomBytes(count)},
@@ -92,6 +96,8 @@ test('commits and reads the qualification lifecycle on the real local Fabric net
     })
     const issuerClient = client('issuer')
     const outsider = client('outsider')
+    const sosModule = process.env.ANTIFRAUD_TEST_REVIEWED_WALLET_SOS_MODULE
+    const sos = sosModule && await openSosQualificationHandoff(t, sosModule, {gateway, crypto, request, employee})
     const created = await client('employer').recordQualificationEvidence({
       evidenceId, subjectReference: employee.subjectReference,
       issuer: {legalIdentifier: 'SYNTHETIC-ISSUER', jurisdiction: 'CA'},
@@ -108,6 +114,7 @@ test('commits and reads the qualification lifecycle on the real local Fabric net
     assert.deepEqual((await outsider.listClearingHouseInbox()).items, [])
     assert.deepEqual((await issuerClient.readClearingHouseEvidence(evidenceId)).confidentialClaims, confidentialClaims)
     await assert.rejects(outsider.readClearingHouseEvidence(evidenceId), /Invalid request/u)
+    if (sos) assert.equal(await sos.readApproval(), undefined)
 
     const confirm = {decision: 'confirmed', issuerProofReference: 'proof:issuer:confirmation'}
     await assert.rejects(outsider.decideClearingHouseEvidence(evidenceId, confirm), /Invalid request/u)
@@ -115,17 +122,46 @@ test('commits and reads the qualification lifecycle on the real local Fabric net
     assert.equal(updated.status, 'confirmed')
     assert.deepEqual(await ledger.read(channel, evidenceId), updated.anchor)
     assert.equal(await gateway.bindReviewedQualificationEvidence(request), undefined)
+    if (sos) assert.equal(await sos.readApproval(), undefined)
+    const organization = {organizationReference: issuer.organizationReference,
+      legalIdentifier: 'SYNTHETIC-ISSUER', jurisdiction: 'CA'}
+    const qualification = {
+      id: created.anchor.qualificationReference, subjectReference: employee.subjectReference,
+      type: QualificationType.Certificate, identifier: {value: created.anchor.qualificationReference},
+      code: {system: 'https://example.invalid/qualifications', code: 'training-certificate'},
+      issuer: organization, lifecycleStatus: QualificationLifecycleStatus.Active,
+      proofs: [{...organization, id: confirm.issuerProofReference, proofReference: confirm.issuerProofReference,
+        authorityKind: QualificationAuthorityKind.QualificationIssuer, verificationStatus: QualificationVerificationStatus.Verified,
+        verifiedAt: updated.anchor.updatedAt}],
+    }
     verifiedProof = {
       evidenceId, employerOrganizationReference: employer.organizationReference, subjectReference: employee.subjectReference,
       issuerOrganizationReference: issuer.organizationReference, issuerProofReference: confirm.issuerProofReference,
       qualificationReference: created.anchor.qualificationReference, revision: 'approval:local',
-      sourceDigest: digestReviewedQualificationEvidenceSource(updated.anchor, confidentialClaims),
+      sourceDigest: digestReviewedQualificationEvidenceSource(updated.anchor, confidentialClaims), qualification,
     }
     signedProof = Buffer.from(JSON.stringify(verifiedProof))
     signature = await crypto.signBytes(signedProof, issuerKey.secretKeyBytes, 'ML-DSA-65')
     const binding = await gateway.bindReviewedQualificationEvidence(request)
     assert.equal(binding.employmentReference, employee.employmentReference)
     assert.equal((await gateway.readReviewedQualificationEvidence(binding)).revision, verifiedProof.revision)
+    let redeemAfterRevocation
+    if (sos) {
+      const receipt = await sos.readApproval()
+      assert.equal(receipt.walletKeyThumbprint, sos.walletKeyThumbprint)
+      assert.deepEqual(receipt.qualification, {...qualification, subjectReference: request.holderReference})
+      assert.equal(await sos.readApproval({employeeId: 'employee:unrelated'}), undefined)
+      await sos.checkDurableAdmission()
+      const foreignWallet = await crypto.generateKeyPairMlDsa(undefined, 'ML-DSA-65')
+      t.after(() => foreignWallet.secretKeyBytes.fill(0))
+      const redeemAsForeign = await sos.prepareRedemption(foreignWallet)
+      const denied = await redeemAsForeign()
+      assert.equal(denied.status, 400)
+      assert.deepEqual(await denied.json(), {error: 'credential_request_denied'})
+      const redeem = await sos.prepareRedemption()
+      await sos.verifyIssuedQualification(await redeem(), issuer.organizationReference)
+      redeemAfterRevocation = await sos.prepareRedemption()
+    }
 
     const revoke = {decision: 'revoked', issuerProofReference: 'proof:issuer:revocation'}
     await assert.rejects(outsider.decideClearingHouseEvidence(evidenceId, revoke), /Invalid request/u)
@@ -138,6 +174,12 @@ test('commits and reads the qualification lifecycle on the real local Fabric net
     assert.equal((await issuerClient.listClearingHouseInbox()).items[0].lifecycleStatus, 'revoked')
     assert.equal(await gateway.bindReviewedQualificationEvidence(request), undefined)
     assert.equal(await gateway.readReviewedQualificationEvidence(binding), undefined)
+    if (sos) {
+      assert.equal(await sos.readApproval(), undefined)
+      const deniedCredential = await redeemAfterRevocation()
+      assert.equal(deniedCredential.status, 400)
+      assert.deepEqual(await deniedCredential.json(), {error: 'credential_request_denied'})
+    }
     await assert.rejects(issuerClient.decideClearingHouseEvidence(evidenceId, confirm), /Invalid request/u)
     assert.equal((await ledger.read(channel, evidenceId)).status, 'revoked')
 

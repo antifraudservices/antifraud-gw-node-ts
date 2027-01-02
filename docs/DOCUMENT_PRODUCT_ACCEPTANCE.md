@@ -840,6 +840,36 @@ corrected employment period before enabling a combined history view.
 
 [JSON Web Key Thumbprint, RFC 7638](https://www.rfc-editor.org/rfc/rfc7638.html)
 
+#### Local Fabric handoff to SOS Chain wallet issuance
+
+On 2 January 2027 UTC an isolated Fabric peer committed a synthetic
+employer's qualification and the training issuer's confirmation. The
+configured Antifraud review authority verified the issuer's ML-DSA-65
+proof, read the committed evidence and signed the exact SOS tenant
+request over pinned local TLS. Firestore's emulator recorded the
+one-use assertion and nonce reservations. The SOS review client from
+local checkout `93257d63` verified the receipt. Its OpenID4VCI routes then offered and
+issued an ML-DSA-65 credential after the test wallet proved control of
+the enrolled key. The signed credential preserved the training
+publisher and the holder's key binding. A different wallet key failed
+redemption. A second offer was reserved
+before revocation and rejected at the credential endpoint after the
+revocation committed on the peer. This verifies outstanding-offer
+revocation. Status verification of an already issued credential is a
+separate lifecycle.
+
+To reproduce this composition, start an isolated Firestore emulator and
+run the [Fabric gate](#repeat-the-isolated-fabric-gate) with
+`FIRESTORE_EMULATOR_HOST` pointing at the loopback emulator and
+`ANTIFRAUD_TEST_REVIEWED_WALLET_SOS_MODULE` pointing at the absolute
+path to a compiled SOS Gateway `build/services/ReviewedWalletAuthority.js`.
+That checkout supplies its own built wallet routes and runtime dependencies.
+Use the selected current checkout for the client, manager and issuer.
+The employer, employee enrollment and training issuer are synthetic.
+The source credential still needs to be acquired and filed through
+Antifraud Personal before the cross-product booklet and presentation
+journey is complete.
+
 #### Acceptance across the two data spaces
 
 1. Start with an active employee at a verified human or animal care
