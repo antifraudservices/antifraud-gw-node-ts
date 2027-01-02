@@ -34,6 +34,10 @@ import {createVaultInvoiceProofRepository} from './vault-invoice-proof-repositor
 import type {AgreementProofDependencies} from './agreement-proof-manager.js'
 import type {SectionDocumentIndex} from './section-document-index.js'
 import {createVaultAgreementProofRepository} from './vault-agreement-proof-repository.js'
+import type {FulfillmentRequestDependencies} from './fulfillment-request-manager.js'
+import type {FulfillmentSigningDependencies} from './fulfillment-signing-manager.js'
+import type {InvoiceFulfillmentAuthority} from './invoice-fulfillment-verification.js'
+import {createFulfillmentAcceptanceRepository, fulfillmentAcceptancePolicy, fulfillmentRequestPolicy} from './fulfillment-storage.js'
 import {createVaultProtectedDocumentIndex, type ProtectedIndexVault} from './vault-protected-document-index.js'
 import {createDocumentSectionCatalog, createDocumentSectionCatalogApprovals, createDocumentSectionPolicyResolver,
   documentSectionApprovalPolicy, documentSectionCatalogPolicy, type DocumentSectionCatalogAuthority} from './document-section-catalog.js'
@@ -42,6 +46,9 @@ import {sectionDocumentIndexPolicy} from './section-index-storage-policy.js'
 type InvoiceProofOptions = Pick<NonNullable<DocumentServiceSource['invoiceProofs']>,
   'fulfillmentAcceptance' | 'accountingSupplierIdentity' | 'readOfflineStatus' | 'readOfflineFulfillmentStatus'>
 type AgreementProofAuthority = Omit<AgreementProofDependencies, 'repository'>
+type FulfillmentAuthority = Pick<FulfillmentRequestDependencies, 'resolveOrder'>
+  & Pick<FulfillmentSigningDependencies, 'encode' | 'resolveSignerKey' | 'verify'>
+  & Pick<InvoiceFulfillmentAuthority, 'resolveRequirements' | 'resolveTrustedReceiver'>
 type InvoiceIssuanceAuthority = Pick<InvoiceIssuanceApprovalAuthority,
   'authorizeApproval' | 'authorizeWithdrawal'> & Pick<InvoiceIssuingDependencies, 'resolveSignerKey'>
 
@@ -73,6 +80,7 @@ export type FirestoreDocumentServiceConfiguration = Omit<FirestoreInvoiceIntakeC
   communicationAuthority: InvoiceCommunicationAdmissionAuthority
   documentSectionCatalogAuthority?: DocumentSectionCatalogAuthority
   agreementProofAuthority?: AgreementProofAuthority | ((sections: SectionDocumentIndex) => AgreementProofAuthority)
+  fulfillmentAuthority?: FulfillmentAuthority
   invoiceCommunications?: Omit<NonNullable<DocumentServiceSource['invoiceCommunications']>,
     'jobs' | 'prefix' | 'invoiceOfflinePackages' | 'educationBookletPackages' | 'agreementOfflinePackages' | 'indexReads' | 'invoiceGrants' | 'invoiceIssuance' | 'settlements' | 'receiptRecording' | 'resolveEnrollment' | 'resolveDisclosureEnrollment' | 'sectionReads' | 'sectionUploads'> & Readonly<{
       invoiceOfflinePackages?: {keys: Parameters<typeof createInvoiceOfflineExports>[1]}
@@ -84,7 +92,7 @@ export type FirestoreDocumentServiceConfiguration = Omit<FirestoreInvoiceIntakeC
 /** Compose the durable document adapters under the Gateway's named deployment profile. */
 export function createFirestoreDocumentServiceSource({
   firestore: injectedFirestore, storage, persistence, invoiceVault, closeInvoiceVault, keys, trust, authority, wallet, limitsFor, openLinkedReader, cryptography, invoiceIssuerEnrollment,
-  invoiceProofs, resolveInvoiceIntakeCustody, invoiceIssuanceAuthority, invoiceSettlementAuthority, communicationAuthority, invoiceCommunications, documentSectionCatalogAuthority, agreementProofAuthority,
+  invoiceProofs, resolveInvoiceIntakeCustody, invoiceIssuanceAuthority, invoiceSettlementAuthority, communicationAuthority, invoiceCommunications, documentSectionCatalogAuthority, agreementProofAuthority, fulfillmentAuthority,
 }: FirestoreDocumentServiceConfiguration) {
   const {collectionPrefix: prefix, documentIndexProfile: profile, environment, documentFirestore: target, vaultScope} = persistence
   if (!persistence.enabled || persistence.disposable || environment === 'demo' || !vaultScope || prefix !== vaultScope + '__'
@@ -110,7 +118,17 @@ export function createFirestoreDocumentServiceSource({
   if (typeof communicationAuthority?.authorizeChange !== 'function' || typeof communicationAuthority?.openCustody !== 'function') {
     throw new Error('Document invoices require a registered Communication authority.')
   }
-  const fulfillment = invoiceProofs?.fulfillmentAcceptance
+  if (fulfillmentAuthority && invoiceProofs?.fulfillmentAcceptance) {
+    throw new Error('Select one authoritative fulfillment policy for this document profile.')
+  }
+  const fulfillmentRepository = fulfillmentAuthority && createFulfillmentAcceptanceRepository(
+    createVaultProtectedDocumentIndex(invoiceVault, vaultScope, keys, fulfillmentAcceptancePolicy))
+  const fulfillment = fulfillmentAuthority && fulfillmentRepository ? {
+    resolveRequirements: fulfillmentAuthority.resolveRequirements.bind(fulfillmentAuthority),
+    resolveTrustedReceiver: fulfillmentAuthority.resolveTrustedReceiver.bind(fulfillmentAuthority),
+    resolveProof: fulfillmentRepository.get,
+    verify: fulfillmentAuthority.verify.bind(fulfillmentAuthority),
+  } : invoiceProofs?.fulfillmentAcceptance
   if (trust.workload && (typeof fulfillment?.resolveRequirements !== 'function'
     || typeof fulfillment.resolveProof !== 'function' || typeof fulfillment.resolveTrustedReceiver !== 'function'
     || typeof fulfillment.verify !== 'function')) {
@@ -188,12 +206,24 @@ export function createFirestoreDocumentServiceSource({
     resolveDisclosureRecipient: authority.tokenAdmissions.resolveDisclosureRecipient.bind(authority.tokenAdmissions),
     linkedDocuments,
     agreementProofs,
+    fulfillmentRequests: fulfillmentAuthority && {
+      resolveOrder: fulfillmentAuthority.resolveOrder.bind(fulfillmentAuthority),
+      repository: createVaultProtectedDocumentIndex(invoiceVault, vaultScope, keys, fulfillmentRequestPolicy),
+    },
+    fulfillmentSigning: fulfillmentAuthority && fulfillmentRepository && {
+      readOriginal: proofAuthority.readOriginal,
+      resolveSignerKey: fulfillmentAuthority.resolveSignerKey.bind(fulfillmentAuthority),
+      encode: fulfillmentAuthority.encode.bind(fulfillmentAuthority),
+      verify: fulfillmentAuthority.verify.bind(fulfillmentAuthority),
+      repository: fulfillmentRepository,
+    },
     sectionDocuments: documentSectionCatalog ? {
       repository: createVaultProtectedDocumentIndex(invoiceVault, vaultScope, keys, sectionDocumentIndexPolicy),
       resolvePolicy: createDocumentSectionPolicyResolver(documentSectionCatalog.catalog, documentSectionCatalog.approvals.resolveApprovedRevision),
     } : undefined,
     invoiceProofs: {
       ...invoiceProofs, ...proofAuthority,
+      fulfillmentAcceptance: fulfillment,
       resolveEvidence: proofRepository.get,
       resolveTrustedIssuerKey: invoiceIssuers.resolveTrustedIssuerKey,
     },

@@ -9,6 +9,8 @@
 // With the packed SDK candidate, exercise the same registered review and proof through the shared production BFF handler and a current session signer.
 // The enrolled filing owner publishes invitations over encrypted POST. Only addressed active signers list the invitations. A result lookup cannot publish an invitation after publisher approval is withdrawn or the saved invitation is missing.
 // A completed signer retrieves the exact verified package and printable two-QR annex over encrypted POST. A withdrawn export grant denies a previously prepared chunk.
+// The supplier addresses a service acceptance and the receiver signs the approved original. Reopen the Gateway between issue and signature, then verify the exact linked acceptance through the invoice authority from another scoped Vault connection. Another profile and a withdrawn receiver cannot complete the flow.
+// When fulfillment is registered, supplier and receiver use their distinct encrypted custody. The direct request, review and proof endpoints are closed.
 import assert from 'node:assert/strict'
 import {once} from 'node:events'
 import {createHash, generateKeyPairSync, randomBytes, randomUUID, sign} from 'node:crypto'
@@ -22,7 +24,9 @@ import {AntifraudGatewayClient, NodeManagedWallet} from 'antifraud-sdk-node-ts'
 import {CryptographyService} from 'antifraud-data-utils-ts/cryptography'
 import {buildDidCommInlineBinaryAttachment, buildDocumentCountersignaturePayload, buildSha3_384EvidenceContentIdFromDigest,
   decodeAgreementManifest, decodeOfflineAgreementPackage, encodeAgreementManifest, encodeInvoiceDocumentManifest,
-  encodeOfflineAgreementPackage, encodeOfflineAgreementSignerStatus, verifyOfflineAgreementProof} from 'antifraud-data-utils-ts'
+  encodeFulfillmentAcceptance, encodeOfflineAgreementPackage, encodeOfflineAgreementSignerStatus, verifyFulfillmentAcceptance,
+  verifyOfflineAgreementProof} from 'antifraud-data-utils-ts'
+import {checkInvoiceFulfillment} from '../dist/invoice-fulfillment-verification.js'
 import * as gateway from '../dist/index.js'
 import {createHealthInvoiceCustody} from './helpers/registered-health-invoice-custody.mjs'
 const {createFirestoreInvoiceDocumentIndexRepository, invoiceClassification, resolveGatewayPersistenceProfile} = gateway
@@ -157,6 +161,8 @@ test('the two local Test Network-shaped profiles retain separate exact invoice r
   let payerAvailable = true
   const insurerReference = 'insurer:synthetic'
   const agreementActors = new Map()
+  const fulfillmentActors = new Map()
+  const fulfillmentCustodies = new Map()
   const agreementKeys = new Map()
   const agreementCustodies = new Map()
   const approvedAgreements = new Map()
@@ -221,6 +227,7 @@ test('the two local Test Network-shaped profiles retain separate exact invoice r
       tokenAdmissions: {
         async resolveSourceAssignment(identity) {
           if (agreementActors.has(identity.assignmentReference)) return agreementActors.get(identity.assignmentReference)
+          if (fulfillmentActors.has(identity.assignmentReference)) return fulfillmentActors.get(identity.assignmentReference)
           return identity.organizationReference === issuerReference ? issuerActor : actor
         },
         async resolveDisclosureRecipient(reference) {return connections.get(reference)},
@@ -259,6 +266,9 @@ test('the two local Test Network-shaped profiles retain separate exact invoice r
     communicationAuthority: {
       async authorizeChange(command) {return command.decisionReference === 'approved:communication'},
       async openCustody(selection, reference) {
+        if (selection.principal.kind === 'source' && reference === 'fulfillment-custody') {
+          return fulfillmentCustodies.get(selection.binding.subject)?.enrollment
+        }
         if (selection.principal.kind === 'source' && reference === 'agreement-custody') {
           return agreementCustodies.get(selection.binding.subject)?.enrollment
         }
@@ -575,6 +585,177 @@ test('the two local Test Network-shaped profiles retain separate exact invoice r
       await runtime.close()
     }
   }
+  await t.test('the configured source preserves delivery acceptance and invoice readback in the same Vault', async child => {
+    const reference = 'TEST-SERVICE-ORDER'
+    const original = Buffer.from('%PDF-1.4\nApproved synthetic service delivery\n%%EOF')
+    const contentId = hash(original)
+    const service = {contentId, documentReference: 'TEST-SERVICE-RECEIPT', role: 'service-acceptance',
+      supplierReference: issuerReference, receiverReference: scope.organizationReference}
+    const supplier = {...issuerParticipant, assignmentReference: 'assignment:fulfillment-supplier'}
+    const receiver = {...scope, employeeReference: 'employee:fulfillment-receiver', assignmentReference: 'assignment:fulfillment-receiver'}
+    const key = await cryptography.generateKeyPairMlDsa(undefined, 'ML-DSA-65')
+    child.after(() => key.secretKeyBytes.fill(0))
+    const expiresAt = Date.now() + 120_000
+    const enroll = async (identity, capability, name) => {
+      const assignment = {...identity, active: true, groupReferences: ['group:service-delivery'], capabilities: [capability]}
+      const login = {...binding, subject: name, tokenId: name + '-session'}
+      fulfillmentActors.set(identity.assignmentReference, assignment)
+      const custody = await enrollCustody(login)
+      fulfillmentCustodies.set(login.subject, custody)
+      assert.equal(await first.enrollment.admissions.admitSource({
+        binding: login, identity, expiresAt: Math.floor(expiresAt / 1000),
+      }), true)
+      assert.ok(await first.enrollment.communications.change({
+        selection: {binding: login, principal: {kind: 'source', actor: assignment}}, custodyReference: 'fulfillment-custody',
+        expectedRevision: null, decisionReference: 'approved:communication',
+      }))
+      const credential = () => accessToken(login, [capability])
+      return {custody, credential, client: origin => new AntifraudGatewayClient({baseUrl: origin, allowLocalTestEndpoint: true,
+        bearerCredential: async () => credential()})}
+    }
+    const supplierClient = await enroll(supplier, 'fulfillment:request', 'fulfillment-supplier')
+    const receiverClient = await enroll(receiver, 'fulfillment:accept', 'fulfillment-receiver')
+    await wallet.provision(supplier.organizationReference)
+    await first.source.artifacts.forTenant(supplier.tenantId).put({artifactId: contentId, bytes: original,
+      organizationReference: supplier.organizationReference, mediaType: 'application/pdf', fileName: 'delivery.pdf'})
+    const priorPolicy = options.invoiceProofs.fulfillmentAcceptance
+    delete options.invoiceProofs.fulfillmentAcceptance
+    let signerCurrent = true
+    options.fulfillmentAuthority = {
+      async resolveOrder(assignee, requested) {
+        if (assignee.assignmentReference !== supplier.assignmentReference || requested !== reference) return
+        return {supplier, participant: receiver, subject: service, original: {artifactId: contentId, origin: 'uploaded'},
+          mediaType: 'application/pdf', expiresAt}
+      },
+      async resolveSignerKey(_id, participant) {
+        return signerCurrent && participant.assignmentReference === receiver.assignmentReference ? key.publicJWKey : undefined
+      },
+      encode: encodeFulfillmentAcceptance,
+      verify: input => verifyFulfillmentAcceptance(input, cryptography),
+      async resolveRequirements(owner, invoice) {
+        if (invoice.invoiceReference !== reference) return []
+        return owner.tenantId === scope.tenantId && owner.organizationReference === scope.organizationReference
+          ? [{contentId, receiverReference: scope.organizationReference}] : undefined
+      },
+      async resolveTrustedReceiver(owner, selection) {
+        if (signerCurrent && owner.tenantId === scope.tenantId && owner.organizationReference === scope.organizationReference
+          && selection.receiverReference === scope.organizationReference) {
+          return {reference: scope.organizationReference, key: key.publicJWKey}
+        }
+      },
+    }
+    child.after(() => {
+      delete options.fulfillmentAuthority
+      options.invoiceProofs.fulfillmentAcceptance = priorPolicy
+    })
+    let request
+    await withRuntime('personal', async origin => {
+      request = await supplierClient.client(origin).issueFulfillmentRequest(reference)
+      assert.equal(request.documentReference, service.documentReference)
+      assert.deepEqual(await supplierClient.client(origin).issueFulfillmentRequest(reference), request)
+    })
+    await withRuntime('professional', origin =>
+      assert.rejects(receiverClient.client(origin).prepareFulfillmentAcceptance(request.requestId), {status: 401}))
+    let proof
+    await withRuntime('personal', async origin => {
+      const sdk = receiverClient.client(origin)
+      assert.deepEqual(await sdk.listFulfillmentRequests(), {entries: [request]})
+      const reviewed = await sdk.prepareFulfillmentAcceptance(request.requestId)
+      assert.deepEqual(Buffer.from(reviewed.original), original)
+      const header = Buffer.from(JSON.stringify({alg: 'ML-DSA-65', kid: key.publicJWKey.kid, b64: false, crit: ['b64']})).toString('base64url')
+      const signature = await cryptography.signBytes(Buffer.concat([Buffer.from(header + '.'), reviewed.payload]),
+        key.secretKeyBytes, 'ML-DSA-65')
+      proof = header + '..' + Buffer.from(signature).toString('base64url')
+      assert.equal((await sdk.submitFulfillmentProof(reviewed, proof)).status, 'registered')
+      assert.equal((await sdk.submitFulfillmentProof(reviewed, proof)).contentId, contentId)
+    })
+    const invoice = {issuerReference, invoiceReference: reference, documents: [{...service, mediaType: 'application/pdf'}]}
+    const acceptance = compose(reader, personal).source.invoiceProofs.fulfillmentAcceptance
+    assert.equal(await acceptance.resolveProof(scope, service), proof)
+    assert.deepEqual(await checkInvoiceFulfillment(acceptance, scope, invoice, signing.publicJWKey,
+      [{contentId, bytes: original}]), {status: 'verified', count: 1})
+    assert.equal(await compose(professionalClient, professional).source.invoiceProofs.fulfillmentAcceptance.resolveProof(scope, service), undefined)
+    assert.equal(await acceptance.resolveProof({...scope, tenantId: 'foreign-tenant'}, service), undefined)
+    assert.equal(await acceptance.resolveProof(scope, {...service, documentReference: 'different-delivery'}), undefined)
+    options.invoiceCommunications.fulfillment = true
+    child.after(() => {delete options.invoiceCommunications.fulfillment})
+    const send = (origin, actor, id, operation, method, fields = {}, jobId) => exchangeCommand(origin, {
+      type: 'Fulfillment', id, meta: {request: {method, operation}, ...fields},
+    }, {token: actor.credential(), custody: actor.custody.transport, id: jobId})
+    await withRuntime('personal', async origin => {
+      assert.equal((await send(origin, receiverClient, reference, 'issue-fulfillment-request', 'POST')).status, 404)
+      const issued = await send(origin, supplierClient, reference, 'issue-fulfillment-request', 'POST')
+      assert.equal(issued.status, 200)
+      assert.deepEqual(issued.entry, request)
+      const inbox = await send(origin, receiverClient, 'requests', 'list-fulfillment-requests', 'GET')
+      assert.deepEqual(inbox.page, {entries: [request]})
+      const review = await send(origin, receiverClient, request.requestId, 'prepare-fulfillment-acceptance', 'GET')
+      assert.equal(review.review.contentId, contentId)
+      assert.deepEqual(Buffer.from(review.review.payload, 'base64'), Buffer.from(encodeFulfillmentAcceptance(service)))
+      const document = await send(origin, receiverClient, request.requestId, 'read-fulfillment-original', 'GET', {offset: 0})
+      assert.deepEqual(Buffer.from(document.attachments[0].data.base64, 'base64url'), original)
+      const jobId = randomUUID()
+      const accepted = await send(origin, receiverClient, request.requestId, 'submit-fulfillment-acceptance', 'POST', {proof}, jobId)
+      assert.equal(accepted.receipt.contentId, contentId)
+      assert.deepEqual(await send(origin, receiverClient, request.requestId,
+        'submit-fulfillment-acceptance', 'POST', {proof}, jobId), accepted)
+      await assert.rejects(supplierClient.client(origin).issueFulfillmentRequest(reference), {status: 404})
+      await assert.rejects(receiverClient.client(origin).listFulfillmentRequests(), {status: 404})
+      await assert.rejects(receiverClient.client(origin).prepareFulfillmentAcceptance(request.requestId), {status: 404})
+      await assert.rejects(receiverClient.client(origin).submitFulfillmentProof({
+        requestId: request.requestId, contentId, documentReference: service.documentReference,
+      }, proof), {status: 404})
+    })
+    const candidate = process.env.ANTIFRAUD_TEST_REGISTERED_FULFILLMENT_SDK
+    if (candidate) {
+      assert.ok(isAbsolute(candidate))
+      const {createFulfillmentApprovalRoute} = await import(pathToFileURL(candidate).href)
+      await withRuntime('personal', async origin => {
+        const portal = 'https://portal.example.invalid'
+        const requests = []
+        const route = createFulfillmentApprovalRoute({
+          portalOrigin: portal, gatewayEndpoint: origin, allowLoopbackTest: true,
+          async resolveSession(cookie) {
+            const actor = cookie === 'session=supplier' ? supplierClient : receiverClient
+            return {gatewayAccessToken: actor.credential(), fulfillmentCommunication: actor.custody.transport,
+              async signReviewedFulfillment(intent) {
+                assert.deepEqual(Buffer.from(intent.payload), Buffer.from(encodeFulfillmentAcceptance(service)))
+                return proof
+              }}
+          },
+          fetch(target, init) {
+            requests.push([init.method, new URL(target).pathname])
+            return fetch(target, init)
+          },
+        })
+        const endpoint = portal + '/api/documents/fulfillment'
+        const receiverHeaders = {cookie: 'session=receiver', 'sec-fetch-site': 'same-origin'}
+        const issue = await route(new Request(endpoint, {method: 'POST',
+          headers: {origin: portal, cookie: 'session=supplier', 'content-type': 'application/json'},
+          body: JSON.stringify({orderReference: reference})}))
+        assert.equal(issue.status, 201)
+        assert.deepEqual(await issue.json(), request)
+        const originalResponse = await route(new Request(endpoint + '?request=' + request.requestId + '&original=1',
+          {headers: receiverHeaders}))
+        assert.equal(originalResponse.status, 200)
+        assert.deepEqual(Buffer.from(await originalResponse.arrayBuffer()), original)
+        const review = await route(new Request(endpoint + '?request=' + request.requestId, {headers: receiverHeaders}))
+        assert.equal(review.status, 200)
+        const {reviewBinding} = await review.json()
+        const accepted = await route(new Request(endpoint, {method: 'POST',
+          headers: {...receiverHeaders, origin: portal, 'content-type': 'application/json'},
+          body: JSON.stringify({requestId: request.requestId, reviewBinding})}))
+        assert.equal(accepted.status, 200)
+        assert.deepEqual(await accepted.json(), {status: 'registered', contentId, documentReference: service.documentReference})
+        assert.ok(requests.length >= 8 && requests.every(([method, path]) => method === 'POST'
+          && /^\/v1\/didcomm\/communications(?:\/_result)?$/u.test(path)))
+      })
+    }
+    signerCurrent = false
+    assert.deepEqual(await checkInvoiceFulfillment(acceptance, scope, invoice, signing.publicJWKey,
+      [{contentId, bytes: original}]), {status: 'unavailable'})
+    assert.equal((await writer.client.collection(personal.collectionPrefix + 'fulfillment_acceptances').get()).empty, true)
+  })
   await t.test('the configured Gateway persists independent and ordered detached agreements across restarts', async child => {
     const enrolledSigners = await Promise.all(['first', 'second'].map(async party => {
       const identity = {tenantId: 'tenant:agreement-' + party, organizationReference: 'org:agreement-' + party,

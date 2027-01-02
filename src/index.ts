@@ -1394,6 +1394,7 @@ async function handleGatewayRequest(
 
     if (input.fulfillmentRequests && url.pathname === '/v1/document-index/fulfillment/requests') {
       response.setHeader('cache-control', 'no-store')
+      if (input.invoiceCommunications?.servesFulfillment) throw new FulfillmentSigningError('unavailable')
       const reauthenticate = () => bearerCredential ? input.resolveActor(bearerCredential) : Promise.resolve(undefined)
       if (request.method === 'GET') {
         const after = url.searchParams.get('after')
@@ -1505,6 +1506,7 @@ async function handleGatewayRequest(
     if (fulfillmentAction && input.fulfillmentSigning) {
       const [, requestId, action] = fulfillmentAction
       response.setHeader('cache-control', 'no-store')
+      if (input.invoiceCommunications?.servesFulfillment) throw new FulfillmentSigningError('unavailable')
       if (url.search) throw new FulfillmentSigningError('invalid')
       const reauthenticate = () => bearerCredential ? input.resolveActor(bearerCredential) : Promise.resolve(undefined)
       if (request.method === 'GET' && action === 'signing-request') {

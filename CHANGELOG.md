@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Store fulfillment requests and detached receiver proofs in the configured Vault and read the same acceptance during invoice verification.
+- Require hosted fulfillment to use registered encrypted Communications for request, original review and proof submission.
+
 - Reject hosted agreement profiles that would expose direct signing, invitation or enabled offline export endpoints.
 
 - Serve verified offline agreement packages and printable annexes through registered encrypted Communications with scoped Vault storage and current authorization checks.

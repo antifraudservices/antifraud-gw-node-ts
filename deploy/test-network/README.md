@@ -200,6 +200,22 @@ the recorded sequence against the original storage and verify exact readback
 from the target Vault. The Vault reads its own records only.
 [Shared Vault proof test](../../test/vault-agreement-proofs.integration.mjs)
 
+Supply `fulfillmentAuthority` to resolve approved orders and signer keys,
+verify receiver signatures and select required invoice acceptances. The
+Gateway stores the addressed requests and exact proofs in the same
+host-scoped Vault. The invoice verifier resolves the proof under the
+invoice's own tenant and organization and checks the current receiver key.
+Reconcile any existing records from the separate Firestore adapters before
+enabling this authority on a previously used host.
+
+Hosted fulfillment also requires `invoiceCommunications.fulfillment` and
+registered custody for the supplier and receiver. Use a released SDK with
+this capability before activating the profile. The direct Gateway endpoints
+close when the registered profile is active. Result lookup checks the
+stored request or proof with current authority and does not create either.
+In the local composition, `ANTIFRAUD_TEST_REGISTERED_FULFILLMENT_SDK` can
+select the absolute entry of a packed candidate for the shared BFF gate.
+
 Hosted agreement profiles require `invoiceCommunications.agreementSigning`
 and an enrolled agreement signing client. It enables registered encrypted invitation
 listing and publication, review, original retrieval and proof submission.

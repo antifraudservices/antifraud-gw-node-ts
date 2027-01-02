@@ -43,7 +43,15 @@ export type FulfillmentRequestDependencies = Pick<FulfillmentSigningDependencies
 export class FulfillmentRequestManager {
   constructor(private readonly deps: FulfillmentRequestDependencies) {}
 
-  async issue(actor: WorkforceActor, orderReference: string, reauthenticate: () => Promise<WorkforceActor | undefined>) {
+  issue(actor: WorkforceActor, orderReference: string, reauthenticate: () => Promise<WorkforceActor | undefined>) {
+    return this.#issue(actor, orderReference, reauthenticate, true)
+  }
+
+  confirmIssue(actor: WorkforceActor, orderReference: string, reauthenticate: () => Promise<WorkforceActor | undefined>) {
+    return this.#issue(actor, orderReference, reauthenticate, false)
+  }
+
+  async #issue(actor: WorkforceActor, orderReference: string, reauthenticate: () => Promise<WorkforceActor | undefined>, commit: boolean) {
     const supplier = requireFulfillmentParticipant(actor, fulfillmentRequestCapability)
     if (typeof orderReference !== 'string' || !reference.test(orderReference)) throw new FulfillmentSigningError('invalid')
     const order = await this.#order(supplier, orderReference)
@@ -63,9 +71,10 @@ export class FulfillmentRequestManager {
     const currentSupplier = requireFulfillmentParticipant(live, fulfillmentRequestCapability)
     const current = await this.#order(currentSupplier, orderReference)
     if (!current || orderId(orderReference, current) !== expected) throw new FulfillmentSigningError('unavailable')
-    const entry = await this.deps.repository.record(current.participant, {
+    const entry = commit ? await this.deps.repository.record(current.participant, {
       requestId: expected, orderReference, supplier: currentSupplier, participant: current.participant,
-    })
+    }) : await this.deps.repository.get(current.participant, expected)
+    if (!entry) throw new FulfillmentSigningError('unavailable')
     if (entry.requestId !== expected || entry.orderReference !== orderReference
       || !sameFulfillmentParticipant(entry.participant, current.participant)
       || !sameFulfillmentParticipant(entry.supplier, currentSupplier)) throw new FulfillmentSigningError('conflict')
