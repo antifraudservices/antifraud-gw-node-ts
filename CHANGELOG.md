@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Import the private document authority without network access when composing the Gateway image and verify its expected factory before publication.
+
 - Require registered encrypted reads and receipt recording together when a hosted document Gateway enables invoice settlements.
 
 - Mount the local paid browser relay and connect a fresh verified Stripe Sandbox Checkout to the registered licence delivery, staff and ERPNext acceptance run.
