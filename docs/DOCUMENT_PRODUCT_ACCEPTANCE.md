@@ -4393,6 +4393,50 @@ returned the same ERPNext draft, and a different accounting installation
 or withdrawn grant could not recover them. The CH handlers returned the
 exact PDF and linked unsigned R4 and R5 projections.
 
+On 1 January 2027 UTC, the local CH Professional browser admitted a
+synthetic healthcare organization and completed a new paid Stripe Sandbox
+Checkout. The BFF retained the confirmed Order while invoice delivery was
+pending. Replaying that same private handoff on 2 January UTC with no new payment verified
+the paid provider session, signed and read back the exact PDF and UBL,
+and recovered the original receipt from the buyer's Antifraud Professional
+index. The mounted real ERPNext worker imported the same version twice.
+A separate enrolled employee could read the originals, and the foreign
+organization, different ERP installation and withdrawn grants were denied.
+CH Personal also returned the exact PDF and its linked unsigned FHIR R4
+and R5 projections locally. The fixture used the Gateway's pinned Antifraud
+Data codec, `fhir-data-utils-ts@0.8.8`, `sos-sdk-node-ts@0.12.0` and
+`antifraud-sdk-node-ts@0.14.0`. The isolated ERPNext sandbox needed the 2027
+fiscal year to accept the draft. This run joined capture and delivery by the
+same Order after a fixture restart.
+
+A second run on 2 January 2027 UTC passed from start to finish in one local
+Playwright execution. The registered SOS Chain controller cancelled the
+first actual Stripe Sandbox Checkout with three seats, paid CAD 2.50 for
+one seat in a new session, and verified four seats after payment and replay.
+The BFF returned the registered proof for that same Order. The Antifraud
+Gateway accepted, signed and disclosed the original PDF and UBL, and
+preserved the exact payment receipt. A separate buyer employee and the real
+ERPNext installation recovered the originals through encrypted HTTPS. The
+ERPNext import returned the same draft on replay, denied a different
+installation and withheld further access after withdrawal. The same run
+also rejected a foreign organization and a withdrawn staff assignment. The
+local Chromium case and all six registered HTTPS fixture checks passed.
+This evidence uses isolated local authorities and the Stripe sandbox.
+
+The local browser relay runs with `node test/run-professional-licence-browser-relay.mjs`.
+Configure the exact loopback SOS and Antifraud intake origins in
+`ANTIFRAUD_TEST_PAID_CHECKOUT_ISSUER_ORIGIN` and
+`ANTIFRAUD_TEST_PAID_BROWSER_INTAKE_ORIGIN`, the synthetic managed tenant in
+`ANTIFRAUD_TEST_PAID_BROWSER_TENANT_ID`, and the sandbox Stripe key privately
+in the relay environment. Use the same leased SOS TLS profile and the
+PostgreSQL Vault, Firestore emulator and worker packages from the registered
+HTTPS fixture. The relay first authenticates the sandbox ERPNext destination.
+It emits the paths of a private mount and an outcome file. The first exact
+paid Order starts the registered acceptance run. The portal can retry that
+same payment after delivery completes, and the outcome appears only if the
+fixture verifies recovery of the exact originals, ERPNext replay and
+withdrawal. The outcome is scoped to the exact registered invoice version.
+
 For a fresh browser purchase, the local `startProfessionalLicencePortalBridge`
 can take an absolute `captureOrderPath`. Launch the existing Professional
 browser runner with that bridge as `LOCAL_STRIPE_INVOICE_DELIVERY_MODULE` and

@@ -28,7 +28,7 @@ for (const operation of ${JSON.stringify(invoicingActions)}) exports[operation] 
   })
 }
 
-async function captureConfirmedOrder(path, input) {
+export async function captureConfirmedOrder(path, input) {
   const {gatewayBaseUrl, tenantId, checkoutSessionId, invoiceDeliveryTarget, order} = input ?? {}
   const target = URL.parse(gatewayBaseUrl ?? '')
   if (target?.origin !== gatewayBaseUrl || target?.protocol !== 'https:' || target.hostname !== '127.0.0.1' || !target.port
