@@ -9,7 +9,9 @@ type EmployerScope = Readonly<{tenantReference: string; issuerReference: string}
 type EmploymentDecision =
   | (Omit<ReviewedEmployment, 'issuerReference' | 'holderKeyId' | 'revision'> & Readonly<{holderKeyIds: readonly string[]}>)
   | Readonly<{state: 'withdrawn'; relationshipReference: string}>
-type Review = Readonly<{kind: 'review'; id: string; revision: number; decision: EmploymentDecision}>
+type Review = Readonly<{
+  kind: 'review'; id: string; revision: number; decision: EmploymentDecision; subjectReference?: string
+}>
 type Proof = Readonly<{kind: 'proof'; id: string; version: string; approvalDigest: string; detachedProof: string; attestation: string}>
 type Entry = Review | Proof
 type Row = RecordBase & Readonly<{content: ProtectedIndexEntry}>
@@ -126,8 +128,13 @@ export function createVaultReviewedEmploymentSource(
         const current = await read(tx.read(target), target.documentId)
         if ((current && current.kind !== 'review') || (current?.revision ?? 0) !== expectedRevision
           || (!current && decision.state === 'withdrawn')) return undefined
+        const boundSubject = current?.subjectReference
+          ?? (current?.decision.state === 'approved' ? current.decision.subjectReference : undefined)
+        if (current && (!boundSubject
+          || (decision.state === 'approved' && decision.subjectReference !== boundSubject))) return undefined
+        const subjectReference = decision.state === 'approved' ? decision.subjectReference : boundSubject
         const revision = expectedRevision + 1
-        const next: Review = {kind: 'review', id: 'review:' + decision.relationshipReference, revision, decision}
+        const next: Review = {kind: 'review', id: 'review:' + decision.relationshipReference, revision, decision, subjectReference}
         tx.write(target, await seal(next, target.documentId))
         return revision
       })

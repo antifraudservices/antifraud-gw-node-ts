@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Preserve the verified individual on employment corrections and withdrawals so another holder cannot inherit the relationship reference.
+
 - Cover the registered Personal browser download of employer evidence and its printable annex.
 
 - Record local Chromium evidence for the Personal and Professional document portal response headers.
