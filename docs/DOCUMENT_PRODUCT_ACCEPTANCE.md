@@ -818,8 +818,8 @@ uses ES256.
 [SMART Health Cards Framework](https://smarthealth.cards/spec/) ·
 [EUDI Wallet Unit Attestation algorithms](https://github.com/eu-digital-identity-wallet/eudi-doc-standards-and-technical-specifications/blob/main/docs/technical-specifications/ts3-wallet-unit-attestation.md)
 
-An employment history credential is a future issuer-signed assertion
-by the employer about a validated employment period. Record the
+An employment history credential is an issuer-signed assertion by the
+employer about a validated employment period. Record the
 employer, employee relationship, start and end dates or current
 status, applicable role, issuance date and credential status. The
 employment contract and later amendments or termination can be linked
@@ -837,6 +837,18 @@ correction or revocation can change what a verifier accepts about
 the historical statement. Test a holder with two past employers and
 two devices, a replaced legal document, a revoked device key, and a
 corrected employment period before enabling a combined history view.
+
+The shared verifier at `ea2a4ee` checked selected employment attestations
+from two synthetic employers using both ML-DSA-65 QR parts and a signed
+status snapshot for each exact version. It rejected a different holder,
+altered dates, duplicate versions, a forged status signature, stale or
+revoked status, and two versions of the same employer relationship.
+An ended period retains its end date. An open period records the date
+the employer observed it. The shared verifier returns only the employer,
+period and verification timestamps. Portal issuance from authoritative
+employer records, authentic wallet retrieval, rendered and scanned
+annexes, and the cross-product employment journey remain open.
+[Shared employment history contract](https://github.com/antifraudservices/antifraud-data-utils-ts/blob/ea2a4ee/README.md#employment-history-evidence)
 
 [JSON Web Key Thumbprint, RFC 7638](https://www.rfc-editor.org/rfc/rfc7638.html)
 

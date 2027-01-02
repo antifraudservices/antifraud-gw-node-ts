@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Record the shared local proof for selected employer-signed histories and the remaining portal issuance and wallet acceptance steps.
+
 - Pin the verified Antifraud Node SDK 0.16.1 for registered encrypted invoice and document access.
 
 - Record local SDK and paired portal browser evidence for reviewed emergency PAS submission and one-use payer readback while the Gateway Task remains in progress.
