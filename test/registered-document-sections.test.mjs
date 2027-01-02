@@ -1,7 +1,7 @@
 // Flow contract: an enrolled reader submits ordered section catalog and page operations.
 // The exchange repeats the existing section authorization before releasing its saved reply.
 // A changed policy, foreign tenant or missing section scope cannot recover the earlier result.
-// Registered deployments reject every direct section route before handling its operation.
+// The hosted document-index gate rejects direct section routes and the registered exchange still returns the exact original.
 // An original is version pinned, and only its correlated binary attachment crosses the encrypted reply.
 // Filing an inline upload binds the exact bytes and returns its receipt only while write policy remains active.
 // Filing a governed link binds the previewed provider bytes; retrieving its receipt rechecks the binding without writing again.
@@ -248,6 +248,7 @@ test('serves registered section reads over encrypted POST and disables direct se
   let encrypted = await seal(batch.messageId, batch.entries)
   const server = createServer(createAntifraudGatewayHttpHandler({
     resolveActor: authenticate, sectionIndex: sections, invoiceCommunications: exchange,
+    registeredDocumentIndexOnly: true,
   }))
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
@@ -261,7 +262,7 @@ test('serves registered section reads over encrypted POST and disables direct se
     const direct = await fetch(origin + '/v1/document-index/sections' + suffix, {method, headers})
     assert.equal(direct.status, 404)
     assert.equal(direct.headers.get('cache-control'), 'no-store')
-    assert.deepEqual(await direct.json(), {error: 'Not found.'})
+    assert.deepEqual(await direct.json(), {error: 'Route not found.'})
   }
   const post = path => fetch(origin + '/v1/didcomm/communications' + path, {
     method: 'POST', headers, body: JSON.stringify({request: encrypted}),

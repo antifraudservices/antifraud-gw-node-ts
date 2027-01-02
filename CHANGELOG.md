@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Disable direct document-index routes and generic invoice uploads on hosted Gateways. Enabled private index operations use registered encrypted Communications.
+
 - Require the scoped storage readiness check before starting a hosted document Gateway.
 
 - Bound Stripe Sandbox Checkout response reads before approving the professional licence invoice.

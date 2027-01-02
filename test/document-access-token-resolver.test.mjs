@@ -2,6 +2,7 @@
 // Document startup accepts durable job operations from the storage adapter without a database client.
 // A named Firestore runtime uses the exact client created at startup and closes the authority on a mismatched store.
 // Hosted invoice settlement keeps reads and receipt recording in the same registered encrypted transport. Startup rejects a partial registration before opening the settlement manager.
+// Hosted document-index routes are unavailable regardless of which registered document capabilities the authority supplies.
 // A hosted Gateway refuses agreement sources that would expose direct signing, invitation or offline export routes. A configured registered signing and export profile opens without making a request or touching its storage.
 import assert from 'node:assert/strict'
 import {createHash, generateKeyPairSync, sign} from 'node:crypto'
@@ -810,6 +811,47 @@ test('fails closed when a hosted invoice, settlement, agreement, booklet, docume
   assert.equal(agreementRuntime.runtime, 'documents')
   await agreementRuntime.close()
   assert.equal(closed, 15)
+  const hostedIndex = await start({...invoiceProfile, authentication: {...config, async resolveSource() {
+    return {...person, capabilities: [...person.capabilities, 'confidential-artifact:write']}
+  }}})
+  try {
+    hostedIndex.server.listen(0, '127.0.0.1')
+    await once(hostedIndex.server, 'listening')
+    const origin = 'http://127.0.0.1:' + hostedIndex.server.address().port
+    const bearer = 'Bearer ' + token({scope: 'document:read-own document:register'})
+    for (const [method, path] of [
+      ['POST', '/invoices'],
+      ['GET', '/invoices/synthetic/offline-package?format=proof-annex'],
+      ['GET', '/invoices/synthetic/offline-package'],
+      ['GET', '/invoices/synthetic/disclosures'],
+      ['GET', '/education-booklets'],
+    ]) {
+      const response = await fetch(origin + '/v1/document-index' + path, {method, headers: {authorization: bearer,
+        ...(method === 'POST' && {'content-type': 'application/json'})}, ...(method === 'POST' && {body: '{}'})})
+      assert.equal(response.status, 404, path)
+      assert.equal(response.headers.get('cache-control'), 'no-store')
+      assert.deepEqual(await response.json(), {error: 'Route not found.'})
+    }
+    const original = Buffer.from('%PDF-1.4\nSynthetic hosted invoice\n%%EOF')
+    const digest = createHash('sha3-384').update(original).digest()
+    const contentId = buildSha3_384EvidenceContentIdFromDigest(digest)
+    const source = {id: 'urn:synthetic:hosted-invoice', version: '1', name: 'Invoice',
+      additionalType: 'https://schema.org/Invoice'}
+    const attachment = {id: 'urn:attachment:hosted-invoice', mediaType: 'application/pdf',
+      contentSize: original.length, contentUrl: '/v1/confidential-artifacts/' + contentId,
+      digestAlgorithm: 'sha3-384', digest: digest.toString('base64'), contentId}
+    const rawUpload = await fetch(origin + '/v1/confidential-artifacts', {method: 'POST',
+      headers: {authorization: bearer, 'content-type': 'application/json'}, body: JSON.stringify({
+        document: {manifest: source, documents: [{...source, id: 'urn:synthetic:original', attachment}]},
+        attachment: buildDidCommInlineBinaryAttachment({id: attachment.id, mediaType: attachment.mediaType, bytes: original}),
+        fileName: 'invoice.pdf',
+      })})
+    assert.equal(rawUpload.status, 404)
+    assert.equal(rawUpload.headers.get('cache-control'), 'no-store')
+    await rawUpload.arrayBuffer()
+  } finally {
+    await hostedIndex.close()
+  }
   const bookletRuntime = await start({...invoiceProfile, educationBooklets, invoiceCommunications: educationTransport,
     authentication: {...config, async resolveSource() {return {...person, capabilities: ['education:export-booklet']}}}})
   try {
@@ -827,7 +869,7 @@ test('fails closed when a hosted invoice, settlement, agreement, booklet, docume
   } finally {
     await bookletRuntime.close()
   }
-  assert.equal(closed, 16)
+  assert.equal(closed, 17)
 })
 
 test('scans exact education originals supplied by the configured source before export', async t => {

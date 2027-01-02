@@ -547,6 +547,11 @@ If the authority supplies education booklets, enable registered listing,
 package download and printable annex download together. A hosted document
 Gateway refuses the incomplete configuration before serving requests.
 The portal uses the enrolled Communication exchange for all three operations.
+Test Network and production return 404 on direct `/v1/document-index`
+paths and reject attempted invoice uploads to the generic artifact endpoint.
+Portal backends submit the user's intent to the registered Gateway
+POST and obtain its correlated result through the registered result POST.
+
 Render one manifest per profile
 with the applicable digest of the **composed** Gateway image. The same image
 can serve both profiles when the approved authority bundle supports both and
