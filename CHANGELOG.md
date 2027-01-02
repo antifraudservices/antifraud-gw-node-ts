@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Wait for each browser session to open the Documents workspace before exercising registered agreement and fulfillment actions.
+
 - Exercise registered section filing, exact PDF readback and withdrawal through both document portal browsers alongside booklet exports.
 
 - Exercise Personal's registered clinic invoice listing, exact-version selection and denial after withdrawal through the real browser and Gateway.
