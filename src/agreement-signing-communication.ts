@@ -1,12 +1,20 @@
 import {assertSha3_384EvidenceContentId} from 'antifraud-data-utils-ts'
-import type {AgreementProofManager} from './agreement-proof-manager.js'
+import {agreementInviteCapability, agreementSignCapability, type AgreementProofManager} from './agreement-proof-manager.js'
 import {communicationChunkSize, encodeCommunicationChunk, type AdmittedInvoiceCommunicationBatch} from './invoice-communication-attachment.js'
 import {InvoiceIndexError} from './invoice-document-index.js'
 import type {WorkforceActor} from './index.js'
 
 export const agreementSigningOperations: ReadonlySet<string> = new Set([
   'prepare-agreement-signature', 'read-agreement-signing-original', 'submit-agreement-signature',
+  'list-agreement-invitations', 'publish-agreement-invitations',
 ])
+
+export function agreementOperationCapability(operations: ReadonlySet<string>, actor?: WorkforceActor) {
+  if (operations.has('publish-agreement-invitations')
+    || (operations.has('list-agreement-invitations') && actor?.capabilities.includes(agreementInviteCapability)
+      && !actor.capabilities.includes(agreementSignCapability))) return agreementInviteCapability
+  return agreementSignCapability
+}
 
 export async function executeAgreementSigning(
   batch: AdmittedInvoiceCommunicationBatch, manager: AgreementProofManager,
@@ -17,11 +25,20 @@ export async function executeAgreementSigning(
   if (batch.entries.length !== 1 || !entry || entry.attachments.length || entry.operations.length !== 1
     || job?.type !== 'Agreement') throw new InvoiceIndexError('invalid')
   const version = job.id
-  try {assertSha3_384EvidenceContentId(version)} catch {throw new InvoiceIndexError('invalid')}
   const {request: {method, operation}, ...fields} = job.meta
   const fieldCount = Object.keys(fields).length
   const communicationId = entry.communication.id
   const link = {inReplyTo: batch.messageId, threadId: batch.threadId}
+  if (operation === 'list-agreement-invitations' && method === 'GET' && version === 'invitations'
+    && (fieldCount === 0 || (fieldCount === 1 && typeof fields.cursor === 'string'))) {
+    const cursor = typeof fields.cursor === 'string' ? fields.cursor : undefined
+    return {...link, results: [{communicationId, page: await manager.listInvitations(await refresh(), cursor, refresh)}]}
+  }
+  try {assertSha3_384EvidenceContentId(version)} catch {throw new InvoiceIndexError('invalid')}
+  if (operation === 'publish-agreement-invitations' && method === 'POST' && fieldCount === 0) {
+    const receipt = await manager.publishRegisteredInvitations(await refresh(), version, phase, refresh)
+    return {...link, results: [{communicationId, receipt}]}
+  }
   if (operation === 'prepare-agreement-signature' && method === 'GET' && fieldCount === 0) {
     const {originalBytes, signingPayload, ...review} = await manager.prepare(await refresh(), version, refresh)
     return {...link, results: [{communicationId, review: {...review, totalBytes: originalBytes.byteLength,

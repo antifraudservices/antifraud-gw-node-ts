@@ -1372,6 +1372,7 @@ async function handleGatewayRequest(
     }
 
     if (request.method === 'POST' && url.pathname === '/v1/document-index/agreements/invitations' && input.agreementProofs) {
+      if (input.invoiceCommunications?.servesAgreementSigning) throw new AgreementProofError('unavailable')
       response.setHeader('cache-control', 'no-store')
       if (url.search) throw new AgreementProofError('invalid')
       const body = await readJsonObject(request, 512)
@@ -1382,6 +1383,7 @@ async function handleGatewayRequest(
     }
 
     if (request.method === 'GET' && url.pathname === '/v1/document-index/agreements/invitations' && input.agreementProofs) {
+      if (input.invoiceCommunications?.servesAgreementSigning) throw new AgreementProofError('unavailable')
       response.setHeader('cache-control', 'no-store')
       const after = url.searchParams.get('after')
       if ([...url.searchParams].length !== (after ? 1 : 0)) throw new AgreementProofError('invalid')

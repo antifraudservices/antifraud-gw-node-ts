@@ -201,12 +201,16 @@ from the target Vault. The Vault reads its own records only.
 [Shared Vault proof test](../../test/vault-agreement-proofs.integration.mjs)
 
 Set `invoiceCommunications.agreementSigning` only with the enrolled
-agreement signing client. It enables the registered encrypted review,
-original and submission commands and closes the direct signing endpoints.
+agreement signing client. It enables registered encrypted invitation
+listing and publication, review, original retrieval and proof submission.
+The corresponding direct Gateway endpoints are closed.
 The logical reads and submission all use POST on the DIDComm transport.
 The original travels in bounded attachments. Result retrieval recomputes
 the exact review or checks the stored proof under current authorization.
-Invitation management and offline exports retain their existing contracts.
+Registered invitation publication requires an authority with exact roster
+readback. The result lookup checks the current approval and the addressed
+rows without creating any invitation. Offline exports retain their
+existing contract.
 The shared portal agreement handler accepts `agreementCommunication` from
 the trusted server-side session. Use the released SDK carrying that capability
 before activating the profile. The local composition accepts an absolute

@@ -535,6 +535,14 @@ profile and withdrawn assignments. The result lookup confirms committed
 proofs under current enrollment without opening a write path.
 [Registered signing journey](../../test/firestore-invoice-index.emulator.mjs)
 
+Registered invitation publication uses the filing owner's current approval.
+The local run used the shared BFF and its packed SDK to publish and read the
+addressed signer inbox. It denied a signer publishing without authority and
+closed the direct Gateway invitation endpoint. A
+result lookup withheld its receipt when approval was withdrawn or an
+addressed row was missing. The lookup did not restore the missing row.
+[Registered invitation journey](../../test/firestore-invoice-index.emulator.mjs)
+
 The offline export manager uses the existing host-scoped document store in
 memory and Firestore. The local checks verify that concurrent preparations
 yield one complete archive, that an independent reader receives the exact

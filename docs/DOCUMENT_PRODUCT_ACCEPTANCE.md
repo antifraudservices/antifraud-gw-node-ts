@@ -1299,7 +1299,12 @@ The configured PostgreSQL run also verified registered review, original read
 and ordered proof submission over encrypted Communication. It denied the
 direct signing endpoints while the registered profile was active and denied
 the registered job from another profile or after assignment withdrawal.
-Invitation management and offline downloads still use their existing routes.
+The registered profile also lists addressed invitations and lets the
+authorized filing owner publish them through the same encrypted transport.
+Result lookup verifies that every addressed invitation was committed and
+that the publication approval is current. It withholds the receipt after
+withdrawal or a missing invitation. Offline downloads retain their
+existing route.
 [Configured agreement acceptance](../test/firestore-invoice-index.emulator.mjs)
 
 Personal and Professional both use the shared agreement panel. The inbox

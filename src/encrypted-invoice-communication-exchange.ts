@@ -35,8 +35,8 @@ import {executeInvoiceGrant, invoiceGrantCapability, invoiceGrantCreateOperation
 
 import {invoiceIssueProofCapability, type InvoiceIssuingManager} from './invoice-issuing-manager.js'
 import {executeInvoiceIssuance, invoiceIssuanceOperations} from './invoice-issuance-communication.js'
-import {agreementSigningOperations, executeAgreementSigning} from './agreement-signing-communication.js'
-import {agreementSignCapability, type AgreementProofManager} from './agreement-proof-manager.js'
+import {agreementOperationCapability, agreementSigningOperations, executeAgreementSigning} from './agreement-signing-communication.js'
+import {agreementInviteCapability, agreementSignCapability, type AgreementProofManager} from './agreement-proof-manager.js'
 
 export const invoiceCommunicationPath = '/v1/didcomm/communications'
 export const invoiceCommunicationResultPath = invoiceCommunicationPath + '/_result'
@@ -272,7 +272,7 @@ export class EncryptedInvoiceCommunicationExchange {
     const linkSections = operations.has(sectionLinkPreviewOperation) || operations.has(sectionLinkRegistrationOperation)
     const sourceCapability = listEducationBooklets || readBookletAnnex || bookletPackage ? educationExportCapability : issueInvoice ? invoiceIssueProofCapability : readAnnex || offlinePackage ? invoiceOfflineCapability : manageGrant ? invoiceGrantCapability : linkInvoice ? invoiceLinkCapability : uploadInvoice ? manualInvoiceUploadCapability : recordReceipt ? invoiceSettlementRecordCapability
       : readSettlement ? invoiceSettlementReadCapability : (linkSections || uploadSection) ? sectionWriteCapability
-      : readSections ? sectionReadCapability : signAgreement ? agreementSignCapability : 'confidential-artifact:read'
+      : readSections ? sectionReadCapability : signAgreement ? agreementOperationCapability(operations, 'actor' in enrolled ? enrolled.actor : undefined) : 'confidential-artifact:read'
     const {settlements, settlementRecording, sections, sectionUploads} = this.ports
     if ((recordReceipt && (!settlementRecording || !('actor' in enrolled)))
       || (readSettlement && (!settlements || !('actor' in enrolled)))) throw new InvoiceIndexError('unavailable')
@@ -390,7 +390,7 @@ function readInvoicePageRequest(batch: Batch) {
 
 export function canUseRegisteredInvoiceSource(actor: WorkforceActor, readSettlement: boolean, recordReceipt: boolean, readSections = false, uploadSections = false, uploadInvoices = false, linkInvoices = false, manageGrants = false, issueInvoices = false, useEducationBooklets = false, signAgreements = false) {
   return actor.capabilities.includes('confidential-artifact:read')
-    || (signAgreements && actor.capabilities.includes(agreementSignCapability))
+    || (signAgreements && (actor.capabilities.includes(agreementSignCapability) || actor.capabilities.includes(agreementInviteCapability)))
     || (useEducationBooklets && actor.capabilities.includes(educationExportCapability))
     || (uploadInvoices && actor.capabilities.includes(manualInvoiceUploadCapability))
     || (linkInvoices && actor.capabilities.includes(invoiceLinkCapability))

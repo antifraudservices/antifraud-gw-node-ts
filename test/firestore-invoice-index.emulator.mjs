@@ -7,6 +7,7 @@
 // The contract signer reviews the exact original through the SDK. The ordered second signer must wait for the first signature. Independent signatures can arrive in either order. Reopen the configured Gateway between submissions, verify exact proof readback, and deny the same credential on the other profile and after assignment withdrawal.
 // In the registered agreement profile, review and signature submission use only the two encrypted POST endpoints. The former direct signing routes are closed.
 // With the packed SDK candidate, exercise the same registered review and proof through the shared production BFF handler and a current session signer.
+// The enrolled filing owner publishes invitations over encrypted POST. Only addressed active signers list the invitations. A result lookup cannot publish an invitation after publisher approval is withdrawn or the saved invitation is missing.
 import assert from 'node:assert/strict'
 import {once} from 'node:events'
 import {createHash, generateKeyPairSync, randomBytes, randomUUID, sign} from 'node:crypto'
@@ -655,6 +656,59 @@ test('the two local Test Network-shaped profiles retain separate exact invoice r
     const version = hash(manifest)
     approvedAgreements.set(version, {manifestBytes: manifest, original: scope,
       participants: enrolledSigners.map(({identity}) => identity)})
+    const invitations = gateway.createFirestoreAgreementInvitationRepository(writer.client, personal.collectionPrefix, keys)
+    let approvalCurrent = true
+    const approvedInvitationVersions = new Set([version])
+    options.agreementProofAuthority.invitations = invitations
+    options.agreementProofAuthority.authorizeInvitationPublication = async (publisher, approvedVersion) =>
+      approvalCurrent && publisher.assignmentReference === 'assignment:agreement-publisher' && approvedInvitationVersions.has(approvedVersion)
+    const publisher = {...scope, employeeReference: 'employee:agreement-publisher', assignmentReference: 'assignment:agreement-publisher',
+      active: true, groupReferences: ['group:contracts'], capabilities: ['agreement:invite']}
+    const publisherLogin = {...binding, subject: 'agreement-publisher', tokenId: 'agreement-publisher-session'}
+    const publisherCustody = await enrollCustody(publisherLogin)
+    agreementActors.set(publisher.assignmentReference, publisher)
+    agreementCustodies.set(publisherLogin.subject, publisherCustody)
+    assert.equal(await first.enrollment.admissions.admitSource({
+      binding: publisherLogin, identity: publisher, expiresAt: Math.floor(Date.now() / 1000) + 300,
+    }), true)
+    assert.ok(await first.enrollment.communications.change({
+      selection: {binding: publisherLogin, principal: {kind: 'source', actor: publisher}}, custodyReference: 'agreement-custody',
+      expectedRevision: null, decisionReference: 'approved:communication',
+    }))
+    await withRuntime('personal', async origin => {
+      const roster = async () => exchangeCommand(origin, {type: 'Agreement', id: 'invitations',
+        meta: {request: {method: 'GET', operation: 'list-agreement-invitations'}}}, {
+        token: accessToken(firstSigner.login, ['agreement:sign']), custody: firstSigner.custody.transport,
+      })
+      assert.deepEqual(await roster(), {status: 200, communicationId: 'invoice-command', page: {entries: []}})
+      const publication = {type: 'Agreement', id: version,
+        meta: {request: {method: 'POST', operation: 'publish-agreement-invitations'}}}
+      assert.equal((await exchangeCommand(origin, publication, {token: accessToken(firstSigner.login, ['agreement:sign']),
+        custody: firstSigner.custody.transport})).status, 404)
+      const token = accessToken(publisherLogin, ['agreement:invite'])
+      const custody = publisherCustody.transport
+      const id = randomUUID()
+      const posted = await exchangeCommand(origin, publication, {token, custody, id})
+      assert.deepEqual(posted.receipt, {manifestVersion: version, status: 'published'})
+      assert.deepEqual(await invitations.list(secondSigner.identity), {versions: [version]})
+      assert.deepEqual((await roster()).page.entries.map(entry => entry.manifestVersion), [version])
+      const direct = origin + '/v1/document-index/agreements/invitations'
+      assert.equal((await fetch(direct, {headers: {authorization: 'Bearer ' + accessToken(firstSigner.login, ['agreement:sign'])}})).status, 404)
+      assert.equal((await fetch(direct, {method: 'POST', headers: {authorization: 'Bearer ' + token,
+        'content-type': 'application/json'}, body: JSON.stringify({manifestVersion: version})})).status, 404)
+      const readResult = () => fetch(origin + '/v1/didcomm/communications/_result', {method: 'POST',
+        headers: {authorization: 'Bearer ' + token, 'content-type': 'application/json'},
+        body: JSON.stringify({request: sealedRequests.get(id)})})
+      approvalCurrent = false
+      assert.equal((await readResult()).status, 404)
+      approvalCurrent = true
+      assert.equal((await readResult()).status, 200)
+      const rows = await writer.client.collection(personal.collectionPrefix + 'agreement_invitations').get()
+      assert.equal(rows.size, 2)
+      await rows.docs[0].ref.delete()
+      assert.equal((await readResult()).status, 404)
+      assert.equal((await writer.client.collection(personal.collectionPrefix + 'agreement_invitations').get()).size, 1)
+    })
     const agreementCommand = (origin, signer, operation, method, fields = {}, id) => exchangeCommand(origin, {
       type: 'Agreement', id: version, meta: {request: {method, operation}, ...fields},
     }, {token: accessToken(signer.login, ['agreement:sign']), custody: signer.custody.transport, id})
@@ -709,6 +763,7 @@ test('the two local Test Network-shaped profiles retain separate exact invoice r
         requiredSigners: enrolledSigners.map(({identity}) => identity.organizationReference),
       }))
       const bffVersion = hash(bffManifest)
+      approvedInvitationVersions.add(bffVersion)
       approvedAgreements.set(bffVersion, {manifestBytes: bffManifest, original: scope,
         participants: enrolledSigners.map(({identity}) => identity)})
       const portal = 'https://portal.example.invalid'
@@ -718,6 +773,10 @@ test('the two local Test Network-shaped profiles retain separate exact invoice r
         const handler = createAgreementApprovalRoute({
           portalOrigin: portal, gatewayEndpoint: origin, allowLoopbackTest: true,
           async resolveSession(cookie) {
+            if (cookie === 'session=publisher') return {
+              gatewayAccessToken: accessToken(publisherLogin, ['agreement:invite']),
+              agreementCommunication: publisherCustody.transport,
+            }
             if (cookie !== 'session=registered') return
             return {
               gatewayAccessToken: accessToken(firstSigner.login, ['agreement:sign']),
@@ -737,6 +796,15 @@ test('the two local Test Network-shaped profiles retain separate exact invoice r
         })
         const endpoint = portal + '/api/documents/agreements'
         const headers = {cookie: 'session=registered', 'sec-fetch-site': 'same-origin'}
+        const publication = await handler(new Request(endpoint + '?action=publish-invitations', {
+          method: 'POST', headers: {...headers, cookie: 'session=publisher', origin: portal, 'content-type': 'application/json'},
+          body: JSON.stringify({manifestVersion: bffVersion}),
+        }))
+        assert.equal(publication.status, 200)
+        assert.deepEqual(await publication.json(), {manifestVersion: bffVersion, status: 'published'})
+        const inbox = await handler(new Request(endpoint + '?inbox=1', {headers}))
+        assert.equal(inbox.status, 200)
+        assert.ok((await inbox.json()).entries.some(entry => entry.manifestVersion === bffVersion))
         const file = await handler(new Request(endpoint + '?version=' + bffVersion + '&original=1', {headers}))
         assert.equal(file.status, 200)
         assert.deepEqual(Buffer.from(await file.arrayBuffer()), bytes)
