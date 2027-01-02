@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Record local SDK evidence for reviewed emergency PAS submission and keep portal and deployed acceptance separate from invoice adjudication.
+
 - Manage standing invoice authorizations through registered encrypted Communications. Recover the same protected rule on exact replay, preserve withdrawal after loss of seed proof, and retire direct standing-rule routes.
 
 - Prove presentation of the exact SOS-issued ML-DSA-65 training credential, one-use results, and denial after the qualification revocation commits in local Fabric.
