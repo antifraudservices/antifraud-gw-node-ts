@@ -1,9 +1,9 @@
 // Flow contract: a SOS tenant signs its exact workforce approval request. The mounted Antifraud authority verifies the tenant, wallet and qualification, reserves replay keys in Firestore and signs a short-lived receipt. The SOS client pins its issuer and verifies the qualification over TLS.
 import assert from 'node:assert/strict'
 import {execFileSync} from 'node:child_process'
-import {createHash, randomBytes, randomUUID} from 'node:crypto'
+import {createHash, createPublicKey, randomBytes, randomUUID} from 'node:crypto'
 import {once} from 'node:events'
-import {mkdtemp, readFile, rm} from 'node:fs/promises'
+import {mkdtemp, readFile, rm, writeFile} from 'node:fs/promises'
 import {createServer} from 'node:https'
 import {createRequire} from 'node:module'
 import {tmpdir} from 'node:os'
@@ -85,7 +85,7 @@ export async function openSosQualificationHandoff(t, modulePath, {gateway, crypt
   const readApproval = (changes = {}) => reviewedQualification.readApproval({...registeredEmployee, ...changes})
   const localTls = {key: await readFile(keyPath), cert}
   const issuerRoutes = await openSosWalletIssuer(t, modulePath, {...localTls,
-    crypto, registeredEmployee, reviewedQualification, holderKey})
+    crypto, directory, registeredEmployee, reviewedQualification, holderKey})
   return {readApproval, walletKeyThumbprint, localTls: {...localTls, certificatePath}, ...issuerRoutes, async checkDurableAdmission() {
     const replay = await database.collection(prefix + 'presentation_replay').get()
     assert.ok(replay.size >= 2, 'The authority must durably reserve the assertion and nonce.')
@@ -93,12 +93,13 @@ export async function openSosQualificationHandoff(t, modulePath, {gateway, crypt
   }}
 }
 
-async function openSosWalletIssuer(t, modulePath, {key, cert, crypto, registeredEmployee, reviewedQualification, holderKey}) {
+async function openSosWalletIssuer(t, modulePath, {key, cert, crypto, directory, registeredEmployee, reviewedQualification, holderKey}) {
   const build = new URL('../', pathToFileURL(modulePath))
   const load = relative => import(new URL(relative, build).href)
   const require = createRequire(modulePath)
   const express = require('express')
   const {HealthcareActorRoles} = require('sos-data-utils-ts/healthcare-roles')
+  const {EudiVerifierClient} = await import(require.resolve('antifraud-sdk-node-ts'))
   const [
     {ProfessionalWalletIssuanceManager}, {createProfessionalWalletRouter}, {createMemoryWalletOfferStore},
     {ReplayProtectionStoreMem}, {VaultMemRepository}, {KmsService}, {TenantsCacheManager}, {AdapterCryptoSdkNode},
@@ -127,19 +128,25 @@ async function openSosWalletIssuer(t, modulePath, {key, cert, crypto, registered
   await kms.provisionKeys(tenantVaultId)
   const root = '/' + profile.tenantId + '/cds-CA/v1/health-care/identity/openid/wallet'
   const clock = () => Math.floor(Date.now() / 1000)
+  const signer = await kms.getPublicVerificationKey(tenantVaultId, 'ML-DSA-65', 'vc_sign')
+  const issuerCertificates = await certifyWalletKey(directory, signer)
+  const qualification = {...reviewedQualification, credentialSigningAlgorithm: 'ML-DSA-65',
+    holderProofAlgorithms: ['ML-DSA-65']}
+  const walletIssuer = apiBase + root
+  const verifier = mountTrainingVerifier(app, {crypto, apiBase, walletIssuer, signer, issuerCertificates, qualification, clock})
+  const presentationVerifier = new EudiVerifierClient({baseUrl: apiBase})
   const approvedProfiles = new Set()
   const manager = new ProfessionalWalletIssuanceManager({repository, kms, replay: new ReplayProtectionStoreMem(),
-    reviewedQualification, async verify(input) {
+    reviewedQualification, presentationVerifier, async verify(input) {
       assert.equal(input.tenantDid, registeredEmployee.tenantDid)
       assert.equal(input.clientId, registeredEmployee.clientId)
       assert.ok(approvedProfiles.has(input.presentation), 'Only the synthetic enrolled SOS employee enters the review.')
       return {...registeredEmployee, role: HealthcareActorRoles.GeneralistMedicalPractitioner,
         expiresAt: clock() + 60, presentationId: input.presentation}
     }})
-  const qualification = {...reviewedQualification, credentialSigningAlgorithm: 'ML-DSA-65',
-    holderProofAlgorithms: ['ML-DSA-65']}
   app.use(createProfessionalWalletRouter({profile, apiBase, publicOrigin: apiBase, secret: randomBytes(32),
-    store: createMemoryWalletOfferStore(), manager, reviewedQualification: qualification,
+    issuerCertificates, store: createMemoryWalletOfferStore(), manager, reviewedQualification: qualification,
+    presentation: {start: manager.startPresentation.bind(manager), check: manager.checkPresentation.bind(manager)},
     tenants: {isTenantOperational: async () => true, getTenantDid: async () => registeredEmployee.tenantDid}}))
   const post = (path, value, headers = {}) => {
     const form = value instanceof URLSearchParams
@@ -152,7 +159,23 @@ async function openSosWalletIssuer(t, modulePath, {key, cert, crypto, registered
     assert.equal(response.status, status, await response.clone().text())
     return response.json()
   }
+  const present = reference => {
+    const presentation = randomUUID()
+    approvedProfiles.add(presentation)
+    return post('/_present', {client_id: registeredEmployee.clientId, vp_token: presentation,
+      credential_configuration_id: qualification.configurationId, ...(reference && {reference})})
+  }
   return {
+    async preparePresentation(credential) {
+      const started = await json(await present(), 201)
+      assert.deepEqual(await json(await present(started.reference), 200), {outcome: 'pending'})
+      const {nonce, transactionId} = verifier.request(started.requestUri)
+      const binding = crypto.jwsToCompact(await crypto.signDataJws({
+        aud: started.clientId, nonce, iat: clock(), sd_hash: createHash('sha256').update(credential, 'ascii').digest('base64url'),
+      }, {alg: 'ML-DSA-65', typ: 'kb+jwt'}, holderKey.secretKeyBytes))
+      verifier.submit(transactionId, credential + binding)
+      return () => present(started.reference)
+    },
     async prepareRedemption(wallet = holderKey) {
       const presentation = randomUUID()
       approvedProfiles.add(presentation)
@@ -173,10 +196,9 @@ async function openSosWalletIssuer(t, modulePath, {key, cert, crypto, registered
       const issued = await json(response, 200)
       const [jws, disclosure, tail] = issued.credentials[0].credential.split('~')
       assert.equal(tail, '')
-      const signer = await kms.getPublicVerificationKey(tenantVaultId, 'ML-DSA-65', 'vc_sign')
       assert.equal(await crypto.verifyJws(jws, signer), true)
       const {payload} = crypto.parseCompactJws(jws)
-      assert.equal(payload.iss, registeredEmployee.tenantDid)
+      assert.equal(payload.iss, walletIssuer)
       assert.equal(payload.vct, qualification.vct)
       assert.deepEqual(payload.cnf, {jwk: proofKey(holderKey)})
       assert.deepEqual(payload._sd, [createHash('sha256').update(disclosure).digest('base64url')])
@@ -186,6 +208,65 @@ async function openSosWalletIssuer(t, modulePath, {key, cert, crypto, registered
       assert.equal(value['@type'], 'EducationalOccupationalCredential')
       assert.equal(Object.hasOwn(payload, claim), false)
       return issued.credentials[0].credential
+    },
+  }
+}
+
+
+async function certifyWalletKey(directory, signer) {
+  const openssl = (...args) => execFileSync('openssl', args, {cwd: directory, stdio: ['ignore', 'pipe', 'pipe']})
+  openssl('req', '-new', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256', '-nodes',
+    '-subj', '/CN=Training wallet fixture trust anchor', '-addext', 'basicConstraints=critical,CA:TRUE',
+    '-days', '1', '-keyout', 'wallet-ca.key', '-out', 'wallet-ca.pem')
+  const issuerKey = createPublicKey({key: signer, format: 'jwk'})
+  await writeFile(join(directory, 'wallet-issuer.pem'), issuerKey.export({type: 'spki', format: 'pem'}))
+  await writeFile(join(directory, 'wallet-issuer.ext'),
+    'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nsubjectAltName=IP:127.0.0.1\n')
+  const leaf = openssl('x509', '-new', '-force_pubkey', 'wallet-issuer.pem', '-CA', 'wallet-ca.pem', '-CAkey', 'wallet-ca.key',
+    '-subj', '/CN=Training wallet fixture issuer', '-extfile', 'wallet-issuer.ext', '-set_serial', '1', '-days', '1', '-outform', 'DER')
+  return {certificateChain: [leaf.toString('base64')],
+    trustAnchor: openssl('x509', '-in', 'wallet-ca.pem', '-outform', 'DER').toString('base64')}
+}
+
+// Local relying party pins the tenant issuer. The actual Gateway SDK independently verifies the holder proof.
+function mountTrainingVerifier(app, {crypto, apiBase, walletIssuer, signer, issuerCertificates, qualification, clock}) {
+  const challenges = new Map()
+  const clientId = 'x509_hash:training-fixture'
+  app.post('/ui/presentations', (request, response) => {
+    assert.deepEqual(request.body.dcql_query, {credentials: [{id: qualification.configurationId, format: 'dc+sd-jwt',
+      meta: {vct_values: [qualification.vct]}, require_cryptographic_holder_binding: true}]})
+    assert.match(request.body.nonce, /^[A-Za-z0-9_-]{43}$/u)
+    const transactionId = randomUUID()
+    challenges.set(transactionId, {nonce: request.body.nonce})
+    return response.json({transaction_id: transactionId, client_id: clientId,
+      request_uri: apiBase + '/training-verifier/request/' + transactionId, request_uri_method: 'get'})
+  })
+  app.get('/ui/presentations/:transactionId', async (request, response) => {
+    const {presentation} = challenges.get(request.params.transactionId) ?? {}
+    if (!presentation) return response.status(400).json({error: 'PresentationNotSubmitted'})
+    const [jws, disclosure, binding] = presentation.split('~')
+    const header = JSON.parse(Buffer.from(jws.split('.')[0], 'base64url').toString('utf8'))
+    const {payload} = crypto.parseCompactJws(jws)
+    const digest = createHash('sha256').update(disclosure, 'ascii').digest('base64url')
+    if (!binding || header.alg !== 'ML-DSA-65' || header.typ !== 'dc+sd-jwt'
+      || header.x5c?.[0] !== issuerCertificates.certificateChain[0] || payload._sd?.[0] !== digest
+      || payload.iss !== walletIssuer || payload.vct !== qualification.vct || payload.exp <= clock()
+      || !await crypto.verifyJws(jws, signer)) {
+      return response.json({error: 'access_denied'})
+    }
+    return response.json({vp_token: {[qualification.configurationId]: [presentation]}})
+  })
+  return {
+    request(requestUri) {
+      const transactionId = new URL(requestUri).pathname.split('/').at(-1)
+      const challenge = challenges.get(transactionId)
+      assert.ok(challenge)
+      return {transactionId, nonce: challenge.nonce}
+    },
+    submit(transactionId, presentation) {
+      const challenge = challenges.get(transactionId)
+      assert.ok(challenge)
+      challenge.presentation = presentation
     },
   }
 }

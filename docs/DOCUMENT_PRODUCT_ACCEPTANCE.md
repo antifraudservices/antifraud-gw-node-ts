@@ -882,6 +882,20 @@ lost export access after the issuer committed revocation in Fabric.
 A later signed status let the offline verifier recognize the
 revocation in a saved copy.
 
+The presentation run used SOS source `55a77f6f` (merged as `7edc6fd5`). It issued the qualification
+with an ML-DSA-65 leaf certificate bound to the tenant signing key and its
+HTTPS issuer URL. The same credential was presented with the enrolled key
+and a fresh challenge through the real SOS wallet route and verifier SDK.
+A local HTTPS relying-party fixture verified the issuer signature, the
+pinned certificate and the training disclosure. SOS verified the holder
+binding and consumed the successful result once. After the training issuer
+revoked the qualification, the peer confirmed the revocation in block 5
+on `qualification-education-na`. SOS rejected a second presentation that
+had been prepared before the revocation. The local run also confirmed the
+separate write on `identity-global`. The combined run followed the same
+credential through the Personal browser and both offline printed formats,
+A4 and US Letter at 203 DPI, before and after the same revocation.
+
 Set `ANTIFRAUD_TEST_QUALIFICATION_PERSONAL_ROOT` to the Personal
 checkout with its installed dependencies and
 `ANTIFRAUD_TEST_PLAYWRIGHT_MODULE` to the absolute Playwright module
@@ -889,8 +903,8 @@ path to repeat the browser composition. On macOS set
 `ANTIFRAUD_TEST_QUALIFICATION_PRINTED_QR=true` to rasterize and verify
 the exported annexes with Poppler, Swift Vision and networking denied.
 The demo uses an enrolled filing authority in the fixture. Wallet-driven
-filing in the Personal application and live OpenID4VP presentation
-still require their own acceptance.
+filing in the Personal application and compatibility with an external
+wallet and verifier still require their own acceptance.
 
 #### Acceptance across the two data spaces
 
