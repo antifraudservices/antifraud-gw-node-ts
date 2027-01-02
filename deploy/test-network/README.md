@@ -190,6 +190,16 @@ needs its own physical retention configuration. Untagged records from a
 previous queue revision require an approved cleanup before cutover.
 [Local configured profile test](../../test/firestore-invoice-index.emulator.mjs)
 
+Supply `agreementProofAuthority` to add agreement proof signing to the
+same document source. The authority supplies the approved agreement, access
+policy, original and signer key. It may receive the configured section index
+to resolve the exact filed original. The Gateway stores the ordered proof
+records in the host-scoped Vault and rejects a stale append position. Before
+enabling this profile on a host with existing agreement proofs, reconcile
+the recorded sequence against the original storage and verify exact readback
+from the target Vault. The Vault reads its own records only.
+[Shared Vault proof test](../../test/vault-agreement-proofs.integration.mjs)
+
 With a loopback Firestore emulator, set
 `ANTIFRAUD_TEST_SOS_FIRESTORE_VAULT_MODULE` to the absolute path of a local
 fixture that exports `openVault(target, host)`. The fixture creates a

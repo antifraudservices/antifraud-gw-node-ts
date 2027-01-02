@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Store detached agreement proofs through the configured SOS Vault and preserve atomic append and exact sequence readback.
+
 - Import the private document authority without network access when composing the Gateway image and verify its expected factory before publication.
 
 - Require registered encrypted reads and receipt recording together when a hosted document Gateway enables invoice settlements.
