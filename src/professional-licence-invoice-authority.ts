@@ -171,14 +171,15 @@ export function createProfessionalLicenceInvoiceAuthority({
           return proof
         },
         async prepareInvoiceIssuance(input: LicenceInvoicePayment) {
-          const {offerId} = input
-          if (input.issuerReference !== issuerReference || input.recipientReference !== recipientReference
-            || input.recipientIndexReference !== policy.indexRecipientReference || input.invoiceIdentifier !== invoiceIdentifier
+          const exact = structuredClone(input)
+          const {offerId} = exact
+          if (exact.issuerReference !== issuerReference || exact.recipientReference !== recipientReference
+            || exact.recipientIndexReference !== policy.indexRecipientReference || exact.invoiceIdentifier !== invoiceIdentifier
             || !matches(filingReference, offerId) || !await current.isCurrent()
             || !await isOfferCurrent(offerId) || (boundOfferId !== undefined && boundOfferId !== offerId)) return false
           boundOfferId = offerId
           prepared = false
-          prepared = await prepare(input, policy) && await isOfferCurrent(offerId)
+          prepared = await prepare(exact, policy) && await isOfferCurrent(offerId)
           return prepared
         },
       }
