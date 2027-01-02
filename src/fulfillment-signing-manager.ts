@@ -3,7 +3,7 @@ import {buildSha3_384EvidenceContentIdFromDigest} from 'antifraud-data-utils-ts'
 import type {PinnedVerificationKey} from 'antifraud-data-utils-ts/clearing-house'
 import {computeRfc7638JwkThumbprint} from 'antifraud-data-utils-ts/jwk-thumbprints'
 import type {AgreementParticipant} from './agreement-proof-manager.js'
-import type {FulfillmentAcceptanceRepository} from './firestore-fulfillment-acceptance-repository.js'
+import type {FulfillmentAcceptanceRepository} from './fulfillment-storage.js'
 import type {FulfillmentProofSubject, InvoiceFulfillmentAuthority} from './invoice-fulfillment-verification.js'
 import type {ProofScope} from './invoice-proof-verification.js'
 import type {WorkforceActor} from './index.js'
@@ -67,7 +67,15 @@ export class FulfillmentSigningManager {
     }
   }
 
-  async submit(actor: WorkforceActor, requestId: string, proof: string, reauthenticate: Reauthenticate) {
+  submit(actor: WorkforceActor, requestId: string, proof: string, reauthenticate: Reauthenticate) {
+    return this.#register(actor, requestId, proof, reauthenticate, true)
+  }
+
+  confirmSubmission(actor: WorkforceActor, requestId: string, proof: string, reauthenticate: Reauthenticate) {
+    return this.#register(actor, requestId, proof, reauthenticate, false)
+  }
+
+  async #register(actor: WorkforceActor, requestId: string, proof: string, reauthenticate: Reauthenticate, commit: boolean) {
     if (typeof proof !== 'string' || proof.length > 16384 || !detached.test(proof)) throw new FulfillmentSigningError('invalid')
     const initial = await this.#metadata(actor, requestId)
     const original = await this.#read(initial)
@@ -84,8 +92,9 @@ export class FulfillmentSigningManager {
     await this.#read(initial)
     const current = await this.#current(initial, requestId, reauthenticate)
     const {scope, subject} = current
-    if (!await this.deps.repository.bind(scope, subject, proof)) throw new FulfillmentSigningError('conflict')
+    if (commit && !await this.deps.repository.bind(scope, subject, proof)) throw new FulfillmentSigningError('conflict')
     if (await this.deps.repository.get(scope, subject) !== proof) throw new FulfillmentSigningError('unavailable')
+    await this.#current(current, requestId, reauthenticate)
     return {status: 'registered' as const, contentId: subject.contentId, documentReference: subject.documentReference}
   }
 

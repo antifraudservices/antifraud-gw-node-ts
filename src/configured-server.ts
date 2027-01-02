@@ -85,6 +85,7 @@ export type DocumentServiceSource = Readonly<{
     invoiceGrants?: true
     invoiceIssuance?: true
     agreementSigning?: true
+    fulfillment?: true
     agreementOfflinePackages?: ReturnType<typeof import('./invoice-offline-exports.js').createInvoiceOfflineExports>
     invoiceAnnex?: true
     educationBookletList?: true
@@ -450,6 +451,31 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
     if (communicationSource?.agreementOfflinePackages && !scannedAgreement?.buildVerifiedOfflinePackage) {
       throw new Error('Registered agreement exports require a verified offline evidence source.')
     }
+    const configuredSigning = source.fulfillmentSigning
+    const signing = configuredSigning && scan ? {
+      ...configuredSigning,
+      async readOriginal(...args: Parameters<FulfillmentSigningDependencies['readOriginal']>) {
+        return inspectSourceOriginal(await configuredSigning.readOriginal(...args))
+      },
+    } : configuredSigning
+    const orderSource = source.fulfillmentRequests
+    if (orderSource && (!signing || typeof signing.readOriginal !== 'function' || typeof orderSource.resolveOrder !== 'function'
+      || typeof orderSource.repository?.record !== 'function' || typeof orderSource.repository?.get !== 'function'
+      || typeof orderSource.repository?.list !== 'function')) {
+      throw new Error('Fulfillment requests require signing, an authoritative order source and protected request storage.')
+    }
+    const requests = orderSource && signing && new FulfillmentRequestManager({
+      ...orderSource, readOriginal: signing.readOriginal,
+    })
+    const resolveRequest = requests ? requests.resolveRequest.bind(requests) : signing?.resolveRequest
+    if (signing && !resolveRequest) throw new Error('Fulfillment signing requires an authoritative request source.')
+    const fulfillmentSigning = signing && resolveRequest && new FulfillmentSigningManager({...signing, resolveRequest})
+    if (fulfillmentSigning && network.networkKind !== 'local-network' && communicationSource?.fulfillment !== true) {
+      throw new Error('Hosted fulfillment requires registered encrypted Communications.')
+    }
+    if (communicationSource?.fulfillment && !fulfillmentSigning) {
+      throw new Error('Registered fulfillment requires an authoritative acceptance source.')
+    }
     const invoiceCommunications = communicationSource && invoiceProofVerification && new EncryptedInvoiceCommunicationExchange({
       jobs: communicationSource.jobs,
       verification: invoiceProofVerification,
@@ -465,6 +491,7 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
       invoiceAnnex: communicationSource.invoiceAnnex && invoiceIndex ? {index: invoiceIndex, proofs: invoiceProofVerification} : undefined,
       invoiceIssuance: communicationSource.invoiceIssuance ? invoiceIssuingManager : undefined,
       agreementSigning: communicationSource.agreementSigning ? agreementProofManager : undefined,
+      fulfillment: communicationSource.fulfillment && fulfillmentSigning ? {requests, signing: fulfillmentSigning} : undefined,
       agreementOfflinePackages: communicationSource.agreementOfflinePackages && agreementProofManager
         ? {manager: agreementProofManager, store: communicationSource.agreementOfflinePackages} : undefined,
       invoiceGrants: communicationSource.invoiceGrants && invoiceIndex ? {index: invoiceIndex, manager} : undefined,
@@ -483,7 +510,7 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
           communicationSource.invoiceLinks === true, communicationSource.invoiceGrants === true, communicationSource.invoiceIssuance === true,
           communicationSource.educationBookletList === true || communicationSource.educationBookletAnnex === true
           || communicationSource.educationBookletPackages !== undefined, communicationSource.agreementSigning === true,
-          communicationSource.agreementOfflinePackages !== undefined)) {
+          communicationSource.agreementOfflinePackages !== undefined, communicationSource.fulfillment === true)) {
           return undefined
         }
         const {actor, binding} = authorization
@@ -505,24 +532,6 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
         },
       }} : {}),
     })
-    const configuredSigning = source.fulfillmentSigning
-    const signing = configuredSigning && scan ? {
-      ...configuredSigning,
-      async readOriginal(...args: Parameters<FulfillmentSigningDependencies['readOriginal']>) {
-        return inspectSourceOriginal(await configuredSigning.readOriginal(...args))
-      },
-    } : configuredSigning
-    const orderSource = source.fulfillmentRequests
-    if (orderSource && (!signing || typeof signing.readOriginal !== 'function' || typeof orderSource.resolveOrder !== 'function'
-      || typeof orderSource.repository?.record !== 'function' || typeof orderSource.repository?.get !== 'function'
-      || typeof orderSource.repository?.list !== 'function')) {
-      throw new Error('Fulfillment requests require signing, an authoritative order source and protected request storage.')
-    }
-    const requests = orderSource && signing && new FulfillmentRequestManager({
-      ...orderSource, readOriginal: signing.readOriginal,
-    })
-    const resolveRequest = requests ? requests.resolveRequest.bind(requests) : signing?.resolveRequest
-    if (signing && !resolveRequest) throw new Error('Fulfillment signing requires an authoritative request source.')
     let scannerReadiness: Promise<boolean> | undefined
     const readinessSample = Buffer.from('Antifraud document scanner readiness probe')
     let storageReadiness: Promise<boolean> | undefined
@@ -558,7 +567,7 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
       invoiceIssuing: invoiceIssuingManager,
       invoiceSettlements, invoiceCommunications,
       fulfillmentRequests: requests,
-      fulfillmentSigning: signing && resolveRequest && new FulfillmentSigningManager({...signing, resolveRequest}),
+      fulfillmentSigning,
       agreementProofs: agreementProofManager,
       educationBooklets: educationBookletManager,
       checkDocumentReadiness,

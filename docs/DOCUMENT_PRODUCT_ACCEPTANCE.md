@@ -2387,6 +2387,22 @@ evidence for the review, approval and storage boundary.
 
 #### Issue a request from an approved order
 
+The registered Gateway uses encrypted DIDComm over POST for both supplier
+and recipient. Its JSON:API Communications carry the operation, and the
+encrypted response carries authorized chunks of the exact original. The
+plain HTTP routes described in this section are for local fixtures with
+the registered profile disabled.
+
+The configured local test used the shared SOS Vault implementation with
+PostgreSQL. The supplier issued a request from an approved order, and the
+receiver used the packed SDK through the shared server handler to open the
+original and submit an ML-DSA-65 signature. A new runtime recovered the
+request and checked the persisted acceptance through the invoice validation
+policy. Tests also exercised exact retries, rejected a foreign recipient
+and denied the plain HTTP routes on the registered profile. The deployed
+order authority and portal dependency pins still require acceptance.
+[Configured fulfillment test](../test/firestore-invoice-index.emulator.mjs)
+
 A deployment can configure `fulfillmentRequests` with a trusted order
 resolver and a protected request repository. A supplier with active
 `fulfillment:request` authority sends only an order reference to
