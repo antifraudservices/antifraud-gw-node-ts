@@ -405,9 +405,27 @@ The local composition used synthetic approved records and key custody with
 the packed shared verifier from `ea2a4ee`. The Gateway suite passed 209
 tests. It exercised incorrect employer and wallet
 bindings, withdrawal, changed dates and mismatched proofs. The verification
-fixture used a separately signed credential status. An enrolled employer
-record adapter, durable conditional commit, status authority and wallet
-delivery remain scheduled in the cross-product employment scenario.
+fixture used a separately signed credential status.
+
+`createVaultReviewedEmploymentSource` uses the shared SOS sectional Vault
+and the protected document codec. It binds the issuer and tenant through
+trusted configuration. A server-owned write compares and advances the
+review revision. The current holder and the enrolled device key come from
+that review. Issuance compares the exact approval digest and persists the
+proof in the same declared Vault transaction. Each retry for the same
+approval recovers the retained proof. A later review can withdraw a device,
+correct dates or withdraw the whole relationship while retaining earlier
+proofs in protected custody. The Vault addresses contain keyed digests.
+
+The same integration test exercised Firestore and PostgreSQL with synthetic
+reviews and the packed canonical encoder. Both adapters recovered the
+same receipt through independently opened clients after closing the
+writers. A correction between signing and commit prevented the stale write,
+and another tenant and a withdrawn wallet were denied. The PostgreSQL
+fixture initialized the empty schema before opening competing clients.
+This evidence covers locally authorized record persistence. The enrolled
+employer source, deployed status authority and wallet delivery remain in
+the cross-product employment scenario.
 
 ## Source evaluation
 

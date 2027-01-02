@@ -11,14 +11,14 @@ export type EmploymentIssuanceRequest = Readonly<{
   holderKeyId: string
 }>
 
-type EmploymentClaims = Omit<EmploymentIssuanceRequest, 'holderKeyId'> & Readonly<{
+export type EmploymentClaims = Omit<EmploymentIssuanceRequest, 'holderKeyId'> & Readonly<{
   startDate: string
   endDate?: string
   observedOn: string
   roleName?: string
 }>
 
-type ReviewedEmployment = EmploymentIssuanceRequest & EmploymentClaims & Readonly<{
+export type ReviewedEmployment = EmploymentIssuanceRequest & EmploymentClaims & Readonly<{
   state: 'approved'
   revision: string
   authorizationReference: string
@@ -46,35 +46,42 @@ export interface ReviewedEmploymentSource {
 
 const forbiddenReferenceCharacters = /[\s\p{Cc}]/u
 
+export function prepareApprovedEmployment(
+  request: EmploymentIssuanceRequest,
+  review: ReviewedEmployment | undefined,
+  encodeAttestation: (claims: EmploymentClaims) => Uint8Array,
+) {
+  if (review?.state !== 'approved'
+    || review.issuerReference !== request.issuerReference || review.subjectReference !== request.subjectReference
+    || review.relationshipReference !== request.relationshipReference || review.holderKeyId !== request.holderKeyId
+    || !isReference(review.revision) || !isReference(review.authorizationReference)) return undefined
+
+  const {kty, alg, kid, pub} = review.issuerKey ?? {}
+  if (kty !== 'AKP' || alg !== 'ML-DSA-65' || !isReference(kid) || !isReference(pub, 4096)) return undefined
+  const key = {kty, alg, kid, pub}
+  const {issuerReference, subjectReference, relationshipReference, startDate, endDate, observedOn, roleName} = review
+  let attestation: Uint8Array
+  try {
+    attestation = new Uint8Array(encodeAttestation({issuerReference, subjectReference, relationshipReference,
+      startDate, endDate, observedOn, roleName}))
+  } catch {
+    return undefined
+  }
+  if (!attestation.length || attestation.length > 4096) return undefined
+  const version = buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update(attestation).digest())
+  const approvalDigest = canonicalRequestDigest({
+    request, revision: review.revision, authorizationReference: review.authorizationReference, key, version,
+  })
+  return {key, version, attestation, approvalDigest}
+}
+
 export function createReviewedEmploymentIssuer(
   authority: ReviewedEmploymentSource,
   encodeAttestation: (claims: EmploymentClaims) => Uint8Array,
   cryptography: ICryptography,
 ) {
   async function resolve(request: EmploymentIssuanceRequest) {
-    const review = await authority.readAuthorizedReview(request)
-    if (review?.state !== 'approved'
-      || review.issuerReference !== request.issuerReference || review.subjectReference !== request.subjectReference
-      || review.relationshipReference !== request.relationshipReference || review.holderKeyId !== request.holderKeyId
-      || !isReference(review.revision) || !isReference(review.authorizationReference)) return undefined
-
-    const {kty, alg, kid, pub} = review.issuerKey ?? {}
-    if (kty !== 'AKP' || alg !== 'ML-DSA-65' || !isReference(kid) || !isReference(pub, 4096)) return undefined
-    const key = {kty, alg, kid, pub}
-    const {issuerReference, subjectReference, relationshipReference, startDate, endDate, observedOn, roleName} = review
-    let attestation: Uint8Array
-    try {
-      attestation = new Uint8Array(encodeAttestation({issuerReference, subjectReference, relationshipReference,
-        startDate, endDate, observedOn, roleName}))
-    } catch {
-      return undefined
-    }
-    if (!attestation.length || attestation.length > 4096) return undefined
-    const version = buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update(attestation).digest())
-    const approvalDigest = canonicalRequestDigest({
-      request, revision: review.revision, authorizationReference: review.authorizationReference, key, version,
-    })
-    return {key, version, attestation, approvalDigest}
+    return prepareApprovedEmployment(request, await authority.readAuthorizedReview(request), encodeAttestation)
   }
 
   async function verify(attestation: Uint8Array, proof: string, key: MldsaPublicJwk & {kid: string}) {

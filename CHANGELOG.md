@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Store reviewed employment and exact proofs in the scoped Vault with atomic issuance, correction and withdrawal verified on local Firestore and PostgreSQL.
+
 - Add the reviewed employment issuer with distinct holder and historical relationship binding, exact managed proof verification, conditional commit and rechecks before release.
 
 - Record the shared local proof for selected employer-signed histories and the remaining portal issuance and wallet acceptance steps.
