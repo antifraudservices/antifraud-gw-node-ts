@@ -129,8 +129,75 @@ export function renderDocumentVault(profile, image) {
   return {apiVersion: 'v1', kind: 'List', items: [config, policy, service, deployment]}
 }
 
+const verifyVaultConnection = [
+  'export PGHOST="$POSTGRES_HOST" PGPORT="$POSTGRES_PORT" PGDATABASE="$POSTGRES_DB" PGUSER="$POSTGRES_USER"',
+  'export LC_ALL=C PGSSLMODE=verify-full PGCONNECT_TIMEOUT=5 PGSSLROOTCERT="$POSTGRES_SSL_CA_FILE"',
+  // The Pod can start before the namespace controller adds its IP to the NetworkPolicy.
+  'unset PGPASSWORD',
+  'remaining=16',
+  'until pg_isready -q -t 1; do',
+  '  if [ "$remaining" -eq 0 ]; then echo "Vault route did not become ready" >&2; exit 1; fi',
+  '  remaining=$((remaining - 1))',
+  '  sleep 1',
+  'done',
+  'export PGPASSWORD="$(cat "$POSTGRES_PASSWORD_FILE")"',
+  'psql -X -w -qAt --set ON_ERROR_STOP=1 <<\'SQL\'',
+  'BEGIN;',
+  'DO $probe$ BEGIN',
+  "  IF current_user <> 'vault_runtime' OR current_database() <> 'antifraud_vault'",
+  "    OR NOT has_database_privilege(current_user, current_database(), 'CREATE')",
+  '    OR NOT EXISTS (SELECT FROM pg_stat_ssl WHERE pid = pg_backend_pid() AND ssl AND version = \'TLSv1.3\')',
+  '    OR NOT EXISTS (SELECT FROM pg_roles WHERE rolname = current_user AND NOT rolsuper',
+  '      AND NOT rolcreatedb AND NOT rolcreaterole AND NOT rolreplication AND NOT rolbypassrls)',
+  "  THEN RAISE EXCEPTION 'Unexpected Vault connection or role'; END IF;",
+  'END $probe$;',
+  'CREATE TEMP TABLE vault_probe (marker text NOT NULL);',
+  "INSERT INTO vault_probe VALUES ('document-vault-probe');",
+  'DO $probe$ BEGIN',
+  "  IF (SELECT count(*) FROM vault_probe WHERE marker = 'document-vault-probe') <> 1",
+  "  THEN RAISE EXCEPTION 'Vault marker readback mismatch'; END IF;",
+  'END $probe$;',
+  'ROLLBACK;',
+  'SQL',
+  'unset PGPASSWORD',
+  'if plain_error="$(PGPASSWORD= PGSSLMODE=disable psql -X -w -qAt -c \'SELECT 1\' 2>&1)"; then exit 1; fi',
+  'case "$plain_error" in *"pg_hba.conf rejects connection"*"no encryption"*) ;; *) exit 1 ;; esac',
+  'printf "%s\\n" vault-tls-write-readback-passed',
+].join('\n')
+
+/** A non-serving client of the deployed database, using only the matching Gateway's Vault mounts. */
+export function renderDocumentVaultProbe(profile, image) {
+  const {name, namespace, labels} = documentGatewayTarget(profile)
+  if (typeof image !== 'string' || !immutableImageReference.test(image)) {
+    throw new TypeError('The PostgreSQL probe image requires an immutable SHA-256 digest.')
+  }
+  const client = documentVaultClient(namespace)
+  return {
+    apiVersion: 'batch/v1', kind: 'Job',
+    metadata: {namespace, generateName: 'vault-connectivity-'},
+    spec: {backoffLimit: 0, activeDeadlineSeconds: 60, ttlSecondsAfterFinished: 120, template: {
+      metadata: {labels},
+      spec: {
+        restartPolicy: 'Never', serviceAccountName: name, automountServiceAccountToken: false,
+        readinessGates: [{conditionType: 'antifraud.services/serving'}],
+        securityContext: {runAsNonRoot: true, runAsUser: 70, runAsGroup: 70, fsGroup: 70,
+          seccompProfile: {type: 'RuntimeDefault'}},
+        containers: [{
+          name: 'vault-probe', image, command: ['sh', '-ec'], args: [verifyVaultConnection],
+          env: client.env, volumeMounts: client.mounts,
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: ['ALL']}},
+        }],
+        volumes: client.volumes,
+      },
+    }},
+  }
+}
+
 if (import.meta.main) {
-  const [profile, image, ...extra] = process.argv.slice(2)
-  if (extra.length) throw new TypeError('Use: render-document-vault.mjs PROFILE POSTGRES_IMAGE_BY_DIGEST')
-  process.stdout.write(JSON.stringify(renderDocumentVault(profile, image), null, 2) + '\n')
+  const [profile, image, option, ...extra] = process.argv.slice(2)
+  if (extra.length || (option !== undefined && option !== '--probe')) {
+    throw new TypeError('Use: render-document-vault.mjs PROFILE POSTGRES_IMAGE_BY_DIGEST [--probe]')
+  }
+  const render = option === '--probe' ? renderDocumentVaultProbe : renderDocumentVault
+  process.stdout.write(JSON.stringify(render(profile, image), null, 2) + '\n')
 }

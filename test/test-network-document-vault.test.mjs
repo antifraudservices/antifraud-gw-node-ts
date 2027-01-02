@@ -3,6 +3,8 @@
 // 2. Admit only the matching Gateway to each database.
 // 3. Mount only the configured password and public CA keys, and check readiness without returning credentials.
 // 4. Keep the remaining deployment prerequisites independent.
+// 5. Render a short-lived database client with the matched Vault credentials and network policy only.
+// 6. Give the network policy time to converge, then verify TLS, runtime role and rollback-only write/readback. Do not add a routable workload or send a password in the plaintext check.
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {renderDocumentTestNetwork} from '../deploy/test-network/render-documents.mjs'
@@ -99,4 +101,47 @@ test('does not pass when mounted Vault resources exist with missing or empty req
   assert.equal(result.checksPassed, false)
   present = true
   assert.equal((await check()).checksPassed, true)
+})
+
+
+test('renders a disposable TLS write/readback probe with the exact Gateway client and no serving endpoint', async () => {
+  const {documentGatewayTarget, documentVaultClient, renderDocumentVaultProbe} = await import('../deploy/test-network/render-document-vault.mjs')
+  assert.throws(() => renderDocumentVaultProbe('invalid', postgresImage), /profile/u)
+  assert.throws(() => renderDocumentVaultProbe('personal', 'postgres:17'), /digest/u)
+  for (const profile of ['personal', 'professional']) {
+    const gateway = documentGatewayTarget(profile)
+    const client = documentVaultClient(gateway.namespace)
+    const job = renderDocumentVaultProbe(profile, postgresImage)
+    assert.equal(job.kind, 'Job')
+    assert.equal(job.metadata.namespace, gateway.namespace)
+    assert.match(job.metadata.generateName, /vault-connectivity-/u)
+    assert.equal(job.spec.backoffLimit, 0)
+    assert.ok(job.spec.activeDeadlineSeconds <= 60)
+    assert.ok(job.spec.ttlSecondsAfterFinished <= 300)
+    const {metadata, spec} = job.spec.template
+    assert.deepEqual(metadata.labels, gateway.labels)
+    assert.equal(spec.automountServiceAccountToken, false)
+    assert.equal(spec.restartPolicy, 'Never')
+    assert.equal(spec.serviceAccountName, gateway.name)
+    assert.ok(spec.readinessGates.length)
+    assert.deepEqual(spec.volumes, client.volumes)
+    const [container] = spec.containers
+    assert.equal(spec.containers.length, 1)
+    assert.equal(container.image, postgresImage)
+    assert.deepEqual(container.env, client.env)
+    assert.deepEqual(container.volumeMounts, client.mounts)
+    assert.equal(container.ports, undefined)
+    const script = container.args.join(' ')
+    assert.match(script, /PGSSLMODE=verify-full/u)
+    assert.match(script, /PGSSLROOTCERT=/u)
+    assert.match(script, /until pg_isready -q -t 1/u)
+    assert.match(script, /remaining=16/u)
+    assert.ok(script.indexOf('pg_isready') < script.indexOf('PGPASSWORD="$(cat'))
+    assert.match(script, /pg_stat_ssl/u)
+    assert.match(script, /has_database_privilege/u)
+    assert.match(script, /CREATE TEMP TABLE/u)
+    assert.match(script, /INSERT INTO/u)
+    assert.match(script, /ROLLBACK;/u)
+    assert.match(script, /PGPASSWORD= PGSSLMODE=disable/u)
+  }
 })
