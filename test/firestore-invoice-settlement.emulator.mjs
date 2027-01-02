@@ -22,6 +22,7 @@
 // 18. Record the provider-verified reimbursement over encrypted POST. Replay the committed result without another write.
 // 19. The deployed-style Professional receipt executable records the owner payment using the SDK installed in the authority fixture. Fresh process replay and withdrawn billing jobs do not add another receipt.
 // 20. Use the holder's registered SDK to grant and revoke the clinic's access to the patient-indexed copy. Direct requests cannot change that grant, and the clinic retains its independent settlement permission.
+// 21. Deny a payer allocation whose total or currency differs from the signed UBL before requesting any provider receipt.
 // The PostgreSQL profile files the clinic invoice and persists the two allocation and receipt repositories through the SOS Vault.
 import assert from 'node:assert/strict'
 import {createHash, generateKeyPairSync, randomBytes, randomUUID, sign} from 'node:crypto'
@@ -38,6 +39,7 @@ import {verifyPinnedDetachedJws} from 'antifraud-data-utils-ts/clearing-house'
 import {CryptographyService} from 'antifraud-data-utils-ts/cryptography'
 import {createHealthInvoiceCustody} from './helpers/registered-health-invoice-custody.mjs'
 import * as gw from '../dist/index.js'
+import {clinicalInvoiceOriginals} from './helpers/health-clinic-invoice-delivery.mjs'
 
 const hash = value => buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update(value).digest())
 const owner = {tenantId: 'tenant:owner', organizationReference: 'org:owner', employeeReference: 'actor:owner', assignmentReference: 'assignment:owner', active: true, groupReferences: ['group:personal'], capabilities: ['invoice:settlement:read', 'confidential-artifact:read', 'document-disclosure:manage']}
@@ -160,10 +162,9 @@ test('reconciles direct payment and reimbursement independently across Gateway c
   let clinicInvoice
   for (const reference of allocations.keys()) {
     const throughIntake = clinicDelivery && reference === reimbursement
-    const files = throughIntake ? await clinicDelivery.clinicalInvoiceOriginals(reference) : [
-      {bytes: Buffer.from('%PDF-1.4\n' + reference + '\n%%EOF'), role: 'invoice-pdf', mediaType: 'application/pdf'},
-      {bytes: Buffer.from('<Invoice>' + reference + '</Invoice>'), role: 'invoice-ubl', mediaType: 'application/xml'},
-    ]
+    const [pdf, ubl] = await clinicalInvoiceOriginals(reference)
+    const files = [throughIntake ? pdf
+      : {...pdf, bytes: Buffer.from('%PDF-1.4\n' + reference + '\n%%EOF')}, ubl]
     const documents = files.map(({bytes, mediaType, role}) => {
       const contentId = hash(bytes)
       originals.set(contentId, bytes)
@@ -620,6 +621,19 @@ test('reconciles direct payment and reimbursement independently across Gateway c
   ]) {
     candidateOverride = override
     assert.equal((await send(direct, 'clinic')).status, 404)
+  }
+  for (const override of [
+    {currency: 'CAD'},
+    {invoiceTotalMinor: 11000, insurerResponsibilityMinor: 9000},
+  ]) {
+    candidateOverride = override
+    assert.equal((await send(direct, 'clinic')).status, 404)
+    assert.equal((await send(direct, 'clinic', {receiptReference: 'direct-owner'})).status, 404)
+    assert.equal(providerReads, readsBeforeDenied)
+    const originalId = invoices.get(direct).pdfArtifactId
+    const original = await request('/v1/document-index/invoices/' + originalId + '/file', 'owner')
+    assert.equal(original.status, 200)
+    assert.deepEqual(Buffer.from(await original.arrayBuffer()), originals.get(originalId))
   }
   candidateOverride = {}
   const pdfId = invoices.get(direct).pdfArtifactId

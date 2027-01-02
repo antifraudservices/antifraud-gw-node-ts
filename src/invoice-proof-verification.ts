@@ -10,6 +10,7 @@ import type {InvoiceProofRepository} from './invoice-proof-repository.js'
 import {InvoiceIndexError, type InvoiceDocumentIndex} from './invoice-document-index.js'
 import type {WorkforceActor} from './index.js'
 import {readSandboxCheckoutReference, type AddressedInvoiceIntakeSource} from './addressed-invoice-intake.js'
+import {readUblSettlementPayable} from './invoice-xml.js'
 import {assertSameActor} from './credential-presentation-verification.js'
 
 import {encodeInvoiceCommunicationChunk, invoiceCommunicationMediaTypes, parseInvoiceChunkRequest,
@@ -104,6 +105,10 @@ export type InvoiceProofReceipt = Readonly<{artifactId: string}> & (
       offlineExportAvailable?: true
     }>
 )
+
+type ProofReceiptOptions = {
+  mediaType?: string; includeRepresentation?: boolean; includeOriginals?: boolean; accountingDisclosure?: boolean
+}
 
 const maximumEvidenceBytes = 32 * 1024 * 1024
 
@@ -257,18 +262,31 @@ export class InvoiceProofVerification {
   }
 
   /** The settlement manager has already authorized the adjudication and selected the indexed PDF. */
-  checkForSettlement(scope: ProofScope, artifactId: string, origin: OriginalReference['origin']): Promise<InvoiceProofReceipt> {
-    return this.#checkOriginal(scope, artifactId, origin, {mediaType: 'application/pdf', includeRepresentation: true})
+  async checkForSettlement(scope: ProofScope, artifactId: string, origin: OriginalReference['origin']) {
+    const result = await this.#resolve(scope, artifactId, origin, 'application/pdf')
+    if (result.status !== 'verified') return undefined
+    const receipt = await this.#checkResolvedOriginal(scope, artifactId, result, {includeRepresentation: true})
+    if (receipt.status !== 'verified' || receipt.representation !== 'invoice-pdf') return undefined
+    const representations = result.verified.manifest.documents.filter(document => document.role === 'invoice-ubl')
+    if (representations.length !== 1 || representations[0].mediaType !== 'application/xml') return undefined
+    const ubl = result.originals.find(original => original.contentId === representations[0].contentId)
+    if (!ubl) return undefined
+    try {
+      return {...receipt, payable: readUblSettlementPayable(ubl.bytes)}
+    } catch {
+      return undefined
+    }
   }
 
-  async #checkOriginal(
-    scope: ProofScope, artifactId: string, origin: OriginalReference['origin'],
-    {mediaType, includeRepresentation, includeOriginals, accountingDisclosure}: {
-      mediaType?: string; includeRepresentation?: boolean; includeOriginals?: boolean; accountingDisclosure?: boolean
-    },
-  ): Promise<InvoiceProofReceipt> {
-    const result = await this.#resolve(scope, artifactId, origin, mediaType)
+  async #checkOriginal(scope: ProofScope, artifactId: string, origin: OriginalReference['origin'],
+    options: ProofReceiptOptions): Promise<InvoiceProofReceipt> {
+    const result = await this.#resolve(scope, artifactId, origin, options.mediaType)
     if (result.status !== 'verified') return {status: result.status, artifactId}
+    return this.#checkResolvedOriginal(scope, artifactId, result, options)
+  }
+
+  async #checkResolvedOriginal(scope: ProofScope, artifactId: string, result: Extract<VerifiedEvidence, {status: 'verified'}>,
+    {includeRepresentation, includeOriginals, accountingDisclosure}: ProofReceiptOptions): Promise<InvoiceProofReceipt> {
     const {manifest, versionId} = result.verified
     const representation = manifest.documents.find(document => document.contentId === artifactId)?.role
     if (representation !== 'invoice-pdf' && representation !== 'invoice-ubl') return {status: 'verification-failed', artifactId}

@@ -318,7 +318,10 @@ a pending prior authorization leaves the transition to in-progress
 available. Billing uses the finalized Encounter, a submitted Claim and
 the payer's versioned ClaimResponse. Antifraud retains the clinic-signed
 original invoice and applies independent payment receipts to the exact
-adjudicated version.
+adjudicated version. The Gateway reconciles the payer's invoice total
+and currency with the payable amount declared in the exact signed UBL.
+A discrepancy withholds the settlement and blocks any receipt lookup.
+The authorized recipient can still retrieve the signed invoice.
 
 | Boundary | Current scope and remaining acceptance |
 | --- | --- |
@@ -4292,6 +4295,16 @@ Both recovered the original PDF and its linked unsigned R4 and R5 views.
 The test verified access withdrawal and preserved the authorized original
 during the simulated payer outage. Four checks passed. This reuses the
 recorded browser handoff and a synthetic EHR and payer.
+
+A second local composition on 2 January rejected a payer allocation with
+either the wrong currency or the wrong total against the verified clinic
+UBL before reading any provider receipt. The holder could still download
+the exact PDF. The composed run used Firestore, the registered Gateway
+and the current billing worker. Chromium recovered the original and the
+unsigned R4 and R5 projections through CH Personal `acdc3b4` and CH
+Professional `8c9b103b`. It used the earlier emergency Task and Encounter
+handoff and local synthetic payer and clinical authorities. All four
+composed checks passed.
 
 The PostgreSQL Vault repeat used the retained emergency Task handoff,
 CH Professional `6bff884d`, CH Personal `d183bc4`, Antifraud Node

@@ -1,5 +1,5 @@
 import {createHash} from 'node:crypto'
-import {SaxesParser} from 'saxes'
+import {parseInvoiceXml} from './invoice-xml.js'
 import {assertSha3_384EvidenceContentId, buildSha3_384EvidenceContentIdFromDigest} from 'antifraud-data-utils-ts'
 import type {ConfidentialArtifactRepository, WorkforceActor} from './index.js'
 import type {LinkedDocumentManager, LinkedDocumentSource} from './linked-document-manager.js'
@@ -223,19 +223,7 @@ export function validateInvoiceOriginal(original: Original): IndexedInvoice['med
     return mediaType
   }
   try {
-    const parser = new SaxesParser({xmlns: true})
-    let depth = 0
-    parser.on('doctype', () => { throw new InvoiceIndexError('invalid') })
-    parser.on('xmldecl', declaration => {
-      if (declaration.version !== '1.0' || (declaration.encoding && declaration.encoding.toUpperCase() !== 'UTF-8')) {
-        throw new InvoiceIndexError('invalid')
-      }
-    })
-    parser.on('opentag', () => {
-      if (++depth > 48) throw new InvoiceIndexError('invalid')
-    })
-    parser.on('closetag', () => { depth-- })
-    parser.write(new TextDecoder('utf-8', {fatal: true}).decode(original.bytes)).close()
+    parseInvoiceXml(original.bytes)
   } catch {
     throw new InvoiceIndexError('invalid')
   }
