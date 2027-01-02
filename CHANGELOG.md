@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add an employment release gate for the packed Personal BFF and Node SDK.
+  Exercise exact evidence delivery and denial after a review correction
+  through the registered HTTPS Gateway and Firestore Vault.
+
 - Deliver issued employment evidence to a registered Personal wallet
   through the asynchronous encrypted POST exchange. Retain temporary
   exports in the scoped Vault and recheck the exact approval on result
