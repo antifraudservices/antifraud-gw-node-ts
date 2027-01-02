@@ -1287,6 +1287,18 @@ raster while denied network access and checked the exact downloaded
 original using the independently pinned synthetic authority. It rejected an
 altered original and the QR pairs from the other agreement.
 
+The published Antifraud Node SDK 0.14.0 also completed both signing policies
+against the configured local Gateway using the same SOS Vault contract with
+PostgreSQL and with a named Firestore emulator database. The SDK recovered the
+exact original. The ordered second signer had to wait for the first proof,
+and the independent signers could submit in reverse order. The restarted
+Gateway runtime recovered the predecessor payload. The host retained both
+exact proofs and rejected a replay under a withdrawn assignment or a token
+bound to the other profile. The direct Firestore proof collection stayed empty.
+This run used the existing private agreement endpoints. Registered encrypted
+Communication for agreements still requires separate acceptance.
+[Configured agreement acceptance](../test/firestore-invoice-index.emulator.mjs)
+
 Personal and Professional both use the shared agreement panel. The inbox
 shows the offline download only when the agreement is complete and the
 current assignment has the export permission. The browser uses the existing

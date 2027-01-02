@@ -4,6 +4,7 @@
 // The Professional licence authority requires the protected recipient enrollment in its own named database and denies an in-flight destination withdrawal.
 // The named runtime opens the selected SOS Vault repository for each profile and retains the named Firestore client for admissions. Originals, protected invoice metadata, issuance approvals and signature evidence use that Vault on every restart. Document grants and revocations are recoverable through the same Vault. The encrypted Communication queue admits concurrent work in the same Vault, fences expired leases and clears upload parts after committing a reply. The superseded direct collections stay empty.
 // A named runtime writes offline export publications and encrypted parts through its Vault, recovers exact bytes from another client and physically purges expired rows in that scope.
+// The contract signer reviews the exact original through the SDK. The ordered second signer must wait for the first signature. Independent signatures can arrive in either order. Reopen the configured Gateway between submissions, verify exact proof readback, and deny the same credential on the other profile and after assignment withdrawal.
 import assert from 'node:assert/strict'
 import {once} from 'node:events'
 import {createHash, generateKeyPairSync, randomBytes, randomUUID, sign} from 'node:crypto'
@@ -15,7 +16,8 @@ import test from 'node:test'
 import {Firestore} from '@google-cloud/firestore'
 import {AntifraudGatewayClient, NodeManagedWallet} from 'antifraud-sdk-node-ts'
 import {CryptographyService} from 'antifraud-data-utils-ts/cryptography'
-import {buildDidCommInlineBinaryAttachment, buildSha3_384EvidenceContentIdFromDigest, encodeInvoiceDocumentManifest} from 'antifraud-data-utils-ts'
+import {buildDidCommInlineBinaryAttachment, buildDocumentCountersignaturePayload, buildSha3_384EvidenceContentIdFromDigest,
+  decodeAgreementManifest, encodeAgreementManifest, encodeInvoiceDocumentManifest} from 'antifraud-data-utils-ts'
 import * as gateway from '../dist/index.js'
 import {createHealthInvoiceCustody} from './helpers/registered-health-invoice-custody.mjs'
 const {createFirestoreInvoiceDocumentIndexRepository, invoiceClassification, resolveGatewayPersistenceProfile} = gateway
@@ -149,6 +151,9 @@ test('the two local Test Network-shaped profiles retain separate exact invoice r
   let manifestVersion
   let payerAvailable = true
   const insurerReference = 'insurer:synthetic'
+  const agreementActors = new Map()
+  const agreementKeys = new Map()
+  const approvedAgreements = new Map()
   const invoiceSettlementAuthority = {
     async resolveAuthorizedInvoice(current, reference) {
       if (!payerAvailable || reference !== invoiceReference || !manifestVersion || current.tenantId !== scope.tenantId
@@ -167,6 +172,19 @@ test('the two local Test Network-shaped profiles retain separate exact invoice r
   }
   const options = {
     invoiceSettlementAuthority,
+    agreementProofAuthority: {
+      async resolveAgreement(version) {return approvedAgreements.get(version)},
+      decodeManifest: bytes => decodeAgreementManifest(bytes).manifest,
+      buildCountersignaturePayload: buildDocumentCountersignaturePayload,
+      async resolveSignerKey(_version, participant) {return agreementKeys.get(participant.assignmentReference)},
+      async readOriginal(owner, id, version) {
+        const approved = approvedAgreements.get(version)
+        if (!approved || approved.original.tenantId !== owner.tenantId
+          || approved.original.organizationReference !== owner.organizationReference || id !== artifactId) return
+        return (await first.source.artifacts.forTenant(owner.tenantId).get(id, owner.organizationReference)).bytes
+      },
+      cryptography,
+    },
     invoiceCommunications: {invoiceOfflinePackages: {keys}},
     invoiceProofs: {
       fulfillmentAcceptance: {
@@ -194,7 +212,13 @@ test('the two local Test Network-shaped profiles retain separate exact invoice r
       unprotectArtifact: (owner, value) => wallet.unprotectArtifactBytes(owner, value),
     },
     authority: {
-      tokenAdmissions: {async resolveSourceAssignment(identity) {return identity.organizationReference === issuerReference ? issuerActor : actor}, async resolveDisclosureRecipient(reference) {return connections.get(reference)}},
+      tokenAdmissions: {
+        async resolveSourceAssignment(identity) {
+          if (agreementActors.has(identity.assignmentReference)) return agreementActors.get(identity.assignmentReference)
+          return identity.organizationReference === issuerReference ? issuerActor : actor
+        },
+        async resolveDisclosureRecipient(reference) {return connections.get(reference)},
+      },
       services: {async authorizeApproval() {return false}, async authorizeWithdrawal() {return false},
         async resolveVerifiedOrganization() {}, async resolveAssignment() {}},
       destinations: {
@@ -541,6 +565,76 @@ test('the two local Test Network-shaped profiles retain separate exact invoice r
       await runtime.close()
     }
   }
+  await t.test('the configured Gateway persists independent and ordered detached agreements across restarts', async child => {
+    const enrolledSigners = await Promise.all(['first', 'second'].map(async party => {
+      const identity = {tenantId: 'tenant:agreement-' + party, organizationReference: 'org:agreement-' + party,
+        employeeReference: 'employee:agreement-' + party, assignmentReference: 'assignment:agreement-' + party}
+      const assignment = {...identity, active: true, groupReferences: ['group:contracts'], capabilities: ['agreement:sign']}
+      const login = {...binding, subject: 'agreement-' + party, tokenId: 'agreement-session-' + party}
+      const key = await cryptography.generateKeyPairMlDsa(undefined, 'ML-DSA-65')
+      child.after(() => key.secretKeyBytes.fill(0))
+      agreementKeys.set(identity.assignmentReference, key.publicJWKey)
+      agreementActors.set(identity.assignmentReference, assignment)
+      assert.equal(await first.enrollment.admissions.admitSource({
+        binding: login, identity, expiresAt: Math.floor(Date.now() / 1000) + 300,
+      }), true)
+      return {identity, login, key}
+    }))
+    const [firstSigner, secondSigner] = enrolledSigners
+    const client = (origin, signer) => new AntifraudGatewayClient({baseUrl: origin, allowLocalTestEndpoint: true,
+      bearerCredential: async () => accessToken(signer.login, ['agreement:sign'])})
+    async function makeProof(signer, payload) {
+      const protectedHeader = Buffer.from(JSON.stringify({alg: 'ML-DSA-65', kid: signer.key.publicJWKey.kid,
+        b64: false, crit: ['b64']})).toString('base64url')
+      const signature = await cryptography.signBytes(Buffer.concat([Buffer.from(protectedHeader + '.'), payload]),
+        signer.key.secretKeyBytes, 'ML-DSA-65')
+      return protectedHeader + '..' + Buffer.from(signature).toString('base64url')
+    }
+    for (const policy of ['ordered', 'independent']) {
+      const manifest = Buffer.from(encodeAgreementManifest({
+        agreementReference: 'agreement:vault-' + policy, documentContentId: artifactId,
+        signing: policy, requiredSigners: enrolledSigners.map(({identity}) => identity.organizationReference),
+      }))
+      const version = hash(manifest)
+      approvedAgreements.set(version, {manifestBytes: manifest, original: scope,
+        participants: enrolledSigners.map(({identity}) => identity)})
+      const [earlier, later] = policy === 'ordered' ? enrolledSigners : [secondSigner, firstSigner]
+      let signature
+      await withRuntime('personal', async origin => {
+        if (policy === 'ordered') {
+          await assert.rejects(client(origin, later).prepareAgreementApproval(version), {status: 409})
+        }
+        const sdk = client(origin, earlier)
+        const draft = await sdk.prepareAgreementApproval(version)
+        assert.deepEqual(Buffer.from(draft.original), bytes)
+        assert.deepEqual(Buffer.from(draft.payload), manifest)
+        signature = await makeProof(earlier, draft.payload)
+        assert.equal((await sdk.submitAgreementProof(version, signature)).signedCount, 1)
+      })
+      await withRuntime('professional', origin =>
+        assert.rejects(client(origin, later).prepareAgreementApproval(version), {status: 401}))
+      await withRuntime('personal', async origin => {
+        const sdk = client(origin, later)
+        const draft = await sdk.prepareAgreementApproval(version)
+        const payload = policy === 'ordered' ? buildDocumentCountersignaturePayload(manifest, signature) : manifest
+        assert.deepEqual(Buffer.from(draft.payload), Buffer.from(payload))
+        const secondSignature = await makeProof(later, draft.payload)
+        const receipt = await sdk.submitAgreementProof(version, secondSignature)
+        assert.deepEqual(receipt, {manifestVersion: version, status: 'complete', signedCount: 2, requiredCount: 2})
+        assert.deepEqual(await sdk.submitAgreementProof(version, secondSignature), receipt)
+        const proofs = gateway.createVaultAgreementProofRepository(vaultFor(reader), personal.vaultScope, keys)
+        assert.deepEqual((await proofs.read(version)).map(row => row.proof), [signature, secondSignature])
+        const withdrawn = agreementActors.get(later.identity.assignmentReference)
+        agreementActors.set(later.identity.assignmentReference, undefined)
+        try {
+          await assert.rejects(sdk.submitAgreementProof(version, secondSignature), {status: 401})
+        } finally {
+          agreementActors.set(later.identity.assignmentReference, withdrawn)
+        }
+      })
+    }
+    assert.equal((await writer.client.collection(personal.collectionPrefix + 'agreement_proofs').get()).empty, true)
+  })
   const sealedRequests = new Map()
   async function exchangeCommand(origin, command, {token: selectedToken = token, custody = transport, id = randomUUID()} = {}) {
     const envelope = sealedRequests.get(id) ?? await custody.seal({id, thid: id, body: {
