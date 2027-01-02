@@ -514,6 +514,13 @@ V8.3.1. [Configured runtime](../../test/document-access-token-resolver.test.mjs)
 [storage scope](../../test/firestore-invoice-index.emulator.mjs) and
 [encrypted transport](../../test/firestore-invoice-communication-http.emulator.mjs).
 
+The agreement proof repository in the configured document source uses the
+same scoped Vault. The PostgreSQL integration test confirmed that concurrent
+writers cannot replace a proof at a committed position. A fresh pool read
+back the exact sequence, and the same version returned no proofs from a
+different host scope. The Firestore emulator separately confirmed readback
+using the existing adapter. [Vault proof persistence](../../test/vault-agreement-proofs.integration.mjs)
+
 The offline export manager uses the existing host-scoped document store in
 memory and Firestore. The local checks verify that concurrent preparations
 yield one complete archive, that an independent reader receives the exact

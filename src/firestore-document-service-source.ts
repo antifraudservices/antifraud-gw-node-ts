@@ -31,6 +31,9 @@ import {createVaultConfidentialArtifactStore} from './vault-confidential-artifac
 import {createVaultInvoiceDocumentIndexRepository} from './vault-invoice-document-index.js'
 import {createVaultInvoiceIssuanceApprovals} from './vault-invoice-issuance-approvals.js'
 import {createVaultInvoiceProofRepository} from './vault-invoice-proof-repository.js'
+import type {AgreementProofDependencies} from './agreement-proof-manager.js'
+import type {SectionDocumentIndex} from './section-document-index.js'
+import {createVaultAgreementProofRepository} from './vault-agreement-proof-repository.js'
 import {createVaultProtectedDocumentIndex, type ProtectedIndexVault} from './vault-protected-document-index.js'
 import {createDocumentSectionCatalog, createDocumentSectionCatalogApprovals, createDocumentSectionPolicyResolver,
   documentSectionApprovalPolicy, documentSectionCatalogPolicy, type DocumentSectionCatalogAuthority} from './document-section-catalog.js'
@@ -38,6 +41,7 @@ import {sectionDocumentIndexPolicy} from './section-index-storage-policy.js'
 
 type InvoiceProofOptions = Pick<NonNullable<DocumentServiceSource['invoiceProofs']>,
   'fulfillmentAcceptance' | 'accountingSupplierIdentity' | 'readOfflineStatus' | 'readOfflineFulfillmentStatus'>
+type AgreementProofAuthority = Omit<AgreementProofDependencies, 'repository'>
 type InvoiceIssuanceAuthority = Pick<InvoiceIssuanceApprovalAuthority,
   'authorizeApproval' | 'authorizeWithdrawal'> & Pick<InvoiceIssuingDependencies, 'resolveSignerKey'>
 
@@ -68,6 +72,7 @@ export type FirestoreDocumentServiceConfiguration = Omit<FirestoreInvoiceIntakeC
   invoiceSettlementAuthority?: InvoiceSettlementAuthority
   communicationAuthority: InvoiceCommunicationAdmissionAuthority
   documentSectionCatalogAuthority?: DocumentSectionCatalogAuthority
+  agreementProofAuthority?: AgreementProofAuthority | ((sections: SectionDocumentIndex) => AgreementProofAuthority)
   invoiceCommunications?: Omit<NonNullable<DocumentServiceSource['invoiceCommunications']>,
     'jobs' | 'prefix' | 'invoiceOfflinePackages' | 'educationBookletPackages' | 'indexReads' | 'invoiceGrants' | 'invoiceIssuance' | 'settlements' | 'receiptRecording' | 'resolveEnrollment' | 'resolveDisclosureEnrollment' | 'sectionReads' | 'sectionUploads'> & Readonly<{
       invoiceOfflinePackages?: {keys: Parameters<typeof createInvoiceOfflineExports>[1]}
@@ -78,7 +83,7 @@ export type FirestoreDocumentServiceConfiguration = Omit<FirestoreInvoiceIntakeC
 /** Compose the durable document adapters under the Gateway's named deployment profile. */
 export function createFirestoreDocumentServiceSource({
   firestore: injectedFirestore, storage, persistence, invoiceVault, closeInvoiceVault, keys, trust, authority, wallet, limitsFor, openLinkedReader, cryptography, invoiceIssuerEnrollment,
-  invoiceProofs, resolveInvoiceIntakeCustody, invoiceIssuanceAuthority, invoiceSettlementAuthority, communicationAuthority, invoiceCommunications, documentSectionCatalogAuthority,
+  invoiceProofs, resolveInvoiceIntakeCustody, invoiceIssuanceAuthority, invoiceSettlementAuthority, communicationAuthority, invoiceCommunications, documentSectionCatalogAuthority, agreementProofAuthority,
 }: FirestoreDocumentServiceConfiguration) {
   const {collectionPrefix: prefix, documentIndexProfile: profile, environment, documentFirestore: target, vaultScope} = persistence
   if (!persistence.enabled || persistence.disposable || environment === 'demo' || !vaultScope || prefix !== vaultScope + '__'
@@ -149,6 +154,13 @@ export function createFirestoreDocumentServiceSource({
     resolveProvider: createAdmittedLinkedProviderResolver(providers, openLinkedReader),
   })
   const artifacts = createVaultConfidentialArtifactStore({vault: invoiceVault, vaultScope, wallet})
+  let agreementProofs: DocumentServiceSource['agreementProofs']
+  if (agreementProofAuthority) {
+    const repository = createVaultAgreementProofRepository(invoiceVault, vaultScope, keys)
+    agreementProofs = typeof agreementProofAuthority === 'function'
+      ? sections => ({...agreementProofAuthority(sections), repository})
+      : {...agreementProofAuthority, repository}
+  }
   const proofAuthority = {
     resolveTrustedIssuer: invoiceIssuers.resolveTrustedIssuer,
     verify: input => verifyInvoiceDocumentManifest(input, cryptography),
@@ -173,6 +185,7 @@ export function createFirestoreDocumentServiceSource({
     recordWorkloadAccess: createFirestoreInvoiceWorkloadAudit(firestore, prefix, keys),
     resolveDisclosureRecipient: authority.tokenAdmissions.resolveDisclosureRecipient.bind(authority.tokenAdmissions),
     linkedDocuments,
+    agreementProofs,
     sectionDocuments: documentSectionCatalog ? {
       repository: createVaultProtectedDocumentIndex(invoiceVault, vaultScope, keys, sectionDocumentIndexPolicy),
       resolvePolicy: createDocumentSectionPolicyResolver(documentSectionCatalog.catalog, documentSectionCatalog.approvals.resolveApprovedRevision),
