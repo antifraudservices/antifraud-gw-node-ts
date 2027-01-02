@@ -1,7 +1,7 @@
 import {renderAgreementProofAnnex, type ProofAnnexPaper} from './document-proof-annex.js'
 import {createHash} from 'node:crypto'
-import {assertSha3_384EvidenceContentId, buildSha3_384EvidenceContentIdFromDigest} from 'antifraud-data-utils-ts'
-import {verifyPinnedDetachedJws, type PinnedVerificationKey} from 'antifraud-data-utils-ts/clearing-house'
+import {assertSha3_384EvidenceContentId, buildSha3_384EvidenceContentIdFromDigest, decodeOfflineAgreementPackage} from 'antifraud-data-utils-ts'
+import {canonicalRequestDigest, verifyPinnedDetachedJws, type PinnedVerificationKey} from 'antifraud-data-utils-ts/clearing-house'
 import {Content, encodePostQuantumDetachedProofQr, type ICryptography} from 'antifraud-data-utils-ts/cryptography'
 import {computeRfc7638JwkThumbprint} from 'antifraud-data-utils-ts/jwk-thumbprints'
 import type {WorkforceActor} from './index.js'
@@ -284,6 +284,39 @@ export class AgreementProofManager {
 
   async exportOffline(actor: WorkforceActor, version: string,
     reauthenticate?: () => Promise<WorkforceActor | undefined>, format?: 'proof-annex', paper?: ProofAnnexPaper) {
+    return (await this.#offlineExport(actor, version, reauthenticate, format, paper)).attachment
+  }
+
+  async buildRegisteredOfflineExport(actor: WorkforceActor, version: string,
+    reauthenticate: () => Promise<WorkforceActor | undefined>, clock: () => number, format?: 'proof-annex', paper?: ProofAnnexPaper) {
+    const {attachment, bytes, originalId, qrSets} = await this.#offlineExport(actor, version, reauthenticate, format, paper)
+    try {
+      const now = clock()
+      const evidence = decodeOfflineAgreementPackage(bytes)
+      if (contentId(evidence.manifestBytes) !== version || contentId(evidence.original) !== originalId
+        || canonicalRequestDigest(evidence.qrSets) !== canonicalRequestDigest(qrSets)) throw new Error('Agreement export changed.')
+      let validUntil = Infinity
+      const authorities = evidence.signerStatus.map(snapshot => {
+        const {issuedAt, validUntil: deadline, ...claims} = JSON.parse(Buffer.from(snapshot.bytes).toString('utf8'))
+        const header = protectedHeader(snapshot.proof)
+        if (!Number.isSafeInteger(issuedAt) || !Number.isSafeInteger(deadline) || issuedAt < 0 || issuedAt > now * 1000 + 999
+          || deadline <= Math.max(issuedAt, now * 1000) || claims.status !== 'active'
+          || typeof claims.scope !== 'string' || !Number.isSafeInteger(claims.revision)
+          || typeof header.kid !== 'string' || typeof header.alg !== 'string') {
+          throw new Error('Agreement export authority is unavailable.')
+        }
+        validUntil = Math.min(validUntil, Math.floor(deadline / 1000))
+        return {claims, kid: header.kid, algorithm: header.alg}
+      })
+      const authorityDigest = contentId(Buffer.from(canonicalRequestDigest({version, originalId, qrSets, authorities}), 'hex'))
+      return {bytes: attachment, authorityDigest, validUntil}
+    } catch {
+      throw new AgreementProofError('unavailable')
+    }
+  }
+
+  async #offlineExport(actor: WorkforceActor, version: string,
+    reauthenticate?: () => Promise<WorkforceActor | undefined>, format?: 'proof-annex', paper?: ProofAnnexPaper) {
     if (!actor.capabilities.includes(agreementOfflineExportCapability)) throw new AgreementProofError('forbidden')
     const build = this.deps.buildVerifiedOfflinePackage
     if (!build) throw new AgreementProofError('unavailable')
@@ -313,7 +346,7 @@ export class AgreementProofManager {
       throw new AgreementProofError('unavailable')
     }
     await requireCurrentAgreementSession(actor, participant, reauthenticate, agreementOfflineExportCapability)
-    return attachment
+    return {attachment, bytes, originalId: manifest.documentContentId, qrSets}
   }
 
   async #context(actor: WorkforceActor, version: string): Promise<SigningContext> {
@@ -428,7 +461,7 @@ function sameParticipant(a: Pick<WorkforceActor, keyof AgreementParticipant>, b:
     && a.employeeReference === b.employeeReference && a.assignmentReference === b.assignmentReference
 }
 
-function protectedHeader(proof: string): {kid?: string; b64?: boolean} {
+function protectedHeader(proof: string): {kid?: string; b64?: boolean; alg?: string} {
   const header = /^([A-Za-z0-9_-]+)\.\.[A-Za-z0-9_-]+$/u.exec(proof)?.[1]
   if (!header) throw new AgreementProofError('invalid')
   return Content.base64UrlSafeToJSON(header)

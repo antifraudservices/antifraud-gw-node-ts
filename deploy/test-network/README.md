@@ -209,8 +209,12 @@ The original travels in bounded attachments. Result retrieval recomputes
 the exact review or checks the stored proof under current authorization.
 Registered invitation publication requires an authority with exact roster
 readback. The result lookup checks the current approval and the addressed
-rows without creating any invitation. Offline exports retain their
-existing contract.
+rows without creating any invitation. Configure
+`invoiceCommunications.agreementOfflinePackages` with the protected export
+keys to enable the package and printable annex. The Vault keeps short-lived
+copies bound to the session, format and paper size. Reads require current
+offline export permission and signer status. The registered export profile
+closes the direct Gateway download.
 The shared portal agreement handler accepts `agreementCommunication` from
 the trusted server-side session. Use the released SDK carrying that capability
 before activating the profile. The local composition accepts an absolute

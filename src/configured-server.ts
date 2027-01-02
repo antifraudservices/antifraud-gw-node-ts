@@ -85,6 +85,7 @@ export type DocumentServiceSource = Readonly<{
     invoiceGrants?: true
     invoiceIssuance?: true
     agreementSigning?: true
+    agreementOfflinePackages?: ReturnType<typeof import('./invoice-offline-exports.js').createInvoiceOfflineExports>
     invoiceAnnex?: true
     educationBookletList?: true
     educationBookletAnnex?: true
@@ -435,8 +436,11 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
       },
     } : agreementSource
     const agreementProofManager = scannedAgreement && new AgreementProofManager(scannedAgreement)
-    if (communicationSource?.agreementSigning && !agreementProofManager) {
+    if ((communicationSource?.agreementSigning || communicationSource?.agreementOfflinePackages) && !agreementProofManager) {
       throw new Error('Registered agreement signing requires an authoritative agreement source.')
+    }
+    if (communicationSource?.agreementOfflinePackages && !scannedAgreement?.buildVerifiedOfflinePackage) {
+      throw new Error('Registered agreement exports require a verified offline evidence source.')
     }
     const invoiceCommunications = communicationSource && invoiceProofVerification && new EncryptedInvoiceCommunicationExchange({
       jobs: communicationSource.jobs,
@@ -453,6 +457,8 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
       invoiceAnnex: communicationSource.invoiceAnnex && invoiceIndex ? {index: invoiceIndex, proofs: invoiceProofVerification} : undefined,
       invoiceIssuance: communicationSource.invoiceIssuance ? invoiceIssuingManager : undefined,
       agreementSigning: communicationSource.agreementSigning ? agreementProofManager : undefined,
+      agreementOfflinePackages: communicationSource.agreementOfflinePackages && agreementProofManager
+        ? {manager: agreementProofManager, store: communicationSource.agreementOfflinePackages} : undefined,
       invoiceGrants: communicationSource.invoiceGrants && invoiceIndex ? {index: invoiceIndex, manager} : undefined,
       invoiceLinks: communicationSource.invoiceLinks && invoiceIndex ? {index: invoiceIndex, linkedDocuments} : undefined,
       invoiceUploads: communicationSource.invoiceUploads && invoiceIndex && artifactsForTenant
@@ -468,7 +474,8 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
           communicationSource.sectionReads === true, communicationSource.sectionUploads === true, communicationSource.invoiceUploads === true,
           communicationSource.invoiceLinks === true, communicationSource.invoiceGrants === true, communicationSource.invoiceIssuance === true,
           communicationSource.educationBookletList === true || communicationSource.educationBookletAnnex === true
-          || communicationSource.educationBookletPackages !== undefined, communicationSource.agreementSigning === true)) {
+          || communicationSource.educationBookletPackages !== undefined, communicationSource.agreementSigning === true,
+          communicationSource.agreementOfflinePackages !== undefined)) {
           return undefined
         }
         const {actor, binding} = authorization
