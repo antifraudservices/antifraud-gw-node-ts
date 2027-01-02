@@ -1,8 +1,10 @@
 import type {LicenceInvoicePayment} from './invoice-issuance-approvals.js'
+import {readBoundedResponseText} from './bounded-response-text.js'
 import {filingReference, matches} from './governed-section-original.js'
 
 const checkoutId = /^cs_test_[A-Za-z0-9_]{1,200}$/u
 const testCredential = /^(?:sk|rk)_test_[A-Za-z0-9_]+$/u
+const maximumCheckoutResponseBytes = 1024 * 1024
 const currencies = new Set(['CAD', 'EUR', 'USD'])
 
 type StripeCheckoutBinding = Readonly<{
@@ -61,7 +63,7 @@ async function readExactStripeCheckout(expected: StripeCheckoutBinding, credenti
     await result.body?.cancel()
     throw new Error('Stripe Sandbox provider returned HTTP ' + result.status + '.')
   }
-  const session = await result.json()
+  const session = JSON.parse(await readBoundedResponseText(result, maximumCheckoutResponseBytes, 'Stripe Checkout response'))
   if (session?.id !== checkoutSessionId || session.livemode !== false || session.mode !== 'payment'
     || session.client_reference_id !== tenantId || session.metadata?.offerId !== offerId
     || session.amount_total !== amountTotalMinor || session.currency !== currency.toLowerCase()) {

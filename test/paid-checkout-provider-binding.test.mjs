@@ -1,4 +1,4 @@
-// Flow contract: read one exact Stripe test Checkout over the trusted provider endpoint. Match the open session and hosted URL before redirecting the controller. Require the paid session to match the protected SOS Offer, tenant and currency/total before handing the verified Order to the registered invoice worker. No provider credential or complete session is returned.
+// Flow contract: read one exact Stripe test Checkout over the trusted provider endpoint. Match the open session and hosted URL before redirecting the controller. Require the paid session to match the protected SOS Offer, tenant and currency/total before handing the verified Order to the registered invoice worker. No provider credential or complete session is returned. Stop reading an oversized provider stream before any approval is used.
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
@@ -36,6 +36,26 @@ test('authenticates exact paid Sandbox terms and rejects mismatches or a differe
   assert.equal(calls, before)
 })
 
+
+test('stops oversized Stripe readback even when the Checkout fields are otherwise correct', async () => {
+  const {verifyPaidStripeCheckout} = await import('../dist/stripe-sandbox-licence-payment.js')
+  const padded = JSON.stringify({...response, description: 'x'.repeat(1_048_576)})
+  await assert.rejects(() => verifyPaidStripeCheckout(expected, key, async () => new Response(padded)),
+    /exceeds the accepted size/u)
+  let cancelled = false
+  const chunk = new Uint8Array(1024 * 1024)
+  let remainingChunks = 4
+  const oversized = new ReadableStream({
+    pull(controller) {
+      if (remainingChunks-- > 0) controller.enqueue(chunk)
+      else controller.close()
+    },
+    cancel() {cancelled = true},
+  })
+  await assert.rejects(() => verifyPaidStripeCheckout(expected, key, async () => new Response(oversized)),
+    /exceeds the accepted size/u)
+  assert.equal(cancelled, true)
+})
 
 test('verifies a fresh open Checkout without accepting it as paid or exposing provider fields', async () => {
   const {verifyOpenStripeCheckout, verifyPaidStripeCheckout} = await import('../dist/stripe-sandbox-licence-payment.js')
