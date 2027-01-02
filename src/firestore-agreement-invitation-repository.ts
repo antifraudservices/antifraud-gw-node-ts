@@ -49,13 +49,17 @@ export function createFirestoreAgreementInvitationRepository(
     return version
   }
 
-  async function addressIf(version: string, participants: readonly AgreementParticipant[],
-    guard?: (transaction: Pick<Transaction, 'get'>) => Promise<boolean>) {
+  function addresses(version: string, participants: readonly AgreementParticipant[]) {
     assertSha3_384EvidenceContentId(version)
     if (participants.length < 2 || participants.length > 16) throw new TypeError('Invalid invitation roster.')
     const scopes = participants.map(scopeFor)
     if (new Set(scopes).size !== scopes.length) throw new TypeError('Duplicate invitation address.')
-    const locations = scopes.map(scopeIndex => ({scopeIndex, doc: collection.doc(lookup('version', scopeIndex, version))}))
+    return scopes.map(scopeIndex => ({scopeIndex, doc: collection.doc(lookup('version', scopeIndex, version))}))
+  }
+
+  async function addressIf(version: string, participants: readonly AgreementParticipant[],
+    guard?: (transaction: Pick<Transaction, 'get'>) => Promise<boolean>) {
+    const locations = addresses(version, participants)
     return firestore.runTransaction(async transaction => {
       if (guard && !await guard(transaction)) return false
       const previous = await transaction.getAll(...locations.map(row => row.doc))
@@ -75,6 +79,15 @@ export function createFirestoreAgreementInvitationRepository(
     addressIf,
     async address(version, participants) {
       await addressIf(version, participants)
+    },
+    async hasAddressed(version, participants) {
+      const locations = addresses(version, participants)
+      return firestore.runTransaction(async transaction => {
+        const rows = await transaction.getAll(...locations.map(({doc}) => doc))
+        const records = await Promise.all(rows.map(async (row, index) =>
+          row.exists && await open(row, locations[index].scopeIndex) === version))
+        return records.every(Boolean)
+      }, {readOnly: true})
     },
     async list(participant, after) {
       if (after !== undefined && !/^[0-9a-f]{64}$/u.test(after)) throw new TypeError('Invalid invitation cursor.')

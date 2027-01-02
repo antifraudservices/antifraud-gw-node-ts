@@ -31,6 +31,7 @@ export interface AgreementProofRepository {
 
 export interface AgreementInvitationRepository {
   address(version: string, participants: readonly AgreementParticipant[]): Promise<void>
+  hasAddressed?(version: string, participants: readonly AgreementParticipant[]): Promise<boolean>
   list(participant: AgreementParticipant, after?: string): Promise<Readonly<{versions: readonly string[]; nextCursor?: string}>>
 }
 
@@ -120,21 +121,36 @@ export class AgreementProofManager {
     return agreement.roster
   }
 
-  async publishApprovedInvitations(actor: WorkforceActor, version: string,
+  publishApprovedInvitations(actor: WorkforceActor, version: string,
     reauthenticate?: () => Promise<WorkforceActor | undefined>) {
+    return this.#publishApprovedInvitations(actor, version, reauthenticate)
+  }
+
+  publishRegisteredInvitations(actor: WorkforceActor, version: string, phase: 'submit' | 'retrieve',
+    reauthenticate: () => Promise<WorkforceActor | undefined>) {
+    return this.#publishApprovedInvitations(actor, version, reauthenticate, phase)
+  }
+
+  async #publishApprovedInvitations(actor: WorkforceActor, version: string,
+    reauthenticate?: () => Promise<WorkforceActor | undefined>, phase?: 'submit' | 'retrieve') {
     const authorize = this.deps.authorizeInvitationPublication
     const {invitations, commitInvitationPublication} = this.deps
     if (!invitations || !authorize || !this.#canPublish(actor)) throw new AgreementProofError('forbidden')
     const publisher = requireAgreementParticipant(actor, agreementInviteCapability)
-    const roster = await this.#authorizedRoster(version, async owner => {
+    if (phase && !invitations.hasAddressed) throw new AgreementProofError('unavailable')
+    const requireApproval = async (owner: AgreementOwner) => {
       if (owner.tenantId !== publisher.tenantId || owner.organizationReference !== publisher.organizationReference) {
         throw new AgreementProofError('unavailable')
       }
       await this.#requireCurrentPublisher(actor, publisher, reauthenticate)
       if (!await authorize({...publisher}, version)) throw new AgreementProofError('unavailable')
       await this.#requireCurrentPublisher(actor, publisher, reauthenticate)
-    })
-    if (commitInvitationPublication) {
+    }
+    const roster = await this.#authorizedRoster(version, requireApproval)
+    if (phase === 'retrieve') {
+      if (!await invitations.hasAddressed?.(version, roster)) throw new AgreementProofError('unavailable')
+      await requireApproval(publisher)
+    } else if (commitInvitationPublication) {
       if (!await commitInvitationPublication(publisher, version, roster,
         () => this.#requireCurrentPublisher(actor, publisher, reauthenticate))) throw new AgreementProofError('unavailable')
     } else {
