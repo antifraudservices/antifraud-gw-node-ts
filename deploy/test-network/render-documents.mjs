@@ -1,4 +1,5 @@
 import {spawnSync} from 'node:child_process'
+import {readFileSync} from 'node:fs'
 import {isAbsolute} from 'node:path'
 import {parseArgs} from 'node:util'
 import {documentSourceEntry, immutableImageReference} from './render-document-image.mjs'
@@ -146,7 +147,36 @@ export function renderDocumentTestNetwork(profile, {
 
 /** Check only named prerequisites and Kubernetes admission. Image contents and runtime authority have separate gates. */
 export async function preflightDocumentTestNetwork(profile, images, runKubectl) {
-  const manifest = renderDocumentTestNetwork(profile, images)
+  return preflightRenderedDocumentTestNetwork(renderDocumentTestNetwork(profile, images), runKubectl)
+}
+
+/** Reject a shared OVH data target before requesting admission for either profile. */
+export async function preflightDocumentTestNetworkPair(profiles, runKubectl) {
+  if (!profiles?.personal || !profiles.professional || Object.keys(profiles).length !== 2) {
+    throw new TypeError('The OVH pair requires exactly the Personal and Professional configurations.')
+  }
+  const {personal, professional} = profiles
+  for (const options of [personal, professional]) {
+    if (!options.firestore) throw new TypeError('Each OVH Gateway requires a named Firestore database.')
+    if (options.postgresVault !== true) throw new TypeError('Each OVH Gateway requires its own PostgreSQL Vault.')
+    if (!options.googleFederation?.serviceAccount) throw new TypeError('Each OVH Gateway requires a Google service account.')
+  }
+  const personalManifest = renderDocumentTestNetwork('personal', personal)
+  const professionalManifest = renderDocumentTestNetwork('professional', professional)
+  if (personal.firestore.projectId === professional.firestore.projectId
+    && personal.firestore.databaseId === professional.firestore.databaseId) {
+    throw new TypeError('The OVH Gateways require distinct Firestore databases.')
+  }
+  if (personal.googleFederation.serviceAccount === professional.googleFederation.serviceAccount) {
+    throw new TypeError('The OVH Gateways require distinct Google service accounts.')
+  }
+  const personalReport = await preflightRenderedDocumentTestNetwork(personalManifest, runKubectl)
+  const professionalReport = await preflightRenderedDocumentTestNetwork(professionalManifest, runKubectl)
+  return {personal: personalReport, professional: professionalReport,
+    checksPassed: personalReport.checksPassed && professionalReport.checksPassed}
+}
+
+async function preflightRenderedDocumentTestNetwork(manifest, runKubectl) {
   const deployment = manifest.items.find(item => item.kind === 'Deployment')
   const {namespace} = deployment.metadata
   const selected = (await runKubectl(['get', 'namespace', namespace, '--ignore-not-found', '-o', 'name'])).trim()
@@ -198,8 +228,9 @@ export async function preflightDocumentTestNetwork(profile, images, runKubectl) 
   }
 
   const missingConfigMaps = []
-  if (images.postgresVault) {
-    const name = pod.volumes.find(volume => volume.name === 'vault-postgres-ca').configMap.name
+  const vaultCa = pod.volumes.find(volume => volume.name === 'vault-postgres-ca')
+  if (vaultCa) {
+    const name = vaultCa.configMap.name
     const selected = (await runKubectl(['--namespace', namespace, 'get', 'configmap', name, '--ignore-not-found', '-o', 'name'])).trim()
     if (!selected) missingConfigMaps.push(name)
     else if (selected !== 'configmap/' + name) throw new Error('Kubernetes returned a different Vault CA reference.')
@@ -231,7 +262,7 @@ export async function preflightDocumentTestNetwork(profile, images, runKubectl) 
   } catch {
     serverDryRun = 'rejected'
   }
-  return {namespace, missingSecrets, ...(images.postgresVault ? {missingConfigMaps} : {}),
+  return {namespace, missingSecrets, ...(vaultCa ? {missingConfigMaps} : {}),
     ...(missingMountKeys.length ? {missingMountKeys} : {}),
     ...(invalidImagePullSecrets.length ? {invalidImagePullSecrets} : {}),
     ...(invalidEnrollmentSecrets.length ? {invalidEnrollmentSecrets} : {}), serverDryRun,
@@ -243,6 +274,7 @@ export async function preflightDocumentTestNetwork(profile, images, runKubectl) 
 if (import.meta.main) {
   const {values, positionals} = parseArgs({allowPositionals: true, options: {
     preflight: {type: 'string'},
+    pair: {type: 'string'},
     'google-federation': {type: 'string'},
     'google-service-account': {type: 'string'},
     'firestore-project': {type: 'string'},
@@ -251,25 +283,36 @@ if (import.meta.main) {
   }})
   const context = values.preflight
   const preflight = context !== undefined
+  const pair = values.pair
   const [profile, gatewayImage, scannerImage, sourceModule, ...extra] = positionals
   const provider = values['google-federation']
   const serviceAccount = values['google-service-account']
   if (extra.length || (preflight && (!context || context.startsWith('-'))) ||
-    (serviceAccount !== undefined && provider === undefined)) {
-    throw new TypeError('Use: render-documents.mjs [--preflight CONTEXT] [--google-federation PROVIDER [--google-service-account EMAIL]] [--firestore-project PROJECT --firestore-database DATABASE] [--postgres-vault] PROFILE GATEWAY_IMAGE SCANNER_IMAGE [SOURCE_MODULE]')
+    (serviceAccount !== undefined && provider === undefined)
+    || (pair !== undefined && (!pair || !preflight || positionals.length || Object.keys(values).length !== 2))) {
+    throw new TypeError('Use a single PROFILE configuration, or --preflight CONTEXT --pair PROFILE_CONFIG.json.')
   }
   const images = {gatewayImage, scannerImage, sourceModule, postgresVault: values['postgres-vault'],
     ...(provider === undefined ? {} : {googleFederation: {provider, serviceAccount}}),
     ...(values['firestore-project'] === undefined && values['firestore-database'] === undefined ? {}
       : {firestore: {projectId: values['firestore-project'], databaseId: values['firestore-database']}})}
-  const output = preflight
-    ? await preflightDocumentTestNetwork(profile, images, (command, input) => {
-      const result = spawnSync('kubectl', ['--context=' + context, '--request-timeout=15s', ...command],
-        {input, encoding: 'utf8', timeout: 20_000})
-      if (result.status !== 0) throw new Error('Kubernetes command failed for the selected context.')
-      return result.stdout
-    })
-    : renderDocumentTestNetwork(profile, images)
+  const runKubectl = (command, input) => {
+    const result = spawnSync('kubectl', ['--context=' + context, '--request-timeout=15s', ...command],
+      {input, encoding: 'utf8', timeout: 20_000})
+    if (result.status !== 0) throw new Error('Kubernetes command failed for the selected context.')
+    return result.stdout
+  }
+  let pairedProfiles
+  if (pair !== undefined) {
+    try {
+      pairedProfiles = JSON.parse(readFileSync(pair, 'utf8'))
+    } catch {
+      throw new TypeError('Could not read the OVH pair configuration as JSON.')
+    }
+  }
+  const output = pair !== undefined
+    ? await preflightDocumentTestNetworkPair(pairedProfiles, runKubectl)
+    : preflight ? await preflightDocumentTestNetwork(profile, images, runKubectl) : renderDocumentTestNetwork(profile, images)
   process.stdout.write(JSON.stringify(output, null, 2) + '\n')
   if (preflight && !output.checksPassed) process.exitCode = 1
 }

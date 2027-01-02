@@ -1,4 +1,5 @@
 // Flow contract: render the two isolated document gateways with immutable inputs. Pass the exact named Firestore project and database to the Gateway alone. Project a Google federation token only to the selected Gateway, using its own service account and a matching code-only ADC configuration. Verify the prerequisites and pull Secret format in their exact namespaces and submit only a server dry run. A successful dry run with missing or empty enrollment stays incomplete. Rendering and preflight persist no cluster resources.
+// The paired OVH preflight refuses shared database or Google runtime identities before Kubernetes admission.
 // The composed image imports the private entry point without network or enrollment, verifies the expected factory, and leaves the factory untouched until runtime.
 import assert from 'node:assert/strict'
 import {spawnSync} from 'node:child_process'
@@ -107,6 +108,64 @@ test('requires the exact target and both named secrets independently of the serv
   })
   assert.deepEqual(denied, {namespace, missingSecrets: [], serverDryRun: 'rejected', checksPassed: false})
 })
+
+
+test('rejects a missing or shared OVH storage or workload identity before inspecting either namespace', async () => {
+  const {preflightDocumentTestNetworkPair} = await import('../deploy/test-network/render-documents.mjs')
+  const profiles = ovhPair()
+  const never = async () => assert.fail('Invalid pair reached Kubernetes.')
+  for (const [settings, error] of [
+    [{personal: profiles.personal}, /Personal and Professional/u],
+    [{...profiles, personal: {...profiles.personal, firestore: undefined}}, /named Firestore/u],
+    [{...profiles, personal: {...profiles.personal, postgresVault: false}}, /PostgreSQL Vault/u],
+    [{...profiles, personal: {...profiles.personal, googleFederation: undefined}}, /Google service account/u],
+    [{...profiles, personal: {...profiles.personal, firestore: profiles.professional.firestore}}, /distinct Firestore/u],
+    [{...profiles, personal: {...profiles.personal, googleFederation: profiles.professional.googleFederation}}, /distinct Google/u],
+    [{...profiles, professional: {...profiles.professional, scannerImage: 'latest'}}, /immutable/u],
+  ]) {
+    await assert.rejects(() => preflightDocumentTestNetworkPair(settings, never), error)
+  }
+})
+
+test('requires independent admission results for both OVH Gateways', async () => {
+  const {preflightDocumentTestNetworkPair} = await import('../deploy/test-network/render-documents.mjs')
+  const profiles = ovhPair()
+  const dryRuns = []
+  const runKubectl = async (args, input) => {
+    if (args[0] === 'get') return 'namespace/' + args[2]
+    const [, namespace] = args
+    const profile = namespace.includes('-personal-') ? 'personal' : 'professional'
+    if (args.includes('--dry-run=server')) {
+      const resources = JSON.parse(input).items
+      assert.ok(resources.every(resource => resource.metadata.namespace === namespace))
+      const gateway = resources.find(resource => resource.kind === 'Deployment').spec.template.spec.containers[0]
+      assert.equal(gateway.env.find(env => env.name === 'ANTIFRAUD_DOCUMENT_FIRESTORE_DATABASE_ID').value, profiles[profile].firestore.databaseId)
+      dryRuns.push(profile)
+      return ''
+    }
+    if (args.at(-1) === 'name') {
+      if (args[4] === 'antifraud-professional-test-enrollment') return ''
+      return args[3] + '/' + args[4]
+    }
+    return args[4].endsWith('-registry') ? 'valid' : 'present'
+  }
+  const report = await preflightDocumentTestNetworkPair(profiles, runKubectl)
+  assert.deepEqual(dryRuns, ['personal', 'professional'])
+  assert.equal(report.checksPassed, false)
+  assert.equal(report.personal.checksPassed, true)
+  assert.equal(report.professional.serverDryRun, 'accepted')
+  assert.deepEqual(report.professional.missingSecrets, ['antifraud-professional-test-enrollment'])
+  assert.ok(!JSON.stringify(report).includes(profiles.personal.googleFederation.serviceAccount))
+})
+
+function ovhPair() {
+  return Object.fromEntries(['personal', 'professional'].map(profile => [profile, {
+    gatewayImage, scannerImage, postgresVault: true,
+    firestore: {projectId: 'test-documents-project', databaseId: profile + '-documents-test'},
+    googleFederation: {provider: 'projects/123/locations/global/workloadIdentityPools/ovh-test/providers/k3s-ovh',
+      serviceAccount: profile + '-runtime@example-project.iam.gserviceaccount.com'},
+  }]))
+}
 
 test('requires a typed pull Secret with its corresponding nonempty key', async () => {
   const {preflightDocumentTestNetwork} = await import('../deploy/test-network/render-documents.mjs')
