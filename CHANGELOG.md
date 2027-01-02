@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Allow a configured portal session Vault backed by the profile's named Firestore database when the document Gateway stores invoices in PostgreSQL.
+
 - Verify independent and ordered agreements through both portal browsers with registered encrypted POST, original and annex downloads, revocation, and Vault readback after restart.
 
 - Store fulfillment requests and detached receiver proofs in the configured Vault and read the same acceptance during invoice verification.
