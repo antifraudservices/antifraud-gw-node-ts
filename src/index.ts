@@ -153,6 +153,7 @@ export * from './fabric-qualification-ledger.js'
 export * from './fabric-gateway-connection.js'
 export * from './fabric-identity-evidence-ledger.js'
 export * from './social-publication-demo.js'
+export {createReviewedEmploymentIssuer, type EmploymentIssuanceRequest, type ReviewedEmploymentSource} from './reviewed-employment-issuance.js'
 export {digestReviewedIdentityEvidenceSource, type ReviewedIdentityAuthority, type ReviewedIdentityEvidenceBinding,
   type ReviewedIdentityEvidenceProjection, type ReviewedIdentityEvidenceRequest} from './reviewed-workforce-identity.js'
 

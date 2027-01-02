@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add the reviewed employment issuer with distinct holder and historical relationship binding, exact managed proof verification, conditional commit and rechecks before release.
+
 - Record the shared local proof for selected employer-signed histories and the remaining portal issuance and wallet acceptance steps.
 
 - Pin the verified Antifraud Node SDK 0.16.1 for registered encrypted invoice and document access.

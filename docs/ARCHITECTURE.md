@@ -385,6 +385,30 @@ authority, protected identity and qualification readers, and a resource
 cleanup method. This module is executable deployment code. The ordinary
 Demo runtime cannot supply those records or activate this mode.
 
+### Reviewed employment attestations
+
+The reviewed employment issuer prepares a holder-bound attestation from an
+approved employment revision. The authenticated composition supplies the
+issuer, holder, relationship and enrolled wallet key. Its source resolves the
+current approval for those exact bindings and provides the verified dates and
+authorized employer signing key. The employment source can substantiate a
+closed period. Workforce access follows the separate active-assignment policy.
+
+The manager encodes the approved facts with the shared employment evidence
+contract, checks the detached ML-DSA-65 proof against the selected employer
+key, and rereads the approval. The source's conditional commit must check the
+same approval and persist or recover the exact proof atomically. The manager
+confirms the committed version, bytes, signature and current approval before
+returning the attestation and its two printable proof parts.
+
+The local composition used synthetic approved records and key custody with
+the packed shared verifier from `ea2a4ee`. The Gateway suite passed 209
+tests. It exercised incorrect employer and wallet
+bindings, withdrawal, changed dates and mismatched proofs. The verification
+fixture used a separately signed credential status. An enrolled employer
+record adapter, durable conditional commit, status authority and wallet
+delivery remain scheduled in the cross-product employment scenario.
+
 ## Source evaluation
 
 The current shared gateway implementation may provide a starting point only
