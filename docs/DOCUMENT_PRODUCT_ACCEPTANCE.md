@@ -876,24 +876,23 @@ projection for the structured originals. A desktop process denied network
 access read four QR codes from the booklet annex at 200 DPI and verified
 both source PDF and JSON files for each record. It rejected a substituted
 structured original, an incomplete collection and stale issuer status.
-The configured document Gateway now lists an authenticated holder's
-available education versions through
-`GET /v1/document-index/education-booklets`. For
-`POST /v1/document-index/education-booklets`, the holder sends only the
-selected `credentialVersions`. The holder and subject come from the
-verified assignment and its `education:export-booklet` permission.
-The Gateway authorizes each version, recovers the exact originals and
-calls the shared verifier using trust configured by the evidence source.
-It checks current per-version disclosure and holder authorization again
-before returning the private attachment. A denied version fails the
-selection without returning a partial package.
+The hosted document Gateway lists the authenticated holder's available
+education versions and exports the selected versions through registered,
+encrypted DIDComm POST. The holder and subject come from the verified
+assignment and its `education:export-booklet` permission. The Gateway
+authorizes each version, recovers the exact originals, and verifies the
+evidence against the configured issuer trust. It checks current per-version
+disclosure and holder authorization again before returning a private reply.
+A denied version fails the selection without returning a partial package.
 
-The same POST with `?format=proof-annex` returns a private PDF with one
-page per selected credential. Each page shows the credential version and
-its pair of signature codes. The original bytes and status snapshots stay
-in the booklet download, which the offline verifier uses with separately
-provisioned issuer trust. The PDF response rechecks the holder and each
-selected permission after rendering.
+The printable PDF shows one page per credential with its version and two
+QR parts. Hosted profiles require encrypted listing, package downloads and
+printable annex downloads before startup. The local test profile can
+exercise the scanner and verifier through its direct route. The original
+bytes and status snapshots stay in the booklet download. The offline
+verifier uses that download with separately provisioned issuer trust. The
+PDF response rechecks the holder and each selected permission after
+rendering.
 Browser run `261228-utc-023554` downloaded the private annex from each
 portal and denied a withdrawn selection. A network-denied process read
 both codes from each 250 DPI PDF raster and verified the selected original
