@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Record Controller's shared Vault readback for its registered catalogue
+  profile and the denied lookup of a profile owned by another account.
+
 - Add an employment release gate for the packed Personal BFF and Node SDK.
   Exercise exact evidence delivery and denial after a review correction
   through the registered HTTPS Gateway and the Firestore and PostgreSQL Vault adapters.
