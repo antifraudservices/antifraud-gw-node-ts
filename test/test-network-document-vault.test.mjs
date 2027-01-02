@@ -56,7 +56,10 @@ test('withholds Gateway preflight when its Vault trust bundle is absent', async 
       if (command[0] === 'get') return 'namespace/' + namespace
       assert.equal(command[1], namespace)
       if (command[2] === 'apply') return ''
-      if (command[3] === 'secret') return command.at(-1) === 'name' ? 'secret/' + command[4] : 'present'
+      if (command[3] === 'secret') {
+        if (command.at(-1) === 'name') return 'secret/' + command[4]
+        return command[4] === 'antifraud-personal-registry' ? 'valid' : 'present'
+      }
       assert.deepEqual(command.slice(2, 5), ['get', 'configmap', 'vault-postgres-ca'])
       return ''
     })
@@ -76,6 +79,7 @@ test('does not pass when mounted Vault resources exist with missing or empty req
     const [, , , kind, name] = args
     const output = args.at(-1)
     if (output === 'name') return kind + '/' + name
+    if (name === 'antifraud-professional-registry') return 'valid'
     assert.ok(output.startsWith('go-template='))
     const key = kind === 'secret' ? 'password' : 'ca.crt'
     assert.ok(output.includes('index . ' + JSON.stringify(key)))

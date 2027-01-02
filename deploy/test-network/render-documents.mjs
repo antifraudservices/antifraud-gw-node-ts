@@ -164,6 +164,27 @@ export async function preflightDocumentTestNetwork(profile, images, runKubectl) 
     if (!selectedSecret) missingSecrets.push(name)
     else if (selectedSecret !== 'secret/' + name) throw new Error('Kubernetes returned a different Secret reference.')
   }
+  const pullSecretCheck = [
+    '{{if eq .type "kubernetes.io/dockerconfigjson"}}',
+    '{{if and .data (index .data ".dockerconfigjson")}}valid{{else}}missing-key{{end}}',
+    '{{else if eq .type "kubernetes.io/dockercfg"}}',
+    '{{if and .data (index .data ".dockercfg")}}valid{{else}}missing-key{{end}}',
+    '{{else}}wrong-type{{end}}',
+  ].join('')
+  const invalidImagePullSecrets = []
+  for (const {name} of pod.imagePullSecrets) {
+    if (missingSecrets.includes(name)) continue
+    const indicator = (await runKubectl([
+      '--namespace', namespace, 'get', 'secret', name, '--ignore-not-found',
+      '-o', 'go-template=' + pullSecretCheck,
+    ])).trim()
+    if (indicator === 'valid') continue
+    if (!['', 'wrong-type', 'missing-key'].includes(indicator)) {
+      throw new Error('Kubernetes returned an unexpected pull Secret indicator.')
+    }
+    invalidImagePullSecrets.push(name)
+  }
+
   const missingConfigMaps = []
   if (images.postgresVault) {
     const name = pod.volumes.find(volume => volume.name === 'vault-postgres-ca').configMap.name
@@ -199,9 +220,10 @@ export async function preflightDocumentTestNetwork(profile, images, runKubectl) 
     serverDryRun = 'rejected'
   }
   return {namespace, missingSecrets, ...(images.postgresVault ? {missingConfigMaps} : {}),
-    ...(missingMountKeys.length ? {missingMountKeys} : {}), serverDryRun,
+    ...(missingMountKeys.length ? {missingMountKeys} : {}),
+    ...(invalidImagePullSecrets.length ? {invalidImagePullSecrets} : {}), serverDryRun,
     checksPassed: serverDryRun === 'accepted' && missingSecrets.length === 0
-      && missingConfigMaps.length === 0 && missingMountKeys.length === 0}
+      && missingConfigMaps.length === 0 && missingMountKeys.length === 0 && invalidImagePullSecrets.length === 0}
 }
 
 if (import.meta.main) {

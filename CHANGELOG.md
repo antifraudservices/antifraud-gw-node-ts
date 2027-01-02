@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Reject missing registry credential keys and unsupported pull Secret types in the OVH document deployment preflight without printing credential values.
+
 - Document the proposed cross-runtime storage adapter package, existing Gateway and Expo implementations, and capability boundaries.
 
 - Allow a configured portal session Vault backed by the profile's named Firestore database when the document Gateway stores invoices in PostgreSQL.

@@ -615,7 +615,10 @@ node deploy/test-network/render-documents.mjs --preflight "$OVH_TEST_CONTEXT" \
 ```
 
 Repeat for `professional`. The command reports missing Secret references by
-name and submits only a server dry run. With `--postgres-vault`, the
+name and submits only a server dry run. For each image pull Secret, Kubernetes
+must report type `kubernetes.io/dockerconfigjson` with a nonempty
+`.dockerconfigjson` key, or type `kubernetes.io/dockercfg` with a nonempty
+`.dockercfg` key. The report only names invalid Secrets. With `--postgres-vault`, the
 Gateway mounts only the named PostgreSQL password and trusted CA files.
 Preflight checks that the exact referenced keys exist and are nonempty. The
 Kubernetes query returns a presence marker for each key and the report names
