@@ -1,4 +1,4 @@
-// Flow contract: open the real Documents workspace with a mounted session and custody authority, download the selected booklet and both PDFs, then deny a foreign session and a withdrawn holder. Government and issuer data in this acceptance fixture are synthetic.
+// Flow contract: open the real Documents workspace with a mounted session and custody authority, file a PDF and reopen its exact bytes, then download the selected booklet and both PDFs. A withdrawn section reader loses its file and a withdrawn booklet holder loses its download. Government and issuer data are synthetic.
 import assert from 'node:assert/strict'
 import {spawn} from 'node:child_process'
 import {randomUUID} from 'node:crypto'
@@ -50,6 +50,7 @@ export async function verifyEducationBookletPortal(root, fixture) {
       exports.resolveInvoiceCommunication = async () => ({
         seal: input => invoke('seal', input), openVerifiedReply: input => invoke('open', input),
       })
+      exports.resolveSectionCommunication = exports.resolveInvoiceCommunication
     `, {mode: 0o600})
     const probe = createServer().listen(0, '127.0.0.1')
     await once(probe, 'listening')
@@ -60,7 +61,7 @@ export async function verifyEducationBookletPortal(root, fixture) {
       cwd: root, detached: true, stdio: ['ignore', 'pipe', 'pipe'],
       env: {...process.env, NODE_ENV: 'development', NEXT_TELEMETRY_DISABLED: '1', NODE_EXTRA_CA_CERTS: fixture.certificate,
         ANTIFRAUD_DOCUMENT_PORTAL_ORIGIN: origin, ANTIFRAUD_DOCUMENT_GATEWAY_ORIGIN: fixture.gateway,
-        ANTIFRAUD_DOCUMENT_LOOPBACK_TEST: 'true', ANTIFRAUD_DOCUMENT_REGISTERED_EDUCATION_BOOKLETS: 'true',
+        ANTIFRAUD_DOCUMENT_LOOPBACK_TEST: 'true', ANTIFRAUD_DOCUMENT_REGISTERED_SECTION_READS: 'false',
         ANTIFRAUD_DOCUMENT_SESSION_MODULE: authority, EDUCATION_HOLDER: fixture.holder, EDUCATION_FOREIGN: fixture.foreign,
         EDUCATION_BRIDGE_KEY: key, EDUCATION_BRIDGE: 'http://127.0.0.1:' + bridge.address().port},
     })
@@ -83,6 +84,25 @@ export async function verifyEducationBookletPortal(root, fixture) {
       return (await reply).status()
     }
     const holder = await open('holder')
+    const sectionUrl = response => new URL(response.url()).pathname === '/api/documents/sections'
+    const catalog = holder.waitForResponse(sectionUrl)
+    await holder.getByRole('button', {name: 'Find my document sections'}).click()
+    assert.equal((await catalog).status(), 200)
+    const page = holder.waitForResponse(sectionUrl)
+    await holder.getByRole('button', {name: 'Agreements', exact: true}).click()
+    assert.equal((await page).status(), 200)
+    const reference = 'agreement:' + randomUUID()
+    const original = Buffer.from('%PDF-1.4\nGoverned section original ' + reference + '\n%%EOF')
+    await holder.getByLabel('Document reference').fill(reference)
+    await holder.getByLabel('Original file').setInputFiles({name: 'agreement.pdf', mimeType: 'application/pdf', buffer: original})
+    const filing = holder.waitForResponse(response => sectionUrl(response) && response.request().method() === 'POST')
+    await holder.getByRole('button', {name: 'File original', exact: true}).click()
+    assert.equal((await filing).status(), 201)
+    const originalLink = holder.getByRole('link', {name: 'Download ' + reference})
+    const href = await originalLink.getAttribute('href')
+    assert.ok(href)
+    const [originalFile] = await Promise.all([holder.waitForEvent('download'), originalLink.click()])
+    assert.deepEqual(await readFile(await originalFile.path()), original)
     assert.equal(await openList(holder), 200)
     await holder.getByRole('checkbox', {name: fixture.label}).check()
     const download = async name => {
@@ -97,6 +117,12 @@ export async function verifyEducationBookletPortal(root, fixture) {
       assert.deepEqual([page.getWidth(), page.getHeight()], size)
     }
     assert.equal(await openList(await open('foreign')), 404)
+    fixture.withdrawSections()
+    const deniedOriginal = await holder.evaluate(async url => {
+      const reply = await fetch(url)
+      return {status: reply.status, attachment: reply.headers.has('content-disposition')}
+    }, href)
+    assert.deepEqual(deniedOriginal, {status: 404, attachment: false})
     fixture.withdraw()
     const denied = await holder.evaluate(async credentialVersion => {
       const reply = await fetch('/api/documents/education-booklets', {method: 'POST',

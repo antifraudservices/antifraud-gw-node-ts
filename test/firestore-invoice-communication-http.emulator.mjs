@@ -22,6 +22,7 @@
 // 20. Export an exact PDF signature annex through registered HTTPS in both paper sizes. Deny direct download, a wrong invoice version, missing export authority and a previously sealed result after issuer or holder withdrawal.
 
 // 21. Prepare one trusted offline file, recover all its exact encrypted chunks and deny an old authority revision or revoked holder.
+// With the actual document portals, file and reopen exact section originals through registered custody and deny a withdrawn reader. Durable section metadata and sealed originals stay scoped in Firestore.
 // 22. Stage, preview, read exact originals and submit the enrolled issuer proof through registered encrypted POST jobs. After approval withdrawal, withhold sealed reviews and receipts while retaining the committed buyer proof.
 // 23. Check current issuer and buyer enrollment for the exact paid Offer before filing. Refuse another buyer and withdrawn enrollment without sending any invoice. With the Professional worker and its installed candidate, stage the issuance approval from the confirmed paid Order, then sign and read back all three exact originals with separate issuer and buyer authorization before ERPNext import. Independently read the exact paid Stripe Sandbox session and match the SOS Offer, buyer and totals before forwarding that session. Deny further filing after issuer enrollment withdrawal.
 // 25. Discover education booklet versions through registered encrypted POST. Scope discovery to the holder, keep entries private, and withhold previously sealed metadata after access withdrawal. With the packed SDK and BFF, download both annex page sizes over encrypted POST and deny a direct file request or a withdrawn holder.
@@ -75,6 +76,7 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
   const registeredInvoiceIndex = process.env.ANTIFRAUD_TEST_REGISTERED_INVOICE_INDEX === 'true'
   const registeredEducationList = process.env.ANTIFRAUD_TEST_REGISTERED_EDUCATION_LIST === 'true'
   const registeredEducationPackage = process.env.ANTIFRAUD_TEST_REGISTERED_EDUCATION_PACKAGE === 'true'
+  const sectionCapabilities = ['document-section:read', 'document-section:write']
   const educationPortals = [process.env.ANTIFRAUD_TEST_EDUCATION_PERSONAL_ROOT, process.env.ANTIFRAUD_TEST_EDUCATION_PROFESSIONAL_ROOT].filter(Boolean)
   if (educationPortals.length) assert.ok(registeredEducationPackage && educationPortals.length === 2
     && educationPortals.every(isAbsolute) && isAbsolute(process.env.ANTIFRAUD_TEST_PLAYWRIGHT_MODULE ?? ''))
@@ -180,7 +182,9 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
     async digestString(data, algorithm) {return createHash(algorithm.replace('-', '').toLowerCase()).update(data).digest('hex')}, randomUUID,
   })
   const buyer = {...paidBrowserBuyerScope, employeeReference: 'actor:buyer',
-    assignmentReference: 'assignment:buyer', groupReferences: ['group:billing'], capabilities: ['confidential-artifact:read', ...(registeredEducationList ? ['education:export-booklet'] : []), 'confidential-artifact:write', 'linked-document:register', 'document-disclosure:manage', ...((registeredInvoiceAnnex || registeredOfflinePackage) ? ['document:export-offline'] : [])], active: true}
+    assignmentReference: 'assignment:buyer', groupReferences: ['group:billing'], capabilities: ['confidential-artifact:read', ...(registeredEducationList ? ['education:export-booklet'] : []), ...(educationPortals.length ? sectionCapabilities : []), 'confidential-artifact:write', 'linked-document:register', 'document-disclosure:manage', ...((registeredInvoiceAnnex || registeredOfflinePackage) ? ['document:export-offline'] : [])], active: true}
+  const sectionWallet = educationPortals.length && new NodeManagedWallet()
+  if (sectionWallet) await sectionWallet.provision(buyer.organizationReference)
   let current = buyer
   const foreign = {...buyer, tenantId: 'tenant:foreign'}
   const staff = {...buyer, employeeReference: 'actor:buyer-billing-staff', assignmentReference: 'assignment:buyer-billing-staff',
@@ -432,7 +436,8 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
   const buyerCredential = issueToken('buyer')
   const foreignCredential = issueToken('foreign')
   const staffCredential = issueToken('buyer-billing-staff', tokenAudience, 'document:read-own')
-  const educationCredential = issueToken('buyer', tokenAudience, 'education:export-booklet')
+  const educationCredential = issueToken('buyer', tokenAudience, ['education:export-booklet',
+    ...(educationPortals.length ? sectionCapabilities : [])].join(' '))
   const foreignEducationCredential = issueToken('foreign', tokenAudience, 'education:export-booklet')
   const uploadCredential = issueToken('buyer', tokenAudience, 'document:register')
   const foreignUploadCredential = issueToken('foreign', tokenAudience, 'document:register')
@@ -491,6 +496,15 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
       const durableProofs = storage?.proofs ?? gateway.createFirestoreInvoiceProofRepository(database, prefix, disclosureKeys)
       const bookletList = registeredEducationList && gateway.createFirestoreEducationBookletIndex(database, prefix, disclosureKeys)
       if (bookletList) await bookletList.record(holder, educationItem)
+      const sectionOriginals = sectionWallet && new gateway.ConfidentialArtifactStore({
+        objects: new gateway.GatewayDocumentObjectBackend(new NamespacedGatewayDocumentStore(
+          new FirestoreGatewayDocumentBackend(database), prefix)),
+        wallet: {
+          protectArtifact: (owner, bytes) => sectionWallet.protectArtifactBytes(owner, bytes),
+          unprotectArtifact: (owner, sealed) => sectionWallet.unprotectArtifactBytes(owner, sealed),
+        },
+        objectPrefix: prefix,
+      })
       runtime = await gateway.createConfiguredAntifraudServer({
         STORAGE_LAYOUT: 'scoped-v2', DEPLOYMENT_ENV: 'dev', NETWORK_MODE: 'test', HOST_STORAGE_SCOPE: runVaultAccounting ? hostScope : 'document-fixture', ANTIFRAUD_RUNTIME: 'documents', ANTIFRAUD_NETWORK_KIND: 'local-network',
         ANTIFRAUD_TEST_NETWORK_ENABLED: 'true', ANTIFRAUD_DOCUMENT_SOURCE_MODULE: '/trusted/invoice-communications.mjs',
@@ -544,7 +558,17 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
             decodeManifest: bytes => JSON.parse(Buffer.from(bytes).toString()),
             async resolveSignerKey() {return issuer.publicJWKey}}} : {}),
 
+          ...(sectionOriginals && {sectionDocuments: {
+            repository: gateway.createFirestoreSectionDocumentIndexRepository(database, prefix, disclosureKeys),
+            artifactsForTenant: sectionOriginals.forSectionDocuments.bind(sectionOriginals),
+            async resolvePolicy(actor) {
+              return actor.tenantId === buyer.tenantId ? [{id: 'agreements', label: 'Agreements',
+                classifications: [{id: 'https://schema.org/DigitalDocument', mediaTypes: ['application/pdf']}],
+                read: true, write: true}] : []
+            },
+          }}),
           invoiceCommunications: {jobs, prefix, ...(registeredInvoiceIndex ? {indexReads: true} : {}),
+            ...(sectionOriginals ? {sectionReads: true, sectionUploads: true} : {}),
             ...(registeredEducationList ? {educationBookletList: true, educationBookletAnnex: true} : {}),
             ...(educationPackages ? {educationBookletPackages: educationPackages} : {}),
             ...(registeredInvoiceUpload ? {invoiceUploads: true} : {}),
@@ -891,10 +915,14 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
             holder: educationCredential, foreign: foreignEducationCredential, transport: invoiceCommunication,
             original: educationOriginal, label: educationItem.label, credentialVersion: educationItem.credentialVersion,
             withdraw() {educationGranted = false},
+            withdrawSections() {current = {...buyer, capabilities: buyer.capabilities.filter(capability => !sectionCapabilities.includes(capability))}},
           })
           assert.ok(gatewayRequests.some(([, path]) => path === retrieve))
           assert.ok(gatewayRequests.every(([method, path]) => method === 'POST' && [submit, retrieve].includes(path)))
-        } finally {educationGranted = true}
+        } finally {
+          educationGranted = true
+          current = buyer
+        }
       }
     })
     if (registeredInvoiceIndex) await sdkTest.test('lists invoice candidates with registered custody over the real HTTPS Gateway', async () => {

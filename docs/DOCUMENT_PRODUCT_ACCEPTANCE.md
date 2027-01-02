@@ -1754,6 +1754,16 @@ and Firestore emulator persistence. The production catalog including the
 original investor taxonomy, deployed authorization and provider acceptance
 remain release gates.
 
+The 2 January 2027 UTC repeat mounted the registered custody authority in
+both actual Next.js portals. Each browser opened the agreements section,
+filed its own PDF and downloaded the exact bytes from the configured
+Gateway. In the same sessions both browsers downloaded the booklet
+package and A4 and US Letter annexes. A withdrawn section assignment
+received no original and a withdrawn booklet holder received no archive.
+The trace contained only encrypted Communication POSTs from the portal
+servers to the Gateway. This run used synthetic authority, Firestore
+persistence and the immutable local Antifraud Node SDK candidate.
+
 ## Authenticated document Gateway
 
 The opt-in `documents` runtime accepts OAuth access tokens for separate
