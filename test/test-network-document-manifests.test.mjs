@@ -1,4 +1,4 @@
-// Flow contract: render the two isolated document gateways with immutable inputs. Pass the exact named Firestore project and database to the Gateway alone. Project a Google federation token only to the selected Gateway, using its own service account and a matching code-only ADC configuration. Verify the prerequisites and pull Secret format in their exact namespaces and submit only a server dry run. A successful dry run with missing enrollment stays incomplete. Rendering and preflight persist no cluster resources.
+// Flow contract: render the two isolated document gateways with immutable inputs. Pass the exact named Firestore project and database to the Gateway alone. Project a Google federation token only to the selected Gateway, using its own service account and a matching code-only ADC configuration. Verify the prerequisites and pull Secret format in their exact namespaces and submit only a server dry run. A successful dry run with missing or empty enrollment stays incomplete. Rendering and preflight persist no cluster resources.
 // The composed image imports the private entry point without network or enrollment, verifies the expected factory, and leaves the factory untouched until runtime.
 import assert from 'node:assert/strict'
 import {spawnSync} from 'node:child_process'
@@ -75,11 +75,16 @@ test('requires the exact target and both named secrets independently of the serv
   const namespace = 'gw-antifraud-personal-staging'
   const calls = []
   let enrollmentPresent = false
+  let enrollmentIndicator = ''
   const runKubectl = async (args, input) => {
     calls.push(args)
     if (args[0] === 'get' && args[1] === 'namespace') return 'namespace/' + namespace
     if (args.includes('antifraud-personal-registry')) return args.at(-1) === 'name' ? 'secret/antifraud-personal-registry' : 'valid'
-    if (args.includes('antifraud-personal-test-enrollment')) return enrollmentPresent ? 'secret/antifraud-personal-test-enrollment' : ''
+    if (args.includes('antifraud-personal-test-enrollment')) {
+      if (args.at(-1) === 'name') return enrollmentPresent ? 'secret/antifraud-personal-test-enrollment' : ''
+      assert.match(args.at(-1), /range .data/u)
+      return enrollmentIndicator
+    }
     assert.deepEqual(args, ['--namespace', namespace, 'apply', '--dry-run=server', '--validate=strict', '-f', '-', '-o', 'name'])
     assert.ok(JSON.parse(input).items.every(item => item.metadata.namespace === namespace))
     return ''
@@ -90,6 +95,11 @@ test('requires the exact target and both named secrets independently of the serv
   })
   assert.deepEqual(calls[0], ['get', 'namespace', namespace, '--ignore-not-found', '-o', 'name'])
   enrollmentPresent = true
+  assert.deepEqual(await inspect(), {
+    namespace, missingSecrets: [], invalidEnrollmentSecrets: ['antifraud-personal-test-enrollment'],
+    serverDryRun: 'accepted', checksPassed: false,
+  })
+  enrollmentIndicator = 'present'
   assert.deepEqual(await inspect(), {namespace, missingSecrets: [], serverDryRun: 'accepted', checksPassed: true})
   const denied = await preflightDocumentTestNetwork('personal', {gatewayImage, scannerImage}, (args, input) => {
     if (args.includes('--dry-run=server')) throw new Error('API admission refused.')
@@ -108,6 +118,7 @@ test('requires a typed pull Secret with its corresponding nonempty key', async (
       assert.equal(args[1], namespace)
       if (args.includes('--dry-run=server')) return ''
       if (args.at(-1) === 'name') return 'secret/' + args[4]
+      if (args[4] === 'antifraud-professional-test-enrollment') return 'present'
       assert.equal(args[4], name)
       const output = args.at(-1)
       assert.match(output, /kubernetes\.io\/dockerconfigjson/u)

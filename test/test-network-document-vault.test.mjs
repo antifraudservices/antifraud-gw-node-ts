@@ -80,6 +80,7 @@ test('does not pass when mounted Vault resources exist with missing or empty req
     const output = args.at(-1)
     if (output === 'name') return kind + '/' + name
     if (name === 'antifraud-professional-registry') return 'valid'
+    if (name === 'antifraud-professional-test-enrollment') return 'present'
     assert.ok(output.startsWith('go-template='))
     const key = kind === 'secret' ? 'password' : 'ca.crt'
     assert.ok(output.includes('index . ' + JSON.stringify(key)))

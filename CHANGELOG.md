@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fail the OVH document Gateway preflight when a named enrollment Secret has no nonempty file. Report the Secret name without exposing credentials.
+
 - Record the local PAS browser handoff through clinical settlement and both invoice browsers, the archived Stripe and ERPNext replay, and the current OVH readiness boundary.
 
 - Record local invoice and employment acceptance against the shared PostgreSQL Vault bootstrap fix.
