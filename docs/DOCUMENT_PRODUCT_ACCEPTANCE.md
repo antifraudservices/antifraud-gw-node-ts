@@ -873,9 +873,15 @@ its same-origin BFF route over the authenticated HTTPS exchange. It verified tha
 contained the issued bytes and checked that a fresh BFF request was denied
 after a correction. Run the integration with
 `ANTIFRAUD_TEST_EMPLOYMENT_SDK_ENTRY` set to the absolute path to the installed
-SDK's `dist/index.js` to exercise this boundary. Cross-product portal
-issuance, a real wallet UI, hosted authority and physical print and camera
-acceptance remain open.
+SDK's `dist/index.js` to exercise this boundary. Set
+`ANTIFRAUD_TEST_EMPLOYMENT_PORTAL_ROOT` and
+`ANTIFRAUD_TEST_PLAYWRIGHT_MODULE` to repeat the browser journey. Chromium
+opened Documents in the real Personal portal using an enrolled synthetic
+session, verified the exact signed evidence and downloaded the Letter PDF
+byte for byte from the same-origin POST. A foreign wallet received a denial.
+The browser exercised the Firestore Vault and the packed SDK candidate.
+Cross-product employer issuance, wallet import and presentation, hosted
+authority and physical print and camera acceptance remain open.
 [Shared employment history contract](https://github.com/antifraudservices/antifraud-data-utils-ts/blob/ea2a4ee/README.md#employment-history-evidence)
 
 [JSON Web Key Thumbprint, RFC 7638](https://www.rfc-editor.org/rfc/rfc7638.html)
