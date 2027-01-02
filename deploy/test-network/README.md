@@ -248,6 +248,12 @@ the trusted server-side session. Use the released SDK carrying that capability
 before activating the profile. The local composition accepts an absolute
 `ANTIFRAUD_TEST_REGISTERED_AGREEMENT_SDK` entry from an isolated packed
 candidate to verify the BFF against the configured Gateway.
+The real browser gate also accepts
+`ANTIFRAUD_TEST_AGREEMENT_PERSONAL_ROOT` and
+`ANTIFRAUD_TEST_AGREEMENT_PROFESSIONAL_ROOT` for both portal checkouts with
+the same packed SDK. Set `ANTIFRAUD_TEST_PLAYWRIGHT_MODULE` for the local
+Chromium runner and `ANTIFRAUD_TEST_PORTAL_NODE` for the portal runtime
+when it differs from the Gateway test runtime.
 For a physical print check, set `ANTIFRAUD_TEST_AGREEMENT_PRINT_EVIDENCE`
 to an existing absolute output directory during that synthetic composition.
 It writes the downloaded A4 and US Letter annexes, the exact agreement

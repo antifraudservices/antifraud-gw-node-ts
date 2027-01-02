@@ -1322,6 +1322,19 @@ checked the Professional browser downloads with network access denied,
 using all four codes from each PDF annex at 300 DPI. One code in this run
 was unreadable at 200 DPI with the lab reader.
 
+On 2 January 2027 UTC a separate browser run used the exact packed
+SDK candidate with the registered HTTPS Gateway transport. Personal
+completed the independent agreement and Professional completed the ordered
+agreement. Each journey had a distinct publisher and two signer sessions
+enrolled on the same local document Gateway. The ordered countersigner
+was refused before the first approval. After the second approval, the
+holder refreshed the inbox, obtained the exact offline package and A4 and
+US Letter PDFs, and lost download access when the offline capability was
+withdrawn. The offline verifier checked the exact original and two QR
+values for each signer. An independent PostgreSQL Vault client recovered
+both proofs after the Gateway restarted.
+[Registered agreement browser test](../test/helpers/agreement-portal-browser.mjs)
+
 Both Expo Web variants opened these portal downloads with browser
 networking disabled. The screen required an independently provisioned
 agreement version and signer policy. It verified both policies using

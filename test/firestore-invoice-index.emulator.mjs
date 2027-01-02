@@ -30,6 +30,7 @@ import {checkInvoiceFulfillment} from '../dist/invoice-fulfillment-verification.
 import * as gateway from '../dist/index.js'
 import {createHealthInvoiceCustody} from './helpers/registered-health-invoice-custody.mjs'
 import {verifyFulfillmentPortal} from './helpers/fulfillment-portal-browser.mjs'
+import {verifyAgreementPortal} from './helpers/agreement-portal-browser.mjs'
 const {createFirestoreInvoiceDocumentIndexRepository, invoiceClassification, resolveGatewayPersistenceProfile} = gateway
 
 test('retains protected tenant invoice metadata and paginates after a new client connects', async t => {
@@ -563,7 +564,7 @@ test('the two local Test Network-shaped profiles retain separate exact invoice r
     const epoch = Math.floor(Date.now() / 1000)
     const payload = [{typ: 'at+jwt', alg: 'RS256', kid: 'synthetic-key'},
       {iss: tokenIssuer, aud: audience, sub: selected.subject, client_id: selected.clientId,
-        jti: selected.tokenId, iat: epoch - 1, exp: epoch + 180, scope: capabilities.join(' ')}]
+        jti: selected.tokenId, iat: epoch - 1, exp: epoch + 240, scope: capabilities.join(' ')}]
       .map(value => Buffer.from(JSON.stringify(value)).toString('base64url')).join('.')
     return payload + '.' + sign('sha256', Buffer.from(payload), privateKey).toString('base64url')
   }
@@ -998,8 +999,8 @@ test('the two local Test Network-shaped profiles retain separate exact invoice r
       reference: identity.organizationReference,
       trust: {scope: statusScope, key: key.publicJWKey, minimumRevision: 1, maxAgeMs: 120_000},
     }))
-    const policy = () => ({
-      agreementReference: 'agreement:registered-signing', manifestVersion: version, signing: 'ordered',
+    const policy = (selected = manifest) => ({
+      ...decodeAgreementManifest(selected).manifest, manifestVersion: hash(selected),
       now: Date.now(), requiredSigners: expectedSigners,
     })
     options.agreementProofAuthority.buildVerifiedOfflinePackage = async evidence => {
@@ -1011,7 +1012,7 @@ test('the two local Test Network-shaped profiles retain separate exact invoice r
         return {bytes: snapshot, proof: await makeProof(signer, snapshot)}
       }))
       const input = {manifestBytes: evidence.manifestBytes, original: evidence.original, qrSets: evidence.qrSets, signerStatus}
-      return (await verifyOfflineAgreementProof(input, policy(), cryptography)).status === 'verified'
+      return (await verifyOfflineAgreementProof(input, policy(evidence.manifestBytes), cryptography)).status === 'verified'
         ? encodeOfflineAgreementPackage(input) : undefined
     }
     child.after(() => {
@@ -1171,6 +1172,68 @@ test('the two local Test Network-shaped profiles retain separate exact invoice r
         assert.ok(requests.length > 5 && requests.every(([method, path]) => method === 'POST'
           && /^\/v1\/didcomm\/communications(?:\/_result)?$/u.test(path)))
       })
+    }
+    const browserProfiles = [
+      ['personal', 'independent', process.env.ANTIFRAUD_TEST_AGREEMENT_PERSONAL_ROOT],
+      ['professional', 'ordered', process.env.ANTIFRAUD_TEST_AGREEMENT_PROFESSIONAL_ROOT],
+    ]
+    if (browserProfiles.some(([, , root]) => root)) {
+      const playwrightModule = process.env.ANTIFRAUD_TEST_PLAYWRIGHT_MODULE ?? ''
+      assert.ok(isAbsolute(playwrightModule))
+      for (const [profile, signing, root] of browserProfiles) {
+        await child.test('registered agreement browser for ' + profile, async () => {
+          assert.ok(root && isAbsolute(root))
+          const reference = 'agreement:browser-' + signing
+          const selected = Buffer.from(encodeAgreementManifest({
+            agreementReference: reference, documentContentId: artifactId, signing,
+            requiredSigners: enrolledSigners.map(({identity}) => identity.organizationReference),
+          }))
+          const currentVersion = hash(selected)
+          approvedInvitationVersions.add(currentVersion)
+          approvedAgreements.set(currentVersion, {manifestBytes: selected, original: scope,
+            participants: enrolledSigners.map(({identity}) => identity)})
+          const proofs = []
+          const expectedOrder = signing === 'ordered' ? enrolledSigners : [secondSigner, firstSigner]
+          const actors = Object.fromEntries(enrolledSigners.map((signer, index) => [index ? 'second' : 'first', {
+            credential: () => accessToken(signer.login, ['agreement:sign', 'agreement:export-offline']),
+            custody: signer.custody, signingOperation: 'signReviewedAgreement',
+            async sign(intent) {
+              assert.equal(intent.manifestVersion, currentVersion)
+              assert.equal(intent.keyId, signer.key.publicJWKey.kid)
+              assert.equal(signer, expectedOrder[proofs.length])
+              const payload = Buffer.from(intent.payload, 'base64')
+              const expected = signing === 'ordered' && proofs.length === 1
+                ? buildDocumentCountersignaturePayload(selected, proofs[0]) : selected
+              assert.deepEqual(payload, Buffer.from(expected))
+              const proof = await makeProof(signer, payload)
+              proofs.push(proof)
+              return proof
+            },
+          }]))
+          actors.publisher = {credential: () => accessToken(publisherLogin, ['agreement:invite']), custody: publisherCustody}
+          await withRuntime('personal', origin => verifyAgreementPortal(root, {
+            playwrightModule, node: process.env.ANTIFRAUD_TEST_PORTAL_NODE, gateway: origin, actors,
+            version: currentVersion, reference, signing, original: bytes,
+            async verifyOffline(file) {
+              const evidence = decodeOfflineAgreementPackage(file)
+              assert.deepEqual(Buffer.from(evidence.original), bytes)
+              assert.equal((await verifyOfflineAgreementProof(evidence, policy(selected), cryptography)).status, 'verified')
+              assert.deepEqual(evidence.qrSets.map(pair => pair.length), [2, 2])
+            },
+            async withdraw(check) {
+              const holder = expectedOrder[1].identity.assignmentReference
+              const current = agreementActors.get(holder)
+              agreementActors.set(holder, {...current, capabilities: ['agreement:sign']})
+              try {await check()} finally {agreementActors.set(holder, current)}
+            },
+          }))
+          await withRuntime('personal', async origin => {
+            assert.equal((await fetch(origin + '/readyz')).status, 200)
+            const persisted = gateway.createVaultAgreementProofRepository(vaultFor(reader), personal.vaultScope, keys)
+            assert.deepEqual((await persisted.read(currentVersion)).map(row => row.proof), proofs)
+          })
+        })
+      }
     }
     assert.equal((await writer.client.collection(personal.collectionPrefix + 'agreement_proofs').get()).empty, true)
   })
