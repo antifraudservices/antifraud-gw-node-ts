@@ -1,8 +1,8 @@
 // Flow contract:
-// 1. Open the real Personal invoice page in Chromium for the exact signed invoice delivered during the emergency composition.
+// 1. Open the real Personal index in Chromium and follow the authorized signed invoice to its detail. The index withholds unsigned and out-of-scope entries.
 // 2. Read the committed reimbursement through the Personal BFF and download the original PDF plus both linked FHIR projections.
 // 3. During a synthetic payer outage the payment status becomes unavailable and the original PDF still downloads unchanged.
-// 4. A second browser session and the original session after withdrawal cannot download the PDF or obtain payment data.
+// 4. A second browser session and the original session after withdrawal cannot list, download or obtain payment data.
 // 5. Open the Professional invoice review page and download the exact PDF and both FHIR views with a separately delegated installation.
 // 6. Withdraw the indexed holder's grant. The live Professional session loses access to each document and retains its independently authorized settlement summary.
 // 7. Withdraw the Professional session and withhold both the documents and settlement from that browser.
@@ -73,10 +73,12 @@ export async function verifyHealthInvoiceBrowser({
     const {invoiceReference, manifestVersion} = selection.pdf
     await writeFile(authority, `
       const {existsSync} = require('node:fs')
-      const allowed = (cookie, reference, version) => typeof cookie === 'string'
+      const active = cookie => typeof cookie === 'string'
         && cookie.split(';').map(part => part.trim()).filter(part => part.startsWith('session=')).join() === 'session=synthetic-active'
-        && reference === ${JSON.stringify(invoiceReference)} && version === ${JSON.stringify(manifestVersion)}
         && !existsSync(${JSON.stringify(withdrawal)})
+      const allowed = (cookie, reference, version) => active(cookie)
+        && reference === ${JSON.stringify(invoiceReference)} && version === ${JSON.stringify(manifestVersion)}
+      const documentCommunication = () => ({seal: message => send('/seal', message), openVerifiedReply: reply => send('/open', reply)})
       async function send(path, value) {
         const result = await fetch('http://127.0.0.1:${custodyPort}' + path, {
           method: 'POST', headers: {authorization: 'Bearer ' + process.env.TEST_INVOICE_CUSTODY}, body: JSON.stringify(value),
@@ -88,8 +90,10 @@ export async function verifyHealthInvoiceBrowser({
         accessKind: ${JSON.stringify(kind)}, portalOrigin: ${JSON.stringify(origin)}, gatewayEndpoint: 'https://127.0.0.1:${gatewayPort}',
         exporterReference: 'Organization/exporter',
         resolveDocument: async (...args) => allowed(...args) ? ${JSON.stringify(selection)} : undefined,
+        resolveInvoiceIndexSession: async cookie => active(cookie) ? ${JSON.stringify(selection.pdf.gatewayAccessToken)} : undefined,
+        resolveInvoiceIndexCommunication: async cookie => active(cookie) ? documentCommunication() : undefined,
         resolveInvoiceCommunication: async (cookie, selected) => allowed(cookie, selected.invoiceReference,
-          selected.manifestVersion) ? {seal: message => send('/seal', message), openVerifiedReply: reply => send('/open', reply)} : undefined,
+          selected.manifestVersion) ? documentCommunication() : undefined,
         resolveSettlementSelection: async (...args) => allowed(...args) ? ${JSON.stringify(settlementSelection)} : undefined,
         ${settlementTransport ? `resolveSettlementCommunication: async (cookie, selected) => allowed(cookie, selected.invoiceReference,
           selected.invoiceVersion) ? {seal: message => send('/settlement/seal', message),
@@ -118,7 +122,19 @@ export async function verifyHealthInvoiceBrowser({
       }
       const balance = page.waitForResponse(response => new URL(response.url()).pathname === '/api/invoices/settlement',
         {timeout: 90_000})
-      assert.equal((await page.goto(origin + pagePath, {timeout: 90_000})).status(), 200)
+      if (cookie === 'synthetic-active') {
+        const indexResponse = page.waitForResponse(response => new URL(response.url()).pathname === '/api/invoices',
+          {timeout: 90_000})
+        assert.equal((await page.goto(origin + '/en/home/invoices', {timeout: 90_000})).status(), 200)
+        const response = await indexResponse
+        assert.equal(response.status(), 200)
+        const {entries} = await response.json()
+        assert.deepEqual(entries.map(({invoiceReference, invoiceVersion}) => ({invoiceReference, invoiceVersion})),
+          [{invoiceReference, invoiceVersion: manifestVersion}])
+        await page.locator(`a[href="${pagePath}"]`).click()
+      } else {
+        assert.equal((await page.goto(origin + pagePath, {timeout: 90_000})).status(), 200)
+      }
       assert.equal((await balance).status(), cookie === 'synthetic-active' ? 200 : 404)
       return page
     }
@@ -167,9 +183,13 @@ async function verifyPersonalBrowser({owner, open, origin, query, pdf, selection
   } finally {
     setPayerAvailable(true)
   }
-  await deny(await open('synthetic-other'), pdfPath, query)
+  const deniedIndex = page => page.evaluate(async () => (await fetch('/api/invoices', {cache: 'no-store'})).status)
+  const other = await open('synthetic-other')
+  await deny(other, pdfPath, query)
+  assert.equal(await deniedIndex(other), 404)
   await writeFile(withdrawal, '', {mode: 0o600})
   await deny(owner, pdfPath, query)
+  assert.equal(await deniedIndex(owner), 404)
 }
 
 async function verifyProfessionalBrowser({owner, open, origin, query, pdf, selection, withdrawal, expect, withdrawDisclosure}) {

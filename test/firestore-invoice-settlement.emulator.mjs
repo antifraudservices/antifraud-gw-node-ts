@@ -12,6 +12,7 @@
 // 11. With browser evidence, both workers must use the exact patient, clinic, service request and independently assigned Encounter.
 // 12. Coinsurance, deductible and out-of-pocket scenarios each cross the same worker and payer boundary on their own encounter, claim and signed invoice.
 // 13. Registered holder and delegated staff recover representations exclusively through encrypted POST. Direct invoice GET cannot disclose evidence.
+// 14. Personal discovers the signed version in the real browser, skips an unsigned entry, and withholds the list after holder withdrawal.
 // 14. With the Personal browser gate enabled, open the invoice page and download each representation, including the original during payer outage.
 // 15. With the Professional browser gate enabled, use its deployed-style Next.js BFF and deny delegated invoice access after grant withdrawal.
 // 16. A registered settlement reader uses encrypted POST for the exact invoice balance. Direct GET, stale replies, other tenants and document-only scopes are denied.
@@ -396,6 +397,19 @@ test('reconciles direct payment and reimbursement independently across Gateway c
     participant: assignment(clinic), recipient: invoiceScope, beneficiary: owner,
     issuerKey: key, proofAuthority: invoiceProofs, registration: proofs, cryptography, now: epoch,
   })
+  if (personalBrowser) {
+    const bytes = Buffer.from('%PDF-1.4\nunsigned clinic draft\n%%EOF')
+    const artifactId = hash(bytes)
+    const mediaType = 'application/pdf'
+    originals.set(artifactId, bytes)
+    mediaTypes.set(artifactId, mediaType)
+    if (vaultArtifacts) {
+      await vaultArtifacts.forTenant(invoiceScope.tenantId).put({...invoiceScope, artifactId,
+        mediaType, fileName: 'unsigned.pdf', bytes})
+    }
+    await invoiceIndexRepository.record(invoiceScope, {artifactId, classification: gw.invoiceClassification,
+      indexedAt: '2026-12-29T00:00:00.000Z', origin: 'uploaded', mediaType})
+  }
   const environment = {
     STORAGE_LAYOUT: 'scoped-v2', DEPLOYMENT_ENV: 'dev', NETWORK_MODE: 'test', HOST_STORAGE_SCOPE: hostScope, ANTIFRAUD_RUNTIME: 'documents', ANTIFRAUD_NETWORK_KIND: 'local-network', ANTIFRAUD_TEST_NETWORK_ENABLED: 'true',
     ANTIFRAUD_DOCUMENT_SOURCE_MODULE: '/run/invoice-settlement-fixture.mjs',
@@ -800,7 +814,8 @@ test('reconciles direct payment and reimbursement independently across Gateway c
     const [holder, staff] = await Promise.all([enroll(tokenBinding('owner')), enroll(professionalBinding)])
     const billing = registeredSettlement ? await enroll(tokenBinding('clinic')) : undefined
     const registered = await gw.createConfiguredAntifraudServer(environment, {async openDocuments() {
-      return {...source, invoiceCommunications: {jobs: new gw.FirestoreInvoiceCommunicationJobs(other, prefix), prefix, invoiceGrants: true, ...(billing && {settlements: true}),
+      return {...source, invoiceCommunications: {jobs: new gw.FirestoreInvoiceCommunicationJobs(other, prefix), prefix,
+        invoiceGrants: true, indexReads: true, ...(billing && {settlements: true}),
         async resolveEnrollment(binding, actor) {
           if (binding.subject === 'clinic' && billing) {
             assert.deepEqual(binding, tokenBinding('clinic'))
