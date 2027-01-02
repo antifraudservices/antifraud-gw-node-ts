@@ -1,5 +1,5 @@
 // Flow contract: render the two isolated document gateways with immutable inputs. Pass the exact named Firestore project and database to the Gateway alone. Project a Google federation token only to the selected Gateway, using its own service account and a matching code-only ADC configuration. Verify the prerequisites and pull Secret format in their exact namespaces and submit only a server dry run. A successful dry run with missing or empty enrollment stays incomplete. Rendering and preflight persist no cluster resources.
-// The paired OVH preflight refuses shared database or Google runtime identities before Kubernetes admission.
+// The paired OVH preflight refuses shared database or Google runtime identities and mounts only explicitly reviewed enrollment files.
 // The composed image imports the private entry point without network or enrollment, verifies the expected factory, and leaves the factory untouched until runtime.
 import assert from 'node:assert/strict'
 import {spawnSync} from 'node:child_process'
@@ -118,6 +118,9 @@ test('rejects a missing or shared OVH storage or workload identity before inspec
     [{personal: profiles.personal}, /Personal and Professional/u],
     [{...profiles, personal: {...profiles.personal, firestore: undefined}}, /named Firestore/u],
     [{...profiles, personal: {...profiles.personal, postgresVault: false}}, /PostgreSQL Vault/u],
+    [{...profiles, personal: {...profiles.personal, enrollmentFiles: undefined}}, /reviewed enrollment files/u],
+    [{...profiles, personal: {...profiles.personal, enrollmentFiles: ['../private.json']}}, /reviewed enrollment files/u],
+    [{...profiles, personal: {...profiles.personal, enrollmentFiles: ['enrollment.json', 'enrollment.json']}}, /reviewed enrollment files/u],
     [{...profiles, personal: {...profiles.personal, googleFederation: undefined}}, /Google service account/u],
     [{...profiles, personal: {...profiles.personal, firestore: profiles.professional.firestore}}, /distinct Firestore/u],
     [{...profiles, personal: {...profiles.personal, googleFederation: profiles.professional.googleFederation}}, /distinct Google/u],
@@ -125,6 +128,39 @@ test('rejects a missing or shared OVH storage or workload identity before inspec
   ]) {
     await assert.rejects(() => preflightDocumentTestNetworkPair(settings, never), error)
   }
+})
+
+test('checks and mounts exactly the files approved for each enrollment instead of accepting an unrelated credential', async () => {
+  const {preflightDocumentTestNetworkPair} = await import('../deploy/test-network/render-documents.mjs')
+  const profiles = ovhPair()
+  const attempts = []
+  const report = await preflightDocumentTestNetworkPair(profiles, async (args, input) => {
+    if (args[0] === 'get') return 'namespace/' + args[2]
+    const [, namespace] = args
+    const profile = namespace.includes('-personal-') ? 'personal' : 'professional'
+    const file = profiles[profile].enrollmentFiles[0]
+    if (args.includes('--dry-run=server')) {
+      const pod = JSON.parse(input).items.find(item => item.kind === 'Deployment').spec.template.spec
+      assert.deepEqual(pod.volumes.find(volume => volume.name === 'enrollment').secret.items, [{key: file, path: file}])
+      assert.ok(!pod.containers[1].volumeMounts.some(mount => mount.name === 'enrollment'))
+      return ''
+    }
+    if (args.at(-1) === 'name') return args[3] + '/' + args[4]
+    if (args[4].endsWith('-registry')) return 'valid'
+    if (args[4].endsWith('-test-enrollment')) {
+      assert.ok(args.at(-1).includes('index . "' + file + '"'))
+      assert.doesNotMatch(args.at(-1), /range .data/u)
+      attempts.push(profile)
+      return profile === 'personal' ? 'present' : ''
+    }
+    return 'present'
+  })
+  assert.deepEqual(attempts, ['personal', 'professional'])
+  assert.equal(report.personal.checksPassed, true)
+  assert.deepEqual(report.professional.missingMountKeys, [{kind: 'Secret',
+    name: 'antifraud-professional-test-enrollment', key: 'professional-reviewed.json'}])
+  assert.equal(report.professional.serverDryRun, 'accepted')
+  assert.equal(report.checksPassed, false)
 })
 
 test('requires independent admission results for both OVH Gateways', async () => {
@@ -161,6 +197,7 @@ test('requires independent admission results for both OVH Gateways', async () =>
 function ovhPair() {
   return Object.fromEntries(['personal', 'professional'].map(profile => [profile, {
     gatewayImage, scannerImage, postgresVault: true,
+    enrollmentFiles: [profile + '-reviewed.json'],
     firestore: {projectId: 'test-documents-project', databaseId: profile + '-documents-test'},
     googleFederation: {provider: 'projects/123/locations/global/workloadIdentityPools/ovh-test/providers/k3s-ovh',
       serviceAccount: profile + '-runtime@example-project.iam.gserviceaccount.com'},

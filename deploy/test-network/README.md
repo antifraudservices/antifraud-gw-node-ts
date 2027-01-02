@@ -696,6 +696,7 @@ contains the following deployment coordinates:
 | `firestore` | Named database coordinates with `projectId` and `databaseId` |
 | `googleFederation` | Workload identity `provider` and workload `serviceAccount` |
 | `postgresVault` | `true`, to select each namespace's own PostgreSQL Vault |
+| `enrollmentFiles` | Nonempty array of exact filenames required by the reviewed authority bundle |
 | `sourceModule` | Optional absolute module path in the composed Gateway image |
 
 The paired mode validates both configurations before contacting the
@@ -709,9 +710,13 @@ The preflight reports missing Secret references by
 name and submits only a server dry run. For each image pull Secret, Kubernetes
 must report type `kubernetes.io/dockerconfigjson` with a nonempty
 `.dockerconfigjson` key, or type `kubernetes.io/dockercfg` with a nonempty
-`.dockercfg` key. The report only names invalid Secrets. An enrollment Secret must contain at
-least one nonempty file. The check reports the Secret name if the mount is
-empty. The authority still validates its required enrollment at startup.
+`.dockercfg` key. The report only names invalid Secrets. The paired command
+checks every reviewed enrollment filename for a nonempty key and the
+manifest mounts only those files on the Gateway. The authority validates
+their contents at startup. For a single-profile check, pass
+`--enrollment-file NAME` once per reviewed file. The single-profile
+rehearsal without the list checks only whether the enrollment mount has a
+nonempty file.
 With `--postgres-vault`, the
 Gateway mounts only the named PostgreSQL password and trusted CA files.
 Preflight checks that the exact referenced keys exist and are nonempty. The
@@ -753,6 +758,11 @@ the existing registry base image digest and scanner digest. It establishes
 API admission and configuration separation for the supplied targets.
 The final image still needs the approved private authority and independent
 runtime enrollment before startup and Fabric acceptance can proceed.
+
+The follow-up exact-file rehearsal used synthetic enrollment filenames and
+image references. Both OVH server dry runs accepted the restricted mounts, and
+the real Vault password and CA mount checks passed. Both profiles stayed
+incomplete because their registry and enrollment Secrets were absent.
 
 After deployment, confirm readiness and run a fresh authorized write through
 each actual Gateway identity. Retain its transaction ID, creator attribution
