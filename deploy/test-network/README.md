@@ -95,7 +95,29 @@ verify the configured DNS hostname over TLS. The source injects the
 SOS PostgreSQL Vault adapter under the specified host scope. The Gateway preflight checks for both
 runtime mounts. For the database check, use its enrolled runtime login
 and the namespace's CA to verify TLS, transactional write and readback.
-Check that plaintext and cross-profile connections are refused.
+
+Render the disposable connectivity Job with the immutable PostgreSQL
+image already used by the target Vault. It uses the Gateway's namespace,
+service account, network labels, password mount and CA. It waits briefly
+for the new pod to reach PostgreSQL before attempting authentication.
+It never becomes a ready Service endpoint and has no Kubernetes token
+mount. Validate the Job with server dry run before creating it.
+
+```sh
+node deploy/test-network/render-document-vault.mjs personal \
+  "$POSTGRES_IMAGE_BY_DIGEST" --probe > vault-probe.json
+kubectl --context "$OVH_TEST_CONTEXT" create --dry-run=server --validate=strict -f vault-probe.json
+```
+
+Repeat for Professional. The created Job uses `verify-full`, checks the
+negotiated TLS version and verifies the runtime role. It writes and
+reads a synthetic marker in a temporary table and rolls back. It
+checks plaintext refusal without transmitting the password. Require
+successful Job completion and the exact `vault-tls-write-readback-passed`
+log marker, then remove the Job. Its deadline and automatic cleanup also
+bound a failed run. Check cross-profile network isolation separately.
+This gate covers database connectivity and the runtime login.
+[PostgreSQL server verification](https://www.postgresql.org/docs/17/libpq-ssl.html#LIBPQ-SSL-CERTIFICATES) · [Kubernetes Job cleanup](https://kubernetes.io/docs/concepts/workloads/controllers/job/#clean-up-finished-jobs-automatically)
 
 ### Google Cloud workload identity on OVH
 
@@ -642,11 +664,19 @@ dry run. The registry and test enrollment Secrets for Personal and Professional
 were absent. The rehearsal used a deliberately unpullable Gateway image
 reference and persisted no resources.
 
-A read-only OVH check on 2 January 2027 UTC found one ready
-`vault-postgres` replica in each document namespace. Neither namespace
-had a Gateway Deployment. The local native PostgreSQL acceptance of the
-clinical settlement and paid licence replay does not establish the
-independent runtime enrollment or committed Fabric write on OVH.
+On 2 January 2027 UTC, both OVH document namespaces had one ready
+`vault-postgres` replica and no Gateway Deployment. The separate client
+Jobs passed strict server dry run, then connected through their intended
+Service DNS name and CA using TLS 1.3. In both profiles the runtime role
+wrote and read a temporary marker, rolled it back, and the server refused
+a plaintext connection. Both Jobs were removed and read back as absent.
+The first client attempts were rejected immediately after pod creation.
+Both profiles passed with a bounded wait for the network route before
+login. A separate probe in each direction verified that the other
+profile's PostgreSQL endpoint refused the TCP connection. Those probes
+used no database password for the cross-profile attempt. This verifies
+the database prerequisite. The approved authority, independent Gateway
+enrollment and committed Fabric writes remain open.
 
 After deployment, confirm readiness and run a fresh authorized write through
 each actual Gateway identity. Retain its transaction ID, creator attribution

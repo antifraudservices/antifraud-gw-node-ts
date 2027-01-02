@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Render a disposable OVH connectivity Job for each PostgreSQL Vault.
+  Verify the PostgreSQL certificate from the Gateway network, the TLS
+  session, the runtime role, rollback-only write and readback, and
+  rejection of plaintext access.
+
 - Record local PostgreSQL Vault acceptance of the signed UBL settlement
   guard, both clinical portal browsers and exact paid licence replay in
   ERPNext. Update the OVH workload inventory.
