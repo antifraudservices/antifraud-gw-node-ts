@@ -534,7 +534,10 @@ the module and its imports load under the Gateway's runtime user and that it
 exports `createDocumentServiceSource` as a function. Open enrollment files,
 storage and managed services inside that function at runtime. The manifest
 selects this entry point by default. Runtime startup
-checks the authority export and adapters, including registered encrypted
+checks the authority export and adapters and requires its scoped storage
+readiness check. The shared source probes the invoice Vault, configured portal
+session and withdrawal Vaults, and the named Firestore admissions database.
+Startup also checks registered encrypted
 Communications with `invoiceCommunications.indexReads` enabled for a hosted
 invoice index. If the authority enables invoice settlements, it must enable
 both `invoiceCommunications.settlements` and
