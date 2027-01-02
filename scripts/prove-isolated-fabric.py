@@ -207,7 +207,8 @@ def prove(work, sample, infra):
             'ANTIFRAUD_FABRIC_TLS_ROOT_CERT':str(peer_msp/'tls/ca.crt'),'ANTIFRAUD_FABRIC_MSP_ID':'Org1MSP',
             'ANTIFRAUD_FABRIC_CERTIFICATE':str(cert),'ANTIFRAUD_FABRIC_PRIVATE_KEY':str(key),
         }
-        print(run(['npm','run','test:local-network'],cwd=GATEWAY,overrides=gateway_env,timeout=120),flush=True)
+        test_timeout = 300 if env.get('ANTIFRAUD_TEST_QUALIFICATION_PERSONAL_ROOT') else 120
+        print(run(['npm','run','test:local-network'],cwd=GATEWAY,overrides=gateway_env,timeout=test_timeout),flush=True)
         expected = json.loads(expected_path.read_text())
         observed = {}
         for channel in channels.values():

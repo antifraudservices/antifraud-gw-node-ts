@@ -866,9 +866,31 @@ path to a compiled SOS Gateway `build/services/ReviewedWalletAuthority.js`.
 That checkout supplies its own built wallet routes and runtime dependencies.
 Use the selected current checkout for the client, manager and issuer.
 The employer, employee enrollment and training issuer are synthetic.
-The source credential still needs to be acquired and filed through
-Antifraud Personal before the cross-product booklet and presentation
-journey is complete.
+
+The extended run filed the exact SOS-issued SD-JWT inside a JSON
+representation scoped to the synthetic holder's separate Personal
+index. A trusted filing fixture linked it to a distinct document
+manifest signed by the training issuer. An independently pinned
+status authority signed the status for that exact manifest. A fresh
+Firestore client reopened the protected filing. The real Antifraud
+Personal browser downloaded the booklet and its A4 and US Letter
+annexes using only encrypted Gateway POSTs. A sandboxed verifier
+decoded both QR faces at 203 DPI and verified the exact original
+offline. Supplying one face withheld verification. A different
+holder could not retrieve the booklet, and the existing session
+lost export access after the issuer committed revocation in Fabric.
+A later signed status let the offline verifier recognize the
+revocation in a saved copy.
+
+Set `ANTIFRAUD_TEST_QUALIFICATION_PERSONAL_ROOT` to the Personal
+checkout with its installed dependencies and
+`ANTIFRAUD_TEST_PLAYWRIGHT_MODULE` to the absolute Playwright module
+path to repeat the browser composition. On macOS set
+`ANTIFRAUD_TEST_QUALIFICATION_PRINTED_QR=true` to rasterize and verify
+the exported annexes with Poppler, Swift Vision and networking denied.
+The demo uses an enrolled filing authority in the fixture. Wallet-driven
+filing in the Personal application and live OpenID4VP presentation
+still require their own acceptance.
 
 #### Acceptance across the two data spaces
 

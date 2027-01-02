@@ -83,9 +83,10 @@ export async function openSosQualificationHandoff(t, modulePath, {gateway, crypt
     sign: async (_employee, claims) => compact(sourceKey, claims),
   })
   const readApproval = (changes = {}) => reviewedQualification.readApproval({...registeredEmployee, ...changes})
-  const issuerRoutes = await openSosWalletIssuer(t, modulePath, {key: await readFile(keyPath), cert,
+  const localTls = {key: await readFile(keyPath), cert}
+  const issuerRoutes = await openSosWalletIssuer(t, modulePath, {...localTls,
     crypto, registeredEmployee, reviewedQualification, holderKey})
-  return {readApproval, walletKeyThumbprint, ...issuerRoutes, async checkDurableAdmission() {
+  return {readApproval, walletKeyThumbprint, localTls: {...localTls, certificatePath}, ...issuerRoutes, async checkDurableAdmission() {
     const replay = await database.collection(prefix + 'presentation_replay').get()
     assert.ok(replay.size >= 2, 'The authority must durably reserve the assertion and nonce.')
     assert.equal(replay.docs.every(row => Object.keys(row.data()).sort().join(',') === 'deleteAfter,expiresAt'), true)
@@ -184,6 +185,7 @@ async function openSosWalletIssuer(t, modulePath, {key, cert, crypto, registered
       assert.equal(value.publisher['@id'], expectedIssuer)
       assert.equal(value['@type'], 'EducationalOccupationalCredential')
       assert.equal(Object.hasOwn(payload, claim), false)
+      return issued.credentials[0].credential
     },
   }
 }
