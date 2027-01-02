@@ -527,6 +527,14 @@ proof readback and replay, denial across profiles, and denial after assignment
 withdrawal. The two local runs covered storage and authorization through the
 existing agreement endpoints. [Configured agreement journey](../../test/firestore-invoice-index.emulator.mjs)
 
+The registered signing profile verifies the same detached proofs through
+encrypted Communication. The local PostgreSQL run used the packed SDK
+candidate and the shared BFF handler to review the exact original and
+submit the signature. The Gateway denied direct signing requests, wrong
+profile and withdrawn assignments. The result lookup confirms committed
+proofs under current enrollment without opening a write path.
+[Registered signing journey](../../test/firestore-invoice-index.emulator.mjs)
+
 The offline export manager uses the existing host-scoped document store in
 memory and Firestore. The local checks verify that concurrent preparations
 yield one complete archive, that an independent reader receives the exact

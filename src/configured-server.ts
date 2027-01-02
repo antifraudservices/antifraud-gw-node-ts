@@ -84,6 +84,7 @@ export type DocumentServiceSource = Readonly<{
     invoiceLinks?: true
     invoiceGrants?: true
     invoiceIssuance?: true
+    agreementSigning?: true
     invoiceAnnex?: true
     educationBookletList?: true
     educationBookletAnnex?: true
@@ -421,6 +422,22 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
       && (!invoiceProofVerification || !educationBookletManager)) {
       throw new Error('Registered education booklets require the configured booklet and Communication source.')
     }
+    let agreementProofs = source.agreementProofs
+    if (typeof agreementProofs === 'function') {
+      if (!sectionIndex) throw new Error('Indexed agreement proofs require governed document sections.')
+      agreementProofs = agreementProofs(sectionIndex)
+    }
+    const agreementSource = agreementProofs
+    const scannedAgreement = agreementSource && scan ? {
+      ...agreementSource,
+      async readOriginal(...args: Parameters<AgreementProofDependencies['readOriginal']>) {
+        return inspectSourceOriginal(await agreementSource.readOriginal(...args))
+      },
+    } : agreementSource
+    const agreementProofManager = scannedAgreement && new AgreementProofManager(scannedAgreement)
+    if (communicationSource?.agreementSigning && !agreementProofManager) {
+      throw new Error('Registered agreement signing requires an authoritative agreement source.')
+    }
     const invoiceCommunications = communicationSource && invoiceProofVerification && new EncryptedInvoiceCommunicationExchange({
       jobs: communicationSource.jobs,
       verification: invoiceProofVerification,
@@ -435,6 +452,7 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
         ? {manager: educationBookletManager, store: communicationSource.educationBookletPackages} : undefined,
       invoiceAnnex: communicationSource.invoiceAnnex && invoiceIndex ? {index: invoiceIndex, proofs: invoiceProofVerification} : undefined,
       invoiceIssuance: communicationSource.invoiceIssuance ? invoiceIssuingManager : undefined,
+      agreementSigning: communicationSource.agreementSigning ? agreementProofManager : undefined,
       invoiceGrants: communicationSource.invoiceGrants && invoiceIndex ? {index: invoiceIndex, manager} : undefined,
       invoiceLinks: communicationSource.invoiceLinks && invoiceIndex ? {index: invoiceIndex, linkedDocuments} : undefined,
       invoiceUploads: communicationSource.invoiceUploads && invoiceIndex && artifactsForTenant
@@ -450,7 +468,7 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
           communicationSource.sectionReads === true, communicationSource.sectionUploads === true, communicationSource.invoiceUploads === true,
           communicationSource.invoiceLinks === true, communicationSource.invoiceGrants === true, communicationSource.invoiceIssuance === true,
           communicationSource.educationBookletList === true || communicationSource.educationBookletAnnex === true
-          || communicationSource.educationBookletPackages !== undefined)) {
+          || communicationSource.educationBookletPackages !== undefined, communicationSource.agreementSigning === true)) {
           return undefined
         }
         const {actor, binding} = authorization
@@ -490,18 +508,6 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
     })
     const resolveRequest = requests ? requests.resolveRequest.bind(requests) : signing?.resolveRequest
     if (signing && !resolveRequest) throw new Error('Fulfillment signing requires an authoritative request source.')
-    let agreementProofs = source.agreementProofs
-    if (typeof agreementProofs === 'function') {
-      if (!sectionIndex) throw new Error('Indexed agreement proofs require governed document sections.')
-      agreementProofs = agreementProofs(sectionIndex)
-    }
-    const agreementSource = agreementProofs
-    const scannedAgreement = agreementSource && scan ? {
-      ...agreementSource,
-      async readOriginal(...args: Parameters<AgreementProofDependencies['readOriginal']>) {
-        return inspectSourceOriginal(await agreementSource.readOriginal(...args))
-      },
-    } : agreementSource
     let scannerReadiness: Promise<boolean> | undefined
     const readinessSample = Buffer.from('Antifraud document scanner readiness probe')
     let storageReadiness: Promise<boolean> | undefined
@@ -538,7 +544,7 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
       invoiceSettlements, invoiceCommunications,
       fulfillmentRequests: requests,
       fulfillmentSigning: signing && resolveRequest && new FulfillmentSigningManager({...signing, resolveRequest}),
-      agreementProofs: scannedAgreement && new AgreementProofManager(scannedAgreement),
+      agreementProofs: agreementProofManager,
       educationBooklets: educationBookletManager,
       checkDocumentReadiness,
       resolveActor: auth.resolveActor, disclosures: {manager, authenticateRecipient: auth.authenticateRecipient},

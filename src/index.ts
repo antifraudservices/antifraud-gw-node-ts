@@ -1525,6 +1525,9 @@ async function handleGatewayRequest(
     if (agreementAction && input.agreementProofs) {
       const [, version, action] = agreementAction
       response.setHeader('cache-control', 'no-store')
+      if (input.invoiceCommunications?.servesAgreementSigning && (action === 'signing-request' || action === 'proofs')) {
+        throw new AgreementProofError('unavailable')
+      }
       const offlineDownload = request.method === 'GET' && action === 'offline-package'
       const paper = offlineDownload ? proofAnnexPaper(url) : null
       if (paper === undefined || (!offlineDownload && url.search)) throw new AgreementProofError('invalid')
