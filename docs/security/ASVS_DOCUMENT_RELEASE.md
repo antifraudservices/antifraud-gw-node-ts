@@ -268,6 +268,27 @@ in the deployed Professional portal remain acceptance items.
 [Settlement emulator test](../../test/firestore-invoice-settlement.emulator.mjs) ·
 [OWASP ASVS authorization](https://github.com/OWASP/ASVS/blob/v5.0.0/5.0/en/0x17-V8-Authorization.md)
 
+### Connect Health invoice export boundary
+
+On 2 January 2027 UTC, the two local Next.js BFF handlers from Connect Health
+Personal `431f114` and Professional `8524c534` used the packed SOS Node SDK
+change merged at `1f61fd1`, the Antifraud Node SDK 0.16.0 candidate from
+`cda0114`, and FHIR Data Utils 0.8.9. The Gateway at `59e5642` served a
+synthetic clinic invoice against the local Firestore emulator. The download
+trace for document and disclosure operations contained only encrypted
+Communication submission and result POSTs. Each handler returned the exact
+PDF and linked unsigned FHIR R4 and R5 representations. An incorrect
+version and withdrawal of the relevant session or disclosure withheld the
+associated access. With the custody callback missing, both configured BFFs
+returned a private 503 for PDF and FHIR before any Gateway read.
+
+This is partial local evidence for V8.2.2, V8.3.1 and V8.3.2. The run
+invoked the actual BFF handlers and used synthetic sessions. Hosted
+authentication, deployment configuration and authorization from the live
+portals remain pending.
+[Settlement emulator test](../../test/firestore-invoice-settlement.emulator.mjs) ·
+[SOS Node SDK authorization tests](https://github.com/soschain/sos-sdk-node-ts/blob/1f61fd12f0089233f32ecd6956fad78a9b332ef8/tests/authorized-invoice-documents.test.mjs)
+
 ### Payer decision bound to the original invoice
 
 The Firestore emulator journey also requests a different invoice version
