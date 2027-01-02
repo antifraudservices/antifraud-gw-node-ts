@@ -238,6 +238,7 @@ export function createFirestoreDocumentServiceSource({
       resolveEvidence: proofRepository.get,
       resolveTrustedIssuerKey: invoiceIssuers.resolveTrustedIssuerKey,
     },
+    standingInvoiceDisclosures: invoiceIssuanceAuthority && invoiceIssuanceApprovals ? true : undefined,
     invoiceIssuing: invoiceIssuanceAuthority && invoiceIssuanceApprovals ? {
       ...proofAuthority, decodeManifest,
       requests: invoiceIssuanceApprovals.requests,

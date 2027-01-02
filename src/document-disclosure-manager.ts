@@ -256,7 +256,7 @@ export class DocumentDisclosureManager {
   }
 
   async createStandingInvoiceRule(
-    actor: WorkforceActor, command: CreateDocumentDisclosure, reauthenticate?: ReauthenticateSource,
+    actor: WorkforceActor, command: CreateDocumentDisclosure, reauthenticate?: ReauthenticateSource, jobRuleId?: string,
   ) {
     const source = requireSource(actor)
     if (!actor.assignmentReference || !actor.capabilities.includes(standingInvoiceCapability)
@@ -272,6 +272,10 @@ export class DocumentDisclosureManager {
     if (!isReference(recipientReference) || !Number.isSafeInteger(expiresAt) || expiresAt <= now
       || expiresAt - now > invoiceDisclosureMaxLifetimeMs) throw new DocumentDisclosureError('invalid')
     try {assertSha3_384EvidenceContentId(artifactId)} catch {throw new DocumentDisclosureError('invalid')}
+    if (jobRuleId && !identifier.test(jobRuleId)) throw new DocumentDisclosureError('invalid')
+    if (jobRuleId && await repository.get(jobRuleId)) {
+      return this.confirmRegisteredStandingInvoiceRule(actor, jobRuleId, command, reauthenticate)
+    }
     const indexed = await standingInvoices.getIndexedInvoice(source, artifactId)
     if (!indexed) throw new DocumentDisclosureError('unavailable')
     const proof = await standingInvoices.verifyForGrant(source, artifactId, indexed.origin)
@@ -285,12 +289,25 @@ export class DocumentDisclosureManager {
     await this.#requireCurrentRecipient(recipientReference, recipient)
     const startsAt = this.#now()
     if (expiresAt <= startsAt) throw new DocumentDisclosureError('unavailable')
-    const entry = {id: randomUUID(), artifactId, sourceOrganizationReference: source.organizationReference, expiresAt}
+    const entry = {id: jobRuleId ?? randomUUID(), artifactId, sourceOrganizationReference: source.organizationReference, expiresAt}
     const recorded = await repository.createStandingInvoiceRule({
       entry, source, recipientReference, recipient, revoked: false, standingRule: {issuerReference, startsAt},
     })
-    if (!recorded) throw new DocumentDisclosureError('unavailable')
+    if (!recorded) {
+      if (!jobRuleId) throw new DocumentDisclosureError('unavailable')
+      return this.confirmRegisteredStandingInvoiceRule(actor, jobRuleId, command, reauthenticate)
+    }
     return {...entry, issuerReference, startsAt}
+  }
+
+  async confirmRegisteredStandingInvoiceRule(actor: WorkforceActor, id: string, command: CreateDocumentDisclosure,
+    reauthenticate?: ReauthenticateSource) {
+    const {entry, recipient, recipientReference, standingRule, revoked} = await this.#requireStandingRule(actor, command.artifactId, id)
+    if (revoked || entry.expiresAt !== command.expiresAt || entry.expiresAt <= this.#now()
+      || recipientReference !== command.recipientReference) throw new DocumentDisclosureError('unavailable')
+    await this.#requireCurrentRecipient(recipientReference, recipient)
+    await this.#requireSourceSession(actor, reauthenticate, ['confidential-artifact:read', standingInvoiceCapability])
+    return {...entry, ...standingRule}
   }
 
   async listStandingInvoiceRules(actor: WorkforceActor, artifactId: string) {
@@ -310,13 +327,26 @@ export class DocumentDisclosureManager {
       && entry.artifactId === artifactId && entry.expiresAt > now ? [{...entry, recipientReference, ...standingRule}] : [])
   }
 
-  async revokeStandingInvoiceRule(actor: WorkforceActor, artifactId: string, id: string): Promise<void> {
+  async #requireStandingRule(actor: WorkforceActor, artifactId: string, id: string) {
     const source = requireSource(actor)
     const {repository, standingInvoices} = this.#dependencies
     if (!standingInvoices) throw new DocumentDisclosureError('unavailable')
     const record = identifier.test(id) ? await repository.get(id) : undefined
-    if (!record?.standingRule || record.entry.artifactId !== artifactId || !sameOrganization(record.source, source)
-      || !await repository.revoke(id, source)) throw new DocumentDisclosureError('unavailable')
+    if (!record?.standingRule || record.entry.artifactId !== artifactId || !sameOrganization(record.source, source)) {
+      throw new DocumentDisclosureError('unavailable')
+    }
+    return {...record, standingRule: record.standingRule}
+  }
+
+  async revokeStandingInvoiceRule(actor: WorkforceActor, artifactId: string, id: string,
+    reauthenticate?: ReauthenticateSource): Promise<void> {
+    const record = await this.#requireStandingRule(actor, artifactId, id)
+    await this.#requireSourceSession(actor, reauthenticate)
+    if (!await this.#dependencies.repository.revoke(id, record.source)) throw new DocumentDisclosureError('unavailable')
+  }
+
+  async confirmStandingInvoiceRuleRevocation(actor: WorkforceActor, artifactId: string, id: string): Promise<void> {
+    if (!(await this.#requireStandingRule(actor, artifactId, id)).revoked) throw new DocumentDisclosureError('unavailable')
   }
 
   /** Called after durable issuer proof readback, with exact representations from that trusted manifest. */
@@ -680,7 +710,9 @@ export class DocumentDisclosureManager {
 
   async revoke(actor: WorkforceActor, id: string): Promise<void> {
     const source = requireSource(actor)
-    if (!identifier.test(id) || !await this.#dependencies.repository.revoke(id, source)) {
+    const {repository} = this.#dependencies
+    const record = identifier.test(id) ? await repository.get(id) : undefined
+    if (!record || record.standingRule || !sameOrganization(record.source, source) || !await repository.revoke(id, source)) {
       throw new DocumentDisclosureError('unavailable')
     }
   }

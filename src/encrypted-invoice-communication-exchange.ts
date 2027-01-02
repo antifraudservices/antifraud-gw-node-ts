@@ -30,8 +30,7 @@ import {executeInvoiceLink, invoiceLinkCapability, invoiceLinkPreviewOperation, 
   type RegisteredInvoiceLinks} from './invoice-link-communication.js'
 import {maximumLinkedDocumentBytes} from './linked-document-manager.js'
 
-import {executeInvoiceGrant, invoiceGrantCapability, invoiceGrantCreateOperation, invoiceGrantReadOperation,
-  invoiceGrantRevokeOperation, type RegisteredInvoiceGrants} from './invoice-grant-communication.js'
+import {executeInvoiceGrant, invoiceGrantCapability, invoiceGrantOperations, type RegisteredInvoiceGrants} from './invoice-grant-communication.js'
 
 import {invoiceIssueProofCapability, type InvoiceIssuingManager} from './invoice-issuing-manager.js'
 import {executeInvoiceIssuance, invoiceIssuanceOperations} from './invoice-issuance-communication.js'
@@ -288,8 +287,7 @@ export class EncryptedInvoiceCommunicationExchange {
     const signAgreement = [...operations].some(operation => agreementSigningOperations.has(operation))
     if (signAgreement && (!agreementSigning || !('actor' in enrolled))) throw new InvoiceIndexError('unavailable')
     const invoiceGrants = this.ports.invoiceGrants
-    const manageGrant = operations.has(invoiceGrantReadOperation) || operations.has(invoiceGrantCreateOperation)
-      || operations.has(invoiceGrantRevokeOperation)
+    const manageGrant = [...operations].some(operation => invoiceGrantOperations.has(operation))
     if (manageGrant && (!invoiceGrants || !('actor' in enrolled))) throw new InvoiceIndexError('unavailable')
     const linkSections = operations.has(sectionLinkPreviewOperation) || operations.has(sectionLinkRegistrationOperation)
     const sourceCapability = exportAgreement ? agreementOfflineExportCapability : listEducationBooklets || readBookletAnnex || bookletPackage ? educationExportCapability : issueInvoice ? invoiceIssueProofCapability : readAnnex || offlinePackage ? invoiceOfflineCapability : manageGrant ? invoiceGrantCapability : linkInvoice ? invoiceLinkCapability : uploadInvoice ? manualInvoiceUploadCapability : recordReceipt ? invoiceSettlementRecordCapability

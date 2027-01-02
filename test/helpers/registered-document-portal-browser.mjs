@@ -89,8 +89,8 @@ export async function withRegisteredDocumentPortal(root, fixture, endpoint, run)
       exports.resolveDocumentSession = async cookie => {
         const name = nameFor(cookie)
         if (!name) return
-        const {token, signingOperation} = actors[name]
-        return {gatewayAccessToken: token, agreementCommunication: communication(name), ...(signingOperation && {
+        const {token, signingOperation, documentRecipients} = actors[name]
+        return {gatewayAccessToken: token, documentRecipients, agreementCommunication: communication(name), ...(signingOperation && {
           [signingOperation]: intent => invoke(name, 'sign', {...intent, payload: Buffer.from(intent.payload).toString('base64')}),
         })}
       }
@@ -113,7 +113,7 @@ export async function withRegisteredDocumentPortal(root, fixture, endpoint, run)
         ANTIFRAUD_DOCUMENT_GATEWAY_ORIGIN: 'https://127.0.0.1:' + bridge.address().port,
         ANTIFRAUD_DOCUMENT_SESSION_MODULE: authority, TEST_CUSTODY_KEY: key,
         TEST_DOCUMENT_ACTORS: JSON.stringify(Object.fromEntries(Object.entries(fixture.actors).map(([name, actor]) =>
-          [name, {token: actor.credential(), signingOperation: actor.signingOperation}])))},
+          [name, {token: actor.credential(), signingOperation: actor.signingOperation, documentRecipients: actor.documentRecipients}])))},
     })
     for (const stream of [next.stdout, next.stderr]) stream.on('data', chunk => {output = (output + chunk).slice(-5000)})
     await waitForPortal(portal, next)
