@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Require registered encrypted reads and receipt recording together when a hosted document Gateway enables invoice settlements.
+
 - Mount the local paid browser relay and connect a fresh verified Stripe Sandbox Checkout to the registered licence delivery, staff and ERPNext acceptance run.
 
 - Capture and replay the exact locally confirmed Professional browser Order and sealed buyer scope through the registered licence delivery and ERPNext acceptance fixture.
