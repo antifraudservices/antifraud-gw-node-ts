@@ -1,4 +1,4 @@
-// Flow contract: open the real Documents workspace with a mounted session and custody authority, file a PDF and reopen its exact bytes, then download the selected booklet and both PDFs. A withdrawn section reader loses its file and a withdrawn booklet holder loses its download. Government and issuer data are synthetic.
+// Flow contract: open the real Documents workspace with a mounted session and custody authority. For the combined filing profile, file a PDF and reopen its exact bytes. Download the selected booklet and both PDFs. A withdrawn section reader loses its file and a withdrawn booklet holder loses its download. Government and issuer data are synthetic.
 import assert from 'node:assert/strict'
 import {spawn} from 'node:child_process'
 import {randomUUID} from 'node:crypto'
@@ -84,52 +84,40 @@ export async function verifyEducationBookletPortal(root, fixture) {
       return (await reply).status()
     }
     const holder = await open('holder')
-    const sectionUrl = response => new URL(response.url()).pathname === '/api/documents/sections'
-    const catalog = holder.waitForResponse(sectionUrl)
-    await holder.getByRole('button', {name: 'Find my document sections'}).click()
-    assert.equal((await catalog).status(), 200)
-    const page = holder.waitForResponse(sectionUrl)
-    await holder.getByRole('button', {name: 'Agreements', exact: true}).click()
-    assert.equal((await page).status(), 200)
-    const reference = 'agreement:' + randomUUID()
-    const original = Buffer.from('%PDF-1.4\nGoverned section original ' + reference + '\n%%EOF')
-    await holder.getByLabel('Document reference').fill(reference)
-    await holder.getByLabel('Original file').setInputFiles({name: 'agreement.pdf', mimeType: 'application/pdf', buffer: original})
-    const filing = holder.waitForResponse(response => sectionUrl(response) && response.request().method() === 'POST')
-    await holder.getByRole('button', {name: 'File original', exact: true}).click()
-    assert.equal((await filing).status(), 201)
-    const originalLink = holder.getByRole('link', {name: 'Download ' + reference})
-    const href = await originalLink.getAttribute('href')
-    assert.ok(href)
-    const [originalFile] = await Promise.all([holder.waitForEvent('download'), originalLink.click()])
-    assert.deepEqual(await readFile(await originalFile.path()), original)
+    const sectionFile = fixture.withdrawSections ? await fileAndReadSection(holder) : undefined
     assert.equal(await openList(holder), 200)
     await holder.getByRole('checkbox', {name: fixture.label}).check()
     const download = async name => {
       const [file] = await Promise.all([holder.waitForEvent('download'), holder.getByRole('button', {name}).click()])
       return readFile(await file.path())
     }
-    const booklet = JSON.parse(await download('Download selected credentials'))
+    const bookletBytes = await download('Download selected credentials')
+    const booklet = JSON.parse(bookletBytes)
     assert.deepEqual(Buffer.from(booklet.credentials[0].originals[0].bytes, 'base64'), fixture.original)
-    for (const [label, size] of [['A4 PDF', PageSizes.A4], ['US Letter PDF', PageSizes.Letter]]) {
+    const annexes = {}
+    for (const [paper, label, size] of [['a4', 'A4 PDF', PageSizes.A4], ['letter', 'US Letter PDF', PageSizes.Letter]]) {
       const pdf = await download('Download printable signature annex (' + label + ')')
       const [page] = (await PDFDocument.load(pdf)).getPages()
       assert.deepEqual([page.getWidth(), page.getHeight()], size)
+      annexes[paper] = pdf
     }
     assert.equal(await openList(await open('foreign')), 404)
-    fixture.withdrawSections()
-    const deniedOriginal = await holder.evaluate(async url => {
-      const reply = await fetch(url)
-      return {status: reply.status, attachment: reply.headers.has('content-disposition')}
-    }, href)
-    assert.deepEqual(deniedOriginal, {status: 404, attachment: false})
-    fixture.withdraw()
+    if (sectionFile) {
+      fixture.withdrawSections()
+      const deniedOriginal = await holder.evaluate(async url => {
+        const reply = await fetch(url)
+        return {status: reply.status, attachment: reply.headers.has('content-disposition')}
+      }, sectionFile)
+      assert.deepEqual(deniedOriginal, {status: 404, attachment: false})
+    }
+    await fixture.withdraw()
     const denied = await holder.evaluate(async credentialVersion => {
       const reply = await fetch('/api/documents/education-booklets', {method: 'POST',
         headers: {'content-type': 'application/json'}, body: JSON.stringify({credentialVersions: [credentialVersion]})})
       return {status: reply.status, attachment: reply.headers.has('content-disposition')}
     }, fixture.credentialVersion)
     assert.deepEqual(denied, {status: 404, attachment: false})
+    return {bookletBytes, annexes}
   } catch (error) {
     throw new Error('The education booklet browser journey failed.\n' + output, {cause: error})
   } finally {
@@ -147,6 +135,29 @@ export async function verifyEducationBookletPortal(root, fixture) {
     }
     await rm(runtime, {recursive: true, force: true})
   }
+}
+
+async function fileAndReadSection(holder) {
+  const sectionUrl = response => new URL(response.url()).pathname === '/api/documents/sections'
+  const catalog = holder.waitForResponse(sectionUrl)
+  await holder.getByRole('button', {name: 'Find my document sections'}).click()
+  assert.equal((await catalog).status(), 200)
+  const page = holder.waitForResponse(sectionUrl)
+  await holder.getByRole('button', {name: 'Agreements', exact: true}).click()
+  assert.equal((await page).status(), 200)
+  const reference = 'agreement:' + randomUUID()
+  const original = Buffer.from('%PDF-1.4\nGoverned section original ' + reference + '\n%%EOF')
+  await holder.getByLabel('Document reference').fill(reference)
+  await holder.getByLabel('Original file').setInputFiles({name: 'agreement.pdf', mimeType: 'application/pdf', buffer: original})
+  const filing = holder.waitForResponse(response => sectionUrl(response) && response.request().method() === 'POST')
+  await holder.getByRole('button', {name: 'File original', exact: true}).click()
+  assert.equal((await filing).status(), 201)
+  const link = holder.getByRole('link', {name: 'Download ' + reference})
+  const href = await link.getAttribute('href')
+  assert.ok(href)
+  const [download] = await Promise.all([holder.waitForEvent('download'), link.click()])
+  assert.deepEqual(await readFile(await download.path()), original)
+  return href
 }
 
 async function waitForPage(origin, child) {
