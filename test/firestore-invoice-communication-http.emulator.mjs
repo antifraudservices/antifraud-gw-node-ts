@@ -55,6 +55,7 @@ import {CryptographyService} from 'antifraud-data-utils-ts/cryptography'
 import * as gateway from '../dist/index.js'
 import {createRegisteredInvoiceSupplier} from './helpers/registered-health-invoice-custody.mjs'
 import {readProfessionalLicenceOrderHandoff} from './helpers/professional-licence-order-handoff.mjs'
+import {paidBrowserBuyerScope} from './helpers/professional-licence-browser-relay.mjs'
 import {renderInvoiceProofAnnex} from '../dist/document-proof-annex.js'
 
 test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS and Firestore', {timeout: 240_000}, async t => {
@@ -87,6 +88,8 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
   const workerPackages = process.env.ANTIFRAUD_TEST_REGISTERED_LICENCE_PACKAGES
   const paidCheckoutBundlePath = process.env.ANTIFRAUD_TEST_PAID_CHECKOUT_INVOICE_BUNDLE
   const portalOrderPath = process.env.ANTIFRAUD_TEST_PAID_CHECKOUT_PORTAL_HANDOFF
+  const paidPortalOutcomePath = process.env.ANTIFRAUD_TEST_PAID_CHECKOUT_PORTAL_RESULT
+  if (paidPortalOutcomePath) assert.ok(portalOrderPath && isAbsolute(paidPortalOutcomePath))
   if (deployedWorker) assert.ok(registeredInvoiceIssuance && (paidCheckoutBundlePath || portalOrderPath) && chRoot && isAbsolute(deployedWorker)
     && workerPackages && isAbsolute(workerPackages), 'The worker requires the paid checkout, trusted HTTPS and its exact package installation.')
   let workerFiling = false
@@ -122,7 +125,7 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
   let portalOrder
   if (portalOrderPath !== undefined) {
     assert.ok(deployedWorker && runVaultAccounting && !zeroCheckout && paidCheckoutBundlePath === undefined
-      && process.env.ANTIFRAUD_TEST_PAID_CHECKOUT_SESSION_ID === undefined,
+      && !archivedDraftConflict && process.env.ANTIFRAUD_TEST_PAID_CHECKOUT_SESSION_ID === undefined,
     'The private portal handoff is the only source of the paid Order and Checkout ID in the persisted worker test.')
     const loadWorker = createRequire(join(workerPackages, 'package.json'))
     portalOrder = await readProfessionalLicenceOrderHandoff(portalOrderPath, {gatewayOrigin: gatewayBaseUrl, issuerReference,
@@ -176,7 +179,7 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
     async getRandomBytes(length) {return randomBytes(length)},
     async digestString(data, algorithm) {return createHash(algorithm.replace('-', '').toLowerCase()).update(data).digest('hex')}, randomUUID,
   })
-  const buyer = {tenantId: 'tenant:buyer', organizationReference: 'org:buyer', employeeReference: 'actor:buyer',
+  const buyer = {...paidBrowserBuyerScope, employeeReference: 'actor:buyer',
     assignmentReference: 'assignment:buyer', groupReferences: ['group:billing'], capabilities: ['confidential-artifact:read', ...(registeredEducationList ? ['education:export-booklet'] : []), 'confidential-artifact:write', 'linked-document:register', 'document-disclosure:manage', ...((registeredInvoiceAnnex || registeredOfflinePackage) ? ['document:export-offline'] : [])], active: true}
   let current = buyer
   const foreign = {...buyer, tenantId: 'tenant:foreign'}
@@ -1900,6 +1903,10 @@ test('acknowledges, verifies and recovers a sealed invoice reply through HTTPS a
           assert.equal(await check(checkoutScope), false)
           await assert.rejects(deliver(input), /withheld the operation/u)
           issuerEnrolled = true
+          if (paidPortalOutcomePath) {
+            await writeFile(paidPortalOutcomePath, JSON.stringify({...result,
+              erpnextInvoiceVerified: true, erpnextReplayMatched: true}), {mode: 0o600, flag: 'wx'})
+          }
           t.diagnostic('The live Stripe Sandbox session matched the SOS Order. The Professional worker filed and read the paid collection using both registered custody bindings.')
         } finally {
           workerFiling = false
