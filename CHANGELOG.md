@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Record the local PAS browser handoff through clinical settlement and both invoice browsers, the archived Stripe and ERPNext replay, and the current OVH readiness boundary.
+
 - Record local invoice and employment acceptance against the shared PostgreSQL Vault bootstrap fix.
 
 - Store reviewed employment and exact proofs in the scoped Vault with atomic issuance, correction and withdrawal verified on local Firestore and PostgreSQL.

@@ -4279,6 +4279,20 @@ exercised direct payment, reimbursement and authorized review in both
 portals. It verified the exact signed PDF and the separately linked unsigned
 FHIR R4 and R5 projections. The payer and clinical fixtures were synthetic.
 
+On 2 January 2027 UTC the settlement composition used the exact Task and
+Encounter handoff from the paired browser that submitted the reviewed
+prior authorization. The enrolled synthetic EHR checked completion before
+billing. The worker and payer exercised direct payment, reimbursement,
+deductible, coinsurance and maximum out-of-pocket scenarios. The public
+registry verification used Antifraud Node SDK 0.16.1, SOS Node SDK 0.12.1
+and FHIR Data Utils 0.8.9 with the SOS PostgreSQL Vault at `64f201af`.
+The real local browsers ran CH Personal `06740da` with its published
+SOS Node SDK 0.12.0 and CH Professional `8c9b103b` with 0.12.1.
+Both recovered the original PDF and its linked unsigned R4 and R5 views.
+The test verified access withdrawal and preserved the authorized original
+during the simulated payer outage. Four checks passed. This reuses the
+recorded browser handoff and a synthetic EHR and payer.
+
 The PostgreSQL Vault repeat used the retained emergency Task handoff,
 CH Professional `6bff884d`, CH Personal `d183bc4`, Antifraud Node
 `0.14.0`, SOS Node `0.11.2` and FHIR Data Utils `0.8.8`. The clinical
@@ -4726,6 +4740,17 @@ private PDF, UBL and receipt in ERPNext and returns the same draft. A second
 installation is denied. Withdrawing the UBL grant blocks the executable on
 retry, and a separate Vault reader confirms that the PDF grant is still active
 and the UBL grant is revoked.
+
+On 2 January 2027 UTC the registered worker reopened an archived paid
+Sandbox licence using the published Antifraud Node SDK 0.16.1, SOS Node
+SDK 0.12.1, FHIR Data Utils 0.8.8 and the shared SOS PostgreSQL Vault at
+`64f201af`. Stripe independently confirmed the same completed session.
+The mounted worker registered the signed PDF and UBL and the original
+payment receipt. A separate installation was denied, and real ERPNext
+replayed the same draft and withheld originals after the applicable
+grant withdrawal. CH Personal reopened the PDF and its separate unsigned
+FHIR views. All six registered HTTPS checks passed. This run reused an
+existing paid Order.
 
 On 31 December 2026 UTC, this profile passed eight registered HTTPS tests
 using a newly paid CAD 2.50 Stripe Sandbox Checkout and the shared SOS
@@ -5457,3 +5482,10 @@ credentials. Both revised manifests passed Kubernetes server dry run. Each
 namespace still lacked its registry and test enrollment Secrets. The Gateway
 image reference was a deliberate placeholder for admission. This rehearsal
 did not deploy either Gateway or exercise a Fabric transaction.
+
+The subsequent keyless registry probe pulled the verified image in both
+namespaces with their own short-lived credentials. The operators removed
+the temporary pull Secrets after the probe. The 2 January 2027 UTC inventory
+confirmed one ready PostgreSQL replica per profile. Each document namespace
+still requires its enrolled Gateway authority, runtime pull credential and
+separate Fabric identity before the deployed journeys can be tested.
