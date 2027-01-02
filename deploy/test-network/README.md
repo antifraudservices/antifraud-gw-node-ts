@@ -153,6 +153,27 @@ authorized Firestore and KMS operations from the enrolled workload before
 counting the cloud identity as verified.
 [Google Cloud Kubernetes workload federation](https://docs.cloud.google.com/iam/docs/workload-identity-federation-with-kubernetes)
 
+### Rehearse PostgreSQL Vault restoration
+
+Run the local fixture with an isolated PostgreSQL instance, a synthetic
+role allowed to create a temporary database, and a compatible
+`pg_dump`, `pg_restore`, `createdb` and `dropdb` on PATH. The Gateway's
+normal service account keeps its narrower runtime permissions.
+
+```sh
+npm run build
+node --test test/vault-confidential-artifacts.postgres.mjs
+```
+
+Set `ANTIFRAUD_TEST_POSTGRES_URL` to the isolated loopback database and
+`ANTIFRAUD_TEST_SOS_POSTGRES_MODULE` to the local SOS Vault fixture opener.
+The opener accepts the supplied database URL, Vault scope and schema and
+returns its repository and a cleanup function. The test restores the
+scoped archive to a fresh database, reopens the Vault with its separately
+supplied keys, checks exact invoice and payment evidence and verifies
+preserved revocations. The test removes the temporary backup and
+restored database. The local run used PostgreSQL 17.6.
+
 ### Document authority
 
 The private module can export the `createDocumentServiceSource` returned

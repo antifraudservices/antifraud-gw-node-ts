@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Verify a cold PostgreSQL Vault restore with the exact invoice originals,
+  committed proof, payment receipt, settlement and revocations. Exercise
+  separate key custody and cross-tenant denial in the restored database.
+
 - Preflight the two OVH document Gateways together. Reject a shared Firestore
   target or Google workload account before checking Kubernetes admission in
   either namespace.
