@@ -174,6 +174,22 @@ supplied keys, checks exact invoice and payment evidence and verifies
 preserved revocations. The test removes the temporary backup and
 restored database. The local run used PostgreSQL 17.6.
 
+For a snapshot taken before a withdrawal, also start the Firestore emulator
+independently and run `test/vault-disclosure-revocation-recovery.integration.mjs`.
+Set `ANTIFRAUD_TEST_SOS_FIRESTORE_VAULT_MODULE` to an absolute fixture module
+exporting `openAuthorityVault(client, vaultScope)` for the shared Firestore
+Vault. The test restores an older PostgreSQL snapshot, records new withdrawals
+through the working Gateway scope, and checks access through the older
+snapshot with the same current authority Vault. It also checks denial if the
+current authority cannot be read or the working document Vault fails to
+persist the withdrawal after the authority commits it.
+
+Restore the document Vault with the same protected address key and current
+authority Vault. Reconcile earlier withdrawals before opening backups made
+before this control was introduced, rotating the protected address key, or
+restoring the authority Vault itself. Keep service access closed until that
+reconciliation completes.
+
 ### Document authority
 
 The private module can export the `createDocumentServiceSource` returned
@@ -438,8 +454,11 @@ session keys in `createVaultFirebaseDocumentPortalSessions`. Configure
 independent named databases and keys for Personal and Professional.
 The BFF only needs the keys for sessions and its assignment authority.
 The Gateway can keep invoices and their originals in its PostgreSQL Vault.
-If the private module omits the separate adapter, the Gateway continues
-to open sessions through its document Vault.
+Hosted document startup requires the independent authority Vault for
+disclosure withdrawals. The separate portal session Vault supplies it
+by default. A deployment keeping sessions in its document Vault can use
+`openDisclosureRevocationVault(storage, vaultScope)` to open the separate
+shared Firestore Vault for withdrawals.
 
 ```js
 // Add this to the document authority options for the hosted portal profile.

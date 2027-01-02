@@ -14,6 +14,7 @@
 // 1. Issue a verified seed invoice. 2. Enroll the buyer to authorize future PDF and UBL access for the exact accounting connection.
 // 3. Submit and replay a registered authorization. Read the same protected rule after restart and deny the other hosted profile.
 // 4. Withdraw the issuer trust and confirm rule withdrawal and committed readback. All Gateway grant operations use encrypted POST.
+// The signed UBL fixes the payable total and currency used by the settlement journey.
 import assert from 'node:assert/strict'
 import {once} from 'node:events'
 import {createHash, generateKeyPairSync, randomBytes, randomUUID, sign} from 'node:crypto'
@@ -21,6 +22,7 @@ import {mkdtemp, rm, writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {isAbsolute, join} from 'node:path'
 import {pathToFileURL} from 'node:url'
+import {clinicalInvoiceOriginals} from './helpers/health-clinic-invoice-delivery.mjs'
 import test from 'node:test'
 import {Firestore} from '@google-cloud/firestore'
 import {AntifraudGatewayClient, NodeManagedWallet} from 'antifraud-sdk-node-ts'
@@ -288,6 +290,9 @@ test('the two local Test Network-shaped profiles retain separate exact invoice r
       },
     },
   }
+  const hostedSessionFixture = process.env.ANTIFRAUD_TEST_SOS_FIRESTORE_PORTAL_VAULT_MODULE
+  if (hostedSessionFixture) assert.ok(postgresFixture && isAbsolute(hostedSessionFixture))
+  const openPortalVault = hostedSessionFixture && (await import(pathToFileURL(hostedSessionFixture).href)).openPortalVault
   const runtimeOptions = {
     async configure(network, persistence) {
       assert.equal(network, 'local-network')
@@ -299,6 +304,9 @@ test('the two local Test Network-shaped profiles retain separate exact invoice r
       assert.ok(persistence)
       return openConfiguredVault(persistence)
     },
+    ...(openPortalVault && {async openDisclosureRevocationVault(storage, scope) {
+      return openPortalVault(storage.client, scope)
+    }}),
   }
   const authority = gateway.createDocumentAuthorityRuntime(runtimeOptions)
   const authorityDirectory = await mkdtemp(join(tmpdir(), 'antifraud-document-authority-'))
@@ -540,11 +548,8 @@ test('the two local Test Network-shaped profiles retain separate exact invoice r
   await assert.rejects(reopened.source.artifacts.forTenant('different-tenant').get(artifactId, scope.organizationReference),
     gateway.ConfidentialArtifactMissingError)
   const sealedRequests = new Map()
-  const hostedSessionFixture = process.env.ANTIFRAUD_TEST_SOS_FIRESTORE_PORTAL_VAULT_MODULE
-  if (hostedSessionFixture) {
+  if (openPortalVault) {
     await t.test('a hosted portal session authorizes exact encrypted PostgreSQL originals across independent Firestore Vault clients', async child => {
-      assert.ok(postgresFixture && isAbsolute(hostedSessionFixture))
-      const {openPortalVault} = await import(pathToFileURL(hostedSessionFixture).href)
       const sessionKeys = {encryptionKey: randomBytes(32), indexKey: randomBytes(32)}
       const login = {...binding, tokenId: 'hosted-portal-session'}
       const session = {clientId: login.clientId, subject: login.subject, sessionReference: 'exact-hosted-session', identity: actor,
@@ -610,7 +615,7 @@ test('the two local Test Network-shaped profiles retain separate exact invoice r
   const revision = await first.enrollment.invoiceIssuers.change(admission)
   assert.ok(revision)
   assert.equal(await second.source.invoiceProofs.resolveTrustedIssuer(issuerReference, scope), undefined)
-  const ubl = Buffer.from('<Invoice>synthetic</Invoice>')
+  const [, {bytes: ubl}] = await clinicalInvoiceOriginals(invoiceReference)
   const hash = value => buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update(value).digest())
   const ublId = hash(ubl)
   await first.source.artifacts.forTenant(scope.tenantId).put({
@@ -1637,6 +1642,12 @@ test('the two local Test Network-shaped profiles retain separate exact invoice r
     assert.deepEqual((await standing(origin, 'list-standing-invoice-grants', 'GET', {})).page, {entries: []})
   })
   assert.equal((await reopened.source.disclosureRepository.get(standingRule.id)).revoked, true)
+  if (openPortalVault) {
+    const shared = openPortalVault(reader.client, personal.vaultScope)
+    const revocations = await shared.listContainersInSection(personal.collectionPrefix + 'documents', 'document_disclosure_revocations')
+    assert.equal(revocations.length, 2 + standingPortals.length)
+    assert.equal(revocations.every(record => record.revoked === true && /^[a-f0-9]{64}$/u.test(record.id)), true)
+  }
 
   const settlementVault = personal.collectionPrefix + 'documents'
   const settled = await vaultFor(reader).listContainersInSection(settlementVault, 'invoice_settlements')

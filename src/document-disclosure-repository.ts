@@ -21,7 +21,14 @@ export type DisclosureStorage = Readonly<{
     Promise<boolean>): Promise<boolean>
 }>
 
-export function createDocumentDisclosureRepository(storage: DisclosureStorage, keys: DisclosureProtectionKeys): DocumentDisclosureRepository {
+/** Stores only protected addresses and never exposes grant or organization references. */
+export type DisclosureRevocations = Readonly<{
+  record(address: string): Promise<void>
+  read(addresses: readonly string[]): Promise<ReadonlySet<string>>
+}>
+
+export function createDocumentDisclosureRepository(storage: DisclosureStorage, keys: DisclosureProtectionKeys,
+  revocations?: DisclosureRevocations): DocumentDisclosureRepository {
   if (keys.encryptionKey.byteLength !== 32 || keys.indexKey.byteLength !== 32
     || Buffer.from(keys.encryptionKey).equals(Buffer.from(keys.indexKey))) {
     throw new TypeError('Document disclosure storage requires separate 32-byte protection keys.')
@@ -82,37 +89,57 @@ export function createDocumentDisclosureRepository(storage: DisclosureStorage, k
     return row ? open(row) : undefined
   }
 
+  async function currentRecords(addresses: readonly string[], records: readonly (DocumentDisclosureRecord | undefined)[]) {
+    if (!revocations) return records
+    const candidates = addresses.filter((_, i) => records[i] && !records[i]?.revoked)
+    if (!candidates.length) return records
+    const withdrawn = await revocations.read(candidates)
+    return records.map((record, i) => record && withdrawn.has(addresses[i]) ? {...record, revoked: true} : record)
+  }
+
   async function select(rows: readonly ProtectedDisclosureRow[], index: string,
     indexFor: (record: DocumentDisclosureRecord) => string | undefined) {
-    return Promise.all(rows.map(async row => {
+    const records = await Promise.all(rows.map(async row => {
       const record = await open(row)
       if (indexFor(record) !== index) throw new Error('Document disclosure is outside the authorized index.')
       return record
     }))
+    return (await currentRecords(rows.map(row => row.id), records))
+      .flatMap(record => record && !record.revoked ? [record] : [])
   }
 
   async function writeNew(record: DocumentDisclosureRecord, exactRetry: boolean) {
     if (record.standingRule) throw new Error('A standing disclosure rule requires its capacity transaction.')
     const id = blindIndex('grant', record.entry.id)
-    return storage.transact([id], async transaction => {
+    const stored = await storage.transact([id], async transaction => {
       const previous = await tryOpen(transaction.read(id))
       if (previous) {
         if (exactRetry) return previous
         throw new Error('Document disclosure already exists.')
       }
+      if ((await revocations?.read([id]))?.has(id)) throw new DocumentDisclosureError('unavailable')
       transaction.write(id, await seal(record, id))
       return record
     })
+    const [current] = await currentRecords([id], [stored])
+    if (!current) throw new DocumentDisclosureError('unavailable')
+    return current
   }
 
   return {
     async create(record) {await writeNew(record, false)},
     createOnce(record) {return writeNew(record, true)},
-    async get(id) {return tryOpen(await storage.read(blindIndex('grant', id)))},
+    async get(id) {
+      const address = blindIndex('grant', id)
+      const [record] = await currentRecords([address], [await tryOpen(await storage.read(address))])
+      return record
+    },
     async getMany(ids) {
       if (!ids.length) return []
       const addresses = ids.map(id => blindIndex('grant', id))
-      return storage.transact([...new Set(addresses)], async tx => Promise.all(addresses.map(id => tryOpen(tx.read(id)))))
+      const records = await storage.transact([...new Set(addresses)], async tx =>
+        Promise.all(addresses.map(id => tryOpen(tx.read(id)))))
+      return currentRecords(addresses, records)
     },
     async listForInstallation(tenantId, installationReference) {
       const index = blindIndex('installation', tenantId, installationReference)
@@ -142,7 +169,7 @@ export function createDocumentDisclosureRepository(storage: DisclosureStorage, k
       const index = standingIndex(record.source, policy.issuerReference)
       const id = blindIndex('grant', record.entry.id)
       return storage.transactStanding(index, id, async (transaction, rows) => {
-        if (transaction.read(id)) return false
+        if (transaction.read(id) || (await revocations?.read([id]))?.has(id)) return false
         const rules = await select(rows, index, indexedStandingRule)
         if (rules.filter(rule => rule.entry.expiresAt > policy.startsAt).length >= standingInvoiceRuleLimit) return false
         for (const rule of rules) {
@@ -166,6 +193,8 @@ export function createDocumentDisclosureRepository(storage: DisclosureStorage, k
       return storage.transact([parent, ...entries], async transaction => {
         const current = await tryOpen(transaction.read(parent))
         if (!current?.standingRule || current.revoked) return false
+        const withdrawn = await revocations?.read([parent, ...entries])
+        if (withdrawn?.size) return false
         for (const [index, id] of entries.entries()) {
           const child = children[index]
           const recorded = await tryOpen(transaction.read(id))
@@ -181,10 +210,16 @@ export function createDocumentDisclosureRepository(storage: DisclosureStorage, k
     },
     async revoke(id, source) {
       const address = blindIndex('grant', id)
+      const ownedBySource = (record: DocumentDisclosureRecord | undefined): record is DocumentDisclosureRecord =>
+        !!record && record.source.tenantId === source.tenantId && record.source.organizationReference === source.organizationReference
+      if (revocations) {
+        if (!ownedBySource(await tryOpen(await storage.read(address)))) return false
+        // Keep the authoritative withdrawal outside the document backup, before changing the local index.
+        await revocations.record(address)
+      }
       return storage.transact([address], async transaction => {
         const record = await tryOpen(transaction.read(address))
-        if (!record || record.source.tenantId !== source.tenantId
-          || record.source.organizationReference !== source.organizationReference) return false
+        if (!ownedBySource(record)) return false
         if (!record.revoked) transaction.write(address, await seal({...record, revoked: true}, address))
         return true
       })

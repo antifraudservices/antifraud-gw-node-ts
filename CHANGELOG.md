@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Keep document grant withdrawals in an independent authority Vault. Check
+  current withdrawals when reopening an older document snapshot, retrying
+  a grant or applying a standing rule.
+
 - Verify a cold PostgreSQL Vault restore with the exact invoice originals,
   committed proof, payment receipt, settlement and revocations. Exercise
   separate key custody and cross-tenant denial in the restored database.
