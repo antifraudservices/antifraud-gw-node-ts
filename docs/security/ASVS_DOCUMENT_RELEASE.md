@@ -31,6 +31,26 @@ the tested revision and environment, the observer, acceptance criteria,
 the observed outcome and a durable reference to supporting evidence.
 Record the reason and reviewer for any later inapplicability decision.
 
+## Cold restoration of the document Vault
+
+The native PostgreSQL 17.6 fixture closed its writer connections and
+restored a logical schema backup into a newly created local database.
+A fresh Vault and wallet recovered the exact invoice PDF, UBL and
+payment receipt using separately supplied key material. The committed
+signature and receipt bindings, payment and outstanding balances recorded by
+the settlement fixture, and existing revocations survived restoration.
+An unrelated tenant and incorrect keys could not recover the originals.
+Inspection of the backup data found none of the selected plaintext
+document markers, owner reference, receipt content ID or key material.
+
+This is local storage-layer evidence for object and tenant isolation
+under ASVS V8.2.2 and V8.4.1. Hosted backup encryption and retention,
+restoration by the approved operator, and reconciliation of authority
+changes after the backup's recovery point still require acceptance.
+Keep a restored index unavailable to callers until its current policy
+and revocations have been reconciled.
+[PostgreSQL cold-restore test](../../test/vault-confidential-artifacts.postgres.mjs) · [OWASP ASVS authorization](https://github.com/OWASP/ASVS/blob/v5.0.0/5.0/en/0x17-V8-Authorization.md)
+
 ## Evidence from shared components
 
 The configured Gateway exercised the protected section catalog and

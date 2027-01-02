@@ -10,11 +10,14 @@
 // Accounting grants page across reopened Vault clients and a withdrawn grant stays withdrawn after retry.
 // A checkout receipt attaches once to the exact PDF and UBL. A conflicting completion leaves its delivery pending.
 // Standing grants reserve their final slot across competing writers, replace expired rules and create both invoice grants together.
+// Restore an actual schema backup into a new PostgreSQL database after closing the writers. Recover the exact invoice
+// pair and receipt with separately supplied key material. Reject cross-scope reads and preserve revocations.
 import assert from 'node:assert/strict'
 import {createHash, generateKeyPairSync, randomBytes, randomUUID, sign, verify} from 'node:crypto'
 import {isAbsolute} from 'node:path'
 import {pathToFileURL} from 'node:url'
 import test from 'node:test'
+import {withRestoredPostgresVault} from './helpers/postgres-vault-recovery.mjs'
 import {encodeInvoiceDocumentManifest, decodeInvoiceDocumentManifest} from 'antifraud-data-utils-ts'
 import {NodeManagedWallet} from 'antifraud-sdk-node-ts'
 import {buildSha3_384EvidenceContentIdFromDigest} from 'antifraud-data-utils-ts'
@@ -39,8 +42,9 @@ test('persists exact originals and a protected, paginated invoice index through 
   t.after(() => Promise.all(connections.map(connection => connection.close())))
   const wallet = new NodeManagedWallet()
   const organizationReference = 'did:web:buyer.example'
-  await wallet.provision(organizationReference)
-  const original = Buffer.concat([Buffer.from('%PDF-1.4\n'), randomBytes(700_000)])
+  const walletSeed = randomUUID() + randomUUID()
+  await wallet.provision(organizationReference, {seedMaterial: walletSeed})
+  const original = Buffer.concat([Buffer.from('%PDF-1.4\nprivate-synthetic-invoice-original\n'), randomBytes(700_000)])
   const artifactId = buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update(original).digest())
   const input = {artifactId, organizationReference, mediaType: 'application/pdf', fileName: 'invoice.pdf',
     bytes: original, retryExact: true}
@@ -95,7 +99,7 @@ test('persists exact originals and a protected, paginated invoice index through 
   const participant = {tenantId: 'clinic', organizationReference: 'did:web:clinic.example',
     employeeReference: 'clinic-employee', assignmentReference: 'clinic-billing'}
   const issuerActor = {...participant, active: true, capabilities: ['invoice:issue-proof'], groupReferences: ['billing']}
-  const ubl = Buffer.from('<Invoice/>')
+  const ubl = Buffer.from('<Invoice>private-synthetic-ubl-original</Invoice>')
   const ublId = buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update(ubl).digest())
   const manifestBytes = encodeInvoiceDocumentManifest({issuerReference: participant.organizationReference, invoiceReference, documents: [
     {contentId: artifactId, role: 'invoice-pdf', documentReference: invoiceReference, mediaType: 'application/pdf'},
@@ -263,7 +267,11 @@ test('persists exact originals and a protected, paginated invoice index through 
   const delivery = {...owner, senderReference: clinicReference, recipientReference: 'did:web:buyer.example:index'}
   const pair = {pdfArtifactId: artifactId, ublArtifactId: ublId}
   const documentReference = 'receipt-verified-checkout'
-  const checkout = {messageId: randomUUID(), artifactId: more[1].artifactId,
+  const receiptBytes = Buffer.from(JSON.stringify({reference: documentReference, status: 'paid'}))
+  const receiptId = buildSha3_384EvidenceContentIdFromDigest(createHash('sha3-384').update(receiptBytes).digest())
+  await reopened.put({artifactId: ublId, organizationReference, mediaType: 'application/xml', fileName: 'invoice.xml', bytes: ubl})
+  await reopened.put({artifactId: receiptId, organizationReference, mediaType: 'application/json', fileName: 'receipt.json', bytes: receiptBytes})
+  const checkout = {messageId: randomUUID(), artifactId: receiptId,
     documentReference, fingerprint: 'original-payment', invoiceOriginals: pair}
   const completedBy = {kind: 'inline', filingAccountReference: 'filing-account', filingAssignmentReference: 'filing-assignment'}
   await deliveries.reserve(delivery, checkout)
@@ -278,5 +286,55 @@ test('persists exact originals and a protected, paginated invoice index through 
   await repeatedDelivery.reserve(delivery, replacement)
   await assert.rejects(deliveries.finish(delivery, replacement, completedBy), {code: 'conflict'})
   assert.equal(await repeatedDelivery.readCompleted(delivery, replacement.messageId), undefined)
+
+  await Promise.all(connections.splice(0).map(connection => connection.close()))
+  await withRestoredPostgresVault(databaseUrl, schema, async (restoredUrl, archiveData) => {
+    for (const clear of [organizationReference, 'private-synthetic-invoice-original', 'private-synthetic-ubl-original',
+      documentReference, receiptId, walletSeed, keys.encryptionKey.toString('base64'), keys.indexKey.toString('base64')]) {
+      assert.ok(!archiveData.includes(clear), 'Protected invoice data or keys appeared in the backup.')
+    }
+    const recovered = await openVault(restoredUrl.href, host, schema)
+    try {
+      const recoveryWallet = new NodeManagedWallet()
+      await recoveryWallet.provision(organizationReference, {seedMaterial: walletSeed})
+      const vault = recovered.repository
+      const artifacts = createVaultConfidentialArtifactStore({vault, vaultScope: host, wallet: recoveryWallet})
+      const buyer = artifacts.forTenant(owner.tenantId)
+      for (const [reference, expected] of [[artifactId, original], [ublId, ubl], [receiptId, receiptBytes]]) {
+        assert.deepEqual(Buffer.from((await buyer.get(reference, organizationReference)).bytes), expected)
+        await assert.rejects(artifacts.forTenant(differentScope.tenantId).get(reference, organizationReference), /not found/i)
+      }
+      const recoveredIndex = createVaultInvoiceDocumentIndexRepository(vault, host, keys)
+      assert.deepEqual(await recoveredIndex.get(owner, artifactId), metadata)
+      const recoveredProof = createVaultInvoiceProofRepository(vault, host, keys)
+      assert.deepEqual(await recoveredProof.get(owner, artifactId), proofInAnotherClient)
+      assert.deepEqual(await recoveredProof.get(owner, ublId), proofInAnotherClient)
+      const recoveredDeliveries = createVaultAddressedInvoiceReceiptRepository(vault, host, keys)
+      assert.deepEqual(await recoveredDeliveries.readReceipt(delivery, checkout, completedBy), issuedReceipt)
+      assert.equal(await recoveredDeliveries.findCheckoutReceipt(owner, pair), receiptId)
+      assert.equal(await recoveredDeliveries.findCheckoutReceipt(differentScope, pair), undefined)
+      const recoveredDisclosures = createVaultDocumentDisclosureRepository(vault, host, keys)
+      assert.equal((await recoveredDisclosures.createOnce(withdrawnGrant)).revoked, true)
+      assert.equal((await recoveredDisclosures.get(candidates[1].entry.id)).revoked, false)
+      assert.equal((await recoveredDisclosures.get(parent.entry.id)).revoked, true)
+      const recoveredApproval = createVaultInvoiceIssuanceApprovals(vault, host, keys, authority)
+      assert.equal(await recoveredApproval.requests.resolveInvoice(participant, invoiceReference), undefined)
+      const recoveredSettlements = createVaultInvoiceSettlements(vault, host, keys, settlementAuthority,
+        {...settlementEvidence, invoiceIndexRepository: recoveredIndex})
+      assert.deepEqual(await recoveredSettlements.read(billing, invoiceReferences[winner]), recoveredBalance)
+      assert.deepEqual(await recoveredSettlements.record(billing, invoiceReferences[winner], receiptReference), recoveredBalance)
+      await assert.rejects(recoveredSettlements.record(billing, invoiceReferences[loser], receiptReference),
+        InvoiceSettlementConflictError)
+
+      const wrongKeys = createVaultInvoiceDocumentIndexRepository(vault, host, {...keys, encryptionKey: randomBytes(32)})
+      await assert.rejects(wrongKeys.get(owner, artifactId))
+      const wrongWallet = new NodeManagedWallet()
+      await wrongWallet.provision(organizationReference, {seedMaterial: randomUUID() + randomUUID()})
+      const undecryptable = createVaultConfidentialArtifactStore({vault, vaultScope: host, wallet: wrongWallet})
+      await assert.rejects(undecryptable.forTenant(owner.tenantId).get(artifactId, organizationReference))
+    } finally {
+      await recovered.close()
+    }
+  })
 
 })
