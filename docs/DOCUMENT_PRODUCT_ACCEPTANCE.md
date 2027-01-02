@@ -4306,6 +4306,19 @@ Professional `8c9b103b`. It used the earlier emergency Task and Encounter
 handoff and local synthetic payer and clinical authorities. All four
 composed checks passed.
 
+The same Gateway revision, `d987034`, then passed five checks against a
+native PostgreSQL 17.6 instance using the SOS Vault adapter. The run
+reused the earlier clinical Task and Encounter handoff. The synthetic
+clinical system and payer exercised the direct payment, reimbursement,
+deductible, coinsurance and out-of-pocket maximum cases. The Gateway
+withheld settlement before any provider receipt lookup when the amount or
+currency differed from the signed UBL. Chromium in both health portals
+recovered the signed PDF and separate unsigned FHIR R4 and R5 views.
+The run also recovered the committed invoice and receipts from independent
+Vault connections, and verified authorization withdrawal and payer
+unavailability. This is local acceptance with synthetic clinical and
+payer authorities.
+
 The PostgreSQL Vault repeat used the retained emergency Task handoff,
 CH Professional `6bff884d`, CH Personal `d183bc4`, Antifraud Node
 `0.14.0`, SOS Node `0.11.2` and FHIR Data Utils `0.8.8`. The clinical
@@ -4764,6 +4777,13 @@ replayed the same draft and withheld originals after the applicable
 grant withdrawal. CH Personal reopened the PDF and its separate unsigned
 FHIR views. All six registered HTTPS checks passed. This run reused an
 existing paid Order.
+
+Gateway `d987034` repeated those six registered HTTPS checks on native
+PostgreSQL 17.6 through the SOS Vault. Stripe Sandbox confirmed the archived
+paid Order and the worker registered the original PDF, UBL and payment
+receipt. The real ERPNext installation read the three private originals on
+the same draft on retry. The Gateway denied a different installation and
+withheld access after withdrawal. The replay created no new charge.
 
 On 31 December 2026 UTC, this profile passed eight registered HTTPS tests
 using a newly paid CAD 2.50 Stripe Sandbox Checkout and the shared SOS
