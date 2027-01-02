@@ -8,7 +8,7 @@
 
 - Prove presentation of the exact SOS-issued ML-DSA-65 training credential, one-use results, and denial after the qualification revocation commits in local Fabric.
 
-- Record shared Vault adoption and deployment acceptance for the six portal BFFs.
+- Record the shared Vault requirement for all six portal BFFs, the Controller policy stores still using direct Firestore, and the unmerged Connect Health APIs durable adapter.
 
 - Prove export of the exact SOS-issued training credential from the Personal booklet, verification of its A4 and Letter QR proof without network access, and withdrawal after a committed Fabric revocation.
 
