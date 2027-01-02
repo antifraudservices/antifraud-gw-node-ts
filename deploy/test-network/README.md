@@ -640,7 +640,32 @@ node deploy/test-network/render-documents.mjs --preflight "$OVH_TEST_CONTEXT" \
   personal "$GATEWAY_IMAGE_BY_DIGEST" "$SCANNER_IMAGE_BY_DIGEST"
 ```
 
-Repeat for `professional`. The command reports missing Secret references by
+Repeat for `professional`, or use the paired OVH preflight:
+
+```sh
+node deploy/test-network/render-documents.mjs --preflight "$OVH_TEST_CONTEXT" \
+  --pair document-profiles.json
+```
+
+The JSON file has two entries, `personal` and `professional`. Each value
+contains the following deployment coordinates:
+
+| Field | Value |
+| --- | --- |
+| `gatewayImage`, `scannerImage` | Immutable image references with SHA-256 digests |
+| `firestore` | Named database coordinates with `projectId` and `databaseId` |
+| `googleFederation` | Workload identity `provider` and workload `serviceAccount` |
+| `postgresVault` | `true`, to select each namespace's own PostgreSQL Vault |
+| `sourceModule` | Optional absolute module path in the composed Gateway image |
+
+The paired mode validates both configurations before contacting the
+cluster. It rejects reuse of a Firestore project/database pair or Google
+service account, and requires both namespace checks to pass. A common
+workload federation provider and common immutable images are supported.
+Supply only deployment coordinates. Credentials are resolved through the
+existing named Kubernetes references.
+
+The preflight reports missing Secret references by
 name and submits only a server dry run. For each image pull Secret, Kubernetes
 must report type `kubernetes.io/dockerconfigjson` with a nonempty
 `.dockerconfigjson` key, or type `kubernetes.io/dockercfg` with a nonempty
@@ -677,6 +702,17 @@ profile's PostgreSQL endpoint refused the TCP connection. Those probes
 used no database password for the cross-profile attempt. This verifies
 the database prerequisite. The approved authority, independent Gateway
 enrollment and committed Fabric writes remain open.
+
+The paired preflight ran against the OVH API on 2 January 2027 UTC using
+the existing per-profile workload federation configurations, distinct named
+Firestore databases and the separate PostgreSQL Vault mounts. Both strict
+server dry runs were accepted and both Vault mount checks passed. The
+registry pull Secret and document enrollment Secret were absent in each
+namespace. The paired command returned exit status 1. This rehearsal used
+the existing registry base image digest and scanner digest. It establishes
+API admission and configuration separation for the supplied targets.
+The final image still needs the approved private authority and independent
+runtime enrollment before startup and Fabric acceptance can proceed.
 
 After deployment, confirm readiness and run a fresh authorized write through
 each actual Gateway identity. Retain its transaction ID, creator attribution

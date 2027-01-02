@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Preflight the two OVH document Gateways together. Reject a shared Firestore
+  target or Google workload account before checking Kubernetes admission in
+  either namespace.
+
 - Record Controller's shared Vault readback for its registered catalogue
   profile and the denied lookup of a profile owned by another account.
 
