@@ -213,8 +213,18 @@ registered custody for the supplier and receiver. Use a released SDK with
 this capability before activating the profile. The direct Gateway endpoints
 close when the registered profile is active. Result lookup checks the
 stored request or proof with current authority and does not create either.
+The portal mounts its usual session authority with both
+`resolveDocumentSession(cookie)` and
+`resolveInvoiceCommunication(cookie, gatewayAccessToken)`. Only the
+authorized receiver session supplies `signReviewedFulfillment`.
 In the local composition, `ANTIFRAUD_TEST_REGISTERED_FULFILLMENT_SDK` can
 select the absolute entry of a packed candidate for the shared BFF gate.
+To include both actual browsers, set
+`ANTIFRAUD_TEST_FULFILLMENT_PERSONAL_ROOT` and
+`ANTIFRAUD_TEST_FULFILLMENT_PROFESSIONAL_ROOT` to isolated portal checkouts
+using the same packed SDK, and set `ANTIFRAUD_TEST_PLAYWRIGHT_MODULE` to
+the local Playwright entry. Use `ANTIFRAUD_TEST_PORTAL_NODE` for the portal
+Node executable when it differs from the Gateway test runtime.
 
 Hosted agreement profiles require `invoiceCommunications.agreementSigning`
 and an enrolled agreement signing client. It enables registered encrypted invitation

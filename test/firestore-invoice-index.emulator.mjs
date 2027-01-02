@@ -29,6 +29,7 @@ import {buildDidCommInlineBinaryAttachment, buildDocumentCountersignaturePayload
 import {checkInvoiceFulfillment} from '../dist/invoice-fulfillment-verification.js'
 import * as gateway from '../dist/index.js'
 import {createHealthInvoiceCustody} from './helpers/registered-health-invoice-custody.mjs'
+import {verifyFulfillmentPortal} from './helpers/fulfillment-portal-browser.mjs'
 const {createFirestoreInvoiceDocumentIndexRepository, invoiceClassification, resolveGatewayPersistenceProfile} = gateway
 
 test('retains protected tenant invoice metadata and paginates after a new client connects', async t => {
@@ -499,7 +500,7 @@ test('the two local Test Network-shaped profiles retain separate exact invoice r
   }
 
   assert.equal(await first.enrollment.admissions.admitSource({
-    binding, identity: actor, expiresAt: Math.floor(Date.now() / 1000) + 120,
+    binding, identity: actor, expiresAt: Math.floor(Date.now() / 1000) + 300,
   }), true)
   assert.deepEqual(await reopened.source.authentication.resolveSource(binding), actor)
   assert.equal(await second.source.authentication.resolveSource(binding), undefined)
@@ -562,7 +563,7 @@ test('the two local Test Network-shaped profiles retain separate exact invoice r
     const epoch = Math.floor(Date.now() / 1000)
     const payload = [{typ: 'at+jwt', alg: 'RS256', kid: 'synthetic-key'},
       {iss: tokenIssuer, aud: audience, sub: selected.subject, client_id: selected.clientId,
-        jti: selected.tokenId, iat: epoch - 1, exp: epoch + 60, scope: capabilities.join(' ')}]
+        jti: selected.tokenId, iat: epoch - 1, exp: epoch + 180, scope: capabilities.join(' ')}]
       .map(value => Buffer.from(JSON.stringify(value)).toString('base64url')).join('.')
     return payload + '.' + sign('sha256', Buffer.from(payload), privateKey).toString('base64url')
   }
@@ -595,17 +596,17 @@ test('the two local Test Network-shaped profiles retain separate exact invoice r
     const receiver = {...scope, employeeReference: 'employee:fulfillment-receiver', assignmentReference: 'assignment:fulfillment-receiver'}
     const key = await cryptography.generateKeyPairMlDsa(undefined, 'ML-DSA-65')
     child.after(() => key.secretKeyBytes.fill(0))
-    const expiresAt = Date.now() + 120_000
-    const enroll = async (identity, capability, name) => {
+    const expiresAt = Date.now() + 300_000
+    const enroll = async (identity, capability, name, target = first) => {
       const assignment = {...identity, active: true, groupReferences: ['group:service-delivery'], capabilities: [capability]}
       const login = {...binding, subject: name, tokenId: name + '-session'}
       fulfillmentActors.set(identity.assignmentReference, assignment)
       const custody = await enrollCustody(login)
       fulfillmentCustodies.set(login.subject, custody)
-      assert.equal(await first.enrollment.admissions.admitSource({
+      assert.equal(await target.enrollment.admissions.admitSource({
         binding: login, identity, expiresAt: Math.floor(expiresAt / 1000),
       }), true)
-      assert.ok(await first.enrollment.communications.change({
+      assert.ok(await target.enrollment.communications.change({
         selection: {binding: login, principal: {kind: 'source', actor: assignment}}, custodyReference: 'fulfillment-custody',
         expectedRevision: null, decisionReference: 'approved:communication',
       }))
@@ -621,10 +622,12 @@ test('the two local Test Network-shaped profiles retain separate exact invoice r
     const priorPolicy = options.invoiceProofs.fulfillmentAcceptance
     delete options.invoiceProofs.fulfillmentAcceptance
     let signerCurrent = true
+    const orders = new Map([[reference, service]])
     options.fulfillmentAuthority = {
       async resolveOrder(assignee, requested) {
-        if (assignee.assignmentReference !== supplier.assignmentReference || requested !== reference) return
-        return {supplier, participant: receiver, subject: service, original: {artifactId: contentId, origin: 'uploaded'},
+        const subject = orders.get(requested)
+        if (assignee.assignmentReference !== supplier.assignmentReference || !subject) return
+        return {supplier, participant: receiver, subject, original: {artifactId: subject.contentId, origin: 'uploaded'},
           mediaType: 'application/pdf', expiresAt}
       },
       async resolveSignerKey(_id, participant) {
@@ -633,9 +636,10 @@ test('the two local Test Network-shaped profiles retain separate exact invoice r
       encode: encodeFulfillmentAcceptance,
       verify: input => verifyFulfillmentAcceptance(input, cryptography),
       async resolveRequirements(owner, invoice) {
-        if (invoice.invoiceReference !== reference) return []
+        const subject = orders.get(invoice.invoiceReference)
+        if (!subject) return []
         return owner.tenantId === scope.tenantId && owner.organizationReference === scope.organizationReference
-          ? [{contentId, receiverReference: scope.organizationReference}] : undefined
+          ? [{contentId: subject.contentId, receiverReference: scope.organizationReference}] : undefined
       },
       async resolveTrustedReceiver(owner, selection) {
         if (signerCurrent && owner.tenantId === scope.tenantId && owner.organizationReference === scope.organizationReference
@@ -657,15 +661,18 @@ test('the two local Test Network-shaped profiles retain separate exact invoice r
     await withRuntime('professional', origin =>
       assert.rejects(receiverClient.client(origin).prepareFulfillmentAcceptance(request.requestId), {status: 401}))
     let proof
+    const signAcceptance = async payload => {
+      const header = Buffer.from(JSON.stringify({alg: 'ML-DSA-65', kid: key.publicJWKey.kid, b64: false, crit: ['b64']})).toString('base64url')
+      const signature = await cryptography.signBytes(Buffer.concat([Buffer.from(header + '.'), payload]),
+        key.secretKeyBytes, 'ML-DSA-65')
+      return header + '..' + Buffer.from(signature).toString('base64url')
+    }
     await withRuntime('personal', async origin => {
       const sdk = receiverClient.client(origin)
       assert.deepEqual(await sdk.listFulfillmentRequests(), {entries: [request]})
       const reviewed = await sdk.prepareFulfillmentAcceptance(request.requestId)
       assert.deepEqual(Buffer.from(reviewed.original), original)
-      const header = Buffer.from(JSON.stringify({alg: 'ML-DSA-65', kid: key.publicJWKey.kid, b64: false, crit: ['b64']})).toString('base64url')
-      const signature = await cryptography.signBytes(Buffer.concat([Buffer.from(header + '.'), reviewed.payload]),
-        key.secretKeyBytes, 'ML-DSA-65')
-      proof = header + '..' + Buffer.from(signature).toString('base64url')
+      proof = await signAcceptance(reviewed.payload)
       assert.equal((await sdk.submitFulfillmentProof(reviewed, proof)).status, 'registered')
       assert.equal((await sdk.submitFulfillmentProof(reviewed, proof)).contentId, contentId)
     })
@@ -750,6 +757,53 @@ test('the two local Test Network-shaped profiles retain separate exact invoice r
         assert.ok(requests.length >= 8 && requests.every(([method, path]) => method === 'POST'
           && /^\/v1\/didcomm\/communications(?:\/_result)?$/u.test(path)))
       })
+    }
+    const portalFixtures = [
+      ['personal', process.env.ANTIFRAUD_TEST_FULFILLMENT_PERSONAL_ROOT, first, reader, personal],
+      ['professional', process.env.ANTIFRAUD_TEST_FULFILLMENT_PROFESSIONAL_ROOT, second, professionalAuthorityClient, professional],
+    ]
+    if (portalFixtures.some(([, root]) => root)) {
+      const playwrightModule = process.env.ANTIFRAUD_TEST_PLAYWRIGHT_MODULE ?? ''
+      assert.ok(isAbsolute(playwrightModule))
+      for (const [profile, root, target, repositoryClient, persistence] of portalFixtures) {
+        await child.test('registered fulfillment browser for ' + profile, async () => {
+          assert.ok(root && isAbsolute(root))
+          const actorSuffix = '-browser-' + profile
+          const supplierActor = await enroll(supplier, 'fulfillment:request', 'supplier' + actorSuffix, target)
+          const receiverActor = await enroll(receiver, 'fulfillment:accept', 'receiver' + actorSuffix, target)
+          const orderReference = 'BROWSER-SERVICE-ORDER-' + profile
+          const exact = Buffer.from('%PDF-1.4\nService delivery for ' + profile + '\n%%EOF')
+          const subject = {...service, contentId: hash(exact), documentReference: 'BROWSER-SERVICE-RECEIPT-' + profile}
+          orders.set(orderReference, subject)
+          await target.source.artifacts.forTenant(supplier.tenantId).put({artifactId: subject.contentId, bytes: exact,
+            organizationReference: supplier.organizationReference, mediaType: 'application/pdf', fileName: 'delivery.pdf'})
+          let acceptedProof
+          await withRuntime(profile, origin => verifyFulfillmentPortal(root, {
+            playwrightModule, node: process.env.ANTIFRAUD_TEST_PORTAL_NODE, gateway: origin,
+            actors: {supplier: supplierActor, receiver: receiverActor},
+            ...subject, orderReference, original: exact,
+            async sign(intent) {
+              assert.equal(intent.contentId, subject.contentId)
+              assert.equal(intent.keyId, key.publicJWKey.kid)
+              const payload = Buffer.from(intent.payload, 'base64')
+              assert.deepEqual(payload, Buffer.from(encodeFulfillmentAcceptance(subject)))
+              acceptedProof = await signAcceptance(payload)
+              return acceptedProof
+            },
+          }))
+          assert.ok(acceptedProof)
+          await withRuntime(profile, async origin => {
+            assert.equal((await fetch(origin + '/readyz')).status, 200)
+            const persisted = compose(repositoryClient, persistence).source.invoiceProofs.fulfillmentAcceptance
+            assert.equal(await persisted.resolveProof(scope, subject), acceptedProof)
+            assert.equal(await persisted.resolveProof({...scope, tenantId: 'foreign-tenant'}, subject), undefined)
+            const browserInvoice = {issuerReference, invoiceReference: orderReference,
+              documents: [{...subject, mediaType: 'application/pdf'}]}
+            assert.deepEqual(await checkInvoiceFulfillment(persisted, scope, browserInvoice, signing.publicJWKey,
+              [{contentId: subject.contentId, bytes: exact}]), {status: 'verified', count: 1})
+          })
+        })
+      }
     }
     signerCurrent = false
     assert.deepEqual(await checkInvoiceFulfillment(acceptance, scope, invoice, signing.publicJWKey,

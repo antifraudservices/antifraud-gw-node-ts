@@ -2403,6 +2403,17 @@ and denied the plain HTTP routes on the registered profile. The deployed
 order authority and portal dependency pins still require acceptance.
 [Configured fulfillment test](../test/firestore-invoice-index.emulator.mjs)
 
+The next local run opened the actual Personal and Professional Documents
+workspaces with the same packed SDK and separate configured Gateway profiles.
+The enrolled supplier issued the request from the approved order. The
+addressed receiver downloaded the exact original and confirmed the signature
+in the browser. The supplier was denied when it attempted to open the
+receiver's review. All BFF requests to the Gateway boundary were encrypted
+POST over HTTPS in the test. After each Gateway restarted, an independent
+PostgreSQL Vault client recovered the exact proof and the invoice policy
+verified the acceptance. The actors and order authority were synthetic.
+[Browser fulfillment journey](../test/helpers/fulfillment-portal-browser.mjs)
+
 A deployment can configure `fulfillmentRequests` with a trusted order
 resolver and a protected request repository. A supplier with active
 `fulfillment:request` authority sends only an order reference to
