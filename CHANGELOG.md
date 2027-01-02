@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Exercise independent and ordered agreement approvals through the published SDK and configured Gateway, including proof readback from the shared Vault after restart and denial across profiles.
+
 - Store detached agreement proofs through the configured SOS Vault and preserve atomic append and exact sequence readback.
 
 - Import the private document authority without network access when composing the Gateway image and verify its expected factory before publication.

@@ -521,6 +521,12 @@ back the exact sequence, and the same version returned no proofs from a
 different host scope. The Firestore emulator separately confirmed readback
 using the existing adapter. [Vault proof persistence](../../test/vault-agreement-proofs.integration.mjs)
 
+The configured Gateway journey then used the published SDK with both SOS
+Vault adapters to verify detached ML-DSA-65 signatures. It confirmed exact
+proof readback and replay, denial across profiles, and denial after assignment
+withdrawal. The two local runs covered storage and authorization through the
+existing agreement endpoints. [Configured agreement journey](../../test/firestore-invoice-index.emulator.mjs)
+
 The offline export manager uses the existing host-scoped document store in
 memory and Firestore. The local checks verify that concurrent preparations
 yield one complete archive, that an independent reader receives the exact
