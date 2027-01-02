@@ -420,6 +420,11 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
       },
     } : educationSource
     const educationBookletManager = scannedEducation && new EducationBookletExportManager(scannedEducation)
+    if (educationBookletManager && network.networkKind !== 'local-network'
+      && (communicationSource?.educationBookletList !== true || communicationSource.educationBookletAnnex !== true
+        || !communicationSource.educationBookletPackages)) {
+      throw new Error('Hosted education booklets require registered listing, downloads and printable annexes.')
+    }
     if ((communicationSource?.educationBookletList || communicationSource?.educationBookletAnnex || communicationSource?.educationBookletPackages)
       && (!invoiceProofVerification || !educationBookletManager)) {
       throw new Error('Registered education booklets require the configured booklet and Communication source.')
@@ -569,7 +574,7 @@ async function createDocumentServer(environment: Environment, open: OpenDocument
       fulfillmentRequests: requests,
       fulfillmentSigning,
       agreementProofs: agreementProofManager,
-      educationBooklets: educationBookletManager,
+      educationBooklets: network.networkKind === 'local-network' ? educationBookletManager : undefined,
       checkDocumentReadiness,
       resolveActor: auth.resolveActor, disclosures: {manager, authenticateRecipient: auth.authenticateRecipient},
     }))

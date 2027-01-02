@@ -1,4 +1,4 @@
-// Flow contract: the normal Gateway HTTP entry points accept short-lived, correctly purposed OAuth access tokens for an individual controller, a workforce member and an ERP connection. Registered live assignments supply all authority. Stale assignments, wrong audiences, clients, keys and scopes fail before reading a provider. Agreement export requires its own scope and a live grant. An automated invoice workload uses its own audience, exact operation scopes and live service admission. Unapproved provider originals are denied by the configured runtime. Uploaded originals and disclosures bind the exact tenant even if two tenants have the same organization reference. Invalid configured verification keys prevent the document Gateway from opening. An indexed agreement source requires the runtime section index and closes its resources if startup fails. Hosted document intake requires a configured scanner and quota reservation. An education original from a trusted source adapter is scanned before a private download can leave the Gateway. An invoice supplier uses a distinct access token audience and a current supplier admission, scoped to inline or linked delivery. The readiness route performs a bounded clean scan and fails if the named storage probe fails and withholds both scanner and storage diagnostics. Configured invoice Communications bind the authenticated client and current assignment before calling registered custody. Hosted invoice indices require the encrypted index read operation as well as registered custody before enabling document routes. A successful invoice upload returns evidence of an exact storage reread before publishing the index entry. The portal credential issuer admits only the live browser session with the signed source token claims.
+// Flow contract: the normal Gateway HTTP entry points accept short-lived, correctly purposed OAuth access tokens for an individual controller, a workforce member and an ERP connection. Registered live assignments supply all authority. Stale assignments, wrong audiences, clients, keys and scopes fail before reading a provider. Agreement export requires its own scope and a live grant. An automated invoice workload uses its own audience, exact operation scopes and live service admission. Unapproved provider originals are denied by the configured runtime. Uploaded originals and disclosures bind the exact tenant even if two tenants have the same organization reference. Invalid configured verification keys prevent the document Gateway from opening. An indexed agreement source requires the runtime section index and closes its resources if startup fails. Hosted document intake requires a configured scanner and quota reservation. An education original from a trusted source adapter is scanned before a private download can leave the Gateway. An invoice supplier uses a distinct access token audience and a current supplier admission, scoped to inline or linked delivery. The readiness route performs a bounded clean scan and fails if the named storage probe fails and withholds both scanner and storage diagnostics. Configured invoice Communications bind the authenticated client and current assignment before calling registered custody. Hosted invoice indices require the encrypted index read operation as well as registered custody before enabling document routes. Hosted education booklets require encrypted list, export and printable annex operations before startup, and their direct download route stays unavailable. A successful invoice upload returns evidence of an exact storage reread before publishing the index entry. The portal credential issuer admits only the live browser session with the signed source token claims.
 // Document startup accepts durable job operations from the storage adapter without a database client.
 // A named Firestore runtime uses the exact client created at startup and closes the authority on a mismatched store.
 // Hosted invoice settlement keeps reads and receipt recording in the same registered encrypted transport. Startup rejects a partial registration before opening the settlement manager.
@@ -696,7 +696,7 @@ test('requires a quota reservation before hosted document upload routes can open
   }
 })
 
-test('fails closed when a hosted invoice, settlement, agreement, document section or ERP workload lacks registered custody', async () => {
+test('fails closed when a hosted invoice, settlement, agreement, booklet, document section or ERP workload lacks registered custody', async () => {
   const {config} = fixture()
   const artifacts = {async get() {}, async put() {}}
   const environment = {STORAGE_LAYOUT: 'scoped-v2', DEPLOYMENT_ENV: 'dev', NETWORK_MODE: 'test-network', HOST_STORAGE_SCOPE: 'document-fixture', ANTIFRAUD_RUNTIME: 'documents', ANTIFRAUD_NETWORK_KIND: 'test-network',
@@ -740,7 +740,16 @@ test('fails closed when a hosted invoice, settlement, agreement, document sectio
       ...profile,
     }
   }})
+  const educationBooklets = Object.fromEntries(['resolveHolder', 'list', 'authorize', 'readCredential', 'encodeIndex', 'verify']
+    .map(method => [method, () => assert.fail('Startup and direct routes must not read booklet data.')]))
+  const educationTransport = {...invoiceProfile.invoiceCommunications, educationBookletList: true, educationBookletAnnex: true,
+    educationBookletPackages: agreementOfflinePackages}
   for (const [profile, failure] of [
+    [{...invoiceProfile, educationBooklets}, /Hosted education booklets require registered/u],
+    ...['educationBookletList', 'educationBookletAnnex', 'educationBookletPackages'].map(missing => [
+      {...invoiceProfile, educationBooklets, invoiceCommunications: {...educationTransport, [missing]: undefined}},
+      /Hosted education booklets require registered/u,
+    ]),
     [{invoiceIndexRepository}, /Hosted invoice indices require registered/u],
     [{invoiceIndexRepository, invoiceProofs, invoiceCommunications}, /Hosted invoice indices require registered/u],
     [{...invoiceProfile, invoiceSettlements}, /Hosted invoice settlements require registered reads and receipt recording/u],
@@ -755,7 +764,7 @@ test('fails closed when a hosted invoice, settlement, agreement, document sectio
   ]) {
     await assert.rejects(start(profile), failure)
   }
-  assert.equal(closed, 9)
+  assert.equal(closed, 13)
   const runtime = await start(invoiceProfile)
   assert.equal(runtime.runtime, 'documents')
   await runtime.close()
@@ -763,7 +772,25 @@ test('fails closed when a hosted invoice, settlement, agreement, document sectio
     invoiceCommunications: {...agreementSigning, agreementOfflinePackages}})
   assert.equal(agreementRuntime.runtime, 'documents')
   await agreementRuntime.close()
-  assert.equal(closed, 11)
+  assert.equal(closed, 15)
+  const bookletRuntime = await start({...invoiceProfile, educationBooklets, invoiceCommunications: educationTransport,
+    authentication: {...config, async resolveSource() {return {...person, capabilities: ['education:export-booklet']}}}})
+  try {
+    bookletRuntime.server.listen(0, '127.0.0.1')
+    await once(bookletRuntime.server, 'listening')
+    const endpoint = 'http://127.0.0.1:' + bookletRuntime.server.address().port + '/v1/document-index/education-booklets'
+    for (const [suffix, method] of [['', 'GET'], ['', 'POST'], ['?format=proof-annex', 'POST']]) {
+      const response = await fetch(endpoint + suffix, {method,
+        headers: {authorization: 'Bearer ' + token({scope: 'education:export-booklet'}), 'content-type': 'application/json'},
+        ...(method === 'POST' ? {body: '{}'} : {}),
+      })
+      assert.equal(response.status, 404)
+      await response.arrayBuffer()
+    }
+  } finally {
+    await bookletRuntime.close()
+  }
+  assert.equal(closed, 16)
 })
 
 test('scans exact education originals supplied by the configured source before export', async t => {

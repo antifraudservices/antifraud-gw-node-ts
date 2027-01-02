@@ -478,6 +478,10 @@ invoice index. If the authority enables invoice settlements, it must enable
 both `invoiceCommunications.settlements` and
 `invoiceCommunications.receiptRecording` before the hosted Gateway will start.
 Both operations use the registered encrypted Communication exchange.
+If the authority supplies education booklets, enable registered listing,
+package download and printable annex download together. A hosted document
+Gateway refuses the incomplete configuration before serving requests.
+The portal uses the enrolled Communication exchange for all three operations.
 Render one manifest per profile
 with the applicable digest of the **composed** Gateway image. The same image
 can serve both profiles when the approved authority bundle supports both and

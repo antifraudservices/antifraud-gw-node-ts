@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Require encrypted listing, package downloads and printable annex downloads for hosted education booklets.
+
 - Pin the verified registry release of Antifraud Node SDK 0.16.0.
 
 - Pin the paid licence Offer, Checkout Session and original artifact bindings before checking issuance authorization.
