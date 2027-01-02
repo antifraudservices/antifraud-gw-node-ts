@@ -393,6 +393,11 @@ issuer, holder, relationship and enrolled wallet key. Its source resolves the
 current approval for those exact bindings and provides the verified dates and
 authorized employer signing key. The employment source can substantiate a
 closed period. Workforce access follows the separate active-assignment policy.
+The Vault permanently binds an employment relationship to its verified
+individual. Corrections and wallet rotation may replace the facts or device
+selection under that same binding. A withdrawal retains the protected subject
+reference. When a legacy withdrawal lacks that reference, the employer must
+review a new relationship under a new reference before issuing evidence.
 
 The manager encodes the approved facts with the shared employment evidence
 contract, checks the detached ML-DSA-65 proof against the selected employer

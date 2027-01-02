@@ -8,6 +8,7 @@
 //    and verify the scanned proof and status in a process with network denied.
 // 7. Retrieve the exact package through the registered encrypted POST exchange.
 //    Reject an unapproved wallet and cached replies or chunks after withdrawal.
+//    An existing employment relationship cannot be reassigned to a new holder.
 // 8. With the exact Node SDK package installed, retrieve and verify the package
 //    through its same-origin Personal BFF, then deny a fresh request after correction.
 // 9. In the real Personal portal, download the Letter annex and signed package
@@ -104,6 +105,11 @@ test('reopens the exact committed employment proof and rejects a concurrent corr
   const second = await start()
   assert.equal(await first.records.replaceReview(0, reviewed), 1)
   assert.equal(await second.records.replaceReview(0, reviewed), undefined)
+  const wrongHolder = {...reviewed, subjectReference: 'urn:example:different-worker',
+    holderKeyIds: ['urn:example:different-wallet']}
+  assert.equal(await second.records.replaceReview(1, wrongHolder), undefined)
+  assert.equal(await first.issuer.issue({...request, subjectReference: wrongHolder.subjectReference,
+    holderKeyId: wrongHolder.holderKeyIds[0]}), undefined)
   assert.equal(await second.issuer.issue({...request, subjectReference: 'urn:example:another-worker'}), undefined)
   const foreign = await start({...authorityScope, tenantReference: 'urn:example:another-tenant'})
   assert.equal(await foreign.issuer.issue(request), undefined)
@@ -170,12 +176,14 @@ test('reopens the exact committed employment proof and rejects a concurrent corr
     relationshipReference: request.relationshipReference}), 3)
   assert.equal(await reopened.issuer.issue(request), undefined)
   assert.equal(await reopened.issuer.exportOffline(request, corrected.version), undefined)
+  assert.equal(await reopened.records.replaceReview(3, wrongHolder), undefined)
+  assert.equal(await reopened.records.replaceReview(3, reviewed), 4)
 
   const raw = await reopened.vault.listContainersInSection(hostScope + '__documents', 'reviewed_employment')
   assert.equal(raw.length, 3)
   for (const row of raw) {
     const stored = JSON.stringify(row)
-    assert.doesNotMatch(stored, /former-worker|closed-employment|wallet-a|2024-04-01|detachedProof/u)
+    assert.doesNotMatch(stored, /former-worker|different-worker|closed-employment|wallet-a|different-wallet|2024-04-01|detachedProof/u)
     assert.match(row.id, /^[a-f0-9]{64}$/u)
   }
 })
