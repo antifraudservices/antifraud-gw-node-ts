@@ -458,6 +458,38 @@ client for the same session records and uses dedicated session protection
 keys. The Gateway still reads the exact document originals and applies
 its authorization policy through the configured document Vault. Scope,
 assignment checks and session withdrawal apply on every access.
+
+### Shared TypeScript storage adapters
+
+`antifraud-data-utils-ts/vault-repository` owns the portable record and
+query types and the base `IVaultRepository` contract. Confidential Storage
+owns document protection and the application authorizes access. The host
+selects the Vault implementation and provides its trusted scope and
+database client.
+
+`antifraud-storage-adapters-ts` is the proposed shared implementation
+package. Use separate entry points for Firestore and PostgreSQL on Node,
+Expo SQLite on native devices, and IndexedDB on the web. Client bundles
+must resolve their own entry points without loading server database drivers.
+Expose a portable repository boundary and test transaction, cursor,
+retention and blob capabilities wherever a consumer needs them. The
+existing Firestore and PostgreSQL implementations still live in SOS Gateway
+and are the source to reuse for the extraction.
+
+The Expo 54 reference template uses its own SQLite and IndexedDB
+implementations behind the legacy job Vault contract. The newer SOS
+Personal Expo working implementation injects a `VaultBackend` into
+`ConfidentialVault`. Native uses `expo-sqlite` and web uses IndexedDB.
+Its `sos-sdk-core-ts/vault-repository` import re-exports the neutral Antifraud
+contract. PostgreSQL and SQLite have separate transaction and schema
+implementations. A further SQLite driver can be injected after it passes
+the same repository contract on its runtime.
+
+CouchDB and MongoDB are possible future adapters. Evaluate each against
+the required capabilities before enabling it for a document profile.
+
+### Protected document persistence
+
 Temporary offline exports use the SOS Vault's declared transactions for
 protected part batches and the conditional publication. The storage address
 remains bound to the configured host and the encrypted publication to the
