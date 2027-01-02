@@ -8,6 +8,8 @@
 //    and verify the scanned proof and status in a process with network denied.
 // 7. Retrieve the exact package through the registered encrypted POST exchange.
 //    Reject an unapproved wallet and cached replies or chunks after withdrawal.
+// 8. With the exact Node SDK package installed, retrieve and verify the package
+//    through its same-origin Personal BFF, then deny a fresh request after correction.
 import assert from 'node:assert/strict'
 import {createHash, generateKeyPairSync, randomBytes, randomUUID, sign as signJwt} from 'node:crypto'
 import {execFileSync, spawnSync} from 'node:child_process'
@@ -344,8 +346,42 @@ async function exerciseRegisteredDelivery(t, {vault, hostScope, keys, crypto, is
   const evidence = {attestation: Buffer.from(exported.attestation, 'base64'), qrParts: exported.qrParts,
     snapshot: {bytes: Buffer.from(exported.snapshot.bytes, 'base64'), proof: exported.snapshot.proof}}
   assert.equal((await verify(evidence, Date.parse('2027-01-02T12:00:00Z'))).status, 'verified')
+  const sdkEntry = process.env.ANTIFRAUD_TEST_EMPLOYMENT_SDK_ENTRY
+  let deliver
+  if (sdkEntry) {
+    const {createEmploymentEvidenceRoute} = await import(pathToFileURL(sdkEntry).href)
+    const portalOrigin = 'https://personal.example.invalid'
+    const gatewayEndpoint = 'https://127.0.0.1:' + server.address().port
+    const route = createEmploymentEvidenceRoute({portalOrigin, gatewayEndpoint,
+      async resolveSession(cookie) {if (cookie === 'session=holder') return {gatewayAccessToken: access}},
+      async resolveCommunication(cookie) {if (cookie === 'session=holder') return wallet.transport},
+      async fetch(input, init) {
+        const url = new URL(input)
+        assert.equal(url.origin, gatewayEndpoint)
+        assert.equal(init.method, 'POST')
+        assert.ok(['/v1/didcomm/communications', '/v1/didcomm/communications/_result'].includes(url.pathname))
+        const {request: encrypted} = JSON.parse(init.body)
+        const wrapped = await send(new Headers(init.headers).get('authorization').slice(7), encrypted, url.pathname.endsWith('/_result'))
+        return new Response(wrapped.status === 202 ? null : wrapped.text, {status: wrapped.status,
+          headers: {'content-type': 'application/json'}})
+      },
+    })
+    deliver = () => route(new Request(portalOrigin + '/api/documents/employment', {method: 'POST',
+      headers: {origin: portalOrigin, cookie: 'session=holder', 'content-type': 'application/json'},
+      body: JSON.stringify({version, paper: 'letter'})}))
+    const downloaded = await deliver()
+    assert.equal(downloaded.status, 200)
+    assert.equal(downloaded.headers.get('cache-control'), 'no-store')
+    const bundle = await downloaded.json()
+    assert.equal(bundle.version, version)
+    assert.deepEqual(Buffer.from(bundle.attestation, 'base64'), evidence.attestation)
+    assert.equal((await verify({attestation: Buffer.from(bundle.attestation, 'base64'), qrParts: bundle.qrParts,
+      snapshot: {bytes: Buffer.from(bundle.snapshot.bytes, 'base64'), proof: bundle.snapshot.proof}},
+    Date.parse('2027-01-02T12:00:00Z'))).status, 'verified')
+  }
   return {async expectWithdrawal() {
     assert.equal((await send(access, requestEnvelope, true)).status, 404)
     assert.equal((await send(access, lastChunk, true)).status, 404)
+    if (deliver) assert.equal((await deliver()).status, 404)
   }}
 }
