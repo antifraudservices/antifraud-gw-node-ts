@@ -185,6 +185,18 @@ export async function preflightDocumentTestNetwork(profile, images, runKubectl) 
     invalidImagePullSecrets.push(name)
   }
 
+  const enrollmentSecret = pod.volumes.find(volume => volume.name === 'enrollment').secret.secretName
+  const invalidEnrollmentSecrets = []
+  if (!missingSecrets.includes(enrollmentSecret)) {
+    const enrollmentCheck = '{{range .data}}{{if .}}present{{break}}{{end}}{{end}}'
+    const indicator = (await runKubectl([
+      '--namespace', namespace, 'get', 'secret', enrollmentSecret, '--ignore-not-found',
+      '-o', 'go-template=' + enrollmentCheck,
+    ])).trim()
+    if (!indicator) invalidEnrollmentSecrets.push(enrollmentSecret)
+    else if (indicator !== 'present') throw new Error('Kubernetes returned an unexpected enrollment Secret indicator.')
+  }
+
   const missingConfigMaps = []
   if (images.postgresVault) {
     const name = pod.volumes.find(volume => volume.name === 'vault-postgres-ca').configMap.name
@@ -221,9 +233,11 @@ export async function preflightDocumentTestNetwork(profile, images, runKubectl) 
   }
   return {namespace, missingSecrets, ...(images.postgresVault ? {missingConfigMaps} : {}),
     ...(missingMountKeys.length ? {missingMountKeys} : {}),
-    ...(invalidImagePullSecrets.length ? {invalidImagePullSecrets} : {}), serverDryRun,
+    ...(invalidImagePullSecrets.length ? {invalidImagePullSecrets} : {}),
+    ...(invalidEnrollmentSecrets.length ? {invalidEnrollmentSecrets} : {}), serverDryRun,
     checksPassed: serverDryRun === 'accepted' && missingSecrets.length === 0
-      && missingConfigMaps.length === 0 && missingMountKeys.length === 0 && invalidImagePullSecrets.length === 0}
+      && missingConfigMaps.length === 0 && missingMountKeys.length === 0 && invalidImagePullSecrets.length === 0
+      && invalidEnrollmentSecrets.length === 0}
 }
 
 if (import.meta.main) {
