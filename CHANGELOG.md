@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Record local PostgreSQL Vault acceptance of the signed UBL settlement
+  guard, both clinical portal browsers and exact paid licence replay in
+  ERPNext. Update the OVH workload inventory.
+
 - Reconcile the payer's settlement amount and currency against the exact
   issuer-signed UBL payable total before returning balances or obtaining
   provider receipts. Preserve independent access to the signed invoice.

@@ -642,6 +642,12 @@ dry run. The registry and test enrollment Secrets for Personal and Professional
 were absent. The rehearsal used a deliberately unpullable Gateway image
 reference and persisted no resources.
 
+A read-only OVH check on 2 January 2027 UTC found one ready
+`vault-postgres` replica in each document namespace. Neither namespace
+had a Gateway Deployment. The local native PostgreSQL acceptance of the
+clinical settlement and paid licence replay does not establish the
+independent runtime enrollment or committed Fabric write on OVH.
+
 After deployment, confirm readiness and run a fresh authorized write through
 each actual Gateway identity. Retain its transaction ID, creator attribution
 and authoritative record readback. Invoice authorization, Stripe Sandbox,
