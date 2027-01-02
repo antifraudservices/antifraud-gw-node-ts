@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Document the proposed cross-runtime storage adapter package, existing Gateway and Expo implementations, and capability boundaries.
+
 - Allow a configured portal session Vault backed by the profile's named Firestore database when the document Gateway stores invoices in PostgreSQL.
 
 - Verify independent and ordered agreements through both portal browsers with registered encrypted POST, original and annex downloads, revocation, and Vault readback after restart.
