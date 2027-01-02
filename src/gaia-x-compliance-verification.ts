@@ -1,3 +1,4 @@
+import {readBoundedResponseText} from './bounded-response-text.js'
 import type {ICryptography} from 'antifraud-data-utils-ts'
 import {canonicalRequestDigest, verifyPinnedJwt} from 'antifraud-data-utils-ts/clearing-house'
 import {decodeUnverifiedJsonOrJwtObject} from 'antifraud-data-utils-ts/credential-decoding'
@@ -90,7 +91,7 @@ export class GaiaXComplianceVerifier {
     if (response.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/vc+jwt') {
       throw new Error('GXDCH must return a signed VC-JWT credential media type.')
     }
-    const compact = (await readBoundedText(response, 1_048_576)).trim()
+    const compact = (await readBoundedResponseText(response, 1_048_576, 'GXDCH signed credential')).trim()
     if (!['vc+jwt', 'vc+ld+json+jwt'].includes(joseType(compact))) throw new Error('Unexpected GXDCH signed credential type.')
     // An actor or trust entry may have changed while the external request was in flight.
     const current = await this.#readContext(input.actor)
@@ -163,19 +164,4 @@ function assertValidity(document: JsonObject, now: number): void {
   if (!Number.isFinite(from) || !Number.isFinite(until) || from > now * 1000 || until <= now * 1000 || until <= from) {
     throw new Error('GXDCH credential is outside its validity period.')
   }
-}
-async function readBoundedText(response: Response, maximum: number): Promise<string> {
-  const reader = response.body?.getReader()
-  if (!reader) throw new Error('GXDCH signed credential body is missing.')
-  const chunks: Uint8Array[] = []; let total = 0
-  try {
-    for (;;) {
-      const item = await reader.read()
-      if (item.done) break
-      total += item.value.byteLength
-      if (total > maximum) {await reader.cancel(); throw new Error('GXDCH credential exceeds the accepted size.')}
-      chunks.push(item.value)
-    }
-  } finally {reader.releaseLock()}
-  return new TextDecoder('utf-8', {fatal: true}).decode(Buffer.concat(chunks))
 }
