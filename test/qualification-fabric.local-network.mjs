@@ -1,5 +1,6 @@
 // Flow contract and journey: 1) enroll the loopback Gateway in a real local Fabric network; 2) record employer evidence through the SDK; 3) allow only the addressed issuer to read and confirm; 4) require its verified ML-DSA-65 proof for wallet eligibility; 5) revoke through the SDK and deny new and existing wallet bindings; 6) prove terminal readback and commit the identity anchor. Authorization and persistence invariants: actors come from the authenticated session, the channel is server-derived, confidential claims stay outside Fabric, and all successful ledger writes have authoritative readback and orderer transaction evidence.
 // With the SOS composition enabled, verify the signed review receipt and redeem an OpenID4VCI offer with the enrolled holder key. Pending evidence, an unverified issuer proof and an unrelated employee cannot produce a receipt. A different wallet key and a committed revocation block redemption.
+// Present the exact issued credential with the enrolled ML-DSA key and a fresh nonce. Consume the result once and deny a second pending presentation after Fabric commits the revocation.
 // File the exact issued credential in the separate Personal index. Verify the source issuer's booklet proof after reopening protected storage and deny exports after the source qualification is revoked.
 import assert from 'node:assert/strict'
 import {createHash, randomBytes, randomUUID} from 'node:crypto'
@@ -148,6 +149,8 @@ test('commits and reads the qualification lifecycle on the real local Fabric net
     assert.equal(binding.employmentReference, employee.employmentReference)
     assert.equal((await gateway.readReviewedQualificationEvidence(binding)).revision, verifiedProof.revision)
     let redeemAfterRevocation
+    let presentAfterRevocation
+    let credential
     let booklet
     if (sos) {
       const receipt = await sos.readApproval()
@@ -162,7 +165,12 @@ test('commits and reads the qualification lifecycle on the real local Fabric net
       assert.equal(denied.status, 400)
       assert.deepEqual(await denied.json(), {error: 'credential_request_denied'})
       const redeem = await sos.prepareRedemption()
-      const credential = await sos.verifyIssuedQualification(await redeem(), issuer.organizationReference)
+      credential = await sos.verifyIssuedQualification(await redeem(), issuer.organizationReference)
+      const present = await sos.preparePresentation(credential)
+      const verified = await present()
+      assert.equal(verified.status, 200)
+      assert.deepEqual(await verified.json(), {outcome: 'verified'})
+      assert.equal((await present()).status, 403)
       booklet = await openIssuedQualificationBooklet(t, {credential, qualification, holderReference: request.holderReference,
         issuerKey, crypto, localTls: sos.localTls,
         isCurrent: async () => Boolean(await gateway.readReviewedQualificationEvidence(binding))})
@@ -172,7 +180,10 @@ test('commits and reads the qualification lifecycle on the real local Fabric net
     await assert.rejects(outsider.decideClearingHouseEvidence(evidenceId, revoke), /Invalid request/u)
     let revoked
     const commitRevocation = async () => {
-      if (sos) redeemAfterRevocation = await sos.prepareRedemption()
+      if (sos) {
+        redeemAfterRevocation = await sos.prepareRedemption()
+        presentAfterRevocation = await sos.preparePresentation(credential)
+      }
       revoked = await issuerClient.decideClearingHouseEvidence(evidenceId, revoke)
     }
     const portal = process.env.ANTIFRAUD_TEST_QUALIFICATION_PERSONAL_ROOT
@@ -196,6 +207,9 @@ test('commits and reads the qualification lifecycle on the real local Fabric net
       const deniedCredential = await redeemAfterRevocation()
       assert.equal(deniedCredential.status, 400)
       assert.deepEqual(await deniedCredential.json(), {error: 'credential_request_denied'})
+      const deniedPresentation = await presentAfterRevocation()
+      assert.equal(deniedPresentation.status, 403)
+      assert.deepEqual(await deniedPresentation.json(), {error: 'access_denied'})
       await booklet.verifyWithdrawal()
     }
     await assert.rejects(issuerClient.decideClearingHouseEvidence(evidenceId, confirm), /Invalid request/u)
