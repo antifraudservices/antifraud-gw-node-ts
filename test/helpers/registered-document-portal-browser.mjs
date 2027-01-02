@@ -15,7 +15,7 @@ import {setTimeout as delay} from 'node:timers/promises'
 import {pathToFileURL} from 'node:url'
 
 export async function withRegisteredDocumentPortal(root, fixture, endpoint, run) {
-  const {chromium} = await import(pathToFileURL(fixture.playwrightModule).href)
+  const {chromium, expect} = await import(pathToFileURL(fixture.playwrightModule).href)
   const directory = await mkdtemp(join(tmpdir(), 'af-registered-documents-'))
   const authority = join(directory, 'authority.cjs')
   const certificate = join(directory, 'certificate.pem')
@@ -124,7 +124,11 @@ export async function withRegisteredDocumentPortal(root, fixture, endpoint, run)
       const page = await context.newPage()
       page.setDefaultTimeout(15_000)
       await page.goto(portal)
-      await page.getByRole('button', {name: 'Documents', exact: true}).click()
+      await expect(async () => {
+        const workspace = page.getByRole('heading', {name: 'Documents', exact: true})
+        if (!await workspace.isVisible()) await page.getByRole('button', {name: 'Documents', exact: true}).click()
+        await expect(workspace).toBeVisible({timeout: 750})
+      }).toPass({timeout: 15_000})
       return page
     }
     async function act(page, label, method, status) {
