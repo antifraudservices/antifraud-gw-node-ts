@@ -488,6 +488,32 @@ the same repository contract on its runtime.
 CouchDB and MongoDB are possible future adapters. Evaluate each against
 the required capabilities before enabling it for a document profile.
 
+### Portal BFF storage adoption
+
+All six portal BFFs use the shared Vault contract and reusable adapters
+for protected state they persist themselves. Each deployment selects its
+adapter and owns its storage scope, service identity, authorization policy
+and protection keys. The same adapter can target separate Firestore databases.
+When a portal and its Gateway need to validate the same session, give both
+services scoped access to the session records for that portal profile.
+
+| Portal BFF | Evidence and remaining acceptance |
+| --- | --- |
+| Connect Health Personal | Uses a transactional Firebase server Vault repository in portal routes. Verify the shared adapter migration and the deployed profile. |
+| Connect Health Professional | Uses a transactional server Vault repository in portal routes. Verify the shared adapter migration and the deployed profile. |
+| Antifraud Personal | Its session route delegates to the configured authority. Local tests exercise that authority with the shared Vault and a separate Personal scope. Verify the hosted authority and profile. |
+| Antifraud Professional | Its session route delegates to the configured authority. Local tests exercise that authority with the shared Vault and a separate Professional scope. Verify the hosted authority and profile. |
+| Antifraud Controller | The reviewed administration routes use the Gateway client for canonical records. Apply the shared Vault adapter to protected state that the Controller BFF itself needs to persist. Verify that adoption separately. |
+| Connect Health APIs | The durable storage branch wires the shared transactional Firestore adapter into the BFF. Verify merge and hosted operation. |
+
+The Gateway remains authoritative for indexed originals. A portal reads
+them through the authorized SDK and encrypted Communication path. Portal
+Vault access covers BFF-owned state and explicitly shared session records.
+
+The [portal session security evidence](security/ASVS_DOCUMENT_RELEASE.md)
+records local restart, cross-host isolation and withdrawal checks for the
+two Antifraud document portals.
+
 ### Protected document persistence
 
 Temporary offline exports use the SOS Vault's declared transactions for

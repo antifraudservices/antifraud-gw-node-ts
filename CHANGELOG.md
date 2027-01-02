@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Record shared Vault adoption and deployment acceptance for the six portal BFFs.
+
 - Prove export of the exact SOS-issued training credential from the Personal booklet, verification of its A4 and Letter QR proof without network access, and withdrawal after a committed Fabric revocation.
 
 - Prove reviewed training issuance from local Fabric through Antifraud's registered authority and the real SOS Chain wallet routes. Revoking the qualification blocks redemption of an outstanding offer.
